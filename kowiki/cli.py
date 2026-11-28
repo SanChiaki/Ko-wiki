@@ -1,0 +1,171 @@
+"""Command line entry point: python3 -m kowiki <command>.
+
+Exit codes: 0 = ok, 1 = problems found, 2 = refused or bad usage.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from . import graph as graph_mod
+from . import infer as infer_mod
+from . import lint as lint_mod
+from .core import KB
+from .search import search
+from .validate import has_errors, validate
+
+
+def _emit(data) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def _report(problems, as_json: bool, extra: dict | None = None) -> None:
+    counts = {level: sum(p.level == level for p in problems) for level in ("error", "warning", "info")}
+    if as_json:
+        _emit({"ok": counts["error"] == 0, "counts": counts, "problems": [p.as_dict() for p in problems], **(extra or {})})
+        return
+    for p in problems:
+        print(p)
+    print(f"{counts['error']} 个错误，{counts['warning']} 个警告，{counts['info']} 条提示")
+
+
+def _gate(kb: KB) -> bool:
+    """Write operations refuse to run on an invalid knowledge base."""
+    problems = [p for p in validate(kb) if p.level == "error"]
+    if problems:
+        for p in problems:
+            print(p, file=sys.stderr)
+        print("拒绝执行：请先修复上面的错误（python3 -m kowiki validate）", file=sys.stderr)
+        return False
+    return True
+
+
+def cmd_validate(args) -> int:
+    kb = KB(args.root)
+    problems = validate(kb)
+    _report(problems, args.json, {"notes": len(kb.notes)})
+    return 1 if has_errors(problems) else 0
+
+
+def cmd_infer(args) -> int:
+    kb = KB(args.root)
+    if not _gate(kb):
+        return 2
+    result = infer_mod.infer(kb)
+    if args.check:
+        current = infer_mod.is_current(kb, result)
+        print("推理结果是最新的" if current else "推理结果已过期：请运行 python3 -m kowiki infer")
+        return 0 if current else 1
+    if args.dry_run:
+        print(infer_mod.render(result), end="")
+        return 0
+    path = infer_mod.write(kb, result)
+    print(f"已写入 {path}：{len(result['edges'])} 条推出的关系，{len(result['classes'])} 个定义类成员")
+    return 0
+
+
+def cmd_index(args) -> int:
+    kb = KB(args.root)
+    if not _gate(kb):
+        return 2
+    if args.check:
+        current = lint_mod.index_is_current(kb)
+        print("索引是最新的" if current else "索引已过期：请运行 python3 -m kowiki index")
+        return 0 if current else 1
+    print(f"已写入 {lint_mod.write_index(kb)}：{len(kb.notes)} 篇笔记")
+    return 0
+
+
+def cmd_lint(args) -> int:
+    kb = KB(args.root)
+    if not _gate(kb):
+        return 2
+    problems, stats = lint_mod.lint(kb)
+    _report(problems, args.json, {"stats": stats})
+    if not args.json:
+        print(f"笔记 {stats['notes']} 篇；人写关系 {stats['asserted_edges']} 条；推出关系 {stats['inferred_edges']} 条；定义类成员 {stats['class_members']} 个")
+    return 1 if any(p.level in ("error", "warning") for p in problems) else 0
+
+
+def cmd_graph(args) -> int:
+    kb = KB(args.root)
+    if not _gate(kb):
+        return 2
+    data = graph_mod.build(kb, with_inferred=not args.no_inferred)
+    if args.node:
+        if args.node not in kb.notes:
+            print(f"笔记 {args.node} 不存在", file=sys.stderr)
+            return 2
+        data = graph_mod.neighbourhood(data, args.node, args.depth)
+    if args.format == "mermaid":
+        text = graph_mod.to_mermaid(data)
+    elif args.format == "dot":
+        text = graph_mod.to_dot(data)
+    else:
+        text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        print(f"已写入 {args.output}：{len(data['nodes'])} 个节点，{len(data['edges'])} 条边")
+    else:
+        print(text, end="")
+    return 0
+
+
+def cmd_search(args) -> int:
+    kb = KB(args.root)
+    hits = search(kb, " ".join(args.query), args.type, args.domain, args.limit)
+    if args.json:
+        _emit(hits)
+    else:
+        for h in hits:
+            print(f"{h['id']}  [{h['type']}] {h['title']}  ({h['path']})\n    {h['snippet']}")
+        if not hits:
+            print("没有找到")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="kowiki", description="Ko-wiki 知识库的确定性工具（不调用任何 LLM）")
+    parser.add_argument("--root", default=".", help="知识库根目录（含 schema/ 和 wiki/），默认当前目录")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("validate", help="按本体校验所有笔记")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_validate)
+
+    p = sub.add_parser("infer", help="跑推理规则，把推出的关系写到 derived/inferred.yaml")
+    p.add_argument("--check", action="store_true", help="只检查 derived/inferred.yaml 是否最新")
+    p.add_argument("--dry-run", action="store_true", help="只打印，不写文件")
+    p.set_defaults(func=cmd_infer)
+
+    p = sub.add_parser("index", help="生成 derived/index.md 目录页")
+    p.add_argument("--check", action="store_true")
+    p.set_defaults(func=cmd_index)
+
+    p = sub.add_parser("lint", help="体检：孤立笔记、缺出处、过期文件、类型使用情况")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_lint)
+
+    p = sub.add_parser("graph", help="导出知识图谱")
+    p.add_argument("--format", choices=["json", "mermaid", "dot"], default="json")
+    p.add_argument("--node", help="只导出这篇笔记周围的子图")
+    p.add_argument("--depth", type=int, default=1)
+    p.add_argument("--no-inferred", action="store_true", help="不包含推出的关系")
+    p.add_argument("--output", "-o")
+    p.set_defaults(func=cmd_graph)
+
+    p = sub.add_parser("search", help="关键词搜索笔记")
+    p.add_argument("query", nargs="+")
+    p.add_argument("--type")
+    p.add_argument("--domain")
+    p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_search)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)

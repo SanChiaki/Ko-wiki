@@ -1,0 +1,299 @@
+import contextlib
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from kowiki import graph as graph_mod  # noqa: E402
+from kowiki import infer as infer_mod  # noqa: E402
+from kowiki import lint as lint_mod  # noqa: E402
+from kowiki.cli import main  # noqa: E402
+from kowiki.core import KB  # noqa: E402
+from kowiki.search import search  # noqa: E402
+from kowiki.validate import validate  # noqa: E402
+
+FIXTURE = REPO / "tests" / "fixtures" / "mini"
+
+
+def run(*argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        code = main(list(argv))
+    return code, out.getvalue()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.root = self.tmp / "kb"
+        shutil.copytree(FIXTURE, self.root)
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def write(self, note_id, frontmatter, body="正文"):
+        (self.root / "wiki" / f"{note_id}.md").write_text(f"---\n{frontmatter}\n---\n\n{body}\n", encoding="utf-8")
+
+    def edit(self, rel_path, old, new):
+        path = self.root / rel_path
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def codes(self, level="error"):
+        return {p.code for p in validate(KB(self.root)) if p.level == level}
+
+
+class ValidateTests(Base):
+    def test_fixture_is_valid(self):
+        self.assertEqual([str(p) for p in validate(KB(self.root))], [])
+
+    def test_shipped_knowledge_base_is_valid(self):
+        self.assertEqual([p for p in validate(KB(REPO)) if p.level == "error"], [])
+
+    def test_unknown_type_relation_domain_and_target(self):
+        self.write("x", "id: x\ntitle: X\ntype: gizmo\ndomain: [mars]\nrelations:\n  loves: [book]\n  from_source: [nope]")
+        self.assertEqual(
+            self.codes(), {"type-unknown", "domain-unknown", "relation-unknown", "relation-target-missing"}
+        )
+
+    def test_missing_frontmatter_and_id_mismatch(self):
+        (self.root / "wiki" / "bare.md").write_text("no frontmatter", encoding="utf-8")
+        self.write("y", "id: other\ntitle: Y\ntype: concept\ndomain: [general]")
+        self.assertEqual(self.codes(), {"frontmatter-missing", "id-filename"})
+
+    def test_duplicate_id_across_folders(self):
+        (self.root / "wiki" / "sub").mkdir()
+        shutil.copy(self.root / "wiki" / "book.md", self.root / "wiki" / "sub" / "book.md")
+        self.assertIn("id-duplicate", self.codes())
+
+    def test_range_and_domain_are_enforced_with_subtypes(self):
+        # constrained_by must end at a constraint; supports must start at evidence (case is a subtype, so ok)
+        self.write("z", "id: z\ntitle: Z\ntype: concept\ndomain: [general]\nrelations:\n  constrained_by: [platform]\n  supports: [platform]")
+        self.assertEqual(self.codes(), {"relation-range", "relation-domain"})
+        self.write("z", "id: z\ntitle: Z\ntype: case\ndomain: [general]\nrelations:\n  supports: [platform]\n  from_source: [book]")
+        self.assertEqual(self.codes(), set())
+
+    def test_necessary_conditions(self):
+        self.write("d", "id: d\ntitle: D\ntype: decision\ndomain: [general]")
+        self.write("t", "id: t\ntitle: T\ntype: tradeoff\ndomain: [general]\nrelations:\n  trades_off: [platform]")
+        self.write("e", "id: e\ntitle: E\ntype: case\ndomain: [general]")  # inherited from evidence
+        problems = [p for p in validate(KB(self.root)) if p.code == "requires-unmet"]
+        self.assertEqual(len(problems), 3)
+
+    def test_disjoint_types(self):
+        self.write("m", "id: m\ntitle: M\ntype: person\nalso: [mechanism]\ndomain: [general]")
+        self.assertEqual(self.codes(), {"type-disjoint"})
+        self.write("m", "id: m\ntitle: M\ntype: concept\nalso: [mechanism]\ndomain: [general]")
+        self.assertEqual(self.codes(), set())
+
+    def test_self_reference_asymmetry_and_cycles(self):
+        self.write("a", "id: a\ntitle: A\ntype: concept\ndomain: [general]\nrelations:\n  part_of: [a, b]")
+        self.write("b", "id: b\ntitle: B\ntype: concept\ndomain: [general]\nrelations:\n  part_of: [a]")
+        self.assertEqual(self.codes(), {"relation-self", "relation-asymmetric"})
+        self.write("a", "id: a\ntitle: A\ntype: concept\ndomain: [general]\nrelations:\n  part_of: [b]")
+        self.write("b", "id: b\ntitle: B\ntype: concept\ndomain: [general]\nrelations:\n  part_of: [c]")
+        self.write("c", "id: c\ntitle: C\ntype: concept\ndomain: [general]\nrelations:\n  part_of: [a]")
+        self.assertEqual(self.codes(), {"relation-cycle"})
+
+    def test_broken_wikilink_is_a_warning(self):
+        self.write("w", "id: w\ntitle: W\ntype: concept\ndomain: [general]", "见 [[ghost]] 和 [[book|那本书]]")
+        self.assertEqual(self.codes("error"), set())
+        self.assertEqual(self.codes("warning"), {"link-broken"})
+
+    def test_top_level_types_are_frozen(self):
+        self.edit("schema/ontology.yaml", "\n  case:\n", "\n  vibe:\n    label: 感觉\n  case:\n")
+        self.assertIn("top-level-frozen", self.codes())
+
+    def test_subtype_may_be_added(self):
+        self.edit("schema/ontology.yaml", "\n  case:\n", "\n  experiment:\n    label: 实验\n    parent: evidence\n  case:\n")
+        self.assertEqual(self.codes(), set())
+
+    def test_broken_ontology_is_reported_not_raised(self):
+        self.edit("schema/ontology.yaml", "chain: [instance_of, specializes]", "chain: [instance_of, nope]")
+        self.edit("schema/ontology.yaml", "parent: evidence", "parent: missing")
+        self.assertTrue({"rule-relation-unknown", "type-parent-unknown"} <= self.codes())
+        (self.root / "schema" / "ontology.yaml").write_text("types: [", encoding="utf-8")
+        self.assertEqual(self.codes(), {"ontology-yaml"})
+
+    def test_malformed_ontology_sections_do_not_crash(self):
+        import yaml
+        path = self.root / "schema" / "ontology.yaml"
+        good = yaml.safe_load(path.read_text(encoding="utf-8"))
+        mutations = [
+            lambda d: d["rules"].append("oops"),
+            lambda d: d["rules"].append({"kind": "chain"}),
+            lambda d: d["rules"].append({"id": "r", "kind": "chain", "chain": ["part_of"], "infer": "part_of"}),
+            lambda d: d.update(types=["a"]),
+            lambda d: d.update(relations="x"),
+            lambda d: d["types"].update(case="evidence"),
+            lambda d: d["types"]["case"].update(requires=["bad"]),
+            lambda d: d["types"]["decision"].update(requires=[{"relation": "based_on", "min": "many"}]),
+            lambda d: d["defined_classes"].update(x={"base": "concept", "where": ["bad"]}),
+            lambda d: d["defined_classes"]["bottleneck"]["where"][0].update(min="x"),
+            lambda d: d["disjoint"].append("concept"),
+            lambda d: d["disjoint"].append([{"a": 1}]),
+            lambda d: d["governance"].update(frozen_top_level="concept"),
+            lambda d: d["governance"].update(prune_below_instances="two"),
+        ]
+        for i, mutate in enumerate(mutations):
+            data = yaml.safe_load(yaml.safe_dump(good))
+            mutate(data)
+            path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+            with self.subTest(mutation=i):
+                self.assertTrue(self.codes(), "a malformed ontology must produce an error")
+                self.assertEqual(run("--root", str(self.root), "infer")[0], 2)
+                self.assertEqual(run("--root", str(self.root), "lint")[0], 2)
+
+    def test_null_relation_spec_is_allowed(self):
+        self.edit("schema/ontology.yaml", "  contradicts:\n    label: 矛盾\n    description: A 与 B 不能同时成立。\n    symmetric: true\n", "  contradicts:\n")
+        self.assertEqual(self.codes(), set())
+
+    def test_missing_ontology_reports_one_cause(self):
+        (self.root / "schema" / "ontology.yaml").unlink()
+        self.assertEqual([p.code for p in validate(KB(self.root))], ["ontology-missing"])
+
+    def test_fixture_ontology_matches_shipped_ontology(self):
+        import yaml
+        shipped = yaml.safe_load((REPO / "schema" / "ontology.yaml").read_text(encoding="utf-8"))
+        fixture = yaml.safe_load((FIXTURE / "schema" / "ontology.yaml").read_text(encoding="utf-8"))
+        shipped.pop("domains"), fixture.pop("domains")
+        self.assertEqual(shipped, fixture)
+
+
+class InferTests(Base):
+    def edges(self):
+        return {(e["from"], e["rel"], e["to"]): e for e in infer_mod.infer(KB(self.root))["edges"]}
+
+    def test_chain_co_target_and_symmetry(self):
+        edges = self.edges()
+        # population-boom is an instance of compound-growth, which specializes feedback-loop
+        self.assertEqual(edges[("population-boom", "instance_of", "feedback-loop")]["rule"], "inherited-instance")
+        # ... so it shares an abstraction with network-effect, from another domain
+        iso = edges[("network-effect", "isomorphic_to", "population-boom")]
+        self.assertEqual(iso["rule"], "shared-abstraction")
+        self.assertEqual(len(iso["because"]), 2)
+        self.assertIn(("population-boom", "isomorphic_to", "network-effect"), edges)
+        self.assertEqual(edges[("network-effect", "constrained_by", "attention")]["rule"], "inherited-constraint")
+        self.assertEqual(len(edges), 4)
+
+    def test_same_domain_instances_are_not_isomorphic(self):
+        self.edit("wiki/population-boom.md", "biology", "business")
+        self.assertFalse([k for k in self.edges() if k[1] == "isomorphic_to"])
+
+    def test_transitive_closure(self):
+        self.write("ads", "id: ads\ntitle: 广告\ntype: concept\ndomain: [business]\nrelations:\n  part_of: [network-effect]")
+        edges = self.edges()
+        self.assertEqual(edges[("ads", "part_of", "platform")]["rule"], "transitive")
+        self.assertIn(("ads", "constrained_by", "attention"), edges)
+
+    def test_defined_classes(self):
+        classes = {(c["note"], c["class"]) for c in infer_mod.infer(KB(self.root))["classes"]}
+        self.assertEqual(classes, {("feedback-loop", "cross_domain_pattern"), ("go-platform", "grounded_decision")})
+
+    def test_output_is_deterministic_and_separate_from_notes(self):
+        before = {p: p.read_bytes() for p in (self.root / "wiki").glob("*.md")}
+        code, _ = run("--root", str(self.root), "infer")
+        self.assertEqual(code, 0)
+        first = (self.root / "derived" / "inferred.yaml").read_text(encoding="utf-8")
+        run("--root", str(self.root), "infer")
+        self.assertEqual(first, (self.root / "derived" / "inferred.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(before, {p: p.read_bytes() for p in (self.root / "wiki").glob("*.md")})
+        self.assertEqual(run("--root", str(self.root), "infer", "--check")[0], 0)
+
+    def test_check_detects_staleness(self):
+        self.edit("wiki/population-boom.md", "biology", "business")
+        self.assertEqual(run("--root", str(self.root), "infer", "--check")[0], 1)
+
+    def test_infer_refuses_invalid_knowledge_base(self):
+        self.write("bad", "id: bad\ntitle: Bad\ntype: gizmo\ndomain: [general]")
+        stale = (self.root / "derived" / "inferred.yaml").read_text(encoding="utf-8")
+        self.assertEqual(run("--root", str(self.root), "infer")[0], 2)
+        self.assertEqual(stale, (self.root / "derived" / "inferred.yaml").read_text(encoding="utf-8"))
+
+
+class OtherCommandTests(Base):
+    def test_search(self):
+        kb = KB(self.root)
+        self.assertEqual(search(kb, "网络效应")[0]["id"], "network-effect")
+        self.assertEqual([h["id"] for h in search(kb, "平台", type_filter="entity")], ["platform"])
+        self.assertEqual(search(kb, "平台", domain="biology"), [])
+        self.assertEqual(search(kb, "不存在的词"), [])
+
+    def test_graph_export_and_neighbourhood(self):
+        data = graph_mod.build(KB(self.root))
+        self.assertEqual(len(data["nodes"]), 8)
+        self.assertEqual(sum(e["inferred"] for e in data["edges"]), 4)
+        noted = [e for e in data["edges"] if e.get("note")]
+        self.assertEqual([(e["from"], e["note"]) for e in noted], [("go-platform", "类比")])
+        sub = graph_mod.neighbourhood(data, "attention", 1)
+        self.assertEqual({n["id"] for n in sub["nodes"]}, {"attention", "platform", "network-effect", "book"})
+        self.assertIn("-.->|受限于|", graph_mod.to_mermaid(sub))
+        self.assertIn("style=dashed", graph_mod.to_dot(sub))
+        code, out = run("--root", str(self.root), "graph", "--node", "platform")
+        self.assertEqual(code, 0)
+        self.assertIn("platform", {n["id"] for n in json.loads(out)["nodes"]})
+        self.assertEqual(run("--root", str(self.root), "graph", "--node", "ghost")[0], 2)
+
+    def test_lint_findings(self):
+        self.assertEqual(run("--root", str(self.root), "lint")[0], 0)
+        self.write("lonely", "id: lonely\ntitle: 平台\ntype: concept\ndomain: [general]")
+        codes = {p.code for p in lint_mod.lint(KB(self.root))[0]}
+        self.assertTrue({"orphan", "no-source", "duplicate-name", "no-summary", "derived-stale", "index-stale", "link-untyped"} <= codes)
+        self.assertEqual(run("--root", str(self.root), "lint")[0], 1)
+
+    def test_lint_checks_proposals(self):
+        (self.root / "proposals").mkdir()
+        (self.root / "proposals" / "experiment.md").write_text(
+            "---\nproposed: experiment\nkind: type\nparent: nothing\nstatus: open\ncandidates: [book, ghost]\n---\n", encoding="utf-8")
+        codes = {p.code for p in lint_mod.lint(KB(self.root))[0]}
+        self.assertTrue({"proposal-parent", "proposal-threshold"} <= codes)
+
+    def test_index(self):
+        self.assertEqual(run("--root", str(self.root), "index", "--check")[0], 0)
+        self.edit("wiki/platform.md", "title: 平台", "title: 平台型产品")
+        self.assertEqual(run("--root", str(self.root), "index", "--check")[0], 1)
+        run("--root", str(self.root), "index")
+        self.assertIn("平台型产品", (self.root / "derived" / "index.md").read_text(encoding="utf-8"))
+
+    def test_validate_cli_json_and_exit_code(self):
+        code, out = run("--root", str(self.root), "validate", "--json")
+        self.assertEqual((code, json.loads(out)["ok"]), (0, True))
+        self.write("bad", "id: bad\ntitle: Bad\ntype: gizmo\ndomain: [general]")
+        code, out = run("--root", str(self.root), "validate", "--json")
+        self.assertEqual((code, json.loads(out)["counts"]["error"]), (1, 1))
+
+
+class AdapterTests(Base):
+    def test_mcp_server_round_trip(self):
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "kb_search", "arguments": {"query": "网络效应"}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "kb_graph", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "kb_search", "arguments": {"query": "--help --limit"}}},
+            {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "kb_graph", "arguments": {"node": "--output", "format": "mermaid"}}},
+        ]
+        proc = subprocess.run(
+            [sys.executable, str(REPO / "adapters" / "mcp" / "server.py"), "--root", str(self.root)],
+            input="\n".join(json.dumps(r) for r in requests) + "\n", capture_output=True, text=True, encoding="utf-8", timeout=60,
+        )
+        replies = [json.loads(line) for line in proc.stdout.splitlines()]
+        self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4, 5, 6])
+        # option-looking input is treated as data, never as a command line option
+        self.assertEqual(replies[4]["result"]["content"][0]["text"], "[]")
+        self.assertIn("--output 不存在", replies[5]["result"]["content"][0]["text"])
+        self.assertEqual(len(replies[1]["result"]["tools"]), 6)
+        hits = json.loads(replies[2]["result"]["content"][0]["text"])
+        self.assertEqual(hits[0]["id"], "network-effect")
+        self.assertIn("error", replies[3])
+
+
+if __name__ == "__main__":
+    unittest.main()
