@@ -26,14 +26,15 @@ TOOLS = {
     "kb_search": (
         "关键词搜索笔记。",
         {"query": STR, "type": STR, "domain": STR},
-        lambda a: ["search", "--json", *str(a["query"]).split()]
-        + (["--type", a["type"]] if a.get("type") else [])
-        + (["--domain", a["domain"]] if a.get("domain") else []),
+        lambda a: ["search", "--json"]
+        + ([f"--type={a['type']}"] if a.get("type") else [])
+        + ([f"--domain={a['domain']}"] if a.get("domain") else [])
+        + ["--", *str(a["query"]).split()],  # after "--" nothing is parsed as an option
     ),
     "kb_graph": (
         "导出某篇笔记周围的知识图谱（含推出的关系）。format 可选 json、mermaid、dot。",
         {"node": STR, "depth": {"type": "integer"}, "format": STR},
-        lambda a: ["graph", "--node", a["node"], "--depth", str(a.get("depth", 1)), "--format", a.get("format", "json")],
+        lambda a: ["graph", f"--node={a['node']}", f"--depth={a.get('depth', 1)}", f"--format={a.get('format', 'json')}"],
     ),
 }
 REQUIRED = {"kb_search": ["query"], "kb_graph": ["node"]}

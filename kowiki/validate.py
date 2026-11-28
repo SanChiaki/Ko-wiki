@@ -10,10 +10,22 @@ KNOWN_KEYS = {
 RULE_KINDS = {"chain", "co_target"}
 
 
+def _int(value, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def validate(kb: KB) -> list[Problem]:
     problems = list(kb.problems)
-    problems += _check_ontology(kb)
-    problems += _check_notes(kb)
+    if any(p.code.startswith("ontology-") for p in problems):
+        # Without a usable ontology every note would fail for the same reason; report the cause only.
+        problems = [p for p in problems if p.code.startswith("ontology-")]
+    else:
+        problems += _check_ontology(kb)
+        if not any(p.code == "ontology-empty" for p in problems):
+            problems += _check_notes(kb)
     order = {"error": 0, "warning": 1, "info": 2}
     return sorted(problems, key=lambda p: (order.get(p.level, 9), p.where, p.code, p.message))
 
@@ -32,8 +44,7 @@ def _check_ontology(kb: KB) -> list[Problem]:
         out.append(Problem("error", code, where, message))
 
     if not onto.types:
-        if not any(p.code.startswith("ontology-") for p in kb.problems):
-            err("ontology-empty", "本体里没有定义任何类型")
+        err("ontology-empty", "本体里没有定义任何类型")
         return out
 
     for type_id, spec in onto.types.items():
@@ -46,16 +57,25 @@ def _check_ontology(kb: KB) -> list[Problem]:
         for req in as_list(spec.get("requires")):
             if not isinstance(req, dict) or req.get("relation") not in onto.relations:
                 err("type-requires-unknown", f"类型 {type_id} 的必要条件引用了不存在的关系：{req}")
+            elif not isinstance(req.get("min", 1), int):
+                err("number-format", f"类型 {type_id} 的必要条件里 min 必须是整数")
 
     frozen = onto.governance.get("frozen_top_level")
-    if frozen is not None and set(frozen) != set(onto.top_level()):
+    if isinstance(frozen, list) and set(map(str, frozen)) != set(onto.top_level()):
+        frozen = [str(f) for f in frozen]
         added = sorted(set(onto.top_level()) - set(frozen))
         removed = sorted(set(frozen) - set(onto.top_level()))
         err("top-level-frozen", f"顶层类型已冻结，不能增删（多出：{added or '无'}；缺少：{removed or '无'}）。新类型请走 protocols/propose-type.md，并挂在某个顶层类型之下")
 
+    for key in ("new_type_min_instances", "prune_below_instances"):
+        if not isinstance(onto.governance.get(key, 0), int):
+            err("number-format", f"governance.{key} 必须是整数")
+    if not isinstance(onto.governance.get("frozen_top_level", []), list):
+        err("ontology-shape", "governance.frozen_top_level 必须是列表")
+
     for group in onto.disjoint:
-        for type_id in as_list(group):
-            if type_id not in onto.types:
+        for type_id in group:
+            if not isinstance(type_id, str) or type_id not in onto.types:
                 err("disjoint-unknown", f"互斥公理引用了不存在的类型 {type_id}")
 
     for rel, spec in onto.relations.items():
@@ -69,7 +89,10 @@ def _check_ontology(kb: KB) -> list[Problem]:
 
     seen_rules: set[str] = set()
     for rule in onto.rules:
-        rule_id = (rule or {}).get("id") or "?"
+        rule_id = rule.get("id")
+        if not rule_id or not isinstance(rule_id, str):
+            err("rule-id", f"规则缺少 id：{rule}")
+            continue
         if rule_id in seen_rules:
             err("rule-duplicate", f"规则 id {rule_id} 重复")
         seen_rules.add(rule_id)
@@ -80,6 +103,7 @@ def _check_ontology(kb: KB) -> list[Problem]:
         used = list(as_list(rule.get("chain"))) if kind == "chain" else [rule.get("relation")]
         if kind == "chain" and len(used) != 2:
             err("rule-chain", f"规则 {rule_id} 的 chain 必须正好是两个关系")
+            continue
         for rel in used + [rule.get("infer")]:
             if rel not in onto.relations:
                 err("rule-relation-unknown", f"规则 {rule_id} 引用了不存在的关系 {rel}")
@@ -97,6 +121,8 @@ def _check_ontology(kb: KB) -> list[Problem]:
                 continue
             if cond.get("direction", "out") not in ("in", "out"):
                 err("class-direction", f"定义类 {class_id} 的 direction 只能是 in 或 out")
+            if not all(isinstance(cond.get(k, 0), int) for k in ("min", "min_domains")):
+                err("number-format", f"定义类 {class_id} 的 min 和 min_domains 必须是整数")
             target_type = cond.get("target_type")
             if target_type and target_type not in onto.types:
                 err("class-target-unknown", f"定义类 {class_id} 的 target_type {target_type} 不存在")
@@ -149,7 +175,7 @@ def _check_notes(kb: KB) -> list[Problem]:
                 for req in as_list(spec.get("requires")):
                     if not isinstance(req, dict):
                         continue
-                    rel, minimum = req.get("relation"), int(req.get("min", 1))
+                    rel, minimum = req.get("relation"), _int(req.get("min"), 1)
                     count = len({t for r, t, _ in note.edges if r == rel})
                     if count < minimum:
                         label = onto.relation_label(rel)

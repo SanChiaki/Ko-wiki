@@ -73,13 +73,42 @@ def as_list(value) -> list:
 class Ontology:
     def __init__(self, data: dict):
         self.data = data if isinstance(data, dict) else {}
-        self.types: dict = self.data.get("types") or {}
-        self.relations: dict = self.data.get("relations") or {}
-        self.domains: dict = self.data.get("domains") or {}
-        self.rules: list = self.data.get("rules") or []
-        self.disjoint: list = self.data.get("disjoint") or []
-        self.defined_classes: dict = self.data.get("defined_classes") or {}
-        self.governance: dict = self.data.get("governance") or {}
+        self.shape_errors: list[str] = []
+        self.types: dict = self._section("types", dict, dict)
+        self.relations: dict = self._section("relations", dict, dict)
+        self.domains: dict = self._section("domains", dict, dict)
+        self.rules: list = self._section("rules", list, dict)
+        self.disjoint: list = self._section("disjoint", list, list)
+        self.defined_classes: dict = self._section("defined_classes", dict, dict)
+        self.governance: dict = self._section("governance", dict, None)
+
+    def _section(self, key: str, shape: type, item_shape: type | None):
+        """Return the section if it has the expected shape, else an empty one (and remember why).
+
+        Items that are null are treated as empty; items of the wrong shape are dropped.
+        """
+        value = self.data.get(key)
+        if value is None:
+            return shape()
+        if not isinstance(value, shape):
+            self.shape_errors.append(f"{key} 的格式不对，应为{'映射' if shape is dict else '列表'}")
+            return shape()
+        if item_shape is None:
+            return value
+        if shape is dict:
+            clean = {}
+            for name, item in value.items():
+                if item is None:
+                    item = item_shape()
+                if isinstance(item, item_shape):
+                    clean[str(name)] = item
+                else:
+                    self.shape_errors.append(f"{key}.{name} 的格式不对")
+            return clean
+        clean = [item for item in value if isinstance(item, item_shape)]
+        if len(clean) != len(value):
+            self.shape_errors.append(f"{key} 里有格式不对的条目")
+        return clean
 
     def ancestors(self, type_id: str) -> list[str]:
         """The type itself followed by its parents, root last. Cycle-safe."""
@@ -131,7 +160,12 @@ class KB:
         except yaml.YAMLError as exc:
             self.problems.append(Problem("error", "ontology-yaml", ONTOLOGY_PATH, f"YAML 解析失败：{exc}"))
             return Ontology({})
-        return Ontology(data)
+        if not isinstance(data, dict):
+            self.problems.append(Problem("error", "ontology-yaml", ONTOLOGY_PATH, "本体文件的顶层必须是映射"))
+            return Ontology({})
+        onto = Ontology(data)
+        self.problems += [Problem("error", "ontology-shape", ONTOLOGY_PATH, m) for m in onto.shape_errors]
+        return onto
 
     def note_files(self) -> list[Path]:
         wiki = self.root / WIKI_DIR

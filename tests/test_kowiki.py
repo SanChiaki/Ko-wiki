@@ -119,7 +119,51 @@ class ValidateTests(Base):
         self.edit("schema/ontology.yaml", "parent: evidence", "parent: missing")
         self.assertTrue({"rule-relation-unknown", "type-parent-unknown"} <= self.codes())
         (self.root / "schema" / "ontology.yaml").write_text("types: [", encoding="utf-8")
-        self.assertIn("ontology-yaml", self.codes())
+        self.assertEqual(self.codes(), {"ontology-yaml"})
+
+    def test_malformed_ontology_sections_do_not_crash(self):
+        import yaml
+        path = self.root / "schema" / "ontology.yaml"
+        good = yaml.safe_load(path.read_text(encoding="utf-8"))
+        mutations = [
+            lambda d: d["rules"].append("oops"),
+            lambda d: d["rules"].append({"kind": "chain"}),
+            lambda d: d["rules"].append({"id": "r", "kind": "chain", "chain": ["part_of"], "infer": "part_of"}),
+            lambda d: d.update(types=["a"]),
+            lambda d: d.update(relations="x"),
+            lambda d: d["types"].update(case="evidence"),
+            lambda d: d["types"]["case"].update(requires=["bad"]),
+            lambda d: d["types"]["decision"].update(requires=[{"relation": "based_on", "min": "many"}]),
+            lambda d: d["defined_classes"].update(x={"base": "concept", "where": ["bad"]}),
+            lambda d: d["defined_classes"]["bottleneck"]["where"][0].update(min="x"),
+            lambda d: d["disjoint"].append("concept"),
+            lambda d: d["disjoint"].append([{"a": 1}]),
+            lambda d: d["governance"].update(frozen_top_level="concept"),
+            lambda d: d["governance"].update(prune_below_instances="two"),
+        ]
+        for i, mutate in enumerate(mutations):
+            data = yaml.safe_load(yaml.safe_dump(good))
+            mutate(data)
+            path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+            with self.subTest(mutation=i):
+                self.assertTrue(self.codes(), "a malformed ontology must produce an error")
+                self.assertEqual(run("--root", str(self.root), "infer")[0], 2)
+                self.assertEqual(run("--root", str(self.root), "lint")[0], 2)
+
+    def test_null_relation_spec_is_allowed(self):
+        self.edit("schema/ontology.yaml", "  contradicts:\n    label: 矛盾\n    description: A 与 B 不能同时成立。\n    symmetric: true\n", "  contradicts:\n")
+        self.assertEqual(self.codes(), set())
+
+    def test_missing_ontology_reports_one_cause(self):
+        (self.root / "schema" / "ontology.yaml").unlink()
+        self.assertEqual([p.code for p in validate(KB(self.root))], ["ontology-missing"])
+
+    def test_fixture_ontology_matches_shipped_ontology(self):
+        import yaml
+        shipped = yaml.safe_load((REPO / "schema" / "ontology.yaml").read_text(encoding="utf-8"))
+        fixture = yaml.safe_load((FIXTURE / "schema" / "ontology.yaml").read_text(encoding="utf-8"))
+        shipped.pop("domains"), fixture.pop("domains")
+        self.assertEqual(shipped, fixture)
 
 
 class InferTests(Base):
@@ -233,13 +277,18 @@ class AdapterTests(Base):
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "kb_search", "arguments": {"query": "网络效应"}}},
             {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "kb_graph", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "kb_search", "arguments": {"query": "--help --limit"}}},
+            {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "kb_graph", "arguments": {"node": "--output", "format": "mermaid"}}},
         ]
         proc = subprocess.run(
             [sys.executable, str(REPO / "adapters" / "mcp" / "server.py"), "--root", str(self.root)],
             input="\n".join(json.dumps(r) for r in requests) + "\n", capture_output=True, text=True, encoding="utf-8", timeout=60,
         )
         replies = [json.loads(line) for line in proc.stdout.splitlines()]
-        self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4])
+        self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4, 5, 6])
+        # option-looking input is treated as data, never as a command line option
+        self.assertEqual(replies[4]["result"]["content"][0]["text"], "[]")
+        self.assertIn("--output 不存在", replies[5]["result"]["content"][0]["text"])
         self.assertEqual(len(replies[1]["result"]["tools"]), 6)
         hits = json.loads(replies[2]["result"]["content"][0]["text"])
         self.assertEqual(hits[0]["id"], "network-effect")
