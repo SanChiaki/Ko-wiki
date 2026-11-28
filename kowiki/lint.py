@@ -71,7 +71,7 @@ def lint(kb: KB) -> tuple[list[Problem], dict]:
 
 
 def _check_proposals(kb: KB) -> list[Problem]:
-    """A type proposal must name a parent and enough existing notes that would use it."""
+    """Every proposal needs enough existing notes that would use it; a type proposal also needs a parent."""
     out: list[Problem] = []
     folder = kb.root / PROPOSALS_DIR
     if not folder.is_dir():
@@ -92,7 +92,7 @@ def _check_proposals(kb: KB) -> list[Problem]:
         if meta.get("status", "open") != "open":
             continue
         parent = meta.get("parent")
-        if parent not in kb.ontology.types:
+        if meta.get("kind", "type") == "type" and parent not in kb.ontology.types:
             out.append(Problem("warning", "proposal-parent", where, f"提案的 parent “{parent}” 不是现有类型"))
         candidates = [c for c in as_list(meta.get("candidates")) if c in kb.notes]
         if len(candidates) < minimum:

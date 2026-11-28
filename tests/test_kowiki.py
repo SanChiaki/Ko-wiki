@@ -254,6 +254,14 @@ class OtherCommandTests(Base):
         codes = {p.code for p in lint_mod.lint(KB(self.root))[0]}
         self.assertTrue({"proposal-parent", "proposal-threshold"} <= codes)
 
+    def test_relation_proposal_needs_no_parent(self):
+        (self.root / "proposals").mkdir()
+        (self.root / "proposals" / "about.md").write_text(
+            "---\nproposed: about\nkind: relation\nstatus: open\ncandidates: [book, ghost]\n---\n", encoding="utf-8")
+        codes = {p.code for p in lint_mod.lint(KB(self.root))[0]}
+        self.assertNotIn("proposal-parent", codes)
+        self.assertIn("proposal-threshold", codes)
+
     def test_index(self):
         self.assertEqual(run("--root", str(self.root), "index", "--check")[0], 0)
         self.edit("wiki/platform.md", "title: 平台", "title: 平台型产品")
