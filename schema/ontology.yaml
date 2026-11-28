@@ -1,0 +1,191 @@
+# Ko-wiki 本体定义（TBox + RBox + 推理规则）
+# 这是整个知识库唯一的“类型与关系词表”。笔记（ABox）必须符合这里的定义。
+# 修改规则见 protocols/propose-type.md：agent 只能提议，由人审批。
+version: 1
+
+# ───────────────────────── 治理 ─────────────────────────
+governance:
+  # 顶层类型冻结：下面列表必须与 types 里没有 parent 的类型完全一致，否则 validate 报错。
+  # 想改这个列表 = 改世界观，只能由人来做。
+  frozen_top_level:
+    [concept, entity, mechanism, pattern, tradeoff, constraint, method, evidence, decision, source]
+  new_type_min_instances: 5   # 新子类型准入门槛：至少有这么多篇现有笔记会改用它
+  prune_below_instances: 2    # 子类型的实例少于这个数，lint 会建议合并或删除
+
+# ───────────────────────── 领域 ─────────────────────────
+# 领域是开放词表：ingest 时可以新增，但必须先在这里登记，避免同一领域出现多种写法。
+domains:
+  general: {label: 通用}
+
+# ───────────────────────── TBox：类型 ─────────────────────────
+# 字段：label 中文名；description 判定标准；parent 父类型（子类公理）；
+#       required_fields 必填 frontmatter 字段；requires 必要条件（必须有的关系及最少数量）。
+types:
+  concept:
+    label: 概念
+    description: 一个可以下定义的想法或范畴。判定：能写出“X 是指……”。
+  entity:
+    label: 实体
+    description: 具体存在的人、组织、产品、事物。判定：能指着它说“就是这个”。
+  mechanism:
+    label: 机制
+    description: 一段因果过程，解释“为什么 A 会带来 B”。判定：能写成“因为……所以……”。
+  pattern:
+    label: 模式
+    description: 脱离具体领域也成立的抽象结构，是跨领域同构的锚点。判定：换一个领域还能找到实例。
+  tradeoff:
+    label: 权衡
+    description: 两个以上不可兼得的目标之间的取舍。
+    requires:
+      - {relation: trades_off, min: 2}
+  constraint:
+    label: 约束
+    description: 限制可选方案的硬条件（资源、规则、物理或认知上限）。
+  method:
+    label: 方法
+    description: 可以照着做的步骤、框架或工具。判定：能回答“具体怎么做”。
+  evidence:
+    label: 证据
+    description: 支持或反驳某个说法的事实：案例、数据、实验、亲身观察。
+    requires:
+      - {relation: from_source, min: 1}
+  decision:
+    label: 决策
+    description: 在某个情境下做出的具体选择及其理由。
+    requires:
+      - {relation: based_on, min: 1}
+  source:
+    label: 来源
+    description: 知识的出处：书、课程、文章、对话。原文放在 raw/，这里只放元信息与摘要。
+
+  # —— 子类型（可经 propose-type 流程增删）——
+  case:
+    label: 案例
+    parent: evidence
+    description: 一个具体发生过的故事或商业实例。
+  person:
+    label: 人物
+    parent: entity
+  organization:
+    label: 组织
+    parent: entity
+  product:
+    label: 产品
+    parent: entity
+
+# 互斥公理：同一篇笔记不能同时属于同一组里的两个类型（含它们的子类型）。
+disjoint:
+  - [entity, mechanism, tradeoff, constraint, evidence, decision, source]
+  - [source, concept, pattern, method]
+
+# ───────────────────────── RBox：关系 ─────────────────────────
+# 字段：label 中文名；domain/range 允许的起点/终点类型（省略 = 任意，子类型自动算入）；
+#       symmetric 对称；transitive 传递；asymmetric 反对称（不允许 A→B 且 B→A）。
+# 所有关系都不允许指向自己。
+relations:
+  instance_of:
+    label: 属于
+    description: A 是概念或模式 B 的一个实例。
+    range: [concept, pattern]
+  specializes:
+    label: 特化
+    description: A 是 B 的更具体版本（子概念）。
+    domain: [concept, pattern, method, mechanism, constraint, tradeoff]
+    range: [concept, pattern, method, mechanism, constraint, tradeoff]
+    transitive: true
+    asymmetric: true
+  part_of:
+    label: 组成
+    description: A 是 B 的组成部分。
+    transitive: true
+    asymmetric: true
+  causes:
+    label: 导致
+    description: A 会带来或加强 B。不设为传递：因果链每多一环可靠性就下降，不自动推。
+  constrained_by:
+    label: 受限于
+    description: A 的可选空间被约束 B 限制。
+    range: [constraint]
+  trades_off:
+    label: 权衡于
+    description: 权衡 A 的其中一极是 B。
+    domain: [tradeoff]
+  supports:
+    label: 支持
+    description: 证据 A 支持说法 B。
+    domain: [evidence]
+  contradicts:
+    label: 矛盾
+    description: A 与 B 不能同时成立。
+    symmetric: true
+  contrasts_with:
+    label: 对比
+    description: A 与 B 是同一维度上值得并排比较的两个东西。
+    symmetric: true
+  based_on:
+    label: 依据
+    description: 决策 A 的理由是 B。
+    domain: [decision]
+  uses:
+    label: 运用
+    description: A 在运作时用到了 B。
+    range: [concept, pattern, method, mechanism]
+  addresses:
+    label: 应对
+    description: 方法或决策 A 用来解决 B。
+    domain: [method, decision]
+  isomorphic_to:
+    label: 同构于
+    description: A 与 B 在不同领域里是同一种结构。
+    symmetric: true
+    transitive: true
+  from_source:
+    label: 出自
+    description: A 的内容来自来源 B。
+    range: [source]
+
+# ───────────────────────── 推理规则 ─────────────────────────
+# 对称、传递由关系定义自动生效。这里是额外规则，kind 只有两种：
+#   chain     : A -r1-> B -r2-> C  ⇒  A -infer-> C
+#   co_target : A -r-> T 且 B -r-> T（require_different 指定的字段没有交集）⇒ A -infer-> B
+rules:
+  - id: inherited-instance
+    description: 属于子概念，也就属于它的上位概念。
+    kind: chain
+    chain: [instance_of, specializes]
+    infer: instance_of
+  - id: inherited-constraint
+    description: 整体受到的约束，部分同样受到。
+    kind: chain
+    chain: [part_of, constrained_by]
+    infer: constrained_by
+  - id: shared-abstraction
+    description: 不同领域的两个东西属于同一个模式或概念，它们就是跨领域同构。
+    kind: co_target
+    relation: instance_of
+    require_different: domain
+    infer: isomorphic_to
+
+# ───────────────────────── 定义类 ─────────────────────────
+# 满足条件就自动归入的类（由 infer 计算，不要手写进笔记）。
+# where 条件：relation 关系；direction out=从本笔记出发 / in=指向本笔记；min 最少条数；
+#            target_type 对端笔记必须是该类型；min_domains 对端笔记至少覆盖多少个不同领域。
+defined_classes:
+  cross_domain_pattern:
+    label: 跨域模式
+    description: 实例横跨两个以上领域的概念或模式，最值得拿来做类比决策。
+    base: [pattern, concept]
+    where:
+      - {relation: instance_of, direction: in, min: 2, min_domains: 2}
+  bottleneck:
+    label: 瓶颈
+    description: 同时卡住三个以上事物的约束。
+    base: [constraint]
+    where:
+      - {relation: constrained_by, direction: in, min: 3}
+  grounded_decision:
+    label: 有据决策
+    description: 至少有一条证据作为依据的决策。
+    base: [decision]
+    where:
+      - {relation: based_on, direction: out, min: 1, target_type: evidence}
