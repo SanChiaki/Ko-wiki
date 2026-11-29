@@ -15,20 +15,29 @@ def lint(kb: KB) -> tuple[list[Problem], dict]:
     out: list[Problem] = []
     triples = kb.asserted_triples()
     connected = {s for s, _, _ in triples} | {o for _, _, o in triples}
+    # A wiki is held together by its [[links]] as much as by typed relations: both count.
+    for note in kb.notes.values():
+        targets = [t for t in note.links() if t in kb.notes and t != note.id]
+        if targets:
+            connected.add(note.id)
+            connected.update(targets)
 
     titles: dict[str, str] = {}
     for note in (kb.notes[i] for i in sorted(kb.notes)):
         where = kb.rel(note.path)
         is_source = onto.matches(note.types, ["source"])
+        is_synthesis = onto.matches(note.types, ["synthesis"])
         if note.id not in connected:
-            out.append(Problem("warning", "orphan", where, "孤立笔记：没有任何关系连到它，也没有从它连出去"))
-        if not is_source and not any(r == "from_source" for r, _, _ in note.edges):
+            out.append(Problem("warning", "orphan", where, "孤立页面：没有任何关系或正文链接连到它，也没有从它连出去"))
+        if is_synthesis and not [t for t in note.links() if t in kb.notes and t != note.id]:
+            out.append(Problem("warning", "no-source", where, "综述没有用 [[链接]] 引用任何页面：说不清它依据什么"))
+        if not is_source and not is_synthesis and not any(r == "from_source" for r, _, _ in note.edges):
             out.append(Problem("warning", "no-source", where, "没有 from_source：说不清这条知识的出处"))
         if not note.meta.get("summary"):
             out.append(Problem("info", "no-summary", where, "缺少 summary（一句话摘要，会显示在索引和搜索结果里）"))
         related = {t for _, t, _ in note.edges} | {s for s, _, o in triples if o == note.id}
         for link in note.links():
-            if link in kb.notes and link != note.id and link not in related:
+            if not is_synthesis and link in kb.notes and link != note.id and link not in related:
                 out.append(Problem("info", "link-untyped", where, f"正文提到了 [[{link}]]，但 relations 里没有对应关系：想清楚它们是什么关系"))
         for name in [note.title] + [str(a) for a in as_list(note.meta.get("aliases"))]:
             key = name.strip().lower()
