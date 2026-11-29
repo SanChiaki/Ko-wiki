@@ -9,6 +9,7 @@ import json
 import sys
 
 from . import graph as graph_mod
+from . import home as home_mod
 from . import infer as infer_mod
 from . import lint as lint_mod
 from .core import KB
@@ -42,14 +43,14 @@ def _gate(kb: KB) -> bool:
 
 
 def cmd_validate(args) -> int:
-    kb = KB(args.root)
+    kb = KB(args.kb_root)
     problems = validate(kb)
     _report(problems, args.json, {"notes": len(kb.notes)})
     return 1 if has_errors(problems) else 0
 
 
 def cmd_infer(args) -> int:
-    kb = KB(args.root)
+    kb = KB(args.kb_root)
     if not _gate(kb):
         return 2
     result = infer_mod.infer(kb)
@@ -66,7 +67,7 @@ def cmd_infer(args) -> int:
 
 
 def cmd_index(args) -> int:
-    kb = KB(args.root)
+    kb = KB(args.kb_root)
     if not _gate(kb):
         return 2
     if args.check:
@@ -78,7 +79,7 @@ def cmd_index(args) -> int:
 
 
 def cmd_lint(args) -> int:
-    kb = KB(args.root)
+    kb = KB(args.kb_root)
     if not _gate(kb):
         return 2
     problems, stats = lint_mod.lint(kb)
@@ -94,7 +95,7 @@ def cmd_lint(args) -> int:
 
 
 def cmd_graph(args) -> int:
-    kb = KB(args.root)
+    kb = KB(args.kb_root)
     if not _gate(kb):
         return 2
     data = graph_mod.build(kb, with_inferred=not args.no_inferred)
@@ -119,7 +120,7 @@ def cmd_graph(args) -> int:
 
 
 def cmd_search(args) -> int:
-    kb = KB(args.root)
+    kb = KB(args.kb_root)
     hits = search(kb, " ".join(args.query), args.type, args.domain, args.limit)
     if args.json:
         _emit(hits)
@@ -131,10 +132,56 @@ def cmd_search(args) -> int:
     return 0
 
 
+def cmd_where(args) -> int:
+    root, source = home_mod.resolve(args.root)
+    if root is None:
+        print(_NO_HOME, file=sys.stderr)
+        return 2
+    print(root.resolve())
+    if not args.quiet:
+        state = "" if home_mod.looks_like_kb(root) else "（这里还不是知识库，先运行 init）"
+        print(f"来自：{source}{state}", file=sys.stderr)
+    return 0
+
+
+def cmd_init(args) -> int:
+    target = home_mod.resolve(args.path or args.root)[0]
+    if target is None:
+        print("请给出知识库要放的目录：python3 -m kowiki init 路径", file=sys.stderr)
+        return 2
+    created = home_mod.init(target)
+    kb = KB(target)
+    if not [p for p in validate(kb) if p.level == "error"]:
+        infer_mod.write(kb, infer_mod.infer(kb))
+        lint_mod.write_index(kb)
+    print(f"知识库目录：{target.resolve()}（新建 {len(created)} 个文件，已有的文件没有动）")
+    if args.remember:
+        print(f"已记住这个位置：{home_mod.remember(target)}")
+    else:
+        print(f"让工具以后自动找到它：设置环境变量 {home_mod.ENV_VAR}={target.resolve()}，或重新运行并加 --remember")
+    return 0
+
+
+_NO_HOME = (
+    "找不到知识库。按顺序查找：--root 参数、环境变量 KOWIKI_HOME、"
+    f"{home_mod.config_file()} 里记住的路径、当前目录。\n"
+    "还没有知识库就运行：python3 -m kowiki init 路径 --remember"
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kowiki", description="Ko-wiki 知识库的确定性工具（不调用任何 LLM）")
-    parser.add_argument("--root", default=".", help="知识库根目录（含 schema/ 和 wiki/），默认当前目录")
+    parser.add_argument("--root", help="知识库目录（含 schema/ 和 wiki/）。不给就依次看环境变量 KOWIKI_HOME、记住的路径、当前目录")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="新建一个知识库目录（从模板复制，不覆盖已有文件）")
+    p.add_argument("path", nargs="?", help="知识库要放的目录")
+    p.add_argument("--remember", action="store_true", help="把这个位置记到用户配置里，以后任何项目里都能找到")
+    p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("where", help="打印当前会使用的知识库目录")
+    p.add_argument("--quiet", "-q", action="store_true")
+    p.set_defaults(func=cmd_where)
 
     p = sub.add_parser("validate", help="按本体校验所有笔记")
     p.add_argument("--json", action="store_true")
@@ -174,4 +221,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.func not in (cmd_init, cmd_where):
+        root, _ = home_mod.resolve(args.root)
+        if root is None:
+            print(_NO_HOME, file=sys.stderr)
+            return 2
+        args.kb_root = root
+        report = home_mod.upgrade_ontology(root)
+        if report:
+            print(report + "\n请运行 python3 -m kowiki validate 确认，并把这次更新告诉人。", file=sys.stderr)
     return args.func(args)

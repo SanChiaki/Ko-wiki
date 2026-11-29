@@ -9,42 +9,77 @@
 - **人** 负责找资料、提问、判断什么重要。人几乎不亲手写 wiki，用 Obsidian 之类的工具阅读它。
 - **agent** 负责所有的整理和维护：写页面、建链接、保持前后一致。这些琐事正是人坚持不下去的地方。
 
-## 三层结构
+## 两部分，放在两个地方
 
-1. **原始资料** `raw/`：只读，agent 不改。
-2. **wiki** `wiki/`：agent 写的 markdown 页面，包括资料摘要、实体页、概念页、综述和总览。`derived/index.md` 是目录，`log.md` 是按时间的操作记录。
-3. **规约**：`AGENTS.md` 是所有 agent 的统一入口，`protocols/` 下每个操作（ingest、query、lint 等）一份短手册。规约随使用由人和 agent 一起调整。
+**一、`kowiki/` 文件夹：规则和工具。** 整个 Ko-wiki 只有这一个文件夹，可以原样放进任何项目。
+
+```
+kowiki/
+  AGENTS.md        完整规则，所有 agent 的统一依据
+  protocols/       每个操作一份短手册：ingest、query、lint、link、propose-type
+  skills/          三个 skill：kowiki-ingest、kowiki-query、kowiki-lint
+  template/        新知识库的模板（含本体 schema/ontology.yaml）
+  adapters/        可选的 MCP server
+  *.py             不调用 LLM 的命令行工具：python3 -m kowiki
+  tests/
+```
+
+**二、知识库目录：你的知识。** 全局只有一份，放在你选的任何地方（比如 `~/ko-wiki`），不属于某个项目。无论 agent 在哪个项目里工作，读写的都是它。
+
+```
+raw/        原始资料，只读
+wiki/       agent 写的页面：资料摘要、实体页、概念页、综述、总览
+schema/     本体：ontology.yaml 是标准部分，随工具升级自动更新；local.yaml 是这个知识库自己的补充
+derived/    工具生成：index.md 是目录，inferred.yaml 是推出的关系
+proposals/  agent 对本体的修改提议
+log.md      按时间的操作记录
+```
+
+项目外层只有两个很薄的文件：`AGENTS.md` 里有一小段话，告诉 agent 什么时候去读 `kowiki/AGENTS.md`；`CLAUDE.md` 指向 `AGENTS.md`。
 
 ## 在 LLM Wiki 之上加了什么
 
-每个页面的 frontmatter 里写明类型和关系，定义在 `schema/ontology.yaml`。`kowiki/` 是一组不调用 LLM 的命令行工具，对应原文里“可选的命令行工具”：
+每个页面的 frontmatter 里写明类型和关系，定义在知识库的 `schema/ontology.yaml`。`python3 -m kowiki` 是一组不调用 LLM 的命令行工具，对应原文里“可选的命令行工具”：
 
 - 校验 agent 标的类型和关系有没有用错。
 - 按规则推出新关系，最重要的一条是：**不同领域的两个页面属于同一个模式，就推出它们同构**，供跨领域类比和决策参考。推出的内容单独放在 `derived/`，每一条都带依据。
 - 生成目录、体检、关键词搜索、导出关系图。
 
-本体和工具是 wiki 的辅助，不是主体。把它们拿掉，剩下的仍然是一个完整可用的 LLM Wiki。`adapters/` 下的 MCP server 和 skill 是工具的可选薄包装。
+本体和工具是 wiki 的辅助，不是主体。把它们拿掉，剩下的仍然是一个完整可用的 LLM Wiki。skill 和 `kowiki/adapters/` 下的 MCP server 都是可选的薄包装，不含任何规则：不支持它们的 harness 只靠 `kowiki/AGENTS.md` 和手册照样工作。
 
 ## 快速开始
 
 ```
-pip install -r requirements.txt
-python3 -m kowiki validate
-python3 -m unittest discover -s tests
+pip install -r kowiki/requirements.txt
+python3 -m kowiki init ~/ko-wiki --remember   # 新建知识库，并记住它的位置
+python3 -m kowiki where                       # 确认工具找到的是哪个目录
 ```
+
+`--remember` 把位置记在 `~/.config/kowiki/home`。也可以改用环境变量 `KOWIKI_HOME`，或每次加 `--root 路径`。查找顺序是：`--root`、`KOWIKI_HOME`、记住的位置、当前目录。
 
 然后让你的 agent 读 `AGENTS.md`。日常只有三句话：
 
-- “把 raw/某某 学进来”
+- “把某某资料学进来”
 - 直接提问，例如“某某和某某有什么共通之处”
 - “给知识库做一次体检”
 
-用 Obsidian 打开仓库目录，就能边看边让 agent 改。
+用 Obsidian 打开知识库目录，就能边看边让 agent 改。
+
+## 接进另一个项目
+
+1. 把 `kowiki/` 文件夹放到那个项目的根目录（复制、git submodule 或软链接都可以）。
+2. 把本仓库 `AGENTS.md` 里 `ko-wiki:start` 和 `ko-wiki:end` 之间的那一段，并进那个项目自己的 `AGENTS.md`。那个项目原有的规则不用动，Ko-wiki 的规则只管知识库。用 Claude Code 的话，`CLAUDE.md` 里有一行 `@AGENTS.md` 即可。
+3. 想用 skill 的话，把 `kowiki/skills/` 下的三个文件夹复制或软链接到 harness 的 skills 目录，例如 `.claude/skills/`。本仓库里已经这样链接好了。
+4. 不需要再建知识库。第一步里 `--remember` 记住的位置对这台机器上的所有项目都有效。
+
+开发本仓库时运行测试：`python3 -m unittest discover -s kowiki/tests`。
 
 ## 本体一览
 
-11 个冻结的顶层类型：概念、实体、机制、模式、权衡、约束、方法、证据、决策、来源、综述。15 个关系，其中“特化”“组成”“同构于”可传递，“矛盾”“对比”“同构于”对称。3 条推理规则，最重要的一条是：**不同领域的两篇笔记属于同一个模式，就推出它们同构**。完整定义见 `schema/ontology.yaml`。
+11 个冻结的顶层类型：概念、实体、机制、模式、权衡、约束、方法、证据、决策、来源、综述。15 个关系，其中“特化”“组成”“同构于”可传递，“矛盾”“对比”“同构于”对称。3 条推理规则，最重要的一条是：**不同领域的两篇笔记属于同一个模式，就推出它们同构**。完整定义见 `kowiki/template/schema/ontology.yaml`。
+
+本体放在知识库里，因为页面离开它就读不懂，知识库应该自己说得清自己。它分成两个文件：`schema/ontology.yaml` 是标准本体，带版本号；`schema/local.yaml` 是这个知识库自己登记的领域和人批准的补充。更新 `kowiki/` 文件夹之后，工具发现标准本体有更高的版本，就会在下一次运行时自动替换知识库里的那一份（旧文件留备份，日志里记一条），`local.yaml` 不会被动。
 
 ## 治理
 
-顶层类型冻结，`validate` 会拦住任何增删。新的子类型需要 agent 在 `proposals/` 里提案，列出至少 5 篇会改用它的现有笔记，由人审批。`lint` 会报告实例过少的子类型，提示合并。建议在 GitHub 上给 `schema/`、`protocols/`、`AGENTS.md` 配置 CODEOWNERS 和分支保护，让这些文件的改动必须经人审批。
+顶层类型冻结，`validate` 会拦住任何增删。新的子类型需要 agent 在知识库的 `proposals/` 里提案，列出至少 5 篇会改用它的现有笔记，由人审批。`lint` 会报告实例过少的子类型，提示合并。建议在 GitHub 上给 `kowiki/AGENTS.md`、`kowiki/protocols/`、`kowiki/template/schema/` 配置 CODEOWNERS 和分支保护，让这些文件的改动必须经人审批。

@@ -13,7 +13,7 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))  # the directory that contains the kowiki/ folder
 
 from kowiki.cli import main as cli_main  # noqa: E402
 
@@ -40,12 +40,12 @@ TOOLS = {
 REQUIRED = {"kb_search": ["query"], "kb_graph": ["node"]}
 
 
-def call(root: str, name: str, arguments: dict) -> dict:
+def call(root: str | None, name: str, arguments: dict) -> dict:
     _, _, build = TOOLS[name]
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
-            code = cli_main(["--root", root, *build(arguments)])
+            code = cli_main([*(["--root", root] if root else []), *build(arguments)])
         except SystemExit as exc:  # argparse errors
             code = exc.code if isinstance(exc.code, int) else 2
     text = out.getvalue() + err.getvalue()
@@ -101,5 +101,5 @@ def serve(root: str) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", default=".")
+    parser.add_argument("--root", default=None, help="knowledge base directory; default: resolved like the CLI")
     serve(parser.parse_args().root)

@@ -13,8 +13,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
-      - run: python3 -m unittest discover -s tests -v
-      - run: python3 -m kowiki validate
-      - run: python3 -m kowiki infer --check
-      - run: python3 -m kowiki index --check
+      - run: pip install -r kowiki/requirements.txt
+      - run: python3 -m unittest discover -s kowiki/tests -v
+      - run: python3 -m kowiki --root kowiki/template validate
+      - run: python3 -m kowiki --root kowiki/tests/fixtures/mini validate
+      - run: python3 -m kowiki --root kowiki/tests/fixtures/mini infer --check
+      - run: python3 -m kowiki --root kowiki/tests/fixtures/mini index --check

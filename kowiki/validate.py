@@ -65,7 +65,7 @@ def _check_ontology(kb: KB) -> list[Problem]:
         frozen = [str(f) for f in frozen]
         added = sorted(set(onto.top_level()) - set(frozen))
         removed = sorted(set(frozen) - set(onto.top_level()))
-        err("top-level-frozen", f"顶层类型已冻结，不能增删（多出：{added or '无'}；缺少：{removed or '无'}）。新类型请走 protocols/propose-type.md，并挂在某个顶层类型之下")
+        err("top-level-frozen", f"顶层类型已冻结，不能增删（多出：{added or '无'}；缺少：{removed or '无'}）。新类型请走 kowiki/protocols/propose-type.md，并挂在某个顶层类型之下")
 
     for key in ("new_type_min_instances", "prune_below_instances"):
         if not isinstance(onto.governance.get(key, 0), int):
