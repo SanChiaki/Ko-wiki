@@ -35,7 +35,7 @@ proposals/  agent 对本体的修改提议
 log.md      按时间的操作记录
 ```
 
-项目外层只有两个很薄的文件：`AGENTS.md` 里有一小段话，告诉 agent 什么时候去读 `kowiki/AGENTS.md`；`CLAUDE.md` 指向 `AGENTS.md`。
+项目外层只有两个很薄的文件，外加 `.agents/skills/` 和 `.claude/skills/` 里指向 `kowiki/skills/` 的软链接：`AGENTS.md` 里有一小段话，告诉 agent 什么时候去读 `kowiki/AGENTS.md`；`CLAUDE.md` 指向 `AGENTS.md`。
 
 ## 在 LLM Wiki 之上加了什么
 
@@ -69,7 +69,7 @@ python3 -m kowiki where                       # 确认工具找到的是哪个�
 
 1. 把 `kowiki/` 文件夹放到那个项目的根目录（复制、git submodule 或软链接都可以）。
 2. 把本仓库 `AGENTS.md` 里 `ko-wiki:start` 和 `ko-wiki:end` 之间的那一段，并进那个项目自己的 `AGENTS.md`。那个项目原有的规则不用动，Ko-wiki 的规则只管知识库。用 Claude Code 的话，`CLAUDE.md` 里有一行 `@AGENTS.md` 即可。
-3. 想用 skill 的话，把 `kowiki/skills/` 下的三个文件夹复制或软链接到 harness 的 skills 目录，例如 `.claude/skills/`。本仓库里已经这样链接好了。
+3. 想用 skill 的话，把 `kowiki/skills/` 下的三个文件夹复制或软链接到 harness 的 skills 目录。通用的位置是 `.agents/skills/`（Agent Skills 开放格式，Codex 等多种 agent 都读它），Claude Code 读的是 `.claude/skills/`。两处的内容完全相同，都是一个文件夹加一份 `SKILL.md`。本仓库里两处都已经链接好了；软链接不能用的系统（比如部分 Windows 环境）改成复制即可。
 4. 不需要再建知识库。第一步里 `--remember` 记住的位置对这台机器上的所有项目都有效。
 
 开发本仓库时运行测试：`python3 -m unittest discover -s kowiki/tests`。

@@ -439,5 +439,16 @@ class HomeTests(unittest.TestCase):
         self.assertIn("init", proc.stderr)
 
 
+class SkillTests(unittest.TestCase):
+    def test_every_skill_is_exposed_in_both_skill_directories(self):
+        names = sorted(p.name for p in (PKG / "skills").iterdir() if (p / "SKILL.md").is_file())
+        self.assertEqual(names, ["kowiki-ingest", "kowiki-lint", "kowiki-query"])
+        for folder in (".agents", ".claude"):
+            for name in names:
+                text = (REPO / folder / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+                self.assertEqual(text, (PKG / "skills" / name / "SKILL.md").read_text(encoding="utf-8"))
+                self.assertIn(f"name: {name}\n", text)
+
+
 if __name__ == "__main__":
     unittest.main()
