@@ -79,6 +79,12 @@ class ValidateTests(Base):
         self.write("z", "id: z\ntitle: Z\ntype: case\ndomain: [general]\nrelations:\n  supports: [platform]\n  from_source: [book]")
         self.assertEqual(self.codes(), set())
 
+    def test_about_links_evidence_or_decision_to_entity(self):
+        self.write("z", "id: z\ntitle: Z\ntype: case\ndomain: [general]\nrelations:\n  about: [platform]\n  from_source: [book]")
+        self.assertEqual(self.codes(), set())
+        self.write("z", "id: z\ntitle: Z\ntype: concept\ndomain: [general]\nrelations:\n  about: [feedback-loop]")
+        self.assertEqual(self.codes(), {"relation-range", "relation-domain"})
+
     def test_necessary_conditions(self):
         self.write("d", "id: d\ntitle: D\ntype: decision\ndomain: [general]")
         self.write("t", "id: t\ntitle: T\ntype: tradeoff\ndomain: [general]\nrelations:\n  trades_off: [platform]")

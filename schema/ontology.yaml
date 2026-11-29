@@ -139,6 +139,11 @@ relations:
     description: A 与 B 在不同领域里是同一种结构。
     symmetric: true
     transitive: true
+  about:
+    label: 涉及
+    description: 证据或决策 A 讲的是实体 B（人、组织、产品）。
+    domain: [evidence, decision]
+    range: [entity]
   from_source:
     label: 出自
     description: A 的内容来自来源 B。
