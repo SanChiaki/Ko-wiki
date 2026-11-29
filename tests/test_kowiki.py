@@ -253,6 +253,24 @@ class OtherCommandTests(Base):
         self.assertTrue({"orphan", "no-source", "duplicate-name", "no-summary", "derived-stale", "index-stale", "link-untyped"} <= codes)
         self.assertEqual(run("--root", str(self.root), "lint")[0], 1)
 
+    def test_source_pages_carry_an_assessment(self):
+        self.write("paper", "id: paper\ntitle: 一篇文章\ntype: source\ndomain: [general]\nsummary: 一篇文章")
+        self.assertEqual(self.codes(), {"field-required"})
+        self.write("paper", "id: paper\ntitle: 一篇文章\ntype: source\ndomain: [general]\nsummary: 一篇文章\ncredibility: great\nverdict: full")
+        self.assertEqual(self.codes(), {"field-value"})
+        self.write("paper", "id: paper\ntitle: 一篇文章\ntype: source\ndomain: [general]\nsummary: 一篇文章\ncredibility: low\nverdict: summary")
+        self.assertEqual(self.codes(), set())
+        self.write("claim", "id: claim\ntitle: 一个说法\ntype: concept\ndomain: [general]\nsummary: 一句话\nrelations:\n  from_source: [paper]")
+        codes = {p.code for p in lint_mod.lint(KB(self.root))[0] if "claim" in p.where}
+        self.assertIn("weak-source", codes)
+        self.write("claim", "id: claim\ntitle: 一个说法\ntype: concept\ndomain: [general]\nsummary: 一句话\nrelations:\n  from_source: [paper, book]")
+        codes = {p.code for p in lint_mod.lint(KB(self.root))[0] if "claim" in p.where}
+        self.assertNotIn("weak-source", codes)
+        run("--root", str(self.root), "index")
+        index = (self.root / "derived" / "index.md").read_text(encoding="utf-8")
+        self.assertIn("可信度 low", index)
+        self.assertIn("2 份资料", index)
+
     def test_lint_summarises_untyped_links(self):
         self.write("essay", "id: essay\ntitle: 随笔\ntype: concept\ndomain: [general]\nsummary: 一句话\nrelations:\n  from_source: [book]",
                    body="顺带提到 [[platform]]。")

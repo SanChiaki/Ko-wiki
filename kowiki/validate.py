@@ -5,7 +5,7 @@ from .core import ID_PATTERN, KB, Problem, as_list
 
 KNOWN_KEYS = {
     "id", "title", "type", "also", "domain", "summary", "aliases",
-    "relations", "created", "updated", "confidence",
+    "relations", "created", "updated", "confidence", "credibility", "verdict",
 }
 RULE_KINDS = {"chain", "co_target"}
 
@@ -172,6 +172,11 @@ def _check_notes(kb: KB) -> list[Problem]:
                 for key in as_list(spec.get("required_fields")):
                     if note.meta.get(key) in (None, "", []):
                         err("field-required", f"类型 {ancestor} 要求填写字段 {key}")
+                allowed_values = spec.get("field_values")
+                for key, allowed in (allowed_values.items() if isinstance(allowed_values, dict) else []):
+                    value = note.meta.get(key)
+                    if value not in (None, "", []) and value not in as_list(allowed):
+                        err("field-value", f"字段 {key} 的值 “{value}” 不在允许范围内：{'、'.join(map(str, as_list(allowed)))}")
                 for req in as_list(spec.get("requires")):
                     if not isinstance(req, dict):
                         continue

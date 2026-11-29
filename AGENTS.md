@@ -29,7 +29,7 @@
 
 | 你要做的事 | 手册 |
 | --- | --- |
-| 把一份新资料学进来 | `protocols/ingest.md` |
+| 把一份新资料学进来（先评估，再和人讨论，再动笔） | `protocols/ingest.md` |
 | 给已有笔记补关系、找跨领域联系 | `protocols/link.md` |
 | 回答问题、辅助决策（人直接用自然语言问） | `protocols/query.md` |
 | 体检和清理 | `protocols/lint.md` |
@@ -78,4 +78,11 @@ relations:
 提到别的页面时用 [[note-id]] 或 [[note-id|显示文字]]。
 ```
 
-类型怎么选、关系怎么选，定义和判定标准都在 `schema/ontology.yaml` 里，写笔记前先读它。
+资料摘要页（`source` 类型）还要多填两个字段，记录对这份资料的评估：
+
+```yaml
+credibility: medium     # 可信度：high / medium / low
+verdict: full           # 录入档位：full 全量 / summary 只建摘要页 / excerpt 只摘取个别论点
+```
+
+类型怎么选、关系怎么选，定义和判定标准都在 `schema/ontology.yaml` 里，写页面前先读它。
