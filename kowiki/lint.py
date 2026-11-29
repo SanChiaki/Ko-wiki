@@ -119,10 +119,18 @@ def render_index(kb: KB) -> str:
         "",
         "由 `python3 -m kowiki index` 生成，请勿手改。agent 回答问题前先读这一页，再按需打开具体笔记。",
         "",
+        "每行依次是：页面、别名、一句话摘要，方括号里是领域、依据几份资料、与哪些页面矛盾（⚠）。",
+        "",
     ]
     groups: dict[str, list] = {}
     for note in kb.notes.values():
         groups.setdefault(note.type, []).append(note)
+    # 矛盾是对称关系：只写在一边的，另一边的索引行也要标出来。
+    conflicts: dict[str, set[str]] = {}
+    for s, rel, o in kb.asserted_triples():
+        if rel == "contradicts":
+            conflicts.setdefault(s, set()).add(o)
+            conflicts.setdefault(o, set()).add(s)
     for type_id in onto.types:
         notes = groups.get(type_id)
         if not notes:
@@ -137,7 +145,15 @@ def render_index(kb: KB) -> str:
                 extra.append(f"可信度 {note.meta.get('credibility') or '未评估'}")
             elif count:
                 extra.append(f"{count} 份资料")
-            lines.append(f"- [[{note.id}]] {note.title}" + (f"：{summary}" if summary else "") + (f"〔{'；'.join(extra)}〕" if extra else ""))
+            if note.id in conflicts:
+                extra.append("⚠ 与 " + "、".join(f"[[{c}]]" for c in sorted(conflicts[note.id])) + " 矛盾")
+            aliases = "、".join(str(a).strip() for a in as_list(note.meta.get("aliases")) if str(a).strip())
+            lines.append(
+                f"- [[{note.id}]] {note.title}"
+                + (f"（又名：{aliases}）" if aliases else "")
+                + (f"：{summary}" if summary else "")
+                + (f"〔{'；'.join(extra)}〕" if extra else "")
+            )
         lines.append("")
     return "\n".join(lines)
 
