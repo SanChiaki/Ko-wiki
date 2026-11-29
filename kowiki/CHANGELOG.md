@@ -1,6 +1,6 @@
-# 操作日志
+# 规约和工具的变更记录
 
-只追加，不修改。每条格式：`## [日期] 操作 | 对象`，下面写新建和修改了哪些笔记、留给人处理的事项。
+这里记的是 Ko-wiki 本身（规则、手册、本体模板、工具）的改动。知识库的操作日志在知识库目录的 `log.md` 里。
 
 ## [2026-11-29] ontology | 新增关系 about（涉及）
 
@@ -19,3 +19,11 @@
 - `protocols/ingest.md` 增加评估（五个问题、可信度、录入档位）、讨论和收尾复核三步，以及逐份、批量两种模式。
 - 本体里 `source` 类型新增必填字段 `credibility` 和 `verdict`，由 `validate` 检查。这是对本体的修改，由人在 PR 中审批。
 - `lint` 新增 `weak-source`；索引里每个页面标出依据几份资料，资料摘要页标出可信度。
+
+## [2026-11-29] schema | 目录结构改造：一个 kowiki 文件夹，知识库全局一份
+
+- 应人的要求改造目录，方便和其他项目结合使用。规则、手册、工具、skill、本体模板全部收进 `kowiki/` 一个文件夹；项目外层只留很薄的 `AGENTS.md` 和 `CLAUDE.md`。
+- 知识库（`raw/`、`wiki/`、`schema/`、`derived/`、`proposals/`、`log.md`）不再放在仓库里。人决定它全局只有一份。工具按 `--root`、环境变量 `KOWIKI_HOME`、记住的位置、当前目录的顺序去找。新增 `init` 和 `where` 两个命令。
+- 原来的一个总 skill 换成三个：`kowiki-ingest`、`kowiki-query`、`kowiki-lint`。它们不含规则，只指向 `kowiki/AGENTS.md` 和手册。
+- 本体内容没有变，只是文件挪到了 `kowiki/template/schema/ontology.yaml`，新建知识库时复制过去。
+- 这份文件原来是仓库根目录的 `log.md`，现在改作规约和工具的变更记录。

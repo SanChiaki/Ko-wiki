@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -8,7 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+PKG = Path(__file__).resolve().parents[1]
+REPO = PKG.parent
 sys.path.insert(0, str(REPO))
 
 from kowiki import graph as graph_mod  # noqa: E402
@@ -19,7 +21,8 @@ from kowiki.core import KB  # noqa: E402
 from kowiki.search import search  # noqa: E402
 from kowiki.validate import validate  # noqa: E402
 
-FIXTURE = REPO / "tests" / "fixtures" / "mini"
+FIXTURE = PKG / "tests" / "fixtures" / "mini"
+TEMPLATE = PKG / "template"
 
 
 def run(*argv):
@@ -54,7 +57,7 @@ class ValidateTests(Base):
         self.assertEqual([str(p) for p in validate(KB(self.root))], [])
 
     def test_shipped_knowledge_base_is_valid(self):
-        self.assertEqual([p for p in validate(KB(REPO)) if p.level == "error"], [])
+        self.assertEqual([p for p in validate(KB(TEMPLATE)) if p.level == "error"], [])
 
     def test_unknown_type_relation_domain_and_target(self):
         self.write("x", "id: x\ntitle: X\ntype: gizmo\ndomain: [mars]\nrelations:\n  loves: [book]\n  from_source: [nope]")
@@ -166,7 +169,7 @@ class ValidateTests(Base):
 
     def test_fixture_ontology_matches_shipped_ontology(self):
         import yaml
-        shipped = yaml.safe_load((REPO / "schema" / "ontology.yaml").read_text(encoding="utf-8"))
+        shipped = yaml.safe_load((TEMPLATE / "schema" / "ontology.yaml").read_text(encoding="utf-8"))
         fixture = yaml.safe_load((FIXTURE / "schema" / "ontology.yaml").read_text(encoding="utf-8"))
         shipped.pop("domains"), fixture.pop("domains")
         self.assertEqual(shipped, fixture)
@@ -341,7 +344,7 @@ class AdapterTests(Base):
             {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "kb_graph", "arguments": {"node": "--output", "format": "mermaid"}}},
         ]
         proc = subprocess.run(
-            [sys.executable, str(REPO / "adapters" / "mcp" / "server.py"), "--root", str(self.root)],
+            [sys.executable, str(PKG / "adapters" / "mcp" / "server.py"), "--root", str(self.root)],
             input="\n".join(json.dumps(r) for r in requests) + "\n", capture_output=True, text=True, encoding="utf-8", timeout=60,
         )
         replies = [json.loads(line) for line in proc.stdout.splitlines()]
@@ -353,6 +356,48 @@ class AdapterTests(Base):
         hits = json.loads(replies[2]["result"]["content"][0]["text"])
         self.assertEqual(hits[0]["id"], "network-effect")
         self.assertIn("error", replies[3])
+
+
+class HomeTests(unittest.TestCase):
+    """Finding and creating the single, shared knowledge base directory."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.env = {"XDG_CONFIG_HOME": str(self.tmp / "config")}
+
+    def run_cli(self, *argv, env=None, cwd=None):
+        full = {k: v for k, v in os.environ.items() if k != "KOWIKI_HOME"}
+        full.update(self.env, PYTHONPATH=str(REPO), PYTHONIOENCODING="utf-8", **(env or {}))
+        return subprocess.run([sys.executable, "-m", "kowiki", *argv], env=full, cwd=cwd or self.tmp,
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
+
+    def test_init_creates_a_valid_knowledge_base_and_never_overwrites(self):
+        home = self.tmp / "kb"
+        self.assertEqual(self.run_cli("init", str(home)).returncode, 0)
+        for rel in ("schema/ontology.yaml", "wiki", "raw", "log.md", "derived/index.md", "derived/inferred.yaml"):
+            self.assertTrue((home / rel).exists(), rel)
+        self.assertEqual(self.run_cli("--root", str(home), "validate").returncode, 0)
+        self.assertEqual(self.run_cli("--root", str(home), "index", "--check").returncode, 0)
+        (home / "log.md").write_text("mine\n", encoding="utf-8")
+        self.assertEqual(self.run_cli("init", str(home)).returncode, 0)
+        self.assertEqual((home / "log.md").read_text(encoding="utf-8"), "mine\n")
+
+    def test_lookup_order_root_then_env_then_remembered_then_cwd(self):
+        a, b, c = (self.tmp / n for n in "abc")
+        for path in (a, b, c):
+            self.run_cli("init", str(path))
+        where = lambda *argv, **kw: self.run_cli(*argv, "where", "-q", **kw).stdout.strip()
+        self.assertEqual(where(cwd=c), str(c.resolve()))                       # cwd is a knowledge base
+        self.run_cli("init", str(b), "--remember")
+        self.assertEqual(where(cwd=c), str(b.resolve()))                       # remembered beats cwd
+        self.assertEqual(where(env={"KOWIKI_HOME": str(a)}), str(a.resolve()))  # env beats remembered
+        self.assertEqual(where("--root", str(c), env={"KOWIKI_HOME": str(a)}), str(c.resolve()))
+
+    def test_no_knowledge_base_is_a_clear_refusal(self):
+        proc = self.run_cli("validate")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("init", proc.stderr)
 
 
 if __name__ == "__main__":

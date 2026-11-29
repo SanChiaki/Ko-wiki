@@ -1,6 +1,6 @@
 # Ko-wiki 本体定义（TBox + RBox + 推理规则）
 # 这是整个知识库唯一的“类型与关系词表”。笔记（ABox）必须符合这里的定义。
-# 修改规则见 protocols/propose-type.md：agent 只能提议，由人审批。
+# 修改规则见 kowiki/protocols/propose-type.md：agent 只能提议，由人审批。
 version: 1
 
 # ───────────────────────── 治理 ─────────────────────────
