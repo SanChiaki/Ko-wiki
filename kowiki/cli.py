@@ -82,8 +82,13 @@ def cmd_lint(args) -> int:
     if not _gate(kb):
         return 2
     problems, stats = lint_mod.lint(kb)
-    _report(problems, args.json, {"stats": stats})
+    # In an article-style wiki most [[links]] are plain mentions, so these hints are summarised unless asked for.
+    untyped = [p for p in problems if p.code == "link-untyped"]
+    shown = problems if (args.json or args.links) else [p for p in problems if p.code != "link-untyped"]
+    _report(shown, args.json, {"stats": stats})
     if not args.json:
+        if untyped and not args.links:
+            print(f"另有 {len(untyped)} 处正文链接没有对应的类型关系（多数只是顺带提及）。加 --links 查看")
         print(f"笔记 {stats['notes']} 篇；人写关系 {stats['asserted_edges']} 条；推出关系 {stats['inferred_edges']} 条；定义类成员 {stats['class_members']} 个")
     return 1 if any(p.level in ("error", "warning") for p in problems) else 0
 
@@ -146,6 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("lint", help="体检：孤立笔记、缺出处、过期文件、类型使用情况")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--links", action="store_true", help="逐条列出没有对应类型关系的正文链接")
     p.set_defaults(func=cmd_lint)
 
     p = sub.add_parser("graph", help="导出知识图谱")

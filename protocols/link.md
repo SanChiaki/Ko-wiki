@@ -6,7 +6,7 @@
 ## 步骤
 
 1. 读目标笔记，再运行 `python3 -m kowiki graph --node ID --depth 2 --format mermaid` 看它现在连着什么。
-2. 找候选。对笔记的核心词、别名、上位概念分别 `python3 -m kowiki search`，重点看**其他领域**的结果。再运行 `python3 -m kowiki lint`，其中 `link-untyped` 提示的是正文提到了但还没标关系的笔记。
+2. 找候选。对笔记的核心词、别名、上位概念分别 `python3 -m kowiki search`，重点看**其他领域**的结果。再运行 `python3 -m kowiki lint --links`，其中 `link-untyped` 提示的是正文提到了但还没标关系的页面。
 3. 对每个候选，判断它和目标笔记是什么关系，按下面的顺序考虑：
    - 是同一个东西：合并，把一篇的内容并入另一篇并加别名。
    - 一个是另一个的例子：`instance_of`。
