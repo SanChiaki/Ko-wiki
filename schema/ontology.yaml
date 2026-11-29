@@ -19,7 +19,8 @@ domains:
 
 # ───────────────────────── TBox：类型 ─────────────────────────
 # 字段：label 中文名；description 判定标准；parent 父类型（子类公理）；
-#       required_fields 必填 frontmatter 字段；requires 必要条件（必须有的关系及最少数量）。
+#       required_fields 必填 frontmatter 字段；field_values 某个字段允许的取值；
+#       requires 必要条件（必须有的关系及最少数量）。
 types:
   concept:
     label: 概念
@@ -56,7 +57,12 @@ types:
       - {relation: based_on, min: 1}
   source:
     label: 来源
-    description: 一份资料的摘要页：它讲了什么、要点、与库里已有内容的呼应和冲突。原文放在 raw/，不改动。
+    description: 一份资料的摘要页：它讲了什么、要点、与库里已有内容的呼应和冲突，以及对这份资料的评估。原文放在 raw/，不改动。
+    # 评估结论写在摘要页的 frontmatter 里，评估方法见 protocols/ingest.md。
+    required_fields: [credibility, verdict]
+    field_values:
+      credibility: [high, medium, low]      # 可信度：高、中、低
+      verdict: [full, summary, excerpt]     # 录入档位：全量录入、只建摘要页、只摘取个别论点
   synthesis:
     label: 综述
     description: 跨多篇笔记的综合：总览、对比、专题梳理、值得留下的问答。依据写成正文里的 [[链接]]。判定：它的内容来自库里的其他页面，而不是某一份资料。

@@ -33,6 +33,9 @@ def lint(kb: KB) -> tuple[list[Problem], dict]:
             out.append(Problem("warning", "no-source", where, "综述没有用 [[链接]] 引用任何页面：说不清它依据什么"))
         if not is_source and not is_synthesis and not any(r == "from_source" for r, _, _ in note.edges):
             out.append(Problem("warning", "no-source", where, "没有 from_source：说不清这条知识的出处"))
+        sources = [kb.notes[t] for r, t, _ in note.edges if r == "from_source" and t in kb.notes]
+        if sources and all(s.meta.get("credibility") == "low" for s in sources):
+            out.append(Problem("info", "weak-source", where, "只依据低可信度的资料：正文里应注明“待印证”，并留意有没有更可靠的资料可以佐证"))
         if not note.meta.get("summary"):
             out.append(Problem("info", "no-summary", where, "缺少 summary（一句话摘要，会显示在索引和搜索结果里）"))
         related = {t for _, t, _ in note.edges} | {s for s, _, o in triples if o == note.id}
@@ -128,7 +131,13 @@ def render_index(kb: KB) -> str:
         for note in sorted(notes, key=lambda n: n.id):
             summary = str(note.meta.get("summary") or "").strip()
             domains = "、".join(note.domains)
-            lines.append(f"- [[{note.id}]] {note.title}" + (f"：{summary}" if summary else "") + (f"〔{domains}〕" if domains else ""))
+            count = len({t for r, t, _ in note.edges if r == "from_source"})
+            extra = [domains] if domains else []
+            if onto.matches(note.types, ["source"]):
+                extra.append(f"可信度 {note.meta.get('credibility') or '未评估'}")
+            elif count:
+                extra.append(f"{count} 份资料")
+            lines.append(f"- [[{note.id}]] {note.title}" + (f"：{summary}" if summary else "") + (f"〔{'；'.join(extra)}〕" if extra else ""))
         lines.append("")
     return "\n".join(lines)
 
