@@ -66,7 +66,7 @@ title: 网络效应
 type: mechanism               # 必须是 ontology.yaml 里的类型
 domain: [business]            # 必须在 ontology.yaml 的 domains 里登记过
 summary: 用户越多，产品对每个用户越有价值。   # 一句话，会出现在索引里
-aliases: [网络外部性]
+aliases: [网络外部性]          # 别的叫法和页内的关键术语；会显示在索引里，方便按词找到这一页
 relations:
   instance_of: [feedback-loop]                 # 关系名: [目标笔记 id]
   constrained_by:

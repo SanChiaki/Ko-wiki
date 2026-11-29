@@ -271,6 +271,16 @@ class OtherCommandTests(Base):
         self.assertIn("可信度 low", index)
         self.assertIn("2 份资料", index)
 
+    def test_index_shows_aliases_and_contradictions(self):
+        self.write("certain", "id: certain\ntitle: 确定的反馈\ntype: concept\ndomain: [general]\nsummary: 一句话\naliases: [上瘾, 即时反馈]\nrelations:\n  contradicts: [random]\n  from_source: [book]")
+        self.write("random", "id: random\ntitle: 随机的奖励\ntype: concept\ndomain: [general]\nsummary: 一句话\nrelations:\n  from_source: [book]")
+        run("--root", str(self.root), "index")
+        index = (self.root / "derived" / "index.md").read_text(encoding="utf-8")
+        self.assertIn("[[certain]] 确定的反馈（又名：上瘾、即时反馈）", index)
+        self.assertIn("⚠ 与 [[random]] 矛盾", index)
+        # 矛盾只写在一边，另一边的索引行也要标。
+        self.assertIn("⚠ 与 [[certain]] 矛盾", index)
+
     def test_lint_summarises_untyped_links(self):
         self.write("essay", "id: essay\ntitle: 随笔\ntype: concept\ndomain: [general]\nsummary: 一句话\nrelations:\n  from_source: [book]",
                    body="顺带提到 [[platform]]。")
