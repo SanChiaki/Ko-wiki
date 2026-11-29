@@ -253,6 +253,14 @@ class OtherCommandTests(Base):
         self.assertTrue({"orphan", "no-source", "duplicate-name", "no-summary", "derived-stale", "index-stale", "link-untyped"} <= codes)
         self.assertEqual(run("--root", str(self.root), "lint")[0], 1)
 
+    def test_lint_summarises_untyped_links(self):
+        self.write("essay", "id: essay\ntitle: 随笔\ntype: concept\ndomain: [general]\nsummary: 一句话\nrelations:\n  from_source: [book]",
+                   body="顺带提到 [[platform]]。")
+        code, out = run("--root", str(self.root), "lint")[:2]
+        self.assertNotIn("link-untyped", out)
+        self.assertIn("--links", out)
+        self.assertIn("link-untyped", run("--root", str(self.root), "lint", "--links")[1])
+
     def test_synthesis_pages_cite_by_link(self):
         self.write("answer", "id: answer\ntitle: 平台为什么难迁移\ntype: synthesis\ndomain: [general]\nsummary: 一次问答的存档",
                    body="依据 [[platform]] 和 [[network-effect]]。")

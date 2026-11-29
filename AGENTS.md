@@ -43,7 +43,7 @@
 python3 -m kowiki validate            # 按本体校验所有笔记。退出码 0 = 通过
 python3 -m kowiki infer               # 跑推理规则，写 derived/inferred.yaml
 python3 -m kowiki index               # 生成目录页 derived/index.md
-python3 -m kowiki lint                # 体检：孤立笔记、缺出处、过期文件
+python3 -m kowiki lint                # 体检：孤立页面、缺出处、过期文件。加 --links 列出未标关系的正文链接
 python3 -m kowiki search 关键词        # 搜索，可加 --type --domain --json
 python3 -m kowiki graph --node ID     # 某篇笔记周围的图，可加 --depth --format json|mermaid|dot
 ```
