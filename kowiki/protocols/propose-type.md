@@ -1,7 +1,7 @@
 # propose-type：提议修改本体
 
 **输入**：你在 ingest 或 lint 时反复遇到现有类型或关系装不下的情况。
-**输出**：`proposals/` 下的一份提案。你不修改 `schema/ontology.yaml`。
+**输出**：`proposals/` 下的一份提案。你不修改 `schema/ontology.yaml`，也不在 `schema/local.yaml` 里加类型和关系。
 
 ## 先确认真的需要
 
@@ -29,9 +29,13 @@
 
 ## 审批之后（由人做，或人明确指示后再做）
 
-批准：人把类型加进 `ontology.yaml`，把提案的 `status` 改为 `accepted`，再安排 agent 把 `candidates` 里的笔记改过去。
+批准：人把类型加进知识库的 `schema/local.yaml`（只对这个知识库生效，工具升级不会动它），把提案的 `status` 改为 `accepted`，再安排 agent 把 `candidates` 里的笔记改过去。
 拒绝：`status` 改为 `rejected`，在正文写明理由，提案留档，避免以后重复提。
 
 ## 定期修剪
 
-`lint` 报出 `type-underused` 的子类型，由人决定并回父类型。合并时把相关笔记的 `type` 改成父类型，再从 `ontology.yaml` 删除该子类型。
+`lint` 报出 `type-underused` 的子类型，由人决定并回父类型。合并时把相关笔记的 `type` 改成父类型，再从 `schema/local.yaml` 删除该子类型。
+
+## 想改标准本体
+
+觉得某个改动对所有知识库都该生效（比如新增一个通用关系），那是对 Ko-wiki 本身的修改：在 Ko-wiki 仓库里改 `kowiki/template/schema/ontology.yaml` 并把 `version` 加一，由人审批合入。之后各知识库会在工具升级时自动拿到它。

@@ -30,7 +30,8 @@ Ko-wiki 分成两部分，放在两个地方：
 | `raw/` | 原始资料（书、文章、对话记录），只读存档 | 人放进来，agent 不改 |
 | `wiki/` | wiki 页面：资料摘要、实体页、概念页、综述等。正文是文章，frontmatter 里是类型和关系（ABox） | agent 写和维护，人读 |
 | `wiki/overview.md` | 总览：整个库覆盖什么、主要结论、有哪些空白 | agent 每次 ingest 后更新 |
-| `schema/ontology.yaml` | 类型（TBox）、关系（RBox）、推理规则、治理参数 | 只有人能改 |
+| `schema/ontology.yaml` | 标准本体：类型（TBox）、关系（RBox）、推理规则、治理参数。随工具升级自动更新 | 只有工具能换，谁也不手改 |
+| `schema/local.yaml` | 这个知识库自己的补充：领域，以及人批准的子类型、关系、规则。叠加在标准本体之上，升级时不会被动 | 领域由 agent 登记，其余只有人能改 |
 | `derived/` | 工具生成的内容：`index.md` 是全库目录（回答问题时先读它），`inferred.yaml` 是推出的关系 | 只有工具能写 |
 | `proposals/` | agent 对本体的修改提议 | agent 写，人审批 |
 | `log.md` | 按时间记录每次 ingest、query、lint，只追加 | agent 追加 |
@@ -66,7 +67,7 @@ python3 -m kowiki graph --node ID     # 某篇笔记周围的图，可加 --dept
 
 1. **写完必须 validate。** 任何对 `wiki/` 的改动，结束前都要 `python3 -m kowiki validate` 通过，再跑 `infer` 和 `index`。没通过就修到通过，不能带着错误收工。
 2. **不手写推出的内容。** `derived/` 下的文件只由工具生成。你认为两篇笔记同构，就把理由写进笔记的 `relations`；工具推出来的同构会自己出现在 `derived/inferred.yaml`，并标明是哪条规则、根据哪些事实推的。
-3. **不改本体。** 不要编辑 `schema/ontology.yaml` 里的类型、关系和规则。唯一例外是在 `domains` 下登记新领域。其他修改一律走 `kowiki/protocols/propose-type.md`，由人审批。`kowiki/` 文件夹里的规则、手册和模板也一样：你可以提议，不能自己改。
+3. **不改本体。** 不要编辑 `schema/ontology.yaml`，也不要在 `schema/local.yaml` 里增删类型、关系和规则。唯一例外是在 `schema/local.yaml` 的 `domains` 下登记新领域。其他修改一律走 `kowiki/protocols/propose-type.md`，由人审批。`kowiki/` 文件夹里的规则、手册和模板也一样：你可以提议，不能自己改。
 4. **每条知识都有出处。** 页面用 `from_source` 指向资料的摘要页（`source` 类型）；综述页（`synthesis` 类型）用正文里的 `[[链接]]` 指向它依据的页面。说不出出处的内容不要写进来。
 
 ## 页面格式
@@ -77,8 +78,8 @@ python3 -m kowiki graph --node ID     # 某篇笔记周围的图，可加 --dept
 ---
 id: network-effect            # 小写字母、数字、连字符；与文件名一致
 title: 网络效应
-type: mechanism               # 必须是 ontology.yaml 里的类型
-domain: [business]            # 必须在 ontology.yaml 的 domains 里登记过
+type: mechanism               # 必须是本体里的类型
+domain: [business]            # 必须登记过：标准本体或 schema/local.yaml 的 domains
 summary: 用户越多，产品对每个用户越有价值。   # 一句话，会出现在索引里
 aliases: [网络外部性]          # 别的叫法和页内的关键术语；会显示在索引里，方便按词找到这一页
 relations:
@@ -99,4 +100,12 @@ credibility: medium     # 可信度：high / medium / low
 verdict: full           # 录入档位：full 全量 / summary 只建摘要页 / excerpt 只摘取个别论点
 ```
 
-类型怎么选、关系怎么选，定义和判定标准都在 `schema/ontology.yaml` 里，写页面前先读它。
+类型怎么选、关系怎么选，定义和判定标准都在 `schema/ontology.yaml` 里，写页面前先读它，再读 `schema/local.yaml` 看这个知识库自己加了什么。
+
+## 工具升级时本体怎么办
+
+本体放在知识库里，因为它是这个知识库的一部分。它分成两个文件，是为了升级时互不干扰：
+
+- 标准本体带一个版本号。`kowiki/` 文件夹更新后，如果里面的标准本体版本更高，你下一次运行任何命令时，工具会**自动**把知识库的 `schema/ontology.yaml` 换成新版本，旧文件备份为 `schema/ontology.v旧版本号.bak.yaml`，并在 `log.md` 里记一条。
+- 知识库以前直接写在 `ontology.yaml` 里的自有内容（比如领域），工具会先挪到 `schema/local.yaml`，不会丢。
+- 看到命令输出“标准本体自动更新”时，跑一次 `validate`，并把这件事告诉人。新版本改了某个类型或关系的定义、导致已有页面校验不过时，把受影响的页面列给人，商量之后再改页面，不要把本体改回去。

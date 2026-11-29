@@ -1,0 +1,6 @@
+# 这个知识库自己的本体补充：领域，以及人批准的子类型、关系、规则。
+# 它叠加在标准本体 ontology.yaml 之上。工具升级时只替换 ontology.yaml，这个文件不会被动。
+# 可以写的部分：domains、types、relations、defined_classes、rules、disjoint。
+domains:
+  biology: {label: 生物}
+  business: {label: 商业}

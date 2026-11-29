@@ -16,4 +16,4 @@
 
 ## 本仓库自己的规则
 
-这个仓库就是 Ko-wiki 本身。改 `kowiki/` 里的工具后运行 `python3 -m unittest discover -s kowiki/tests`。`kowiki/AGENTS.md`、`kowiki/protocols/` 和 `kowiki/template/schema/ontology.yaml` 的改动需要人审批。
+这个仓库就是 Ko-wiki 本身。改 `kowiki/` 里的工具后运行 `python3 -m unittest discover -s kowiki/tests`。`kowiki/AGENTS.md`、`kowiki/protocols/` 和 `kowiki/template/schema/ontology.yaml` 的改动需要人审批。改标准本体时必须把它的 `version` 加一，并把 `kowiki/tests/fixtures/mini/schema/ontology.yaml` 换成同样的内容；版本号不变，已有的知识库就不会自动更新。

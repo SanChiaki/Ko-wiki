@@ -1,7 +1,9 @@
-# Ko-wiki 本体定义（TBox + RBox + 推理规则）
-# 这是整个知识库唯一的“类型与关系词表”。笔记（ABox）必须符合这里的定义。
+# Ko-wiki 标准本体（TBox + RBox + 推理规则）
+# 笔记（ABox）必须符合这里和 local.yaml 的定义。
+# 这个文件随工具升级：version 变大时，工具会自动用新版本替换它。不要在这里手改，
+# 本库自己的领域和人批准的补充一律写在同目录的 local.yaml 里，那个文件升级时不会被动。
 # 修改规则见 kowiki/protocols/propose-type.md：agent 只能提议，由人审批。
-version: 1
+version: 2
 
 # ───────────────────────── 治理 ─────────────────────────
 governance:
@@ -13,7 +15,8 @@ governance:
   prune_below_instances: 2    # 子类型的实例少于这个数，lint 会建议合并或删除
 
 # ───────────────────────── 领域 ─────────────────────────
-# 领域是开放词表：ingest 时可以新增，但必须先在这里登记，避免同一领域出现多种写法。
+# 领域是开放词表：ingest 时可以新增，但必须先登记，避免同一领域出现多种写法。
+# 这里只放通用领域。本库的领域登记在 local.yaml 的 domains 下。
 domains:
   general: {label: 通用}
 

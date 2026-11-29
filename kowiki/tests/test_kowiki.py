@@ -168,11 +168,22 @@ class ValidateTests(Base):
         self.assertEqual([p.code for p in validate(KB(self.root))], ["ontology-missing"])
 
     def test_fixture_ontology_matches_shipped_ontology(self):
-        import yaml
-        shipped = yaml.safe_load((TEMPLATE / "schema" / "ontology.yaml").read_text(encoding="utf-8"))
-        fixture = yaml.safe_load((FIXTURE / "schema" / "ontology.yaml").read_text(encoding="utf-8"))
-        shipped.pop("domains"), fixture.pop("domains")
-        self.assertEqual(shipped, fixture)
+        shipped = (TEMPLATE / "schema" / "ontology.yaml").read_text(encoding="utf-8")
+        self.assertEqual(shipped, (FIXTURE / "schema" / "ontology.yaml").read_text(encoding="utf-8"))
+
+    def test_local_additions_are_laid_over_the_standard_ontology(self):
+        (self.root / "schema" / "local.yaml").write_text(
+            "domains:\n  biology: {label: 生物}\n  business: {label: 商业}\n  cooking: {label: 烹饪}\n"
+            "types:\n  recipe:\n    label: 菜谱\n    parent: method\n", encoding="utf-8")
+        self.write("x", "id: x\ntitle: X\ntype: recipe\ndomain: [cooking]\nsummary: s\nrelations:\n  from_source: [book]")
+        self.assertEqual(self.codes(), set())
+
+    def test_local_file_cannot_change_governance_or_add_top_level_types(self):
+        local = self.root / "schema" / "local.yaml"
+        local.write_text("governance: {}\n", encoding="utf-8")
+        self.assertEqual(self.codes(), {"ontology-shape"})
+        local.write_text("domains:\n  biology: {label: 生物}\n  business: {label: 商业}\ntypes:\n  rogue:\n    label: 新顶层\n", encoding="utf-8")
+        self.assertIn("top-level-frozen", self.codes())
 
 
 class InferTests(Base):
@@ -375,7 +386,7 @@ class HomeTests(unittest.TestCase):
     def test_init_creates_a_valid_knowledge_base_and_never_overwrites(self):
         home = self.tmp / "kb"
         self.assertEqual(self.run_cli("init", str(home)).returncode, 0)
-        for rel in ("schema/ontology.yaml", "wiki", "raw", "log.md", "derived/index.md", "derived/inferred.yaml"):
+        for rel in ("schema/ontology.yaml", "schema/local.yaml", "wiki", "raw", "log.md", "derived/index.md", "derived/inferred.yaml"):
             self.assertTrue((home / rel).exists(), rel)
         self.assertEqual(self.run_cli("--root", str(home), "validate").returncode, 0)
         self.assertEqual(self.run_cli("--root", str(home), "index", "--check").returncode, 0)
@@ -393,6 +404,34 @@ class HomeTests(unittest.TestCase):
         self.assertEqual(where(cwd=c), str(b.resolve()))                       # remembered beats cwd
         self.assertEqual(where(env={"KOWIKI_HOME": str(a)}), str(a.resolve()))  # env beats remembered
         self.assertEqual(where("--root", str(c), env={"KOWIKI_HOME": str(a)}), str(c.resolve()))
+
+    def test_upgrade_replaces_the_standard_ontology_and_keeps_local_content(self):
+        import yaml
+        home = self.tmp / "kb"
+        self.run_cli("init", str(home))
+        onto, local = home / "schema" / "ontology.yaml", home / "schema" / "local.yaml"
+        shipped = onto.read_text(encoding="utf-8")
+        # an older knowledge base: lower version, its own domain and subtype inline, one standard type edited by hand
+        old = yaml.safe_load(shipped)
+        old["version"] = 1
+        old["domains"]["cooking"] = {"label": "烹饪"}
+        old["types"]["recipe"] = {"label": "菜谱", "parent": "method"}
+        old["types"]["concept"]["label"] = "想法"
+        onto.write_text(yaml.safe_dump(old, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        local.unlink()
+        (home / "wiki" / "x.md").write_text("---\nid: x\ntitle: X\ntype: recipe\ndomain: [cooking]\nsummary: s\n---\n\n正文\n", encoding="utf-8")
+        proc = self.run_cli("--root", str(home), "validate")
+        self.assertIn("自动更新", proc.stderr)
+        self.assertEqual(onto.read_text(encoding="utf-8"), shipped)
+        kept = yaml.safe_load(local.read_text(encoding="utf-8"))
+        self.assertEqual(kept["domains"], {"cooking": {"label": "烹饪"}})
+        self.assertEqual(list(kept["types"]), ["recipe"])
+        self.assertTrue((home / "schema" / "ontology.v1.bak.yaml").exists())
+        self.assertIn("types.concept", (home / "log.md").read_text(encoding="utf-8"))
+        self.assertNotIn("domain-unknown", proc.stdout)
+        self.assertNotIn("type-unknown", proc.stdout)
+        # same version: nothing happens again, and hand edits are left alone
+        self.assertEqual(self.run_cli("--root", str(home), "validate").stderr, "")
 
     def test_no_knowledge_base_is_a_clear_refusal(self):
         proc = self.run_cli("validate")

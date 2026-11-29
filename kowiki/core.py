@@ -16,6 +16,8 @@ WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 ONTOLOGY_PATH = "schema/ontology.yaml"
+LOCAL_PATH = "schema/local.yaml"
+LOCAL_SECTIONS = {"domains": dict, "types": dict, "relations": dict, "defined_classes": dict, "rules": list, "disjoint": list}
 WIKI_DIR = "wiki"
 DERIVED_DIR = "derived"
 INFERRED_PATH = "derived/inferred.yaml"
@@ -163,9 +165,40 @@ class KB:
         if not isinstance(data, dict):
             self.problems.append(Problem("error", "ontology-yaml", ONTOLOGY_PATH, "本体文件的顶层必须是映射"))
             return Ontology({})
+        self._merge_local(data)
         onto = Ontology(data)
         self.problems += [Problem("error", "ontology-shape", ONTOLOGY_PATH, m) for m in onto.shape_errors]
         return onto
+
+    def _merge_local(self, data: dict) -> None:
+        """Lay this knowledge base's own additions (schema/local.yaml) over the standard ontology.
+
+        The standard file is replaced when the tools are upgraded; local.yaml is never touched by an upgrade.
+        """
+        try:
+            local = yaml.safe_load((self.root / LOCAL_PATH).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except yaml.YAMLError as exc:
+            self.problems.append(Problem("error", "ontology-yaml", LOCAL_PATH, f"YAML 解析失败：{exc}"))
+            return
+        if local is None:
+            return
+        if not isinstance(local, dict):
+            self.problems.append(Problem("error", "ontology-yaml", LOCAL_PATH, "文件的顶层必须是映射"))
+            return
+        for key, value in local.items():
+            shape = LOCAL_SECTIONS.get(key)
+            if shape is None:
+                self.problems.append(Problem("error", "ontology-shape", LOCAL_PATH, f"这里不能写 {key}，只能写：{'、'.join(LOCAL_SECTIONS)}"))
+            elif value is None:
+                continue
+            elif not isinstance(value, shape) or not isinstance(data.get(key) or shape(), shape):
+                self.problems.append(Problem("error", "ontology-shape", LOCAL_PATH, f"{key} 的格式不对"))
+            elif shape is dict:
+                data[key] = {**(data.get(key) or {}), **value}
+            else:
+                data[key] = [*(data.get(key) or []), *value]
 
     def note_files(self) -> list[Path]:
         wiki = self.root / WIKI_DIR

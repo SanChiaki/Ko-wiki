@@ -227,4 +227,7 @@ def main(argv: list[str] | None = None) -> int:
             print(_NO_HOME, file=sys.stderr)
             return 2
         args.kb_root = root
+        report = home_mod.upgrade_ontology(root)
+        if report:
+            print(report + "\n请运行 python3 -m kowiki validate 确认，并把这次更新告诉人。", file=sys.stderr)
     return args.func(args)
