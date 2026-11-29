@@ -253,6 +253,16 @@ class OtherCommandTests(Base):
         self.assertTrue({"orphan", "no-source", "duplicate-name", "no-summary", "derived-stale", "index-stale", "link-untyped"} <= codes)
         self.assertEqual(run("--root", str(self.root), "lint")[0], 1)
 
+    def test_synthesis_pages_cite_by_link(self):
+        self.write("answer", "id: answer\ntitle: 平台为什么难迁移\ntype: synthesis\ndomain: [general]\nsummary: 一次问答的存档",
+                   body="依据 [[platform]] 和 [[network-effect]]。")
+        self.assertEqual(self.codes(), set())
+        found = {(p.code, p.where) for p in lint_mod.lint(KB(self.root))[0] if "answer" in p.where}
+        self.assertEqual({c for c, _ in found} & {"no-source", "link-untyped", "orphan"}, set())
+        self.write("answer", "id: answer\ntitle: 平台为什么难迁移\ntype: synthesis\ndomain: [general]\nsummary: 一次问答的存档", body="没有引用。")
+        codes = {p.code for p in lint_mod.lint(KB(self.root))[0] if "answer" in p.where}
+        self.assertTrue({"no-source", "orphan"} <= codes)
+
     def test_lint_checks_proposals(self):
         (self.root / "proposals").mkdir()
         (self.root / "proposals" / "experiment.md").write_text(

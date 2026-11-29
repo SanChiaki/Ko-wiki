@@ -1,6 +1,6 @@
 # 由 `python3 -m kowiki infer` 生成，请勿手改；改了也会被下次运行覆盖。
 # 这里只有机器推出来的内容，人写的关系在 wiki/ 各笔记的 frontmatter 里。
-input_hash: 2129d3ca3e472bfe
+input_hash: ba0cd9207ff058f0
 edges:
 - from: network-effect
   rel: constrained_by

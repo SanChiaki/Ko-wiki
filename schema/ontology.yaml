@@ -8,7 +8,7 @@ governance:
   # 顶层类型冻结：下面列表必须与 types 里没有 parent 的类型完全一致，否则 validate 报错。
   # 想改这个列表 = 改世界观，只能由人来做。
   frozen_top_level:
-    [concept, entity, mechanism, pattern, tradeoff, constraint, method, evidence, decision, source]
+    [concept, entity, mechanism, pattern, tradeoff, constraint, method, evidence, decision, source, synthesis]
   new_type_min_instances: 5   # 新子类型准入门槛：至少有这么多篇现有笔记会改用它
   prune_below_instances: 2    # 子类型的实例少于这个数，lint 会建议合并或删除
 
@@ -56,7 +56,10 @@ types:
       - {relation: based_on, min: 1}
   source:
     label: 来源
-    description: 知识的出处：书、课程、文章、对话。原文放在 raw/，这里只放元信息与摘要。
+    description: 一份资料的摘要页：它讲了什么、要点、与库里已有内容的呼应和冲突。原文放在 raw/，不改动。
+  synthesis:
+    label: 综述
+    description: 跨多篇笔记的综合：总览、对比、专题梳理、值得留下的问答。依据写成正文里的 [[链接]]。判定：它的内容来自库里的其他页面，而不是某一份资料。
 
   # —— 子类型（可经 propose-type 流程增删）——
   case:
@@ -75,8 +78,9 @@ types:
 
 # 互斥公理：同一篇笔记不能同时属于同一组里的两个类型（含它们的子类型）。
 disjoint:
-  - [entity, mechanism, tradeoff, constraint, evidence, decision, source]
+  - [entity, mechanism, tradeoff, constraint, evidence, decision, source, synthesis]
   - [source, concept, pattern, method]
+  - [synthesis, concept, pattern, method]
 
 # ───────────────────────── RBox：关系 ─────────────────────────
 # 字段：label 中文名；domain/range 允许的起点/终点类型（省略 = 任意，子类型自动算入）；
