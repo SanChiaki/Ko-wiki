@@ -1,0 +1,120 @@
+# 例子：一张专家逐条确认过的决策卡（站点方案 LLD 里的“原站机柜能不能利旧”）。
+# 访谈前 agent 根据利旧指导书、产品文档和一个历史搬迁站起草；访谈时专家逐条标了对错，又补了几条。
+# 案例、专家都用代号。四类双源校验各有一条：
+#   两边一致   热耗、U 数两条关系（doc + ok）
+#   只有专家说 空开路数要逐路核对（expert + added），备电按运营商要求（guess + ok）
+#   只有文档写 锈蚀等级（doc + removed）
+#   两边冲突   电池年限（doc + fixed）
+
+id: cabinet-reuse
+decision: 原站机柜能否利旧
+element: 机柜
+status: confirmed
+done_when: 给出“利旧 / 加小机柜 / 换柜”之一，并附空开分配表或风险说明
+case: 搬迁站 S-01
+expert: E1
+confirmed_by: [E1]
+confirmed_on: 2026-12-01
+
+objects:
+  - name: 原机柜
+    aliases: [旧机柜]
+    keys:
+      - {name: 剩余U数, unit: U, source: 勘测}
+      - {name: 散热能力, unit: W, source: 产品文档；第三方机柜看铭牌或一线拍照}
+      - {name: 空开路数与规格, unit: "", source: 勘测}
+    basis: doc
+    ref: 利旧指导书 3.1
+    verdict: ok
+  - name: 新增设备
+    keys:
+      - {name: 高度, unit: U, source: 产品文档}
+      - {name: 热耗, unit: W, source: 产品文档}
+      - {name: 功耗, unit: W, source: 产品文档}
+    basis: doc
+    ref: 产品文档
+    verdict: ok
+  - name: 蓄电池
+    keys:
+      - {name: 容量, unit: Ah, source: 勘测}
+      - {name: 已用年限, unit: 年, source: 勘测}
+    basis: case
+    ref: S-01
+    verdict: ok
+
+relations:
+  - statement: 新增设备热耗之和 <= 原机柜散热能力
+    objects: [新增设备, 原机柜]
+    kind: hard
+    level: product
+    basis: doc
+    ref: 产品文档
+    verdict: ok
+  - statement: 新增设备高度之和 <= 原机柜剩余U数
+    objects: [新增设备, 原机柜]
+    kind: hard
+    level: product
+    basis: doc
+    ref: 产品文档
+    verdict: ok
+  - statement: 利旧时按原机柜空开逐路分配给新增设备，每路额定电流 >= 该设备最大电流
+    objects: [原机柜, 新增设备]
+    kind: hard
+    level: project
+    exceptions: [空开路数不够时，加装分路配电单元，不换柜]
+    basis: expert
+    verdict: added
+    note: S-01 就是靠逐路核对发现少两路，草稿里没有这一条
+  - statement: 备电时长 >= 运营商要求
+    objects: [蓄电池, 新增设备]
+    kind: calculation
+    level: company
+    applies_when: {运营商有备电要求: true}
+    basis: guess
+    verdict: ok
+    note: 备电时长要按整站功耗和电池容量算，是计算，不是查表
+  - statement: 蓄电池已用年限 <= 5 年才可利旧
+    objects: [蓄电池]
+    kind: hard
+    level: company
+    basis: doc
+    ref: 利旧指导书 4.2
+    verdict: fixed
+    was: 蓄电池已用年限 <= 8 年才可利旧
+    note: 指导书写 8 年，但近几年这批电池到第 6 年容量普遍掉得厉害，项目上一律按 5 年。是否改指导书待定
+  - statement: 原机柜锈蚀等级 >= 3 级时不利旧
+    objects: [原机柜]
+    kind: hard
+    level: company
+    basis: doc
+    ref: 利旧指导书 3.4
+    verdict: removed
+    note: 这类室内站不用看锈蚀；室外柜才看。这条要挪到室外柜的决策卡里
+
+actions:
+  - when: 热耗、U 数、空开都满足
+    do: 利旧，输出空开分配表
+    reads: [原机柜, 新增设备]
+    writes: [空开分配表]
+    basis: doc
+    ref: 利旧指导书 3.1
+    verdict: ok
+  - when: 只是 U 数不够
+    do: 旁边加一个小机柜，散热和空开仍按原机柜核对
+    reads: [原机柜, 新增设备]
+    writes: [机柜方案]
+    basis: case
+    ref: S-01
+    verdict: ok
+  - when: 散热不够
+    do: 换柜，并把风险写进报告
+    reads: [原机柜, 新增设备]
+    writes: [机柜方案, 风险说明]
+    basis: guess
+    verdict: fixed
+    was: 散热不够时加装风扇
+    note: 加风扇要动原机柜，现场一般不允许，直接换柜
+
+open_questions:
+  - 第三方机柜没有铭牌时，散热能力怎么取值
+  - 电池 5 年的规定要不要推动改进指导书

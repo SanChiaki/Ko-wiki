@@ -10,8 +10,9 @@
 - 人要你把一份资料学进知识库。
 - 人问的问题可能在知识库里有答案，或者要你参考知识库做决定。
 - 人要你给知识库做体检。
+- 人要你访谈专家、整理决策卡（DORA 访谈）。
 
-遇到这些事，先完整读 `kowiki/AGENTS.md`，再照里面指的手册做。用 `python3 -m kowiki where` 找到知识库的位置。支持 skill 的 harness 可以直接用 `kowiki/skills/` 下的三个 skill：`kowiki-ingest`、`kowiki-query`、`kowiki-lint`。它们已经链接到通用的 `.agents/skills/` 和 Claude Code 的 `.claude/skills/`。
+遇到这些事，先完整读 `kowiki/AGENTS.md`，再照里面指的手册做。用 `python3 -m kowiki where` 找到知识库的位置。支持 skill 的 harness 可以直接用 `kowiki/skills/` 下的四个 skill：`kowiki-ingest`、`kowiki-query`、`kowiki-lint`、`kowiki-interview`。它们已经链接到通用的 `.agents/skills/` 和 Claude Code 的 `.claude/skills/`。
 <!-- ko-wiki:end -->
 
 ## 本仓库自己的规则

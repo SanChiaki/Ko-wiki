@@ -517,12 +517,123 @@ class DashboardTests(Base):
 class SkillTests(unittest.TestCase):
     def test_every_skill_is_exposed_in_both_skill_directories(self):
         names = sorted(p.name for p in (PKG / "skills").iterdir() if (p / "SKILL.md").is_file())
-        self.assertEqual(names, ["kowiki-ingest", "kowiki-lint", "kowiki-query"])
+        self.assertEqual(names, ["kowiki-ingest", "kowiki-interview", "kowiki-lint", "kowiki-query"])
         for folder in (".agents", ".claude"):
             for name in names:
                 text = (REPO / folder / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
                 self.assertEqual(text, (PKG / "skills" / name / "SKILL.md").read_text(encoding="utf-8"))
                 self.assertIn(f"name: {name}\n", text)
+
+
+class DoraTests(unittest.TestCase):
+    EXAMPLE = PKG / "dora" / "example-cabinet-reuse.yaml"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.dir = self.tmp / "dora"
+        (self.dir / "cards").mkdir(parents=True)
+        shutil.copy(self.EXAMPLE, self.dir / "cards" / "cabinet-reuse.yaml")
+
+    def card(self, card_id, text):
+        (self.dir / "cards" / f"{card_id}.yaml").write_text(text, encoding="utf-8")
+
+    def check_codes(self):
+        from kowiki import dora
+        return {p.code for p in dora.check(self.dir)[0] if p.level == "error"}
+
+    def test_example_and_template_pass(self):
+        from kowiki import dora
+        problems, summary = dora.check(self.dir)
+        self.assertEqual([str(p) for p in problems], [])
+        cats = summary["cabinet-reuse.yaml"]["categories"]
+        self.assertEqual({k: v for k, v in cats.items() if v}, {"both": 7, "expert_only": 3, "doc_only": 1, "conflict": 1})
+        shutil.copy(PKG / "dora" / "card-template.yaml", self.dir / "cards" / "example-decision.yaml")
+        self.assertEqual(self.check_codes(), set())
+
+    def test_confirmed_card_needs_every_item_answered(self):
+        text = self.EXAMPLE.read_text(encoding="utf-8").replace("    verdict: ok\n  - name: 新增设备", "    verdict: \"\"\n  - name: 新增设备", 1)
+        self.card("cabinet-reuse", text)
+        self.assertIn("card-unconfirmed", self.check_codes())
+
+    def test_fixed_needs_was_and_note(self):
+        self.card("x", "id: x\ndecision: d\nstatus: interviewing\nobjects:\n  - {name: A, basis: doc, ref: r, verdict: fixed}\n")
+        self.assertIn("card-verdict", self.check_codes())
+
+    def test_merge_refuses_broken_cards(self):
+        self.card("bad", "id: other\ndecision: d\nstatus: draft\n")
+        code, _ = run("dora", "merge", "--dir", str(self.dir))
+        self.assertEqual(code, 2)
+        self.assertFalse((self.dir / "ontology.draft.yaml").exists())
+
+    def test_merge_joins_aliases_and_reports_duplicates_and_conflicts(self):
+        import yaml
+        self.card("power-reuse", """id: power-reuse
+decision: 原电源能否利旧
+status: confirmed
+done_when: 给出利旧或扩容
+confirmed_by: [E2]
+confirmed_on: 2026-12-02
+objects:
+  - name: 旧机柜
+    keys: [{name: 空开路数与规格, source: 勘测}, {name: 散热能力, unit: kW}]
+    basis: expert
+    verdict: added
+  - name: 原电源
+    keys: [{name: 剩余容量, unit: A}]
+    basis: doc
+    ref: 指导书
+    verdict: ok
+  - name: 原电源模块
+    keys: [{name: 剩余容量, unit: A}, {name: 模块数}]
+    basis: guess
+    verdict: ok
+  - name: 草稿里猜错的
+    basis: guess
+    verdict: removed
+    note: 不用看
+relations:
+  - statement: 新增设备热耗之和 <=  原机柜散热能力
+    objects: [旧机柜]
+    kind: hard
+    level: company
+    basis: expert
+    verdict: added
+actions: []
+""")
+        code, out = run("dora", "merge", "--dir", str(self.dir))
+        self.assertEqual(code, 0)
+        draft = yaml.safe_load((self.dir / "ontology.draft.yaml").read_text(encoding="utf-8"))
+        names = [o["name"] for o in draft["objects"]]
+        self.assertEqual(names.count("原机柜"), 1)          # 旧机柜 is an alias on the first card
+        self.assertNotIn("旧机柜", names)
+        self.assertNotIn("草稿里猜错的", names)
+        cabinet = next(o for o in draft["objects"] if o["name"] == "原机柜")
+        self.assertEqual(cabinet["cards"], ["cabinet-reuse", "power-reuse"])
+        rel = next(r for r in draft["relations"] if r["statement"].startswith("新增设备热耗"))
+        self.assertEqual(rel["cards"], ["cabinet-reuse", "power-reuse"])
+        self.assertNotIn("原机柜锈蚀等级 >= 3 级时不利旧", [r["statement"] for r in draft["relations"]])
+        report = (self.dir / "merge-report.md").read_text(encoding="utf-8")
+        self.assertIn("“原电源”和“原电源模块”", report)
+        self.assertIn("层级不一致", report)
+        self.assertIn("单位不一致", report)
+        self.assertEqual(draft["version"], 1)
+
+    def test_merge_diffs_against_approved_version(self):
+        import yaml
+        run("dora", "merge", "--dir", str(self.dir))
+        (self.dir / "ontology.draft.yaml").rename(self.dir / "ontology.yaml")
+        code, out = run("dora", "merge", "--dir", str(self.dir))
+        draft = yaml.safe_load((self.dir / "ontology.draft.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(draft["version"], 2)
+        self.assertIn("## 新对象（0）", out)
+        self.assertIn("## 新关系（0）", out)
+
+    def test_dora_does_not_need_a_knowledge_base(self):
+        env = {k: v for k, v in os.environ.items() if k != "KOWIKI_HOME"}
+        result = subprocess.run([sys.executable, "-m", "kowiki", "dora", "check", "--dir", str(self.dir)],
+                                cwd=REPO, capture_output=True, text=True, env={**env, "HOME": str(self.tmp)})
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":
