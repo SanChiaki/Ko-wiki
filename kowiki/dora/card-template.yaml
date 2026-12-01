@@ -5,6 +5,9 @@
 #   verdict  专家的结论：ok 对 / fixed 改过 / removed 不成立或不用 / added 新补。草稿阶段不填
 #   was      verdict 为 fixed 时，改之前的写法
 #   note     专家给的理由（fixed、removed 时必填）
+# 卡片引用知识本体（项目的 dora/knowledge.yaml，例子见 kowiki/dora/example-knowledge.yaml），不重新定义：
+#   对象写 class 指向知识本体的类，keys 用那个类的属性；关系的 properties 写“对象.属性”；
+#   动作的 equipment 写要用到的设备类。知识本体里没有的，dora check 会列成知识缺口。
 
 id: example-decision            # 小写字母、数字、连字符，和文件名一致
 decision: 这里写要做的决定，一句话
@@ -15,9 +18,11 @@ case: ""                        # 访谈围绕的真实案例代号
 expert: ""                      # 专家代号，不写真名
 confirmed_by: []                # status 为 confirmed 时必填
 confirmed_on: ""                # 同上，YYYY-MM-DD
+depends_on: []                  # 上游决策：[{card: 上游卡片 id, takes: 用到它的哪个结果}]
 
 objects:
-  - name: 对象名
+  - name: 对象名                # 对象在这个决策里的角色，比如“原机柜”“新增设备”
+    class: ""                   # 它是知识本体里的哪一类，比如“机柜”
     aliases: []                 # 别的叫法，合并时用来去重
     keys:                       # 要看的关键属性
       - {name: 属性名, unit: "", source: 数据从哪里来}
@@ -29,6 +34,7 @@ objects:
 relations:
   - statement: 写成能检查的一句话，比如“A 之和 <= B”
     objects: [对象名]           # 涉及哪些对象（写 objects 里的 name）
+    properties: []              # 用到哪些属性，写成“对象名.属性名”
     kind: hard                  # hard 硬约束 / preference 偏好 / calculation 要代入数值算的
     level: product              # product 产品规则 / company 公司默认规则 / project 项目规则
     applies_when: {}            # 适用条件
@@ -42,7 +48,8 @@ actions:
   - when: 什么情况下
     do: 怎么做
     reads: [对象名]             # 读哪些对象
-    writes: []                  # 写出什么结果
+    writes: []                  # 写出什么结果（下游决策的 depends_on 会引用它）
+    equipment: []               # 要用到的设备类（知识本体里的类），比如“热交换器”
     basis: guess
     ref: ""
     verdict: ""

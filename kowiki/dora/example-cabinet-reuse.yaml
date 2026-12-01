@@ -5,6 +5,9 @@
 #   只有专家说 空开路数要逐路核对（expert + added），备电按运营商要求（guess + ok）
 #   只有文档写 锈蚀等级（doc + removed）
 #   两边冲突   电池年限（doc + fixed）
+# 卡片引用知识本体（kowiki/dora/example-knowledge.yaml），不重新定义：
+#   对象的 class 指向知识本体里的类，keys 用类的属性；关系的 properties 写“对象.属性”；
+#   动作的 equipment 指向要用到的设备类。它依赖上游的“产品配置”决策给出的新增设备清单。
 
 id: cabinet-reuse
 decision: 原站机柜能否利旧
@@ -15,9 +18,12 @@ case: 搬迁站 S-01
 expert: E1
 confirmed_by: [E1]
 confirmed_on: 2026-12-01
+depends_on:
+  - {card: product-config, takes: 新增设备清单}
 
 objects:
   - name: 原机柜
+    class: 机柜
     aliases: [旧机柜]
     keys:
       - {name: 剩余U数, unit: U, source: 勘测}
@@ -27,6 +33,7 @@ objects:
     ref: 利旧指导书 3.1
     verdict: ok
   - name: 新增设备
+    class: 设备
     keys:
       - {name: 高度, unit: U, source: 产品文档}
       - {name: 热耗, unit: W, source: 产品文档}
@@ -35,6 +42,7 @@ objects:
     ref: 产品文档
     verdict: ok
   - name: 蓄电池
+    class: 蓄电池
     keys:
       - {name: 容量, unit: Ah, source: 勘测}
       - {name: 已用年限, unit: 年, source: 勘测}
@@ -45,6 +53,7 @@ objects:
 relations:
   - statement: 新增设备热耗之和 <= 原机柜散热能力
     objects: [新增设备, 原机柜]
+    properties: [新增设备.热耗, 原机柜.散热能力]
     kind: hard
     level: product
     basis: doc
@@ -52,6 +61,7 @@ relations:
     verdict: ok
   - statement: 新增设备高度之和 <= 原机柜剩余U数
     objects: [新增设备, 原机柜]
+    properties: [新增设备.高度, 原机柜.剩余U数]
     kind: hard
     level: product
     basis: doc
@@ -59,6 +69,7 @@ relations:
     verdict: ok
   - statement: 利旧时按原机柜空开逐路分配给新增设备，每路额定电流 >= 该设备最大电流
     objects: [原机柜, 新增设备]
+    properties: [原机柜.空开路数与规格, 新增设备.最大电流]
     kind: hard
     level: project
     exceptions: [空开路数不够时，加装分路配电单元，不换柜]
@@ -75,6 +86,7 @@ relations:
     note: 备电时长要按整站功耗和电池容量算，是计算，不是查表
   - statement: 蓄电池已用年限 <= 5 年才可利旧
     objects: [蓄电池]
+    properties: [蓄电池.已用年限]
     kind: hard
     level: company
     basis: doc
@@ -107,13 +119,14 @@ actions:
     ref: S-01
     verdict: ok
   - when: 散热不够
-    do: 换柜，并把风险写进报告
+    do: 先加装热交换器；装不下或加装后仍不够，再换柜，并把风险写进报告
     reads: [原机柜, 新增设备]
     writes: [机柜方案, 风险说明]
+    equipment: [热交换器]
     basis: guess
     verdict: fixed
-    was: 散热不够时加装风扇
-    note: 加风扇要动原机柜，现场一般不允许，直接换柜
+    was: 散热不够就换柜
+    note: 多数站加装热交换器就够，比换柜省；S-01 就是这样处理的
 
 open_questions:
   - 第三方机柜没有铭牌时，散热能力怎么取值

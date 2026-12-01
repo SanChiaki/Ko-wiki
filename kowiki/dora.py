@@ -16,6 +16,7 @@ import yaml
 from .core import ID_PATTERN, Problem
 
 CARDS_DIR = "cards"
+KNOWLEDGE = "knowledge.yaml"
 APPROVED = "ontology.yaml"
 DRAFT = "ontology.draft.yaml"
 REPORT = "merge-report.md"
@@ -57,6 +58,83 @@ def load(folder: Path) -> list[tuple[Path, object]]:
         except yaml.YAMLError as exc:
             cards.append((path, exc))
     return cards
+
+
+def load_knowledge(folder: Path):
+    """The knowledge ontology the cards point at: classes and their properties. None when there is none yet."""
+    path = folder / KNOWLEDGE
+    if not path.exists():
+        return None
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    classes = data.get("classes") or {}
+    return classes if isinstance(classes, dict) else {}
+
+
+def _class_lookup(knowledge) -> dict[str, str]:
+    """Every class name and alias -> the class name."""
+    out = {}
+    for name, cls in (knowledge or {}).items():
+        out[_norm(name)] = str(name)
+        for alias in (cls or {}).get("aliases") or []:
+            out[_norm(alias)] = str(name)
+    return out
+
+
+def _properties(knowledge, cls: str) -> set[str]:
+    return {_norm(p) for p in ((knowledge or {}).get(cls) or {}).get("properties") or {}}
+
+
+def references(card: dict, knowledge) -> tuple[list[dict], list[str]]:
+    """What a card points at in the knowledge ontology, and what it points at that is not there (gaps).
+
+    Each reference is {kind: class|property, name, where}; gaps are readable lines for a proposal.
+    """
+    lookup = _class_lookup(knowledge)
+    refs, gaps = [], []
+    roles = {}
+    for obj in _live(card.get("objects")):
+        cls = obj.get("class")
+        for n in _names(obj):
+            roles[_norm(n)] = cls
+        if not cls:
+            continue
+        known = lookup.get(_norm(cls))
+        refs.append({"kind": "class", "name": known or str(cls), "where": obj.get("name")})
+        cname = known or str(cls)
+        if knowledge is not None and not known:
+            gaps.append(f"类“{cls}”（卡片 {card.get('id')} 的对象“{obj.get('name')}”）")
+        for k in obj.get("keys") or []:
+            if not isinstance(k, dict) or not k.get("name"):
+                continue
+            refs.append({"kind": "property", "name": f"{cname}.{k['name']}", "where": obj.get("name")})
+            if knowledge is not None and (not known or _norm(k["name"]) not in _properties(knowledge, known)):
+                unit = f"，单位 {k['unit']}" if k.get("unit") else ""
+                gaps.append(f"属性“{cname}.{k['name']}”{unit}（卡片 {card.get('id')} 的对象“{obj.get('name')}”）")
+    for rel in _live(card.get("relations")):
+        for ref in rel.get("properties") or []:
+            role, _, prop = str(ref).partition(".")
+            cls = roles.get(_norm(role))
+            if cls:
+                known = lookup.get(_norm(cls))
+                cname = known or str(cls)
+                refs.append({"kind": "property", "name": f"{cname}.{prop}", "where": rel.get("statement")})
+                if knowledge is not None and (not known or _norm(prop) not in _properties(knowledge, known)):
+                    gaps.append(f"属性“{cname}.{prop}”（卡片 {card.get('id')} 的关系“{rel.get('statement')}”）")
+    for act in _live(card.get("actions")):
+        for eq in act.get("equipment") or []:
+            known = lookup.get(_norm(eq))
+            refs.append({"kind": "class", "name": known or str(eq), "where": act.get("do")})
+            if knowledge is not None and not known:
+                gaps.append(f"类“{eq}”（卡片 {card.get('id')} 的动作“{act.get('do')}”用到的设备）")
+    return refs, _dedupe(gaps)
+
+
+def _dedupe(gaps: list[str]) -> list[str]:
+    """One line per missing class or property: the first place it was seen."""
+    out = {}
+    for g in gaps:
+        out.setdefault(g.split("（")[0].split("，")[0], g)
+    return list(out.values())
 
 
 def _names(obj: dict) -> list[str]:
@@ -142,6 +220,15 @@ def check_card(path: Path, card) -> list[Problem]:
             if status == "draft" and verdict:
                 warn("card-status", f"{label} 已有专家结论，卡片 status 还是 draft")
 
+    for n, dep in enumerate(card.get("depends_on") or [], 1):
+        if not isinstance(dep, dict) or not dep.get("card"):
+            err("card-field", f"depends_on[{n}] 要写 card（上游决策卡的 id）和 takes（用到它的哪个结果）")
+    for n, rel in enumerate(card.get("relations") or [], 1):
+        if isinstance(rel, dict):
+            for ref in rel.get("properties") or []:
+                role = str(ref).partition(".")[0]
+                if "." not in str(ref) or role not in known:
+                    warn("card-property-ref", f"relations[{n}] 的 properties 要写成“对象.属性”，对象 {role} 不在这张卡的 objects 里")
     for section in ("relations", "actions"):
         for n, item in enumerate(card.get(section) or [], 1):
             if not isinstance(item, dict):
@@ -158,6 +245,11 @@ def check(folder: Path) -> tuple[list[Problem], dict]:
     seen: dict[str, str] = {}
     summary: dict[str, dict] = {}
     cards = load(folder)
+    try:
+        knowledge = load_knowledge(folder)
+    except yaml.YAMLError as exc:
+        problems.append(Problem("error", "knowledge-yaml", KNOWLEDGE, f"YAML 解析失败：{exc}"))
+        knowledge = {}
     if not cards:
         problems.append(Problem("warning", "card-none", str(folder / CARDS_DIR), "没有找到决策卡"))
     for path, card in cards:
@@ -175,6 +267,18 @@ def check(folder: Path) -> tuple[list[Problem], dict]:
                 if isinstance(item, dict):
                     counts[category(item)] += 1
         summary[path.name] = {"status": card.get("status"), "categories": counts}
+        if knowledge is not None:
+            for gap in references(card, knowledge)[1]:
+                problems.append(Problem("warning", "knowledge-gap", path.name, f"知识本体里没有 {gap}：问清后提议补进 {KNOWLEDGE}"))
+            for n, obj in enumerate(_live(card.get("objects")), 1):
+                if not obj.get("class"):
+                    problems.append(Problem("info", "card-no-class", path.name, f"对象“{obj.get('name')}”没有写 class，不知道它是知识本体里的哪一类"))
+    ids = set(seen)
+    for path, card in cards:
+        if isinstance(card, dict):
+            for dep in card.get("depends_on") or []:
+                if isinstance(dep, dict) and dep.get("card") and dep["card"] not in ids:
+                    problems.append(Problem("warning", "card-depends", path.name, f"依赖的决策卡 {dep['card']} 还不存在：这是一个还没访谈的决策点"))
     return problems, summary
 
 
@@ -261,6 +365,18 @@ def merge(folder: Path) -> tuple[dict, list[str]]:
                     slot["exceptions"].append(e)
             slot["cards"].append(card["id"])
 
+    knowledge = load_knowledge(folder)
+    gaps, used = [], {}
+    for card in cards:
+        refs, card_gaps = references(card, knowledge if knowledge is not None else {})  # no file yet: everything is a proposal
+        gaps += card_gaps
+        for r in refs:
+            if r["kind"] == "class":
+                used.setdefault(r["name"], [])
+                if card["id"] not in used[r["name"]]:
+                    used[r["name"]].append(card["id"])
+    unused = [str(c) for c in (knowledge or {}) if str(c) not in used]
+
     decisions = []
     for card in cards:
         actions = [{"when": a["when"], "do": a["do"], "reads": to_canon(a.get("reads")), "writes": list(a.get("writes") or [])}
@@ -269,15 +385,60 @@ def merge(folder: Path) -> tuple[dict, list[str]]:
             "id": card["id"], "decision": card["decision"], "element": card.get("element") or "",
             "done_when": card.get("done_when") or "",
             "objects": to_canon(o["name"] for o in _live(card.get("objects"))), "actions": actions,
+            "depends_on": [dict(d) for d in card.get("depends_on") or [] if isinstance(d, dict)],
         })
+    order, cycle = _order(decisions)
 
     draft = {
         "version": int(approved.get("version") or 0) + 1,
         "generated_on": date.today().isoformat(),
         "generated_from": [c["id"] for c in cards],
         "objects": objects, "relations": list(relations.values()), "decisions": decisions,
+        "decision_order": order,
+        "knowledge_used_by": used,
     }
-    return draft, _report(draft, approved, conflicts, len(cards))
+    extra = {"gaps": _dedupe(gaps), "unused": unused, "has_knowledge": knowledge is not None,
+             "cycle": cycle, "clashes": _property_clashes(cards, knowledge)}
+    return draft, _report(draft, approved, conflicts, len(cards), extra)
+
+
+def _order(decisions: list[dict]) -> tuple[list[str], list[str]]:
+    """Upstream decisions first. Returns (order, ids caught in a cycle)."""
+    ids = {d["id"] for d in decisions}
+    deps = {d["id"]: [x["card"] for x in d["depends_on"] if x.get("card") in ids] for d in decisions}
+    order, done = [], set()
+    while len(done) < len(deps):
+        ready = [i for i in deps if i not in done and all(x in done for x in deps[i])]
+        if not ready:
+            return order, sorted(i for i in deps if i not in done)
+        for i in ready:
+            order.append(i)
+            done.add(i)
+    return order, []
+
+
+def _property_clashes(cards: list[dict], knowledge) -> list[str]:
+    """Different hard rules on the same property, from different cards, under the same conditions."""
+    lookup = _class_lookup(knowledge)
+    seen: dict[str, list] = {}
+    for card in cards:
+        roles = {}
+        for obj in _live(card.get("objects")):
+            for n in _names(obj):
+                roles[_norm(n)] = lookup.get(_norm(obj.get("class") or ""), obj.get("class") or n)
+        for rel in _live(card.get("relations")):
+            for ref in rel.get("properties") or []:
+                role, _, prop = str(ref).partition(".")
+                key = f"{roles.get(_norm(role), role)}.{prop}"
+                seen.setdefault(key, []).append((card["id"], rel))
+    out = []
+    for key, rows in seen.items():
+        for i, (ca, ra) in enumerate(rows):
+            for cb, rb in rows[i + 1:]:
+                same_when = (ra.get("applies_when") or {}) == (rb.get("applies_when") or {})
+                if ca != cb and same_when and _norm(ra["statement"]) != _norm(rb["statement"]):
+                    out.append(f"{key}：卡片 {ca} 说“{ra['statement']}”，卡片 {cb} 说“{rb['statement']}”，适用条件相同")
+    return out
 
 
 def _possible_duplicates(objects: list[dict]) -> list[str]:
@@ -296,7 +457,7 @@ def _possible_duplicates(objects: list[dict]) -> list[str]:
     return out
 
 
-def _report(draft: dict, approved: dict, conflicts: list[str], n_cards: int) -> list[str]:
+def _report(draft: dict, approved: dict, conflicts: list[str], n_cards: int, extra: dict) -> list[str]:
     old_objects = {o.get("name"): o for o in approved.get("objects") or []}
     old_names = {_norm(n) for o in old_objects.values() for n in _names(o)}
     old_relations = {_norm(r.get("statement")) for r in approved.get("relations") or []}
@@ -328,6 +489,16 @@ def _report(draft: dict, approved: dict, conflicts: list[str], n_cards: int) -> 
     ]
     lines += block("可能重复的对象：请人判断是不是同一个东西", _possible_duplicates(draft["objects"]))
     lines += block("冲突：请人裁决，或回到卡片找条件上的差别", conflicts)
+    lines += block("同一属性的不同说法：请专家给出各自的适用条件", extra["clashes"])
+    if extra["has_knowledge"]:
+        lines += block(f"知识缺口：卡片用到、知识本体里还没有，提议补进 {KNOWLEDGE}", extra["gaps"])
+        lines += block("没被任何决策用到的知识：可能多余，也可能缺一个决策点", extra["unused"])
+    else:
+        lines += block(f"知识本体的第一批类和属性：还没有 {KNOWLEDGE}，下面是卡片里用到的，人点头后建成第一版", extra["gaps"])
+    order = " → ".join(draft["decision_order"]) or "无"
+    lines += [f"## 决策顺序（上游在前）", "", f"- {order}", ""]
+    if extra["cycle"]:
+        lines += [f"- 循环依赖：{'、'.join(extra['cycle'])}，请人确认哪一边先做", ""]
     lines += block("新对象", new_objects)
     lines += block("已有对象的新属性", new_keys)
     lines += block("新关系", new_relations)

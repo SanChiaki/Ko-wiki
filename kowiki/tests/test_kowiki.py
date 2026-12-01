@@ -545,7 +545,7 @@ class DoraTests(unittest.TestCase):
     def test_example_and_template_pass(self):
         from kowiki import dora
         problems, summary = dora.check(self.dir)
-        self.assertEqual([str(p) for p in problems], [])
+        self.assertEqual([p.code for p in problems], ["card-depends"])  # its upstream card is not written yet
         cats = summary["cabinet-reuse.yaml"]["categories"]
         self.assertEqual({k: v for k, v in cats.items() if v}, {"both": 7, "expert_only": 3, "doc_only": 1, "conflict": 1})
         shutil.copy(PKG / "dora" / "card-template.yaml", self.dir / "cards" / "example-decision.yaml")
@@ -628,6 +628,52 @@ actions: []
         self.assertEqual(draft["version"], 2)
         self.assertIn("## 新对象（0）", out)
         self.assertIn("## 新关系（0）", out)
+
+    def test_knowledge_gaps_unused_classes_and_order(self):
+        from kowiki import dora
+        shutil.copy(PKG / "dora" / "example-knowledge.yaml", self.dir / "knowledge.yaml")
+        problems, _ = dora.check(self.dir)
+        self.assertNotIn("knowledge-gap", {p.code for p in problems})
+        self.card("product-config", """id: product-config
+decision: 新增哪些设备
+status: confirmed
+done_when: 给出新增设备清单
+confirmed_by: [E3]
+confirmed_on: 2026-12-02
+objects:
+  - {name: 目标配置, class: 小区规划, keys: [{name: 小区数}], basis: doc, ref: HLD, verdict: ok}
+  - {name: 新增设备, class: 设备, keys: [{name: 重量, unit: kg}], basis: expert, verdict: added}
+relations:
+  - statement: 新增设备热耗 <= 1000
+    objects: [新增设备]
+    properties: [新增设备.热耗]
+    kind: hard
+    level: project
+    basis: expert
+    verdict: added
+actions:
+  - {when: 总是, do: 输出新增设备清单, reads: [目标配置], writes: [新增设备清单], equipment: [合路器], basis: doc, ref: HLD, verdict: ok}
+""")
+        gaps = {p.message for p in dora.check(self.dir)[0] if p.code == "knowledge-gap"}
+        self.assertTrue(any("类“小区规划”" in g for g in gaps))
+        self.assertTrue(any("属性“设备.重量”" in g for g in gaps))
+        self.assertTrue(any("类“合路器”" in g for g in gaps))
+        draft, lines = dora.merge(self.dir)
+        report = "\n".join(lines)
+        self.assertEqual(draft["decision_order"], ["product-config", "cabinet-reuse"])
+        self.assertIn("- 电源", report)                       # no decision looks at it
+        self.assertEqual(sorted(draft["knowledge_used_by"]["设备"]), ["cabinet-reuse", "product-config"])
+        self.assertIn("设备.热耗：卡片", report)                 # two cards, same property, same conditions
+
+    def test_first_knowledge_version_is_proposed_from_cards(self):
+        from kowiki import dora
+        _, lines = dora.merge(self.dir)
+        report = "\n".join(lines)
+        self.assertIn("知识本体的第一批类和属性", report)
+        self.assertIn("类“机柜”", report)
+        self.assertIn("类“热交换器”", report)
+        self.assertIn("属性“机柜.散热能力”，单位 W", report)
+        self.assertIn("属性“设备.最大电流”", report)   # only named in a relation
 
     def test_dora_does_not_need_a_knowledge_base(self):
         env = {k: v for k, v in os.environ.items() if k != "KOWIKI_HOME"}
