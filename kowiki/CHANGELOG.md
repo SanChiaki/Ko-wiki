@@ -2,6 +2,13 @@
 
 这里记的是 Ko-wiki 本身（规则、手册、本体模板、工具）的改动。知识库的操作日志在知识库目录的 `log.md` 里。
 
+## [2026-12-01] tool | 观测页 dashboard
+
+- 应人的要求，新增 `python3 -m kowiki dashboard`：从知识库文件生成单文件网页 `derived/dashboard.html`，展示三层本体和 wiki 的增长、本体地图、关系词典、知识图谱、跨域同构矩阵、规则与提案、体检结果。页面不联网。
+- `index` 运行时顺带重新生成观测页，所以页面随 wiki 自动更新，不用单独运行 `dashboard`。
+- 增长数据存在 `derived/history.jsonl`，每天一个快照；`index` 运行时顺带记一笔，`dashboard --from-git` 可以从知识库的 git 历史补出过去的快照。
+- `kowiki/AGENTS.md` 的工具列表和 `derived/` 说明各加了一行，本体没有改。
+
 ## [2026-11-29] ontology | 新增关系 about（涉及）
 
 - 人批准了提案 `proposals/about.md`，按其内容在 `schema/ontology.yaml` 加入关系 `about`：定义域证据、决策，值域实体。

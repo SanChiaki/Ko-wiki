@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识库生长观测</title>
+<!-- 由 python3 -m kowiki dashboard 生成，请勿手改。页面不联网，所有数据都在下面的 KOWIKI 变量里。 -->
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --border: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.04); --accent: #257de0;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s0: #9a9a9a;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --good-ink: #006c10;
+  --seq-0: #f1f6fd; --seq-1: #cce3fd; --seq-2: #9dc8f7; --seq-3: #6aabf1; --seq-4: #338ced; --seq-5: #2370cd; --seq-6: #0f4a96;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --axis: #474747;
+    --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05); --accent: #338ced;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s0: #777777; --good-ink: #53c556;
+    --seq-0: #1e2228; --seq-1: #0e3d7e; --seq-2: #1757ac; --seq-3: #2370cd; --seq-4: #338ced; --seq-5: #6aabf1; --seq-6: #b6d5f8;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --axis: #474747;
+  --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05); --accent: #338ced;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s0: #777777; --good-ink: #53c556;
+  --seq-0: #1e2228; --seq-1: #0e3d7e; --seq-2: #1757ac; --seq-3: #2370cd; --seq-4: #338ced; --seq-5: #6aabf1; --seq-6: #b6d5f8;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--ink); font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+a { color: var(--accent); }
+header.top { position: sticky; top: 0; z-index: 10; background: var(--page); border-bottom: 1px solid var(--border); }
+.bar { max-width: 1240px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; }
+.bar h1 { font-size: 17px; margin: 0; }
+.bar .meta { color: var(--ink-2); font-size: 12px; }
+nav { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; margin-left: auto; }
+nav a { color: var(--ink-2); text-decoration: none; }
+nav a:hover { color: var(--ink); }
+main { max-width: 1240px; margin: 0 auto; padding: 8px 16px 60px; }
+section { margin-top: 28px; }
+h2 { font-size: 18px; margin: 0 0 4px; }
+.lead { color: var(--ink-2); margin: 0 0 12px; max-width: 860px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.grid { display: grid; gap: 12px; }
+.g2 { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) { .g2, .g4 { grid-template-columns: minmax(0, 1fr); } nav { margin-left: 0; } }
+@media (min-width: 901px) and (max-width: 1100px) { .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.explain { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) { .explain { grid-template-columns: minmax(0, 1fr); } }
+.explain .card h3 { margin: 0 0 2px; font-size: 15px; }
+.explain .tag { font-size: 12px; color: var(--ink-2); }
+.explain p { margin: 6px 0 0; }
+.sentence { margin-top: 12px; padding: 10px 14px; border-radius: 10px; background: var(--wash); font-size: 15px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); max-width: 100%; overflow-wrap: anywhere; }
+.rel { color: var(--ink-2); padding: 0 4px; white-space: nowrap; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+.kpi .label { color: var(--ink-2); font-size: 12px; }
+.kpi .value { font-size: 26px; font-weight: 600; line-height: 1.2; }
+.kpi .sub { font-size: 12px; color: var(--ink-2); }
+.kpi .up { color: var(--good-ink); }
+.layer { font-size: 11px; color: var(--ink-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+.chart-title { font-weight: 600; }
+.chart-sub { color: var(--ink-2); font-size: 12px; margin-bottom: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); margin: 2px 0 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.legend .line { width: 14px; height: 2px; border-radius: 1px; vertical-align: 3px; }
+svg text { fill: var(--ink-2); font-size: 11px; font-family: inherit; }
+svg .ink { fill: var(--ink); }
+.gridline { stroke: var(--grid); stroke-width: 1; }
+.axisline { stroke: var(--axis); stroke-width: 1; }
+#tip { position: fixed; pointer-events: none; z-index: 50; background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); max-width: 320px; display: none; }
+#tip b { font-weight: 600; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--ink-2); font-weight: 500; font-size: 12px; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.muted td { color: var(--ink-2); }
+.scroll { overflow-x: auto; }
+.minibar { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; background: var(--s1); vertical-align: middle; margin-right: 6px; }
+.minibar.inf { background: var(--s2); border-radius: 0 4px 4px 0; }
+.panel h3 { margin: 0 0 4px; font-size: 16px; }
+.panel .hint { color: var(--ink-2); }
+.panel ul { padding-left: 18px; margin: 6px 0; }
+.panel li { margin: 2px 0; }
+.small { font-size: 12px; color: var(--ink-2); }
+.tree .row { display: grid; grid-template-columns: 150px minmax(0, 1fr) 44px; gap: 8px; align-items: center; padding: 3px 0; cursor: pointer; }
+.tree .row:hover { background: var(--wash); }
+.tree .row.sub .name { padding-left: 18px; color: var(--ink-2); }
+.tree .row.empty { opacity: 0.55; }
+.tree .track { height: 10px; }
+.tree .fill { height: 10px; border-radius: 0 4px 4px 0; }
+.tree .n { text-align: right; font-variant-numeric: tabular-nums; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+.controls label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.controls input[type=search], .controls select { font: inherit; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--ink); }
+#graph, #ontomap { width: 100%; display: block; touch-action: none; }
+#graph { height: 560px; cursor: grab; background: var(--surface); border-radius: 8px; }
+.labels { fill: var(--ink); paint-order: stroke; stroke: var(--surface); }
+svg .labels text { font-size: inherit; pointer-events: none; }
+.matrix td.cell { text-align: center; font-variant-numeric: tabular-nums; cursor: pointer; min-width: 40px; border: 2px solid var(--surface); border-radius: 4px; }
+.matrix td.diag { background: var(--wash); cursor: default; }
+.matrix th.rot { white-space: nowrap; }
+.status { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.status .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+details { border-top: 1px solid var(--grid); padding: 6px 0; }
+details summary { cursor: pointer; }
+details ul { margin: 4px 0 4px; padding-left: 20px; font-size: 13px; }
+.empty-note { color: var(--ink-2); font-style: normal; padding: 18px 0; text-align: center; }
+.events { list-style: none; padding: 0; margin: 0; font-size: 13px; }
+.events li { padding: 4px 0; border-bottom: 1px solid var(--grid); display: grid; grid-template-columns: 92px 64px minmax(0, 1fr); gap: 6px; }
+.events .op { color: var(--ink-2); }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-align: left; }
+@media print { header.top { position: static; } }
+</style>
+</head>
+<body>
+<header class="top"><div class="bar">
+  <h1>知识库生长观测</h1>
+  <span class="meta" id="meta"></span>
+  <nav>
+    <a href="#read">怎么读</a><a href="#growth">增长</a><a href="#map">本体地图</a><a href="#relations">关系词典</a>
+    <a href="#graph-sec">知识图谱</a><a href="#emerge">跨域涌现</a><a href="#rules">推理与提案</a><a href="#health">健康</a>
+  </nav>
+</div></header>
+<main>
+
+<section id="read">
+  <h2>本体就是一套造句规则</h2>
+  <p class="lead">知识库里的每条知识，都是一句“谁 —怎么样→ 谁”。本体规定了能用哪些名词、哪些动词；页面和它们之间的关系，就是用这套规则造出来的句子。</p>
+  <div class="explain">
+    <div class="card"><h3>类型 <span class="layer">TBox</span></h3><div class="tag">名词的种类</div><p id="ex-tbox"></p></div>
+    <div class="card"><h3>关系 <span class="layer">RBox</span></h3><div class="tag">动词，以及动词的规矩</div><p id="ex-rbox"></p></div>
+    <div class="card"><h3>页面与关系 <span class="layer">ABox</span></h3><div class="tag">造出来的句子</div><p id="ex-abox"></p></div>
+  </div>
+  <div class="sentence" id="ex-sentence"></div>
+  <div class="kpis" id="kpis" style="margin-top:14px"></div>
+</section>
+
+<section id="growth">
+  <h2>增长</h2>
+  <p class="lead">三层分开看。健康的样子是：页面和关系（ABox）一直涨；用到的关系种类（RBox）慢慢涨；类型（TBox）几乎不动。如果类型数涨得和页面一样快，说明本体在膨胀，该做一次体检。</p>
+  <div class="grid g4" id="growth-charts"></div>
+  <div class="card" style="margin-top:12px">
+    <div class="chart-title">最近的操作</div>
+    <div class="chart-sub">来自知识库的 log.md，最新的在上面</div>
+    <ul class="events" id="events"></ul>
+  </div>
+</section>
+
+<section id="map">
+  <h2>本体地图</h2>
+  <p class="lead">每个圆点是一个顶层类型，大小代表有多少页面属于它（含子类型）。连线是页面之间实际写过的关系，越粗越多。“出自”几乎每页都有，默认不画，免得盖住别的关系。点圆点或右边的类型名，看它是什么、下面有哪些页面、常和谁连。</p>
+  <div class="grid g2">
+    <div class="card"><div class="controls"><span class="legend" id="family-legend" style="margin:0"></span><label style="margin-left:auto"><input type="checkbox" id="map-src">算上“出自”</label></div><svg id="ontomap" viewBox="0 0 640 560" role="img" aria-label="类型之间的关系地图"></svg></div>
+    <div class="card panel" id="type-panel"></div>
+  </div>
+  <div class="card tree" style="margin-top:12px">
+    <div class="chart-title">类型树</div>
+    <div class="chart-sub">顶层类型冻结（<span id="frozen-n"></span> 个），只有人能改；子类型要经过提案审批。条形是直接属于这个类型的页面数，灰掉的类型还没有页面。</div>
+    <div id="tree"></div>
+  </div>
+</section>
+
+<section id="relations">
+  <h2>关系词典</h2>
+  <p class="lead">每个关系是一个动词。“对称”指 A 对 B 成立，B 对 A 也成立；“传递”指 A→B、B→C 能推出 A→C。人写的关系来自页面的 frontmatter，推出的关系由工具按规则算出，不会写回页面。</p>
+  <div class="card scroll"><div class="legend"><span><i style="background:var(--s1)"></i>人写</span><span><i style="background:var(--s2)"></i>推出</span></div><table id="rel-table"></table></div>
+</section>
+
+<section id="graph-sec">
+  <h2>知识图谱</h2>
+  <p class="lead">所有页面和它们之间的关系。滚轮缩放，拖动平移，点一个页面看它的句子。颜色和形状代表类型大类。</p>
+  <div class="card">
+    <div class="controls" id="graph-controls"></div>
+    <div class="grid g2" style="grid-template-columns:minmax(0,2.2fr) minmax(0,1fr)">
+      <svg id="graph" role="img" aria-label="页面关系网"></svg>
+      <div class="panel" id="node-panel"></div>
+    </div>
+  </div>
+</section>
+
+<section id="emerge">
+  <h2>跨域涌现</h2>
+  <p class="lead">不同领域的两个页面属于同一个模式，工具就推出它们同构。这正是跨领域类比的来源。格子越深，两个领域之间的同构越多；点一个格子看具体是哪些页面、靠哪个模式连起来。</p>
+  <div class="grid g2">
+    <div class="card scroll" id="matrix"></div>
+    <div class="card panel" id="pair-panel"></div>
+  </div>
+</section>
+
+<section id="rules">
+  <h2>推理与提案</h2>
+  <p class="lead">规则的“证据”就是它推出了多少条关系。定义类是满足条件就自动归入的类。提案是 agent 对本体的修改建议，要人批准才生效。</p>
+  <div class="grid g4" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">
+    <div class="card"><div class="chart-title">推理规则</div><table id="rule-table"></table></div>
+    <div class="card"><div class="chart-title">定义类</div><div id="class-list"></div></div>
+    <div class="card"><div class="chart-title">本体提案</div><div id="proposal-list"></div></div>
+  </div>
+</section>
+
+<section id="health">
+  <h2>健康</h2>
+  <p class="lead">这些来自 <code>python3 -m kowiki lint</code>。警告值得处理；提示多半只是提醒。完整的语义体检（矛盾、过时、空白）还要让 agent 按体检手册做。</p>
+  <div class="card" id="health-list"></div>
+</section>
+</main>
+<div id="tip"></div>
+
+<script>
+const KOWIKI = /*__KOWIKI_DATA__*/null;
+(function () {
+"use strict";
+const D = KOWIKI;
+if (!D) { document.querySelector("main").innerHTML = '<p class="empty-note">没有数据。请用 python3 -m kowiki dashboard 生成这个页面。</p>'; return; }
+
+// ---------- helpers ----------
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs || {}) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+const fmt = (n) => (n == null ? "–" : Number(n).toLocaleString("zh-CN"));
+const tip = $("#tip");
+function showTip(html, ev) { tip.innerHTML = html; tip.style.display = "block"; moveTip(ev); }
+function moveTip(ev) { const w = tip.offsetWidth, h = tip.offsetHeight; let x = ev.clientX + 14, y = ev.clientY + 14; if (x + w > innerWidth - 8) x = ev.clientX - w - 14; if (y + h > innerHeight - 8) y = ev.clientY - h - 14; tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px"; }
+function hideTip() { tip.style.display = "none"; }
+function hover(node, html) { node.addEventListener("pointerenter", (e) => showTip(typeof html === "function" ? html() : html, e)); node.addEventListener("pointermove", moveTip); node.addEventListener("pointerleave", hideTip); }
+
+const T = D.types, R = D.relations;
+const nodeById = Object.fromEntries(D.nodes.map((n) => [n.id, n]));
+const typeLabel = (t) => (T[t] ? T[t].label : t);
+const relLabel = (r) => (R[r] ? R[r].label : r);
+const domLabel = (d) => (D.domains[d] ? D.domains[d].label : d);
+const asserted = D.edges.filter((e) => !e.inferred);
+
+// Type families: 11 top-level types are too many colours, so they are grouped into five families; shape repeats the family.
+const FAMILIES = [
+  { id: "idea", label: "想法", types: ["concept", "pattern", "mechanism", "method"], color: "var(--s1)", shape: "circle" },
+  { id: "thing", label: "事物", types: ["entity"], color: "var(--s2)", shape: "square" },
+  { id: "limit", label: "取舍与约束", types: ["tradeoff", "constraint"], color: "var(--s3)", shape: "diamond" },
+  { id: "proof", label: "证据与决策", types: ["evidence", "decision"], color: "var(--s4)", shape: "triangle" },
+  { id: "doc", label: "资料与综述", types: ["source", "synthesis"], color: "var(--s5)", shape: "hexagon" },
+];
+const OTHER = { id: "other", label: "其他", types: [], color: "var(--s0)", shape: "circle" };
+function familyOf(top) { return FAMILIES.find((f) => f.types.includes(top)) || OTHER; }
+function shapePath(shape, r) {
+  const s = r;
+  switch (shape) {
+    case "square": { const a = s * 0.86; return `M${-a},${-a}H${a}V${a}H${-a}Z`; }
+    case "diamond": { const a = s * 1.2; return `M0,${-a}L${a},0L0,${a}L${-a},0Z`; }
+    case "triangle": { const a = s * 1.25; return `M0,${-a}L${a * 0.95},${a * 0.7}L${-a * 0.95},${a * 0.7}Z`; }
+    case "hexagon": { let p = ""; for (let i = 0; i < 6; i++) { const t = Math.PI / 3 * i; p += (i ? "L" : "M") + (s * 1.05 * Math.cos(t)).toFixed(2) + "," + (s * 1.05 * Math.sin(t)).toFixed(2); } return p + "Z"; }
+    default: return `M${-s},0a${s},${s} 0 1,0 ${2 * s},0a${s},${s} 0 1,0 ${-2 * s},0`;
+  }
+}
+function swatch(f, size) { const r = (size || 10) / 2; return `<svg width="${2 * r + 4}" height="${2 * r + 4}" viewBox="${-r - 2} ${-r - 2} ${2 * r + 4} ${2 * r + 4}" style="vertical-align:-2px"><path d="${shapePath(f.shape, r * 0.85)}" fill="${f.color}"/></svg>`; }
+function chipNode(id) { const n = nodeById[id]; if (!n) return `<span class="chip">${esc(id)}</span>`; return `<span class="chip">${swatch(familyOf(n.top), 9)}<button class="link" data-node="${esc(id)}">${esc(n.title)}</button></span>`; }
+function chipType(t) { return `<span class="chip">${swatch(familyOf(T[t] ? T[t].top : t), 9)}${esc(typeLabel(t))}</span>`; }
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-node]"); if (b) { e.preventDefault(); selectNode(b.getAttribute("data-node"), true); } });
+
+$("#meta").textContent = `知识库 ${D.root} · 生成于 ${D.generated}`;
+
+// ---------- explainer ----------
+(function explainer() {
+  const usedTop = Object.keys(T).filter((t) => !T[t].parent && T[t].total > 0).sort((a, b) => T[b].total - T[a].total);
+  const tops = Object.keys(T).filter((t) => !T[t].parent);
+  $("#ex-tbox").innerHTML = `说明一页“是什么”：${tops.slice(0, 5).map(chipType).join(" ")} 等 ${tops.length} 种，另有 ${Object.keys(T).length - tops.length} 个子类型。` +
+    (usedTop.length ? `页面最多的是“${esc(typeLabel(usedTop[0]))}”。` : "");
+  const rs = Object.keys(R).sort((a, b) => (R[b].asserted + R[b].inferred) - (R[a].asserted + R[a].inferred));
+  $("#ex-rbox").innerHTML = `说明两页之间“怎么了”：${rs.slice(0, 4).map((r) => `<span class="chip">${esc(relLabel(r))}</span>`).join(" ")} 等 ${rs.length} 个。有的带规矩，比如“同构于”是对称、可传递的。`;
+  $("#ex-abox").innerHTML = `现在有 ${fmt(D.nodes.length)} 个页面、${fmt(asserted.length)} 条人写的关系，工具又据此推出 ${fmt(D.edges.length - asserted.length)} 条。`;
+  const pick = asserted.find((e) => e.rel === "instance_of") || asserted[0];
+  const iso = D.edges.find((e) => e.inferred && e.rel === "isomorphic_to" && e.rule === "shared-abstraction");
+  let html = "";
+  if (pick) html += `例句：${chipNode(pick.from)}<span class="rel">—${esc(relLabel(pick.rel))}→</span>${chipNode(pick.to)}　读作“${esc(nodeById[pick.from].title)}是${esc(nodeById[pick.to].title)}的一个实例”（${esc(typeLabel(nodeById[pick.from].type))} 属于 ${esc(typeLabel(nodeById[pick.to].type))}）。`;
+  if (iso) html += `<br>推出的句子：${chipNode(iso.from)}<span class="rel">—同构于→</span>${chipNode(iso.to)}　因为两者属于同一个模式，又在不同领域。`;
+  $("#ex-sentence").innerHTML = html || "知识库还是空的。学进第一份资料后，这里会出现例句。";
+})();
+
+// ---------- KPIs ----------
+(function kpis() {
+  const H = D.history, now = H[H.length - 1], prev = H.length > 1 ? H[H.length - 2] : null;
+  const items = [
+    ["页面", "notes", "ABox"], ["人写关系", "asserted_edges", "ABox"], ["推出关系", "inferred_edges", "推理"],
+    ["资料", "sources", "ABox"], ["用到的领域", "domains_used", "ABox", "domains"],
+    ["用到的关系种类", "relations_used", "RBox", "relations"], ["用到的类型", "types_used", "TBox", "types"],
+    ["待审批提案", "proposals_open", "治理"],
+  ];
+  $("#kpis").innerHTML = items.map(([label, key, layer, of]) => {
+    const v = now[key]; const d = prev && prev[key] != null ? v - prev[key] : null;
+    const delta = d ? `<span class="${d > 0 ? "up" : ""}">${d > 0 ? "▲ +" : "▼ "}${fmt(d)}</span> 比 ${esc(prev.date)}` : (prev ? `与 ${esc(prev.date)} 持平` : "首个快照");
+    return `<div class="card kpi"><div class="label">${label}<span class="layer">${layer}</span></div><div class="value">${fmt(v)}${of ? `<span class="small"> / ${fmt(now[of])}</span>` : ""}</div><div class="sub">${delta}</div></div>`;
+  }).join("");
+})();
+
+// ---------- growth (small multiples, one y-axis each) ----------
+(function growth() {
+  const H = D.history;
+  const panels = [
+    { title: "页面与关系", layer: "ABox", sub: "条数", series: [["页面", "notes", "var(--s1)"], ["人写关系", "asserted_edges", "var(--s2)"], ["推出关系", "inferred_edges", "var(--s3)"]] },
+    { title: "资料与领域", layer: "ABox", sub: "个数", series: [["资料", "sources", "var(--s1)"], ["用到的领域", "domains_used", "var(--s2)"]] },
+    { title: "关系种类", layer: "RBox", sub: "定义了几个、用到了几个", series: [["定义的", "relations", "var(--s1)"], ["用到的", "relations_used", "var(--s2)"]] },
+    { title: "类型", layer: "TBox", sub: "定义了几个、用到了几个", series: [["定义的", "types", "var(--s1)"], ["用到的", "types_used", "var(--s2)"]] },
+  ];
+  const box = $("#growth-charts");
+  for (const p of panels) {
+    const card = document.createElement("div"); card.className = "card"; box.appendChild(card);
+    card.innerHTML = `<div class="chart-title">${p.title}<span class="layer">${p.layer}</span></div><div class="chart-sub">${p.sub}</div>` +
+      `<div class="legend">${p.series.map((s) => `<span><i class="line" style="background:${s[2]}"></i>${s[0]}</span>`).join("")}</div>`;
+    const W = 300, Hh = 170, m = { l: 34, r: 10, t: 8, b: 22 };
+    const svg = el("svg", { viewBox: `0 0 ${W} ${Hh}`, width: "100%", role: "img", "aria-label": p.title }, card);
+    const iw = W - m.l - m.r, ih = Hh - m.t - m.b;
+    const ymax = Math.max(1, ...H.flatMap((r) => p.series.map((s) => r[s[1]] || 0)));
+    const nice = niceMax(ymax);
+    const t0 = dayNum(H[0].date), t1 = dayNum(H[H.length - 1].date);
+    const x = (r) => m.l + (t1 === t0 ? iw / 2 : (dayNum(r.date) - t0) / (t1 - t0) * iw);
+    const y = (v) => m.t + ih - (v || 0) / nice * ih;
+    for (let i = 0; i <= 4; i++) { const v = nice / 4 * i; el("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: i ? "gridline" : "axisline" }, svg); el("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = fmt(Math.round(v)); }
+    const ticks = H.length === 1 ? [H[0]] : [H[0], H[H.length - 1]];
+    ticks.forEach((r, i) => { el("text", { x: x(r), y: Hh - 6, "text-anchor": H.length === 1 ? "middle" : (i ? "end" : "start") }, svg).textContent = r.date; });
+    for (const s of p.series) {
+      if (H.length > 1) el("path", { d: H.map((r, i) => (i ? "L" : "M") + x(r).toFixed(1) + "," + y(r[s[1]]).toFixed(1)).join(""), fill: "none", stroke: s[2], "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+      const last = H[H.length - 1];
+      el("circle", { cx: x(last), cy: y(last[s[1]]), r: 4, fill: s[2], stroke: "var(--surface)", "stroke-width": 2 }, svg);
+    }
+    // crosshair + tooltip
+    const cross = el("line", { y1: m.t, y2: m.t + ih, stroke: "var(--axis)", "stroke-dasharray": "3 3", visibility: "hidden" }, svg);
+    const hit = el("rect", { x: m.l, y: m.t, width: iw, height: ih, fill: "transparent" }, svg);
+    hit.addEventListener("pointermove", (ev) => {
+      const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const loc = pt.matrixTransform(svg.getScreenCTM().inverse());
+      let best = H[0]; for (const r of H) if (Math.abs(x(r) - loc.x) < Math.abs(x(best) - loc.x)) best = r;
+      cross.setAttribute("x1", x(best)); cross.setAttribute("x2", x(best)); cross.setAttribute("visibility", "visible");
+      showTip(`<b>${esc(best.date)}</b><br>` + p.series.map((s) => `<span style="color:${s[2]}">■</span> ${s[0]}：${fmt(best[s[1]])}`).join("<br>"), ev);
+    });
+    hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+  }
+  if (H.length === 1) {
+    const n = document.createElement("p"); n.className = "small"; n.style.gridColumn = "1 / -1"; n.style.margin = "0";
+    n.textContent = "目前只有今天一个快照。以后每次运行 index 或 dashboard 都会记一笔（每天一个点）；知识库放在 git 里的话，运行 dashboard --from-git 可以从提交历史补出过去的曲线。";
+    box.appendChild(n);
+  }
+  const ev = D.events.slice().reverse().slice(0, 12);
+  $("#events").innerHTML = ev.length ? ev.map((e) => `<li><span>${esc(e.date)}</span><span class="op">${esc(e.op)}</span><span>${esc(e.target)}</span></li>`).join("") + (D.events.length > 12 ? `<li><span></span><span></span><span class="small">共 ${D.events.length} 条，其余见 log.md</span></li>` : "") : `<li class="small">log.md 里还没有记录</li>`;
+  function dayNum(s) { const t = Date.parse(String(s).slice(0, 10)); return isNaN(t) ? 0 : t / 864e5; }
+  function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(v))); for (const k of [1, 2, 2.5, 5, 10]) if (k * p >= v) return k * p; return 10 * p; }
+})();
+
+// ---------- ontology map ----------
+const tops = Object.keys(T).filter((t) => !T[t].parent);
+let selectedType = null;
+function ontologyMap() {
+  const order = [...FAMILIES.flatMap((f) => f.types.filter((t) => tops.includes(t))), ...tops.filter((t) => !FAMILIES.some((f) => f.types.includes(t)))];
+  $("#family-legend").innerHTML = FAMILIES.map((f) => `<span>${swatch(f, 10)} ${f.label}</span>`).join("");
+  const svg = $("#ontomap"), W = 640, H = 560, cx = W / 2, cy = H / 2 + 12, ring = 168;
+  svg.innerHTML = "";
+  const withSrc = $("#map-src").checked;
+  const pos = {}; order.forEach((t, i) => { const a = -Math.PI / 2 + i / order.length * Math.PI * 2; pos[t] = [cx + ring * Math.cos(a), cy + ring * Math.sin(a), a]; });
+  const maxTotal = Math.max(1, ...order.map((t) => T[t].total));
+  const rad = (t) => 9 + 25 * Math.sqrt(T[t].total / maxTotal);
+  // aggregate asserted edges by top-level type pair
+  const pairs = {};
+  for (const e of asserted) {
+    if (!withSrc && e.rel === "from_source") continue;
+    const a = nodeById[e.from], b = nodeById[e.to]; if (!a || !b) continue;
+    const ta = T[a.type] ? T[a.type].top : a.type, tb = T[b.type] ? T[b.type].top : b.type;
+    const k = ta + ">" + tb; (pairs[k] = pairs[k] || { a: ta, b: tb, n: 0, rels: {} }).n++; pairs[k].rels[e.rel] = (pairs[k].rels[e.rel] || 0) + 1;
+  }
+  const list = Object.values(pairs).filter((p) => pos[p.a] && pos[p.b]);
+  const maxN = Math.max(1, ...list.map((p) => p.n));
+  const defs = el("defs", {}, svg);
+  const mk = el("marker", { id: "arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, markerUnits: "userSpaceOnUse", orient: "auto-start-reverse" }, defs);
+  el("path", { d: "M0,0L10,5L0,10Z", fill: "var(--axis)" }, mk);
+  const gE = el("g", {}, svg), gN = el("g", {}, svg);
+  const edgeEls = [];
+  for (const p of list.sort((x, y) => x.n - y.n)) {
+    const w = 1 + 5 * Math.sqrt(p.n / maxN);
+    const relText = () => Object.entries(p.rels).sort((x, y) => y[1] - x[1]).map(([r, n]) => `${esc(typeLabel(p.a))} —${esc(relLabel(r))}→ ${esc(typeLabel(p.b))}：${n} 条`).join("<br>");
+    let path;
+    if (p.a === p.b) {
+      const [x0, y0, a] = pos[p.a], r0 = rad(p.a), ox = Math.cos(a), oy = Math.sin(a);
+      const bx = x0 + ox * r0, by = y0 + oy * r0, px = -oy, py = ox, L = 26 + r0 * 0.4;
+      path = `M${bx + px * 8},${by + py * 8}C${bx + ox * L + px * 22},${by + oy * L + py * 22} ${bx + ox * L - px * 22},${by + oy * L - py * 22} ${bx - px * 8},${by - py * 8}`;
+    } else {
+      const [x1, y1] = pos[p.a], [x2, y2] = pos[p.b];
+      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+      const mx = (x1 + x2) / 2 - dy / len * len * 0.12, my = (y1 + y2) / 2 + dx / len * len * 0.12; // bend: A→B and B→A separate
+      const s0 = rad(p.a) + 2, s1 = rad(p.b) + 5;
+      const u1 = norm(mx - x1, my - y1), u2 = norm(x2 - mx, y2 - my);
+      path = `M${x1 + u1[0] * s0},${y1 + u1[1] * s0}Q${mx},${my} ${x2 - u2[0] * s1},${y2 - u2[1] * s1}`;
+    }
+    const ln = el("path", { d: path, fill: "none", stroke: "var(--axis)", "stroke-width": w, "stroke-opacity": 0.75, "marker-end": "url(#arrow)" }, gE);
+    const hitp = el("path", { d: path, fill: "none", stroke: "transparent", "stroke-width": Math.max(12, w + 8) }, gE);
+    hover(hitp, () => `<b>${p.n} 条关系</b><br>${relText()}`);
+    edgeEls.push({ p, ln });
+  }
+  for (const t of order) {
+    const [x, y] = pos[t], f = familyOf(t), g = el("g", { transform: `translate(${x},${y})`, style: "cursor:pointer", tabindex: 0, role: "button", "aria-label": typeLabel(t) }, gN);
+    el("path", { d: shapePath(f.shape, rad(t)), fill: f.color, "fill-opacity": T[t].total ? 1 : 0.25, stroke: "var(--surface)", "stroke-width": 2, class: "tnode", "data-t": t }, g);
+    const outward = pos[t][2], lx = Math.cos(outward), ly = Math.sin(outward), gap = rad(t) + (pairs[t + ">" + t] ? 44 + rad(t) * 0.4 : 10);
+    const tx = el("text", { x: lx * gap, y: ly * gap + 4, "text-anchor": Math.abs(lx) < 0.3 ? "middle" : (lx > 0 ? "start" : "end"), class: "ink", "font-size": 13 }, g);
+    tx.textContent = `${typeLabel(t)} ${T[t].total}`;
+    hover(g, () => `<b>${esc(typeLabel(t))}</b>（${t}）${T[t].total} 页<br>${esc(T[t].description)}`);
+    g.addEventListener("click", () => selectType(t));
+    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectType(t); } });
+  }
+  el("text", { x: cx, y: cy - 4, "text-anchor": "middle", class: "ink", "font-size": 14 }, svg).textContent = `${fmt(D.nodes.length)} 页`;
+  el("text", { x: cx, y: cy + 14, "text-anchor": "middle" }, svg).textContent = `${fmt(list.reduce((a, p) => a + p.n, 0))} 条人写关系${withSrc ? "" : "（不含“出自”）"}`;
+  window.__ontoHighlight = (t) => {
+    for (const { p, ln } of edgeEls) { const on = !t || p.a === t || p.b === t; ln.setAttribute("stroke", on && t ? "var(--accent)" : "var(--axis)"); ln.setAttribute("stroke-opacity", on ? 0.85 : 0.15); }
+    svg.querySelectorAll(".tnode").forEach((n) => n.setAttribute("stroke", n.getAttribute("data-t") === t ? "var(--ink)" : "var(--surface)"));
+  };
+  function norm(a, b) { const l = Math.hypot(a, b) || 1; return [a / l, b / l]; }
+  if (selectedType) window.__ontoHighlight(T[selectedType] && T[selectedType].parent ? T[selectedType].top : selectedType);
+}
+ontologyMap();
+$("#map-src").addEventListener("change", ontologyMap);
+
+function selectType(t) {
+  selectedType = t; window.__ontoHighlight(T[t] && T[t].parent ? T[t].top : t);
+  const info = T[t]; const subs = Object.keys(T).filter((s) => T[s].parent === t);
+  const pages = D.nodes.filter((n) => n.type === t || (T[n.type] && T[n.type].parent === t) || (T[n.type] && T[n.type].top === t));
+  const out = {}, inn = {};
+  for (const e of asserted) {
+    const a = nodeById[e.from], b = nodeById[e.to]; if (!a || !b) continue;
+    const inA = pages.includes(a), inB = pages.includes(b);
+    if (inA) { const k = e.rel + ">" + (T[b.type] ? T[b.type].top : b.type); out[k] = (out[k] || 0) + 1; }
+    if (inB) { const k = e.rel + "<" + (T[a.type] ? T[a.type].top : a.type); inn[k] = (inn[k] || 0) + 1; }
+  }
+  const fmtOut = Object.entries(out).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => { const [r, o] = k.split(">"); return `<li>${esc(info.label)} <span class="rel">—${esc(relLabel(r))}→</span> ${esc(typeLabel(o))}　${n} 条</li>`; }).join("");
+  const fmtIn = Object.entries(inn).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, n]) => { const [r, o] = k.split("<"); return `<li>${esc(typeLabel(o))} <span class="rel">—${esc(relLabel(r))}→</span> ${esc(info.label)}　${n} 条</li>`; }).join("");
+  const relsHere = Object.keys(R).filter((r) => R[r].domain.includes(t) || R[r].range.includes(t));
+  $("#type-panel").innerHTML = `<h3>${swatch(familyOf(info.top), 12)} ${esc(info.label)} <span class="small">${esc(t)}${info.parent ? " · " + esc(typeLabel(info.parent)) + "的子类型" : info.frozen ? " · 冻结的顶层类型" : ""}</span></h3>
+    <p>${esc(info.description) || '<span class="hint">没有写判定标准</span>'}</p>
+    ${subs.length ? `<p class="small">子类型：${subs.map((s) => `${esc(typeLabel(s))} ${T[s].count}`).join("、")}</p>` : ""}
+    ${relsHere.length ? `<p class="small">专门给它用的关系：${relsHere.map((r) => esc(relLabel(r))).join("、")}</p>` : ""}
+    ${fmtOut ? `<div class="small">它常这样连出去</div><ul>${fmtOut}</ul>` : ""}
+    ${fmtIn ? `<div class="small">别的页面常这样连到它</div><ul>${fmtIn}</ul>` : ""}
+    <div class="small">${pages.length} 个页面${pages.length > 30 ? "（列出前 30 个）" : ""}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${pages.slice(0, 30).map((n) => chipNode(n.id)).join("")}</div>`;
+}
+(function typePanelDefault() {
+  const busiest = tops.slice().sort((a, b) => T[b].total - T[a].total)[0];
+  if (busiest && T[busiest].total) selectType(busiest); else $("#type-panel").innerHTML = '<h3>类型</h3><p class="hint">点左边的圆点看详情。</p>';
+})();
+
+// ---------- type tree ----------
+(function tree() {
+  $("#frozen-n").textContent = D.governance.frozen.length;
+  const max = Math.max(1, ...Object.values(T).map((t) => t.count));
+  let html = "";
+  const row = (t, sub) => { const f = familyOf(T[t].top); return `<div class="row${sub ? " sub" : ""}${T[t].total ? "" : " empty"}" data-type="${esc(t)}"><span class="name">${sub ? "└ " : swatch(f, 9) + " "}${esc(typeLabel(t))} <span class="small">${esc(t)}</span></span><span class="track"><span class="fill" style="display:block;width:${(T[t].count / max * 100).toFixed(1)}%;min-width:${T[t].count ? 3 : 0}px;background:${f.color}"></span></span><span class="n">${T[t].count}</span></div>`; };
+  for (const t of tops) { html += row(t, false); for (const s of Object.keys(T).filter((x) => T[x].parent === t)) html += row(s, true); }
+  $("#tree").innerHTML = html;
+  $("#tree").addEventListener("click", (e) => { const r = e.target.closest("[data-type]"); if (r) { selectType(r.getAttribute("data-type")); $("#map").scrollIntoView({ behavior: "smooth" }); } });
+})();
+
+// ---------- relation dictionary ----------
+(function relTable() {
+  const rows = Object.keys(R).sort((a, b) => (R[b].asserted + R[b].inferred) - (R[a].asserted + R[a].inferred));
+  const max = Math.max(1, ...rows.map((r) => R[r].asserted + R[r].inferred));
+  const ex = {}; for (const e of asserted) (ex[e.rel] = ex[e.rel] || []).length < 2 && ex[e.rel].push(e);
+  const scope = (list) => (list.length ? list.map(typeLabel).join("、") : "任意");
+  $("#rel-table").innerHTML = `<thead><tr><th>关系</th><th>意思</th><th>从 → 到</th><th>规矩</th><th class="num">人写</th><th class="num">推出</th><th style="min-width:120px"></th><th>例句</th></tr></thead><tbody>` +
+    rows.map((r) => { const v = R[r], tot = v.asserted + v.inferred;
+      const rules = [v.symmetric && "对称", v.transitive && "传递"].filter(Boolean).join("、") || "–";
+      const sample = (ex[r] || []).map((e) => `${chipNode(e.from)}<span class="rel">—${esc(v.label)}→</span>${chipNode(e.to)}`).join("<br>");
+      return `<tr class="${tot ? "" : "muted"}"><td><b>${esc(v.label)}</b><div class="small">${esc(r)}</div></td><td>${esc(v.description)}</td><td class="small">${esc(scope(v.domain))} → ${esc(scope(v.range))}</td><td>${rules}</td><td class="num">${fmt(v.asserted)}</td><td class="num">${fmt(v.inferred)}</td>
+        <td><span class="minibar" style="width:${v.asserted / max * 100}px"></span><span class="minibar inf" style="width:${v.inferred / max * 100}px;margin-left:-6px"></span></td><td>${sample || '<span class="small">还没用过</span>'}</td></tr>`; }).join("") + "</tbody>";
+})();
+
+// ---------- knowledge graph ----------
+let selectNode = () => {};
+(function knowledgeGraph() {
+  const svg = $("#graph"), ctl = $("#graph-controls");
+  const usedDomains = Object.keys(D.domains).filter((d) => D.domains[d].count).sort((a, b) => D.domains[b].count - D.domains[a].count);
+  ctl.innerHTML = FAMILIES.concat([OTHER]).filter((f) => D.nodes.some((n) => familyOf(n.top) === f)).map((f) => `<label><input type="checkbox" data-fam="${f.id}" checked>${swatch(f, 10)}${f.label}</label>`).join("") +
+    `<select id="g-domain"><option value="">全部领域</option>${usedDomains.map((d) => `<option value="${esc(d)}">${esc(domLabel(d))}（${D.domains[d].count}）</option>`).join("")}</select>` +
+    `<label><input type="checkbox" id="g-src">显示“出自”</label><label><input type="checkbox" id="g-inf">显示推出的关系</label><input type="search" id="g-q" placeholder="找页面…" aria-label="找页面">`;
+  if (!D.nodes.length) { svg.outerHTML = '<p class="empty-note">还没有页面</p>'; $("#node-panel").innerHTML = ""; return; }
+  // de-duplicate symmetric inferred pairs for drawing
+  const seen = new Set(); const edges = [];
+  for (const e of D.edges) { const sym = R[e.rel] && R[e.rel].symmetric; const k = sym ? [e.from, e.to].sort().join("|") + e.rel : e.from + "|" + e.to + "|" + e.rel; if (seen.has(k)) continue; seen.add(k); edges.push(e); }
+  const N = D.nodes.map((n, i) => ({ ...n, i, x: 0, y: 0, vx: 0, vy: 0, deg: 0 }));
+  const idx = Object.fromEntries(N.map((n) => [n.id, n]));
+  const E = edges.filter((e) => idx[e.from] && idx[e.to]).map((e) => ({ ...e, s: idx[e.from], t: idx[e.to] }));
+  for (const e of E) if (!e.inferred) { e.s.deg++; e.t.deg++; }
+  // deterministic start: a spiral, then a simple force layout on human-written edges
+  N.forEach((n, i) => { const a = i * 2.399963, r = 12 * Math.sqrt(i + 1); n.x = r * Math.cos(a); n.y = r * Math.sin(a); });
+  const springs = E.filter((e) => !e.inferred);
+  const iters = Math.max(80, Math.min(320, Math.round(90000 / Math.max(1, N.length))));
+  for (let it = 0; it < iters; it++) {
+    const alpha = 1 - it / iters, k = 34;
+    for (let a = 0; a < N.length; a++) for (let b = a + 1; b < N.length; b++) {
+      const p = N[a], q = N[b]; let dx = p.x - q.x, dy = p.y - q.y, d2 = dx * dx + dy * dy || 0.01;
+      if (d2 > 90000) continue; const f = k * k / d2 * alpha * 0.6; p.vx += dx * f; p.vy += dy * f; q.vx -= dx * f; q.vy -= dy * f;
+    }
+    for (const e of springs) { const w = e.rel === "from_source" ? 0.15 : 1, dx = e.t.x - e.s.x, dy = e.t.y - e.s.y, d = Math.hypot(dx, dy) || 0.01, f = (d - 50) / d * 0.06 * alpha * w; e.s.vx += dx * f; e.s.vy += dy * f; e.t.vx -= dx * f; e.t.vy -= dy * f; }
+    for (const n of N) { const gr = n.deg ? 0.004 : 0.03; n.vx -= n.x * gr * alpha; n.vy -= n.y * gr * alpha; const sp = Math.hypot(n.vx, n.vy), cap = 20; if (sp > cap) { n.vx *= cap / sp; n.vy *= cap / sp; } n.x += n.vx; n.y += n.vy; n.vx *= 0.5; n.vy *= 0.5; }
+  }
+  // fit to the bulk of the nodes (2nd to 98th percentile) so a few stragglers do not shrink everything
+  const q = (arr, f) => { const s = arr.slice().sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.max(0, Math.floor(f * (s.length - 1))))]; };
+  const xs = N.map((n) => n.x), ys = N.map((n) => n.y), lo = N.length > 30 ? 0.02 : 0, hi = 1 - lo;
+  const x0 = q(xs, lo), x1 = q(xs, hi), y0 = q(ys, lo), y1 = q(ys, hi), pad = 30;
+  let vb = { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
+  const fit = { ...vb };
+  const pxScale = () => { const r = svg.getBoundingClientRect(); return r.width ? Math.max(vb.w / r.width, vb.h / r.height) : 1; };
+  const s0 = pxScale();
+  const setVB = () => { svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); const s = pxScale(); gL.style.fontSize = 11 * s + "px"; gL.style.strokeWidth = 3 * s + "px"; };
+  svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  const gE = el("g", {}, svg), gN = el("g", {}, svg), gL = el("g", { class: "labels" }, svg);
+  setVB();
+  for (const e of E) e.el = el("line", { x1: e.s.x, y1: e.s.y, x2: e.t.x, y2: e.t.y, stroke: e.inferred ? "var(--s2)" : "var(--axis)", "stroke-width": (e.inferred ? 1 : 1.2) * s0, "stroke-dasharray": e.inferred ? `${4 * s0} ${3 * s0}` : "", "stroke-opacity": 0.7 }, gE);
+  const labelTop = new Set(N.slice().sort((a, b) => b.deg - a.deg).slice(0, Math.min(24, N.length)).map((n) => n.id));
+  for (const n of N) {
+    const f = familyOf(n.top), r = (3.5 + Math.min(6, Math.sqrt(n.deg) * 1.1)) * s0;
+    n.g = el("g", { transform: `translate(${n.x},${n.y})`, style: "cursor:pointer" }, gN);
+    n.shape = el("path", { d: shapePath(f.shape, r), fill: f.color, stroke: "var(--surface)", "stroke-width": 1.5 * s0 }, n.g);
+    n.label = el("text", { x: n.x + r + 3 * s0, y: n.y + 4 * s0, class: "node-label" }, gL); n.label.textContent = n.title;
+    hover(n.g, () => `<b>${esc(n.title)}</b><br>${esc(typeLabel(n.type))}${n.domain.length ? " · " + n.domain.map(domLabel).map(esc).join("、") : ""}<br>${esc(n.summary)}`);
+    n.g.addEventListener("click", (ev) => { ev.stopPropagation(); selectNode(n.id, false); });
+  }
+  let current = null;
+  function visible(n) {
+    const fam = familyOf(n.top).id, box = ctl.querySelector(`[data-fam="${fam}"]`);
+    const dom = $("#g-domain").value;
+    return (!box || box.checked) && (!dom || n.domain.includes(dom));
+  }
+  function refresh() {
+    const showInf = $("#g-inf").checked, showSrc = $("#g-src").checked, q = $("#g-q").value.trim().toLowerCase();
+    const shown = (e) => (!e.inferred || showInf) && (e.rel !== "from_source" || showSrc);
+    const near = new Set(); if (current) { near.add(current); for (const e of E) { if (!shown(e)) continue; if (e.s.id === current) near.add(e.t.id); if (e.t.id === current) near.add(e.s.id); } }
+    for (const n of N) {
+      n.vis = visible(n);
+      const match = q && (n.title.toLowerCase().includes(q) || n.id.includes(q));
+      const dim = (current && !near.has(n.id)) || (q && !match);
+      n.g.style.display = n.vis ? "" : "none";
+      n.g.setAttribute("opacity", dim ? 0.18 : 1);
+      n.shape.setAttribute("stroke", n.id === current || match ? "var(--ink)" : "var(--surface)");
+      n.label.style.display = n.vis && ((current ? near.has(n.id) : labelTop.has(n.id)) || match) ? "" : "none";
+    }
+    for (const e of E) {
+      const on = e.s.vis && e.t.vis && shown(e);
+      e.el.style.display = on ? "" : "none";
+      const hot = current && (e.s.id === current || e.t.id === current);
+      e.el.setAttribute("stroke-opacity", current ? (hot ? 0.95 : 0.08) : 0.55);
+      e.el.setAttribute("stroke", hot && !e.inferred ? "var(--accent)" : e.inferred ? "var(--s2)" : "var(--axis)");
+    }
+  }
+  ctl.addEventListener("input", refresh);
+  selectNode = (id, scroll) => {
+    current = id; refresh();
+    const n = idx[id]; if (!n) return;
+    if (scroll) $("#graph-sec").scrollIntoView({ behavior: "smooth" });
+    const outs = E.filter((e) => e.s.id === id), ins = E.filter((e) => e.t.id === id);
+    const line = (e, dir) => `<li>${dir === "out" ? `<span class="rel">—${esc(relLabel(e.rel))}→</span>${chipNode(e.t.id)}` : `${chipNode(e.s.id)}<span class="rel">—${esc(relLabel(e.rel))}→</span>这页`}${e.inferred ? ` <span class="small">推出（${esc(e.rule)}）</span>` : ""}${e.note ? ` <span class="small">${esc(e.note)}</span>` : ""}</li>`;
+    $("#node-panel").innerHTML = `<h3>${swatch(familyOf(n.top), 12)} ${esc(n.title)}</h3><div class="small">${esc(typeLabel(n.type))} · ${esc(n.id)}${n.domain.length ? " · " + n.domain.map(domLabel).map(esc).join("、") : ""}</div>
+      <p>${esc(n.summary) || '<span class="hint">没有一句话摘要</span>'}</p>
+      ${n.classes.length ? `<p class="small">自动归入：${n.classes.map((c) => esc((D.classes.find((x) => x.id === c) || {}).label || c)).join("、")}</p>` : ""}
+      ${outs.length ? `<div class="small">这页说</div><ul>${outs.map((e) => line(e, "out")).join("")}</ul>` : ""}
+      ${ins.length ? `<div class="small">别的页面说</div><ul>${ins.map((e) => line(e, "in")).join("")}</ul>` : ""}
+      ${!outs.length && !ins.length ? '<p class="hint">这页没有和任何页面写过关系。</p>' : ""}
+      <p><button class="link" id="g-clear">取消选中</button></p>`;
+    $("#g-clear").addEventListener("click", () => { current = null; refresh(); nodePanelDefault(); });
+  };
+  function nodePanelDefault() { $("#node-panel").innerHTML = `<h3>点一个页面</h3><p class="hint">右侧会把它的关系念成句子。实线是人写的关系，橙色虚线是工具推出的。</p><p class="small">连接最多的页面：</p><div style="display:flex;flex-wrap:wrap;gap:4px">${N.slice().sort((a, b) => b.deg - a.deg).slice(0, 10).map((n) => chipNode(n.id)).join("")}</div>`; }
+  nodePanelDefault(); refresh();
+  // pan & zoom
+  svg.addEventListener("click", () => { if (current && !dragged) { current = null; refresh(); nodePanelDefault(); } });
+  svg.addEventListener("wheel", (ev) => { ev.preventDefault(); const r = svg.getBoundingClientRect(); const s = Math.max(vb.w / r.width, vb.h / r.height); const mx = vb.x + (ev.clientX - r.left - (r.width - vb.w / s) / 2) * s, my = vb.y + (ev.clientY - r.top - (r.height - vb.h / s) / 2) * s; const z = ev.deltaY > 0 ? 1.15 : 1 / 1.15; vb = { x: mx - (mx - vb.x) * z, y: my - (my - vb.y) * z, w: vb.w * z, h: vb.h * z }; setVB(); }, { passive: false });
+  let drag = null, dragged = false;
+  svg.addEventListener("pointerdown", (ev) => { drag = { x: ev.clientX, y: ev.clientY, vb: { ...vb } }; dragged = false; });
+  addEventListener("pointermove", (ev) => { if (!drag) return; const r = svg.getBoundingClientRect(); const s = Math.max(vb.w / r.width, vb.h / r.height); const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 3) dragged = true; vb = { ...vb, x: drag.vb.x - dx * s, y: drag.vb.y - dy * s }; setVB(); });
+  addEventListener("pointerup", () => { drag = null; setTimeout(() => (dragged = false), 0); });
+  svg.addEventListener("dblclick", () => { vb = { ...fit }; setVB(); });
+})();
+
+// ---------- cross-domain emergence ----------
+(function emergence() {
+  const iso = []; const seen = new Set();
+  for (const e of D.edges) { if (e.rel !== "isomorphic_to") continue; const k = [e.from, e.to].sort().join("|"); if (seen.has(k)) continue; seen.add(k); iso.push(e); }
+  const doms = Object.keys(D.domains).filter((d) => D.domains[d].count).sort((a, b) => D.domains[b].count - D.domains[a].count);
+  const cell = {}; const key = (a, b) => (a < b ? a + "|" + b : b + "|" + a);
+  for (const e of iso) { const a = nodeById[e.from], b = nodeById[e.to]; if (!a || !b) continue; for (const da of a.domain) for (const db of b.domain) { if (da === db) continue; (cell[key(da, db)] = cell[key(da, db)] || []).push(e); } }
+  const max = Math.max(1, ...Object.values(cell).map((v) => v.length));
+  const steps = ["--seq-1", "--seq-2", "--seq-3", "--seq-4", "--seq-5", "--seq-6"];
+  const color = (n) => (n ? `var(${steps[Math.min(steps.length - 1, Math.floor(n / max * (steps.length - 0.01)))]})` : "var(--seq-0)");
+  const ink = (n) => (n && n / max > 0.5 ? "#ffffff" : "var(--ink)");
+  if (doms.length < 2) { $("#matrix").innerHTML = '<p class="empty-note">至少要有两个领域的页面，才谈得上跨域。</p>'; }
+  else {
+    $("#matrix").innerHTML = `<div class="chart-title">领域 × 领域：同构的页面对数</div><div class="chart-sub">共 ${iso.length} 对同构。深色 = 多</div><table class="matrix"><thead><tr><th></th>${doms.map((d) => `<th class="rot small">${esc(domLabel(d))}</th>`).join("")}</tr></thead><tbody>` +
+      doms.map((a) => `<tr><th class="small" style="white-space:nowrap">${esc(domLabel(a))}</th>${doms.map((b) => { if (a === b) return '<td class="cell diag"></td>'; const n = (cell[key(a, b)] || []).length; return `<td class="cell" data-k="${esc(key(a, b))}" style="background:${color(n)};color:${ink(n)}" tabindex="0">${n || ""}</td>`; }).join("")}</tr>`).join("") + "</tbody></table>";
+    $("#matrix").querySelectorAll("td[data-k]").forEach((td) => {
+      const k = td.getAttribute("data-k"), [a, b] = k.split("|"), n = (cell[k] || []).length;
+      hover(td, `<b>${esc(domLabel(a))} ↔ ${esc(domLabel(b))}</b><br>${n} 对同构`);
+      const go = () => showPairs(a, b, cell[k] || []); td.addEventListener("click", go); td.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    });
+  }
+  function bridge(e) { // which pattern links them
+    if (e.rule === "shared-abstraction" && e.because && e.because[0]) { const parts = e.because[0].split(" "); return parts[2]; }
+    return null;
+  }
+  function showPairs(a, b, list) {
+    const groups = {};
+    for (const e of list) { const p = bridge(e) || "（由传递或人写得出）"; (groups[p] = groups[p] || []).push(e); }
+    $("#pair-panel").innerHTML = `<h3>${esc(domLabel(a))} ↔ ${esc(domLabel(b))}</h3>` + (list.length ? Object.entries(groups).sort((x, y) => y[1].length - x[1].length).map(([p, es]) =>
+      `<div class="small" style="margin-top:8px">通过模式 ${nodeById[p] ? chipNode(p) : esc(p)}</div><ul>${es.slice(0, 12).map((e) => `<li>${chipNode(e.from)}<span class="rel">≅</span>${chipNode(e.to)}</li>`).join("")}${es.length > 12 ? `<li class="small">另有 ${es.length - 12} 对</li>` : ""}</ul>`).join("") : '<p class="hint">这两个领域之间还没有同构。</p>');
+  }
+  const cdp = (D.classes.find((c) => c.id === "cross_domain_pattern") || { members: [] }).members;
+  const spread = (id) => { const ds = new Set(); for (const e of asserted) if (e.rel === "instance_of" && e.to === id && nodeById[e.from]) nodeById[e.from].domain.forEach((d) => ds.add(d)); return [...ds]; };
+  $("#pair-panel").innerHTML = `<h3>跨域模式</h3><p class="hint">实例横跨两个以上领域的模式或概念，最值得拿来做类比决策。点左边的格子看具体的页面对。</p>` +
+    (cdp.length ? `<ul>${cdp.map((id) => ({ id, ds: spread(id) })).sort((x, y) => y.ds.length - x.ds.length).slice(0, 15).map(({ id, ds }) => `<li>${chipNode(id)} <span class="small">${ds.length} 个领域：${ds.map(domLabel).map(esc).join("、")}</span></li>`).join("")}</ul>` : '<p class="hint">还没有跨域模式。</p>');
+})();
+
+// ---------- rules, classes, proposals ----------
+(function rules() {
+  const max = Math.max(1, ...D.rules.map((r) => r.count));
+  $("#rule-table").innerHTML = `<thead><tr><th>规则</th><th class="num">推出</th></tr></thead><tbody>` + D.rules.map((r) => `<tr class="${r.count ? "" : "muted"}"><td>${esc(r.description)}<div class="small">${esc(r.id)}</div><span class="minibar inf" style="width:${r.count / max * 100}%;max-width:100%"></span></td><td class="num">${fmt(r.count)}</td></tr>`).join("") + "</tbody>";
+  $("#class-list").innerHTML = D.classes.length ? D.classes.map((c) => `<details${c.members.length ? "" : ""}><summary><b>${esc(c.label)}</b> <span class="small">${c.members.length} 个</span></summary><div class="small">${esc(c.description)}</div><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${c.members.slice(0, 40).map(chipNode).join("")}</div></details>`).join("") : '<p class="hint">本体里没有定义类。</p>';
+  const ST = { open: ["待审批", "var(--warning)"], accepted: ["已采纳", "var(--good)"], rejected: ["已拒绝", "var(--critical)"], withdrawn: ["已撤回", "var(--s0)"] };
+  $("#proposal-list").innerHTML = D.proposals.length ? `<table><thead><tr><th>提案</th><th>种类</th><th>状态</th><th class="num">候选页</th></tr></thead><tbody>${D.proposals.map((p) => { const s = ST[p.status] || [p.status, "var(--s0)"]; return `<tr><td>${esc(p.proposed)}<div class="small">${esc(p.file)}</div></td><td>${p.kind === "relation" ? "关系" : "类型"}</td><td><span class="status"><span class="dot" style="background:${s[1]}"></span>${esc(s[0])}</span></td><td class="num">${p.candidates}</td></tr>`; }).join("")}</tbody></table><p class="small">子类型提案至少要列出 ${esc(D.governance.new_type_min_instances)} 篇会改用它的页面。</p>` : '<p class="hint">没有提案。</p>';
+})();
+
+// ---------- health ----------
+(function health() {
+  const EXPLAIN = {
+    orphan: "孤立页面：没有任何关系或链接连着它",
+    "no-source": "说不清出处",
+    "weak-source": "只依据低可信度的资料",
+    "no-summary": "缺一句话摘要",
+    "link-untyped": "正文链接没有对应的类型关系（多半只是顺带提及）",
+    "duplicate-name": "名字和别的页面重复，可能该合并",
+    "derived-stale": "推理结果过期，要重跑 infer",
+    "index-stale": "索引过期，要重跑 index",
+    "type-underused": "子类型的页面太少，考虑并回父类型",
+    "proposal-threshold": "提案的候选页面不够",
+    "proposal-parent": "提案的父类型不存在",
+    "proposal-format": "提案格式不对",
+  };
+  const LV = { error: ["错误", "var(--critical)", "✕"], warning: ["警告", "var(--serious)", "!"], info: ["提示", "var(--s0)", "i"] };
+  const groups = {};
+  for (const p of D.problems) (groups[p.level + "|" + p.code] = groups[p.level + "|" + p.code] || []).push(p);
+  const conflicts = []; const seen = new Set();
+  for (const e of asserted) if (e.rel === "contradicts") { const k = [e.from, e.to].sort().join("|"); if (!seen.has(k)) { seen.add(k); conflicts.push(e); } }
+  const order = ["error", "warning", "info"];
+  const keys = Object.keys(groups).sort((a, b) => order.indexOf(a.split("|")[0]) - order.indexOf(b.split("|")[0]) || groups[b].length - groups[a].length);
+  let html = `<div class="kpis" style="margin-bottom:10px">${order.map((l) => `<div class="kpi"><div class="label"><span class="status"><span class="dot" style="background:${LV[l][1]}"></span>${LV[l][0]}</span></div><div class="value">${D.problems.filter((p) => p.level === l).length}</div></div>`).join("")}<div class="kpi"><div class="label">标为矛盾的页面对</div><div class="value">${conflicts.length}</div></div></div>`;
+  if (conflicts.length) html += `<details open><summary><b>矛盾</b> <span class="small">${conflicts.length} 对：两边的说法不能同时成立，回答问题时要把两边都摆出来</span></summary><ul>${conflicts.map((e) => `<li>${chipNode(e.from)}<span class="rel">✕</span>${chipNode(e.to)}${e.note ? ` <span class="small">${esc(e.note)}</span>` : ""}</li>`).join("")}</ul></details>`;
+  html += keys.map((k) => { const [lv, code] = k.split("|"), list = groups[k];
+    return `<details><summary><span class="status"><span class="dot" style="background:${LV[lv][1]}"></span>${LV[lv][0]}</span> <b>${esc(EXPLAIN[code] || code)}</b> <span class="small">${list.length} 处 · ${esc(code)}</span></summary><ul>${list.slice(0, 60).map((p) => `<li><span class="small">${esc(p.where)}</span> ${esc(p.message)}</li>`).join("")}${list.length > 60 ? `<li class="small">另有 ${list.length - 60} 处，运行 lint 查看全部</li>` : ""}</ul></details>`; }).join("");
+  if (!D.problems.length && !conflicts.length) html += '<p class="hint">没有发现问题。</p>';
+  $("#health-list").innerHTML = html;
+})();
+})();
+</script>
+</body>
+</html>

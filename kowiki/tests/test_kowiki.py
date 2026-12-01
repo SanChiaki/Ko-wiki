@@ -439,6 +439,81 @@ class HomeTests(unittest.TestCase):
         self.assertIn("init", proc.stderr)
 
 
+class DashboardTests(Base):
+    def page_data(self, html):
+        start = html.index("const KOWIKI = ") + len("const KOWIKI = ")
+        return json.loads(html[start:html.index(";\n", start)])
+
+    def test_dashboard_writes_a_self_contained_page(self):
+        code, out = run("--root", str(self.root), "dashboard")
+        self.assertEqual(code, 0)
+        html = (self.root / "derived" / "dashboard.html").read_text(encoding="utf-8")
+        self.assertNotIn("/*__KOWIKI_DATA__*/", html)
+        self.assertNotIn("http://", html.replace("http://www.w3.org/2000/svg", ""))
+        self.assertNotIn("https://", html)
+        data = self.page_data(html)
+        kb = KB(self.root)
+        self.assertEqual(len(data["nodes"]), len(kb.notes))
+        self.assertEqual(data["types"]["pattern"]["total"], sum(n.type == "pattern" for n in kb.notes.values()))
+        self.assertEqual(data["types"]["entity"]["total"], sum(kb.ontology.is_a(n.type, "entity") for n in kb.notes.values()))
+        self.assertEqual(sum(r["asserted"] for r in data["relations"].values()), len(kb.asserted_triples()))
+        self.assertTrue(any(e["rel"] == "isomorphic_to" and e["inferred"] for e in data["edges"]))
+        self.assertEqual(data["history"][-1]["notes"], len(kb.notes))
+
+    def test_page_text_cannot_break_out_of_the_script(self):
+        self.write("evil", "id: evil\ntitle: \"</script><b>x\"\ntype: concept\ndomain: [business]\nsummary: s\nrelations:\n  from_source: [book]")
+        run("--root", str(self.root), "dashboard")
+        html = (self.root / "derived" / "dashboard.html").read_text(encoding="utf-8")
+        self.assertEqual(html.count("</script>"), 1)
+        self.assertIn("<\\/script><b>x", html)
+
+    def test_history_keeps_one_snapshot_per_day(self):
+        from kowiki import dashboard as dash
+        kb = KB(self.root)
+        dash.record(kb, "2026-01-01")
+        dash.record(kb, "2026-01-02")
+        self.write("extra", "id: extra\ntitle: Extra\ntype: concept\ndomain: [business]\nsummary: s\nrelations:\n  from_source: [book]")
+        dash.record(KB(self.root), "2026-01-02")
+        rows = dash.read_history(KB(self.root))
+        self.assertEqual([r["date"] for r in rows], ["2026-01-01", "2026-01-02"])
+        self.assertEqual(rows[1]["notes"], rows[0]["notes"] + 1)
+
+    def test_index_records_a_snapshot(self):
+        run("--root", str(self.root), "index")
+        self.assertTrue((self.root / "derived" / "history.jsonl").is_file())
+        self.assertTrue((self.root / "derived" / "dashboard.html").is_file())
+        run("--root", str(self.root), "index", "--check")
+        self.assertEqual(len((self.root / "derived" / "history.jsonl").read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_backfill_from_git(self):
+        if shutil.which("git") is None:
+            self.skipTest("git not installed")
+        from kowiki import dashboard as dash
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        git = lambda *a, **kw: subprocess.run(["git", "-C", str(self.tmp), *a], check=True, capture_output=True, env={**env, **kw})
+        # the knowledge base sits in a subfolder of the repository, as it may in practice
+        git("init", "-q")
+        (self.root / "wiki" / "book.md").rename(self.tmp / "book.md")
+        git("add", "-A")
+        git("commit", "-qm", "one", GIT_AUTHOR_DATE="2026-03-01T10:00:00", GIT_COMMITTER_DATE="2026-03-01T10:00:00")
+        (self.tmp / "book.md").rename(self.root / "wiki" / "book.md")
+        git("add", "-A")
+        git("commit", "-qm", "two", GIT_AUTHOR_DATE="2026-03-05T10:00:00", GIT_COMMITTER_DATE="2026-03-05T10:00:00")
+        self.assertEqual(dash.backfill_from_git(KB(self.root)), 2)
+        rows = dash.read_history(KB(self.root))
+        self.assertEqual([r["date"] for r in rows], ["2026-03-01", "2026-03-05"])
+        self.assertEqual(rows[1]["notes"], rows[0]["notes"] + 1)
+        self.assertEqual(dash.backfill_from_git(KB(self.root)), 0)
+
+    def test_log_events_are_parsed(self):
+        from kowiki import dashboard as dash
+        (self.root / "log.md").write_text("# 日志\n\n## [2026-02-03] ingest | 某本书\n- x\n## [2026-02-04] lint\n", encoding="utf-8")
+        self.assertEqual(dash.log_events(KB(self.root)), [
+            {"date": "2026-02-03", "op": "ingest", "target": "某本书"},
+            {"date": "2026-02-04", "op": "lint", "target": ""},
+        ])
+
+
 class SkillTests(unittest.TestCase):
     def test_every_skill_is_exposed_in_both_skill_directories(self):
         names = sorted(p.name for p in (PKG / "skills").iterdir() if (p / "SKILL.md").is_file())

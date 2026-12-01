@@ -8,6 +8,7 @@ import argparse
 import json
 import sys
 
+from . import dashboard as dashboard_mod
 from . import graph as graph_mod
 from . import home as home_mod
 from . import infer as infer_mod
@@ -75,6 +76,22 @@ def cmd_index(args) -> int:
         print("索引是最新的" if current else "索引已过期：请运行 python3 -m kowiki index")
         return 0 if current else 1
     print(f"已写入 {lint_mod.write_index(kb)}：{len(kb.notes)} 篇笔记")
+    dashboard_mod.record(kb)  # one growth snapshot per day, for the dashboard's curves
+    print(f"已更新 {dashboard_mod.write(kb).relative_to(kb.root).as_posix()}")  # the page is regenerated with the index
+    return 0
+
+
+def cmd_dashboard(args) -> int:
+    kb = KB(args.kb_root)
+    if not _gate(kb):
+        return 2
+    if args.from_git:
+        added = dashboard_mod.backfill_from_git(kb)
+        print(f"从 git 历史补出 {added} 天的快照" if added else "没有从 git 历史补出快照（知识库不在 git 里，或那些天已经有快照）")
+    if not args.no_record:
+        dashboard_mod.record(kb)
+    path = dashboard_mod.write(kb, args.output)
+    print(f"已写入 {path}：{len(kb.notes)} 个页面，{len(dashboard_mod.read_history(kb))} 个快照。用浏览器打开即可，不需要联网")
     return 0
 
 
@@ -208,6 +225,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-inferred", action="store_true", help="不包含推出的关系")
     p.add_argument("--output", "-o")
     p.set_defaults(func=cmd_graph)
+
+    p = sub.add_parser("dashboard", help="生成观测页 derived/dashboard.html：知识库和本体的增长、结构与健康")
+    p.add_argument("--output", "-o", help="写到别的位置（默认 derived/dashboard.html）")
+    p.add_argument("--from-git", action="store_true", help="知识库在 git 里时，从提交历史补出过去每天的快照")
+    p.add_argument("--no-record", action="store_true", help="不把今天的快照写进 derived/history.jsonl")
+    p.set_defaults(func=cmd_dashboard)
 
     p = sub.add_parser("search", help="关键词搜索笔记")
     p.add_argument("query", nargs="+")

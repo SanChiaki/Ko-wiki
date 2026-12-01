@@ -19,3 +19,4 @@ jobs:
       - run: python3 -m kowiki --root kowiki/tests/fixtures/mini validate
       - run: python3 -m kowiki --root kowiki/tests/fixtures/mini infer --check
       - run: python3 -m kowiki --root kowiki/tests/fixtures/mini index --check
+      - run: python3 -m kowiki --root kowiki/tests/fixtures/mini dashboard --no-record -o /tmp/dashboard.html
