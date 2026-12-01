@@ -481,6 +481,7 @@ class DashboardTests(Base):
     def test_index_records_a_snapshot(self):
         run("--root", str(self.root), "index")
         self.assertTrue((self.root / "derived" / "history.jsonl").is_file())
+        self.assertTrue((self.root / "derived" / "dashboard.html").is_file())
         run("--root", str(self.root), "index", "--check")
         self.assertEqual(len((self.root / "derived" / "history.jsonl").read_text(encoding="utf-8").splitlines()), 1)
 

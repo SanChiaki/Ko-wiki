@@ -77,7 +77,7 @@ python3 -m kowiki where                       # 确认工具找到的是哪个�
 
 ## 观测页
 
-`python3 -m kowiki dashboard` 生成一个单文件网页 `derived/dashboard.html`，用浏览器直接打开，不联网、不调用 LLM。它把本体讲成一套造句规则：类型（TBox）是名词的种类，关系（RBox）是动词，页面和关系（ABox）是造出来的句子，例如“网络效应 —属于→ 反馈回路”。页面上有：
+`python3 -m kowiki dashboard` 生成一个单文件网页 `derived/dashboard.html`。agent 每次改完 wiki 都要跑 `index`，`index` 会顺带重新生成这个页面，所以平时不用单独运行它。页面用浏览器直接打开，不联网、不调用 LLM。它把本体讲成一套造句规则：类型（TBox）是名词的种类，关系（RBox）是动词，页面和关系（ABox）是造出来的句子，例如“网络效应 —属于→ 反馈回路”。页面上有：
 
 - **增长**：三层分开画曲线。健康的样子是 ABox 一直涨、RBox 慢慢涨、TBox 几乎不动。数据来自 `derived/history.jsonl`，每天一个快照，`index` 和 `dashboard` 都会记。知识库放在 git 里时，加 `--from-git` 可以从提交历史补出过去每天的快照。旁边列出 `log.md` 里最近的操作。
 - **本体地图**：顶层类型画成圆点，大小是页面数，连线是类型之间实际写过的关系和条数。下面是类型树。

@@ -32,7 +32,7 @@ Ko-wiki 分成两部分，放在两个地方：
 | `wiki/overview.md` | 总览：整个库覆盖什么、主要结论、有哪些空白 | agent 每次 ingest 后更新 |
 | `schema/ontology.yaml` | 标准本体：类型（TBox）、关系（RBox）、推理规则、治理参数。随工具升级自动更新 | 只有工具能换，谁也不手改 |
 | `schema/local.yaml` | 这个知识库自己的补充：领域，以及人批准的子类型、关系、规则。叠加在标准本体之上，升级时不会被动 | 领域由 agent 登记，其余只有人能改 |
-| `derived/` | 工具生成的内容：`index.md` 是全库目录（回答问题时先读它），`inferred.yaml` 是推出的关系，`history.jsonl` 是每天一个的增长快照（`index` 顺带记），`dashboard.html` 是给人看的观测页 | 只有工具能写 |
+| `derived/` | 工具生成的内容：`index.md` 是全库目录（回答问题时先读它），`inferred.yaml` 是推出的关系，`history.jsonl` 是每天一个的增长快照，`dashboard.html` 是给人看的观测页（两者都由 `index` 顺带更新） | 只有工具能写 |
 | `proposals/` | agent 对本体的修改提议 | agent 写，人审批 |
 | `log.md` | 按时间记录每次 ingest、query、lint，只追加 | agent 追加 |
 
@@ -61,7 +61,7 @@ python3 -m kowiki index               # 生成目录页 derived/index.md
 python3 -m kowiki lint                # 体检：孤立页面、缺出处、过期文件。加 --links 列出未标关系的正文链接
 python3 -m kowiki search 关键词        # 搜索，可加 --type --domain --json
 python3 -m kowiki graph --node ID     # 某篇笔记周围的图，可加 --depth --format json|mermaid|dot
-python3 -m kowiki dashboard           # 生成观测页 derived/dashboard.html，给人看增长和结构。加 --from-git 从 git 历史补出过去的曲线
+python3 -m kowiki dashboard           # 生成观测页 derived/dashboard.html（index 会顺带更新它）。加 --from-git 从 git 历史补出过去的曲线
 ```
 
 ## 四条铁律

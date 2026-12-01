@@ -77,6 +77,7 @@ def cmd_index(args) -> int:
         return 0 if current else 1
     print(f"已写入 {lint_mod.write_index(kb)}：{len(kb.notes)} 篇笔记")
     dashboard_mod.record(kb)  # one growth snapshot per day, for the dashboard's curves
+    print(f"已更新 {dashboard_mod.write(kb).relative_to(kb.root).as_posix()}")  # the page is regenerated with the index
     return 0
 
 

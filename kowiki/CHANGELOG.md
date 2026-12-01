@@ -5,6 +5,7 @@
 ## [2026-12-01] tool | 观测页 dashboard
 
 - 应人的要求，新增 `python3 -m kowiki dashboard`：从知识库文件生成单文件网页 `derived/dashboard.html`，展示三层本体和 wiki 的增长、本体地图、关系词典、知识图谱、跨域同构矩阵、规则与提案、体检结果。页面不联网。
+- `index` 运行时顺带重新生成观测页，所以页面随 wiki 自动更新，不用单独运行 `dashboard`。
 - 增长数据存在 `derived/history.jsonl`，每天一个快照；`index` 运行时顺带记一笔，`dashboard --from-git` 可以从知识库的 git 历史补出过去的快照。
 - `kowiki/AGENTS.md` 的工具列表和 `derived/` 说明各加了一行，本体没有改。
 
