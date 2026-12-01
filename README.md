@@ -16,8 +16,9 @@
 ```
 kowiki/
   AGENTS.md        完整规则，所有 agent 的统一依据
-  protocols/       每个操作一份短手册：ingest、query、lint、link、propose-type
-  skills/          三个 skill：kowiki-ingest、kowiki-query、kowiki-lint
+  protocols/       每个操作一份短手册：ingest、query、lint、link、propose-type、interview
+  skills/          四个 skill：kowiki-ingest、kowiki-query、kowiki-lint、kowiki-interview
+  dora/            DORA 决策卡的模板和一张完整例子
   template/        新知识库的模板（含本体 schema/ontology.yaml）
   adapters/        可选的 MCP server
   *.py             不调用 LLM 的命令行工具：python3 -m kowiki
@@ -70,10 +71,26 @@ python3 -m kowiki where                       # 确认工具找到的是哪个�
 
 1. 把 `kowiki/` 文件夹放到那个项目的根目录（复制、git submodule 或软链接都可以）。
 2. 把本仓库 `AGENTS.md` 里 `ko-wiki:start` 和 `ko-wiki:end` 之间的那一段，并进那个项目自己的 `AGENTS.md`。那个项目原有的规则不用动，Ko-wiki 的规则只管知识库。用 Claude Code 的话，`CLAUDE.md` 里有一行 `@AGENTS.md` 即可。
-3. 想用 skill 的话，把 `kowiki/skills/` 下的三个文件夹复制或软链接到 harness 的 skills 目录。通用的位置是 `.agents/skills/`（Agent Skills 开放格式，Codex 等多种 agent 都读它），Claude Code 读的是 `.claude/skills/`。两处的内容完全相同，都是一个文件夹加一份 `SKILL.md`。本仓库里两处都已经链接好了；软链接不能用的系统（比如部分 Windows 环境）改成复制即可。
+3. 想用 skill 的话，把 `kowiki/skills/` 下的四个文件夹复制或软链接到 harness 的 skills 目录。通用的位置是 `.agents/skills/`（Agent Skills 开放格式，Codex 等多种 agent 都读它），Claude Code 读的是 `.claude/skills/`。两处的内容完全相同，都是一个文件夹加一份 `SKILL.md`。本仓库里两处都已经链接好了；软链接不能用的系统（比如部分 Windows 环境）改成复制即可。
 4. 不需要再建知识库。第一步里 `--remember` 记住的位置对这台机器上的所有项目都有效。
 
 开发本仓库时运行测试：`python3 -m unittest discover -s kowiki/tests`。
+
+## DORA 专家访谈
+
+有些知识不在任何文档里，只在专家脑子里。`kowiki/protocols/interview.md`（skill `kowiki-interview`）教 agent 用 DORA 把它问出来：一次只谈一个决策点，问清 **D**ecision 决策（什么算做对）、**O**bject 对象（看哪些东西的哪些数）、**R**elation 关系（谁约束谁，是产品、公司还是项目的规定）、**A**ction 动作（满足或不满足时怎么做）。
+
+做法是两种方式合用：agent 先根据规范和历史方案“猜”一张决策卡，专家逐条说对、错、要补什么；没有依据的部分由 agent 一问一答地问，每个问题都绑在一个真实案例上。最后专家逐条确认，卡片才算数。
+
+```
+mkdir -p dora/cards && cp kowiki/dora/card-template.yaml dora/cards/my-decision.yaml
+python3 -m kowiki dora check   # 检查卡片，列出双源校验的分类：两边一致 / 只有专家说 / 只有文档写 / 两边冲突
+python3 -m kowiki dora merge   # 把已确认的卡片合并成决策本体草稿，列出可能重复和冲突的地方给人判断
+```
+
+这里有两个本体：**知识本体**（`dora/knowledge.yaml`）回答“有什么”，比如机柜有散热能力和剩余 U 数；**决策本体**回答“什么时候看什么、怎么判断、怎么做”，由决策卡合并而成。卡片引用知识本体，不重新定义它：对象指向类，关系用已有属性，动作指向设备类。卡片里出现知识本体没有的东西，会被列成知识缺口，提议补进去；知识本体里没被任何决策用到的类也会被列出来。决策之间的上下游（比如产品配置的输出是机柜利旧的输入）写在卡片里，合并时排出先后顺序。
+
+两个本体都不需要先建好：每张卡里的对象、属性、关系、动作就是原料，合并几张卡就得到第一版，之后每多一张卡就长一点，每一版都要人批准。决策卡和决策本体放在做决策的项目里，专家讲的理由和例外照常学进知识库。完整例子见 `kowiki/dora/example-cabinet-reuse.yaml`。
 
 ## 观测页
 

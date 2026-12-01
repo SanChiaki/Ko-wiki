@@ -19,4 +19,5 @@ jobs:
       - run: python3 -m kowiki --root kowiki/tests/fixtures/mini validate
       - run: python3 -m kowiki --root kowiki/tests/fixtures/mini infer --check
       - run: python3 -m kowiki --root kowiki/tests/fixtures/mini index --check
+      - run: mkdir -p /tmp/dora/cards && cp kowiki/dora/example-cabinet-reuse.yaml /tmp/dora/cards/cabinet-reuse.yaml && python3 -m kowiki dora check --dir /tmp/dora
       - run: python3 -m kowiki --root kowiki/tests/fixtures/mini dashboard --no-record -o /tmp/dashboard.html

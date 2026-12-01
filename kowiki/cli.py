@@ -7,8 +7,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from . import dashboard as dashboard_mod
+from . import dora as dora_mod
 from . import graph as graph_mod
 from . import home as home_mod
 from . import infer as infer_mod
@@ -179,6 +181,35 @@ def cmd_init(args) -> int:
     return 0
 
 
+def cmd_dora(args) -> int:
+    folder = Path(args.dir)
+    if not (folder / dora_mod.CARDS_DIR).is_dir():
+        print(f"找不到 {folder / dora_mod.CARDS_DIR}：决策卡放在项目的 dora/cards/ 下，或用 --dir 指定。模板见 kowiki/dora/", file=sys.stderr)
+        return 2
+    problems, summary = dora_mod.check(folder)
+    if args.action == "merge":
+        if has_errors(problems):
+            for p in problems:
+                print(p, file=sys.stderr)
+            print("拒绝合并：请先修复上面的错误（python3 -m kowiki dora check）", file=sys.stderr)
+            return 2
+        draft_path, report_path, draft, lines = dora_mod.write_merge(folder)
+        print("\n".join(lines).rstrip())
+        print(f"\n已写入 {draft_path} 和 {report_path}。请把报告给人看，人批准后再把草稿改名为 {dora_mod.APPROVED}")
+        return 0
+    if args.json:
+        _emit({"ok": not has_errors(problems), "problems": [p.as_dict() for p in problems], "cards": summary})
+        return 1 if has_errors(problems) else 0
+    for p in problems:
+        print(p)
+    for name, row in summary.items():
+        cats = "，".join(f"{dora_mod.CATEGORY_LABEL[k]} {v}" for k, v in row["categories"].items() if v)
+        print(f"{name}  [{row['status']}]  {cats or '没有条目'}")
+    errors = sum(p.level == "error" for p in problems)
+    print(f"{errors} 个错误，{sum(p.level == 'warning' for p in problems)} 个警告，{len(summary)} 张卡片")
+    return 1 if errors else 0
+
+
 _NO_HOME = (
     "找不到知识库。按顺序查找：--root 参数、环境变量 KOWIKI_HOME、"
     f"{home_mod.config_file()} 里记住的路径、当前目录。\n"
@@ -232,6 +263,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-record", action="store_true", help="不把今天的快照写进 derived/history.jsonl")
     p.set_defaults(func=cmd_dashboard)
 
+    p = sub.add_parser("dora", help="DORA 决策卡：check 检查卡片并做双源校验分类；merge 把已确认的卡片合并成决策本体草稿")
+    p.add_argument("action", choices=["check", "merge"])
+    p.add_argument("--dir", default="dora", help="项目里放决策卡的目录（默认 ./dora，卡片在它的 cards/ 下）")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_dora)
+
     p = sub.add_parser("search", help="关键词搜索笔记")
     p.add_argument("query", nargs="+")
     p.add_argument("--type")
@@ -244,7 +281,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.func not in (cmd_init, cmd_where):
+    if args.func not in (cmd_init, cmd_where, cmd_dora):  # dora works on the project's own folder, not the knowledge base
         root, _ = home_mod.resolve(args.root)
         if root is None:
             print(_NO_HOME, file=sys.stderr)

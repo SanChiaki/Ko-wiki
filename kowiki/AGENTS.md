@@ -47,6 +47,7 @@ Ko-wiki 分成两部分，放在两个地方：
 | 回答问题、辅助决策（人直接用自然语言问） | `kowiki/protocols/query.md` |
 | 体检和清理 | `kowiki/protocols/lint.md` |
 | 觉得现有类型不够用 | `kowiki/protocols/propose-type.md` |
+| 访谈专家，把某个决策点的经验整理成决策卡，并合并成决策本体（DORA） | `kowiki/protocols/interview.md` |
 
 ## 工具
 
@@ -61,6 +62,7 @@ python3 -m kowiki index               # 生成目录页 derived/index.md
 python3 -m kowiki lint                # 体检：孤立页面、缺出处、过期文件。加 --links 列出未标关系的正文链接
 python3 -m kowiki search 关键词        # 搜索，可加 --type --domain --json
 python3 -m kowiki graph --node ID     # 某篇笔记周围的图，可加 --depth --format json|mermaid|dot
+python3 -m kowiki dora check|merge     # DORA 决策卡：检查并做双源校验分类；合并成决策本体草稿。卡片在项目的 dora/cards/ 下，不需要知识库
 python3 -m kowiki dashboard           # 生成观测页 derived/dashboard.html（index 会顺带更新它）。加 --from-git 从 git 历史补出过去的曲线
 ```
 

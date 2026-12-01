@@ -1,0 +1,31 @@
+# 例子：知识本体（项目里的 dora/knowledge.yaml）。它只回答“有什么”：有哪些类，每个类有哪些属性。
+# 它不写“什么时候看、怎么判断、怎么做”，那是决策卡的事。决策卡引用这里的类和属性，不重新定义。
+# 来源：学资料时整理出来（产品文档、规范），或者从决策卡里自下而上提议、人批准后补进来。
+# wiki 可选，指向 Ko-wiki 知识库里讲这个类的页面 id。
+
+version: 1
+classes:
+  机柜:
+    aliases: [柜子]
+    wiki: cabinet
+    properties:
+      剩余U数: {unit: U}
+      散热能力: {unit: W}
+      空开路数与规格: {}
+      锈蚀等级: {}
+  设备:
+    properties:
+      高度: {unit: U}
+      热耗: {unit: W}
+      功耗: {unit: W}
+      最大电流: {unit: A}
+  蓄电池:
+    properties:
+      容量: {unit: Ah}
+      已用年限: {unit: 年}
+  热交换器:
+    properties:
+      制冷量: {unit: W}
+  电源:
+    properties:
+      剩余容量: {unit: A}
