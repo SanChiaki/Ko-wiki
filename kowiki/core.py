@@ -12,7 +12,9 @@ from pathlib import Path
 import yaml
 
 FRONTMATTER = re.compile(r"\A---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n(.*))?\Z", re.S)
-WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
+WIKILINK = re.compile(r"(!?)\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
+# An embed such as ![[chart.webp]] shows a file, not a note: it is not a link to another page.
+FILE_EMBED = re.compile(r"\.(?!md$)[A-Za-z0-9]{1,5}$")
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 ONTOLOGY_PATH = "schema/ontology.yaml"
@@ -24,6 +26,8 @@ INFERRED_PATH = "derived/inferred.yaml"
 INDEX_PATH = "derived/index.md"
 PROPOSALS_DIR = "proposals"
 SKIP_NAMES = {"README.md"}
+RAW_DIR = "raw"
+LARGE_DIR = "raw/large"  # big originals: kept on disk and in backups, never in git
 
 
 @dataclass
@@ -62,7 +66,10 @@ class Note:
         """Targets of [[wikilinks]] in the body, in order, de-duplicated."""
         seen: dict[str, None] = {}
         for m in WIKILINK.finditer(self.body):
-            seen.setdefault(m.group(1).strip(), None)
+            target = m.group(2).strip()
+            if m.group(1) and FILE_EMBED.search(target):
+                continue
+            seen.setdefault(target, None)
         return list(seen)
 
 

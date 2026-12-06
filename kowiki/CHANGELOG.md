@@ -2,6 +2,14 @@
 
 这里记的是 Ko-wiki 本身（规则、手册、本体模板、工具）的改动。知识库的操作日志在知识库目录的 `log.md` 里。
 
+## [2026-12-06] protocol | 图片和大文件
+
+- 应人的要求，`protocols/ingest.md` 新增“图片和大文件”一节：页面用图压缩成 webp 或 jpg（每张 500 KB 以内）存进 `raw/assets/`，用相对路径引用，网上的图下载到本地不留外链；大文件（单个超过 20 MB 的高清原图、扫描 PDF、音视频）放进 `raw/large/`，不进 git，摘要页写明原件位置，可选 Git LFS；图里的要点、数字和结论必须写成正文文字，图只当证据。
+- `raw/assets/` 是 agent 唯一可以往 `raw/` 里写的地方，只能新增。`kowiki/AGENTS.md` 和 `raw/README.md` 相应写明。
+- 知识库模板新增 `.gitignore`，忽略 `raw/large/`。已有的知识库需要自己加这一行。
+- `lint` 新增四项提示：`image-external`（外链图片）、`image-missing`（图片文件不存在）、`image-no-text`（图片没有说明文字）、`file-large`（图片超过 500 KB 或文件超过 20 MB，`raw/large/` 不查）。`![[图片.webp]]` 这样的嵌入不再被当成指向笔记的链接。
+- README 新增“知识库存在哪里”：建议单独的私有 git 仓库，不要和网盘同步混用。本体没有改。
+
 ## [2026-12-01] protocol | DORA 专家访谈
 
 - 应人的要求，新增手册 `protocols/interview.md` 和 skill `kowiki-interview`：按 DORA（决策、对象、关系、动作）访谈专家。两种方式合用：agent 先根据文档和历史方案起草一张“猜测”决策卡，专家逐条标对、错、补；草稿没覆盖的地方由 agent 一问一答地问。一次一个决策点、30 分钟以内，问真实案例、例外、规则层级和出处，收尾必须逐条确认。

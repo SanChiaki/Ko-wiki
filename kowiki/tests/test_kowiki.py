@@ -295,6 +295,30 @@ class OtherCommandTests(Base):
         # 矛盾只写在一边，另一边的索引行也要标。
         self.assertIn("⚠ 与 [[certain]] 矛盾", index)
 
+    def test_lint_checks_pictures_and_big_files(self):
+        def found(name):
+            return {p.code for p in lint_mod.lint(KB(self.root))[0] if name in p.where}
+
+        body = "![](https://example.com/a.png)\n\n![增长曲线](../raw/assets/chart.webp)\n\n![[photo.jpg]]"
+        self.write("pics", "id: pics\ntitle: 带图的页面\ntype: concept\ndomain: [general]\nsummary: 一句话\nrelations:\n  from_source: [book]", body=body)
+        # 嵌入的图片不算指向笔记的链接，不应报 link-broken。
+        self.assertNotIn("link-broken", {p.code for p in validate(KB(self.root))})
+        self.assertEqual(found("pics"), {"image-external", "image-missing"})
+        problems = [p for p in lint_mod.lint(KB(self.root))[0] if p.code == "image-missing"]
+        self.assertEqual(len(problems), 2)
+        assets = self.root / "raw" / "assets"
+        assets.mkdir(parents=True)
+        (assets / "chart.webp").write_bytes(b"x" * 1000)
+        (assets / "photo.jpg").write_bytes(b"x" * 600 * 1024)
+        self.assertEqual(found("pics"), {"image-external"})
+        self.assertEqual(found("raw/assets"), {"file-large"})
+        self.write("pics", "id: pics\ntitle: 带图的页面\ntype: concept\ndomain: [general]\nsummary: 一句话\nrelations:\n  from_source: [book]", body="![](../raw/assets/chart.webp)")
+        self.assertEqual(found("pics"), {"image-no-text"})
+        large = self.root / "raw" / "large"
+        large.mkdir(parents=True)
+        (assets / "photo.jpg").rename(large / "photo.jpg")
+        self.assertEqual(found("raw/"), set())
+
     def test_lint_summarises_untyped_links(self):
         self.write("essay", "id: essay\ntitle: 随笔\ntype: concept\ndomain: [general]\nsummary: 一句话\nrelations:\n  from_source: [book]",
                    body="顺带提到 [[platform]]。")

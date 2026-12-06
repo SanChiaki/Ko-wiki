@@ -4,9 +4,12 @@ Also builds derived/index.md, the catalogue an agent reads first.
 """
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import yaml
 
-from .core import FRONTMATTER, INDEX_PATH, INFERRED_PATH, KB, PROPOSALS_DIR, Problem, as_list
+from .core import FRONTMATTER, INDEX_PATH, INFERRED_PATH, KB, LARGE_DIR, PROPOSALS_DIR, RAW_DIR, WIKI_DIR, Problem, as_list
 from .infer import infer, is_current
 
 
@@ -65,6 +68,7 @@ def lint(kb: KB) -> tuple[list[Problem], dict]:
             out.append(Problem("info", "type-underused", "schema/ontology.yaml", f"子类型 {type_id} 只有 {usage[type_id]} 个实例（低于 {floor}）：考虑并回父类型"))
 
     out += _check_proposals(kb)
+    out += _check_files(kb)
 
     relation_usage: dict[str, int] = {}
     for _, rel, _ in triples:
@@ -109,6 +113,58 @@ def _check_proposals(kb: KB) -> list[Problem]:
         candidates = [c for c in as_list(meta.get("candidates")) if c in kb.notes]
         if len(candidates) < minimum:
             out.append(Problem("warning", "proposal-threshold", where, f"提案只列出 {len(candidates)} 篇现有笔记，未达准入门槛 {minimum} 篇"))
+    return out
+
+
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".svg"}
+IMAGE_MAX = 500 * 1024        # 页面用图压到几百 KB 以内
+FILE_MAX = 20 * 1024 * 1024   # 再大的文件放 raw/large/，不进 git
+MD_IMAGE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+HTML_IMAGE = re.compile(r"<img\b[^>]*\bsrc=[\"']([^\"']+)[\"']", re.I)
+EMBED = re.compile(r"!\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]")
+
+
+def _size(n: int) -> str:
+    return f"{n / 1024 / 1024:.1f} MB" if n >= 1024 * 1024 else f"{n // 1024} KB"
+
+
+def _check_files(kb: KB) -> list[Problem]:
+    """Pictures in pages: no web links, no missing files, no oversized files in git."""
+    out: list[Problem] = []
+    large = kb.root / LARGE_DIR
+    by_name: dict[str, Path] = {}
+    for folder in (RAW_DIR, WIKI_DIR):
+        base = kb.root / folder
+        if not base.is_dir():
+            continue
+        for path in sorted(p for p in base.rglob("*") if p.is_file()):
+            if path.name.startswith(".") or large in path.parents:
+                continue
+            by_name.setdefault(path.name, path)
+            if path.suffix.lower() == ".md":
+                continue
+            size = path.stat().st_size
+            if path.suffix.lower() in IMAGE_EXT and size > IMAGE_MAX:
+                out.append(Problem("warning", "file-large", kb.rel(path), f"图片 {_size(size)}：压成 webp 或 jpg，控制在 {_size(IMAGE_MAX)} 以内；要保留原图就放进 {LARGE_DIR}/"))
+            elif size > FILE_MAX:
+                out.append(Problem("warning", "file-large", kb.rel(path), f"文件 {_size(size)}：放进 {LARGE_DIR}/（不进 git，靠备份保存），这里只留摘要页"))
+    for note in kb.notes.values():
+        where = kb.rel(note.path)
+        refs = [(m.group(2), m.group(1)) for m in MD_IMAGE.finditer(note.body)]
+        refs += [(m.group(1), None) for m in HTML_IMAGE.finditer(note.body)]
+        for target, alt in refs:
+            if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.I):
+                if target.lower().startswith(("http:", "https:")):
+                    out.append(Problem("warning", "image-external", where, f"图片用的是外链 {target}：下载到 raw/assets/，压缩后改成相对路径，外链迟早会失效"))
+                continue
+            if not (note.path.parent / target.split("#")[0]).resolve().is_file():
+                out.append(Problem("warning", "image-missing", where, f"图片 {target} 不存在：路径相对于这个页面所在的文件夹"))
+            elif alt is not None and not alt.strip():
+                out.append(Problem("info", "image-no-text", where, f"图片 {target} 没有说明文字：写上图里讲了什么，要点和数字写进正文"))
+        for m in EMBED.finditer(note.body):
+            name = Path(m.group(1).strip()).name
+            if Path(name).suffix.lower() in IMAGE_EXT and name not in by_name:
+                out.append(Problem("warning", "image-missing", where, f"图片 {name} 在 raw/ 和 wiki/ 里都找不到"))
     return out
 
 
