@@ -98,8 +98,23 @@ def _class_lookup(knowledge) -> dict[str, str]:
     return out
 
 
+def _lineage(knowledge, cls: str) -> list[str]:
+    """A class and the classes it is a kind of (is_a), nearest first. 热交换器 -> [热交换器, 设备]."""
+    lookup, out, todo = _class_lookup(knowledge), [], [str(cls)]
+    while todo:
+        name = todo.pop(0)
+        name = lookup.get(_norm(name), name)
+        if name in out:
+            continue
+        out.append(name)
+        parents = ((knowledge or {}).get(name) or {}).get("is_a") or []
+        todo += [str(x) for x in (parents if isinstance(parents, list) else [parents])]
+    return out
+
+
 def _properties(knowledge, cls: str) -> set[str]:
-    return {_norm(p) for p in ((knowledge or {}).get(cls) or {}).get("properties") or {}}
+    """The properties of a class, with the ones it inherits through is_a."""
+    return {_norm(p) for c in _lineage(knowledge, cls) for p in ((knowledge or {}).get(c) or {}).get("properties") or {}}
 
 
 def references(card: dict, knowledge) -> tuple[list[dict], list[str]]:
@@ -148,11 +163,12 @@ def references(card: dict, knowledge) -> tuple[list[dict], list[str]]:
                 refs.append({"kind": "property", "name": f"{cname}.{prop}", "where": act.get("do")})
                 if knowledge is not None and (not known or _norm(prop) not in _properties(knowledge, known)):
                     gaps.append(f"属性“{cname}.{prop}”（卡片 {card.get('id')} 的动作“{act.get('do')}”要改它）")
-        for eq in act.get("equipment") or []:
-            known = lookup.get(_norm(eq))
-            refs.append({"kind": "class", "name": known or str(eq), "where": act.get("do")})
-            if knowledge is not None and not known:
-                gaps.append(f"类“{eq}”（卡片 {card.get('id')} 的动作“{act.get('do')}”用到的设备）")
+        for field, what in (("adds", "新增的东西"), ("equipment", "用到的设备")):
+            for eq in act.get(field) or []:
+                known = lookup.get(_norm(eq))
+                refs.append({"kind": "class", "name": known or str(eq), "where": act.get("do")})
+                if knowledge is not None and not known:
+                    gaps.append(f"类“{eq}”（卡片 {card.get('id')} 的动作“{act.get('do')}”{what}）")
     return refs, _dedupe(gaps)
 
 
@@ -262,6 +278,8 @@ def check_card(path: Path, card) -> list[Problem]:
                 role = str(ref).partition(".")[0]
                 if "." not in str(ref) or role not in known:
                     warn("card-property-ref", f"actions[{n}] 的 edits 要写成“对象.属性”，对象 {role} 不在这张卡的 objects 里")
+            if act.get("only_outputs") and (act.get("edits") or act.get("adds")):
+                warn("card-action-effect", f"actions[{n}] 写了 only_outputs（只出结果，不改现场），又写了 edits 或 adds，两者只能留一种")
     for section in ("relations", "actions"):
         for n, item in enumerate(card.get(section) or [], 1):
             if not isinstance(item, dict):
@@ -285,6 +303,12 @@ def check(folder: Path) -> tuple[list[Problem], dict]:
     except yaml.YAMLError as exc:
         problems.append(Problem("error", "ontology-yaml", APPROVED, f"YAML 解析失败：{exc}"))
         knowledge = {}
+    lookup = _class_lookup(knowledge)
+    for name, cls in (knowledge or {}).items():
+        parents = (cls or {}).get("is_a") or []
+        for parent in parents if isinstance(parents, list) else [parents]:
+            if _norm(parent) not in lookup:
+                problems.append(Problem("warning", "ontology-is-a", APPROVED, f"类“{name}”写了 is_a: {parent}，但本体里没有“{parent}”这个类"))
     if not cards:
         problems.append(Problem("warning", "card-none", str(folder / CARDS_DIR), "没有找到决策卡"))
     for path, card in cards:
@@ -446,6 +470,10 @@ def merge(folder: Path) -> tuple[dict, list[str]]:
             act = {"when": a["when"], "do": a["do"], "reads": to_canon(a.get("reads")), "writes": list(a.get("writes") or [])}
             if a.get("edits"):
                 act["edits"] = to_class(card, a["edits"])
+            if a.get("adds"):
+                act["adds"] = [lookup.get(_norm(e), str(e)) for e in a["adds"]]
+            if a.get("only_outputs"):
+                act["only_outputs"] = True
             if a.get("equipment"):
                 act["equipment"] = [lookup.get(_norm(e), str(e)) for e in a["equipment"]]
             actions.append(act)
@@ -457,7 +485,7 @@ def merge(folder: Path) -> tuple[dict, list[str]]:
             "actions": actions,
             "depends_on": [dict(d) for d in card.get("depends_on") or [] if isinstance(d, dict)],
         })
-    derived = _derived_order(decisions)
+    derived, back = _split_back(decisions, _derived_order(decisions, knowledge))
     order, cycle = _order(decisions, derived)
 
     draft = {
@@ -470,23 +498,83 @@ def merge(folder: Path) -> tuple[dict, list[str]]:
     }
     extra = {"gaps": _dedupe(gaps), "unused": unused, "has_classes": knowledge is not None,
              "cycle": cycle, "clashes": _property_clashes(cards, knowledge), "roles": roles,
-             "derived": derived, "legacy": legacy_pending(folder)}
+             "derived": derived, "back": back, "legacy": legacy_pending(folder),
+             "missing_results": _missing_results(decisions), "vague": _vague_actions(decisions)}
     return draft, _report(draft, approved, conflicts, len(cards), extra)
 
 
-def _derived_order(decisions: list[dict]) -> list[tuple[str, str, str]]:
-    """(upstream, downstream, 类.属性): one decision's action edits a property that another decision reads."""
+def _derived_order(decisions: list[dict], classes=None) -> list[tuple[str, str, str]]:
+    """(upstream, downstream, why): order that follows from what actions change, not written in depends_on.
+
+    Two ways one decision reaches into another:
+    - its action edits a property the other reads (why = 类.属性);
+    - its action adds a thing (adds), and the other reads a property of that class or of a class it
+      is a kind of. The other decision has to count the new thing in.
+    """
     out = []
     for up in decisions:
         edits = {e for a in up["actions"] for e in a.get("edits") or []}
+        adds = []
+        for a in up["actions"]:
+            adds += [c for c in a.get("adds") or [] if c not in adds]
         for down in decisions:
-            if down["id"] == up["id"]:
+            if down["id"] == up["id"] or up["id"] in {x.get("card") for x in down["depends_on"]}:
                 continue
-            declared = {x.get("card") for x in down["depends_on"]}
             for prop in sorted(edits & set(down["reads"])):
-                if up["id"] not in declared:
-                    out.append((up["id"], down["id"], prop))
+                out.append((up["id"], down["id"], prop))
+            for cls in adds:
+                kinds = _lineage(classes, cls)
+                hits = [r for r in down["reads"] if r.partition(".")[0] in kinds]
+                if hits:
+                    out.append((up["id"], down["id"], f"新增的{cls}要算进 {'、'.join(hits)}"))
     return out
+
+
+def _split_back(decisions: list[dict], derived: list) -> tuple[list, list]:
+    """Split derived order into (forward, back). Back: it runs against the depends_on written on the cards.
+
+    A written dependency wins for ordering. A back edge means a downstream action reaches into something
+    an upstream decision has already read, so the upstream conclusion may need redoing. That is for a person.
+    """
+    deps = {d["id"]: {x.get("card") for x in d["depends_on"]} for d in decisions}
+
+    def upstream_of(card, seen=None) -> set:
+        seen = seen if seen is not None else set()
+        for up in deps.get(card, ()):
+            if up not in seen:
+                seen.add(up)
+                upstream_of(up, seen)
+        return seen
+
+    forward, back = [], []
+    for edge in derived:
+        (back if edge[1] in upstream_of(edge[0]) else forward).append(edge)
+    return forward, back
+
+
+def _missing_results(decisions: list[dict]) -> list[str]:
+    """A decision takes a result from an upstream decision that no action of that decision writes."""
+    writes = {d["id"]: {_norm(w) for a in d["actions"] for w in a.get("writes") or []} for d in decisions}
+    out = []
+    for d in decisions:
+        for dep in d["depends_on"]:
+            up, takes = dep.get("card"), dep.get("takes")
+            if up in writes and takes and _norm(takes) not in writes[up]:
+                out.append(f"{d['id']} 要用 {up} 的“{takes}”，但 {up} 没有哪个动作的 writes 写出它")
+    return out
+
+
+def _vague_actions(decisions: list[dict]) -> dict:
+    """How many actions say what they change. An action is precise when it has edits, adds, or only_outputs."""
+    total, precise, vague = 0, 0, []
+    for d in decisions:
+        for a in d["actions"]:
+            total += 1
+            if a.get("edits") or a.get("adds") or a.get("only_outputs"):
+                precise += 1
+            else:
+                vague.append(f"{d['id']}：{a['do']}")
+    return {"total": total, "precise": precise, "vague": vague}
 
 
 def _order(decisions: list[dict], derived=()) -> tuple[list[str], list[str]]:
@@ -585,8 +673,15 @@ def _report(draft: dict, approved: dict, conflicts: list[str], n_cards: int, ext
     lines += ["## 决策顺序（上游在前）", "", f"- {order}", ""]
     if extra["cycle"]:
         lines += [f"- 循环依赖：{'、'.join(extra['cycle'])}，请人确认哪一边先做", ""]
-    lines += block("从读写推出的先后：上游的动作改了下游要读的属性，卡片的 depends_on 里没写",
+    lines += block("从读写推出的先后：上游的动作改了或新增了下游要读的东西，卡片的 depends_on 里没写",
                    [f"{up} → {down}：{prop}" for up, down, prop in extra["derived"]])
+    lines += block("回头改：下游的动作动了上游已经读过的东西，顺序仍按卡片写的排，请人确认上游要不要重算",
+                   [f"{up} 动了 {down} 读过的：{why}" for up, down, why in extra["back"]])
+    lines += block("接不上的结果：下游要用的结果，上游没有动作写出来", extra["missing_results"])
+    vague = extra["vague"]
+    lines += [f"动作一共 {vague['total']} 个，{vague['precise']} 个写清了改什么、加什么，或声明只出结果。"
+              "下面这些只有文字，工具看不出它们动了什么，也就查不出它们带来的先后和漏洞。", ""]
+    lines += block("只有文字的动作：补上 edits、adds，或写 only_outputs: true", vague["vague"])
     lines += block("新规则", new_rules)
     lines += block("新决策", new_decisions)
     lines += block("已批准版本里有、草稿里没有了", gone)

@@ -8,7 +8,9 @@
 # 这张卡是本体里一个决策节点给专家看的样子。合并后的本体见 kowiki/dora/example-ontology.yaml。
 # 卡片引用本体里已有的类和属性，不重新定义：
 #   对象的 class 指向本体里的类，keys 用类的属性；关系的 properties 写“对象.属性”；
-#   动作的 edits 写它改了哪个属性，equipment 指向要用到的设备类。
+#   动作写清楚它动了什么：edits 改了哪个属性，adds 新增了哪一类东西，只出结果的写 only_outputs。
+# 第三个动作新增了热交换器。热交换器是一种设备（本体里 is_a: 设备），要耗电，
+# 所以“电源容量够不够”（example-power-check.yaml）必须排在这张卡后面，把它算进去。这个先后是工具推出来的。
 # 它依赖上游的“产品配置”决策给出的新增设备清单。
 
 id: cabinet-reuse
@@ -110,6 +112,7 @@ actions:
     do: 利旧，输出空开分配表
     reads: [原机柜, 新增设备]
     writes: [空开分配表]
+    only_outputs: true
     basis: doc
     ref: 利旧指导书 3.1
     verdict: ok
@@ -117,6 +120,7 @@ actions:
     do: 旁边加一个小机柜，散热和空开仍按原机柜核对
     reads: [原机柜, 新增设备]
     writes: [机柜方案]
+    adds: [机柜]
     basis: case
     ref: S-01
     verdict: ok
@@ -125,7 +129,7 @@ actions:
     reads: [原机柜, 新增设备]
     writes: [机柜方案, 风险说明]
     edits: [原机柜.散热能力]
-    equipment: [热交换器]
+    adds: [热交换器]
     basis: guess
     verdict: fixed
     was: 散热不够就换柜
