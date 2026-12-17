@@ -5,9 +5,11 @@
 #   verdict  专家的结论：ok 对 / fixed 改过 / removed 不成立或不用 / added 新补。草稿阶段不填
 #   was      verdict 为 fixed 时，改之前的写法
 #   note     专家给的理由（fixed、removed 时必填）
-# 卡片引用知识本体（项目的 dora/knowledge.yaml，例子见 kowiki/dora/example-knowledge.yaml），不重新定义：
-#   对象写 class 指向知识本体的类，keys 用那个类的属性；关系的 properties 写“对象.属性”；
-#   动作的 equipment 写要用到的设备类。知识本体里没有的，dora check 会列成知识缺口。
+# 项目只有一个本体（dora/ontology.yaml，例子见 kowiki/dora/example-ontology.yaml），决策是其中的一类节点。
+# 这张卡就是一个决策节点给专家看和改的样子。它引用本体里已有的类和属性，不重新定义：
+#   对象写 class 指向本体的类，keys 用那个类的属性；关系的 properties 写“对象.属性”；
+#   动作的 edits 写它改了哪个“对象.属性”，equipment 写要用到的设备类。
+#   本体里没有的，dora check 会列成本体缺口。
 
 id: example-decision            # 小写字母、数字、连字符，和文件名一致
 decision: 这里写要做的决定，一句话
@@ -22,7 +24,7 @@ depends_on: []                  # 上游决策：[{card: 上游卡片 id, takes:
 
 objects:
   - name: 对象名                # 对象在这个决策里的角色，比如“原机柜”“新增设备”
-    class: ""                   # 它是知识本体里的哪一类，比如“机柜”
+    class: ""                   # 它是本体里的哪一类，比如“机柜”
     aliases: []                 # 别的叫法，合并时用来去重
     keys:                       # 要看的关键属性
       - {name: 属性名, unit: "", source: 数据从哪里来}
@@ -49,7 +51,8 @@ actions:
     do: 怎么做
     reads: [对象名]             # 读哪些对象
     writes: []                  # 写出什么结果（下游决策的 depends_on 会引用它）
-    equipment: []               # 要用到的设备类（知识本体里的类），比如“热交换器”
+    edits: []                   # 可选：这个动作改了哪些属性，写成“对象名.属性名”。合并时据此推出决策的先后
+    equipment: []               # 要用到的设备类（本体里的类），比如“热交换器”
     basis: guess
     ref: ""
     verdict: ""
