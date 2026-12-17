@@ -3,13 +3,15 @@
 #              wiki 可选，指向 Ko-wiki 知识库里讲这个类的页面 id。
 #   rules      规则：从决策卡的关系合并而来，properties 写成“类.属性”。
 #   decisions  决策：一个决策节点连着它读的类和属性（objects、reads）、依据的规则（rules）和它的动作（actions）。
-#              动作的 edits 写它改了哪个“类.属性”，工具据此推出决策的先后。
+#              动作写清它动了什么：edits 改了哪个“类.属性”，adds 新增了哪一类东西，only_outputs 只出结果。
+#              工具据此推出决策的先后。类可以写 is_a（热交换器是一种设备），新增的热交换器就会被算进读“设备”的决策。
 # classes 由人批准后维护；rules 和 decisions 由 python3 -m kowiki dora merge 从已确认的决策卡生成，要改就改卡片。
-# 这个例子由 kowiki/dora/example-cabinet-reuse.yaml 合并而成。
+# 这个例子由 kowiki/dora/example-cabinet-reuse.yaml 和 example-power-check.yaml 合并而成。
 version: 1
 generated_on: '2026-12-17'
 generated_from:
 - cabinet-reuse
+- power-check
 classes:
   机柜:
     aliases:
@@ -39,6 +41,7 @@ classes:
       已用年限:
         unit: 年
   热交换器:
+    is_a: 设备
     properties:
       制冷量:
         unit: W
@@ -101,6 +104,17 @@ rules:
   exceptions: []
   decisions:
   - cabinet-reuse
+- id: R6
+  statement: 全站设备功耗之和折算成电流后 <= 原电源剩余容量
+  properties:
+  - 设备.功耗
+  - 电源.剩余容量
+  kind: calculation
+  level: product
+  applies_when: {}
+  exceptions: []
+  decisions:
+  - power-check
 decisions:
 - id: cabinet-reuse
   decision: 原站机柜能否利旧
@@ -156,6 +170,7 @@ decisions:
     - 新增设备
     writes:
     - 空开分配表
+    only_outputs: true
   - when: 只是 U 数不够
     do: 旁边加一个小机柜，散热和空开仍按原机柜核对
     reads:
@@ -163,6 +178,8 @@ decisions:
     - 新增设备
     writes:
     - 机柜方案
+    adds:
+    - 机柜
   - when: 散热不够
     do: 先加装热交换器；装不下或加装后仍不够，再换柜，并把风险写进报告
     reads:
@@ -173,10 +190,61 @@ decisions:
     - 风险说明
     edits:
     - 机柜.散热能力
-    equipment:
+    adds:
     - 热交换器
   depends_on:
   - card: product-config
     takes: 新增设备清单
+- id: power-check
+  decision: 原站电源容量够不够
+  element: 电源
+  done_when: 给出“利旧 / 加整流模块 / 换电源”之一，并附电源核算表
+  objects:
+  - name: 全站设备
+    class: 设备
+    keys:
+    - name: 功耗
+      source: 产品文档
+  - name: 原电源
+    class: 电源
+    keys:
+    - name: 剩余容量
+      source: 勘测
+  reads:
+  - 设备.功耗
+  - 电源.剩余容量
+  rules:
+  - R6
+  actions:
+  - when: 剩余容量够
+    do: 利旧电源，输出电源核算表
+    reads:
+    - 全站设备
+    - 原电源
+    writes:
+    - 电源核算表
+    only_outputs: true
+  - when: 剩余容量不够，还有空槽位
+    do: 加整流模块，补足容量
+    reads:
+    - 全站设备
+    - 原电源
+    writes:
+    - 电源核算表
+    - 电源方案
+    edits:
+    - 电源.剩余容量
+  - when: 剩余容量不够，也没有空槽位
+    do: 换电源，并把风险写进报告
+    reads:
+    - 全站设备
+    - 原电源
+    writes:
+    - 电源方案
+    - 风险说明
+    adds:
+    - 电源
+  depends_on: []
 decision_order:
 - cabinet-reuse
+- power-check
