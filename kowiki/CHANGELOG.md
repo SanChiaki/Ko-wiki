@@ -2,6 +2,14 @@
 
 这里记的是 Ko-wiki 本身（规则、手册、本体模板、工具）的改动。知识库的操作日志在知识库目录的 `log.md` 里。
 
+## [2026-12-17] protocol | 一个本体，决策是其中一类节点
+
+- 应人的要求，不再区分知识本体和决策本体。项目只有一个本体 `dora/ontology.yaml`，里面有三类节点：类（`classes`）、规则（`rules`）、决策（`decisions`）。决策节点连着它读的类和属性、依据的规则和它的动作。决策卡是决策节点给专家看和改的样子。
+- `dora merge` 的草稿改了结构：已批准本体里的 `classes` 原样带过来；卡片的关系合并成带编号的 `rules`，属性写成“类.属性”；每个决策带 `objects`（角色和它的类）、`reads`、`rules`、`actions`。草稿里不再有单独的 `objects`、`relations`、`knowledge_used_by`。
+- 决策卡的动作新增可选字段 `edits`，写它改了哪个“对象.属性”。`merge` 据此推出决策先后：上游的动作改了下游要读的属性，上游排在前面；卡片 `depends_on` 里没写的会在报告里单独列出。原来的文字描述（`do`、`writes`）照旧可用。
+- `dora/knowledge.yaml` 不再使用。工具仍然读得到它，下次 `merge` 把里面的类并进草稿，批准后可以删掉。检查项的代号 `knowledge-gap` 改名为 `ontology-gap`，新增 `ontology-legacy`。
+- 例子 `kowiki/dora/example-knowledge.yaml` 换成 `kowiki/dora/example-ontology.yaml`。`protocols/interview.md`、skill `kowiki-interview`、`kowiki/AGENTS.md` 和 README 相应改写。知识库的标准本体没有改。
+
 ## [2026-12-06] protocol | 图片和大文件
 
 - 应人的要求，`protocols/ingest.md` 新增“图片和大文件”一节：页面用图压缩成 webp 或 jpg（每张 500 KB 以内）存进 `raw/assets/`，用相对路径引用，网上的图下载到本地不留外链；大文件（单个超过 20 MB 的高清原图、扫描 PDF、音视频）放进 `raw/large/`，不进 git，摘要页写明原件位置，可选 Git LFS；图里的要点、数字和结论必须写成正文文字，图只当证据。

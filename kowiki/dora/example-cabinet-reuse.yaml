@@ -5,9 +5,11 @@
 #   只有专家说 空开路数要逐路核对（expert + added），备电按运营商要求（guess + ok）
 #   只有文档写 锈蚀等级（doc + removed）
 #   两边冲突   电池年限（doc + fixed）
-# 卡片引用知识本体（kowiki/dora/example-knowledge.yaml），不重新定义：
-#   对象的 class 指向知识本体里的类，keys 用类的属性；关系的 properties 写“对象.属性”；
-#   动作的 equipment 指向要用到的设备类。它依赖上游的“产品配置”决策给出的新增设备清单。
+# 这张卡是本体里一个决策节点给专家看的样子。合并后的本体见 kowiki/dora/example-ontology.yaml。
+# 卡片引用本体里已有的类和属性，不重新定义：
+#   对象的 class 指向本体里的类，keys 用类的属性；关系的 properties 写“对象.属性”；
+#   动作的 edits 写它改了哪个属性，equipment 指向要用到的设备类。
+# 它依赖上游的“产品配置”决策给出的新增设备清单。
 
 id: cabinet-reuse
 decision: 原站机柜能否利旧
@@ -122,6 +124,7 @@ actions:
     do: 先加装热交换器；装不下或加装后仍不够，再换柜，并把风险写进报告
     reads: [原机柜, 新增设备]
     writes: [机柜方案, 风险说明]
+    edits: [原机柜.散热能力]
     equipment: [热交换器]
     basis: guess
     verdict: fixed

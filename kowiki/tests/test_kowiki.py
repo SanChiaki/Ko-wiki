@@ -628,15 +628,16 @@ actions: []
         code, out = run("dora", "merge", "--dir", str(self.dir))
         self.assertEqual(code, 0)
         draft = yaml.safe_load((self.dir / "ontology.draft.yaml").read_text(encoding="utf-8"))
-        names = [o["name"] for o in draft["objects"]]
-        self.assertEqual(names.count("原机柜"), 1)          # 旧机柜 is an alias on the first card
+        self.assertNotIn("objects", draft)                  # one ontology: classes, rules, decisions
+        power = next(d for d in draft["decisions"] if d["id"] == "power-reuse")
+        names = [o["name"] for o in power["objects"]]
+        self.assertIn("原机柜", names)                      # 旧机柜 is an alias on the first card
         self.assertNotIn("旧机柜", names)
         self.assertNotIn("草稿里猜错的", names)
-        cabinet = next(o for o in draft["objects"] if o["name"] == "原机柜")
-        self.assertEqual(cabinet["cards"], ["cabinet-reuse", "power-reuse"])
-        rel = next(r for r in draft["relations"] if r["statement"].startswith("新增设备热耗"))
-        self.assertEqual(rel["cards"], ["cabinet-reuse", "power-reuse"])
-        self.assertNotIn("原机柜锈蚀等级 >= 3 级时不利旧", [r["statement"] for r in draft["relations"]])
+        rule = next(r for r in draft["rules"] if r["statement"].startswith("新增设备热耗"))
+        self.assertEqual(rule["decisions"], ["cabinet-reuse", "power-reuse"])
+        self.assertIn(rule["id"], power["rules"])
+        self.assertNotIn("原机柜锈蚀等级 >= 3 级时不利旧", [r["statement"] for r in draft["rules"]])
         report = (self.dir / "merge-report.md").read_text(encoding="utf-8")
         self.assertIn("“原电源”和“原电源模块”", report)
         self.assertIn("层级不一致", report)
@@ -650,14 +651,58 @@ actions: []
         code, out = run("dora", "merge", "--dir", str(self.dir))
         draft = yaml.safe_load((self.dir / "ontology.draft.yaml").read_text(encoding="utf-8"))
         self.assertEqual(draft["version"], 2)
-        self.assertIn("## 新对象（0）", out)
-        self.assertIn("## 新关系（0）", out)
+        self.assertIn("## 新规则（0）", out)
+        self.assertIn("## 新决策（0）", out)
 
-    def test_knowledge_gaps_unused_classes_and_order(self):
+    def test_example_ontology_is_what_merge_produces(self):
+        import yaml
         from kowiki import dora
-        shutil.copy(PKG / "dora" / "example-knowledge.yaml", self.dir / "knowledge.yaml")
+        example = yaml.safe_load((PKG / "dora" / "example-ontology.yaml").read_text(encoding="utf-8"))
+        shutil.copy(PKG / "dora" / "example-ontology.yaml", self.dir / "ontology.yaml")
+        draft, _ = dora.merge(self.dir)
+        for part in ("classes", "rules", "decisions", "decision_order"):
+            self.assertEqual(draft[part], example[part], part)
+        node = draft["decisions"][0]                        # a decision is a node linked to classes, rules and actions
+        self.assertIn("机柜.散热能力", node["reads"])
+        self.assertEqual(node["rules"], [r["id"] for r in draft["rules"]])
+        self.assertEqual(node["actions"][2]["edits"], ["机柜.散热能力"])
+
+    def test_legacy_knowledge_file_is_folded_into_the_ontology(self):
+        from kowiki import dora
+        (self.dir / "knowledge.yaml").write_text("version: 1\nclasses:\n  机柜: {properties: {剩余U数: {unit: U}}}\n", encoding="utf-8")
         problems, _ = dora.check(self.dir)
-        self.assertNotIn("knowledge-gap", {p.code for p in problems})
+        self.assertIn("ontology-legacy", {p.code for p in problems})
+        self.assertTrue(any("机柜.散热能力" in p.message for p in problems if p.code == "ontology-gap"))
+        draft, lines = dora.merge(self.dir)
+        self.assertEqual(list(draft["classes"]), ["机柜"])
+        self.assertIn("可以删掉 knowledge.yaml", "\n".join(lines))
+
+    def test_order_is_derived_from_what_actions_edit(self):
+        from kowiki import dora
+        self.card("heat-check", """id: heat-check
+decision: 机柜散热够不够
+status: confirmed
+done_when: 给出够或不够
+confirmed_by: [E4]
+confirmed_on: 2026-12-03
+objects:
+  - {name: 机柜, class: 机柜, keys: [{name: 散热能力, unit: W}], basis: doc, ref: 产品文档, verdict: ok}
+relations: []
+actions:
+  - {when: 总是, do: 输出结论, reads: [机柜], writes: [散热结论], basis: doc, ref: 产品文档, verdict: ok}
+""")
+        draft, lines = dora.merge(self.dir)
+        self.assertEqual(draft["decision_order"], ["cabinet-reuse", "heat-check"])   # no depends_on says so
+        self.assertIn("- cabinet-reuse → heat-check：机柜.散热能力", lines)
+        text = self.EXAMPLE.read_text(encoding="utf-8").replace("edits: [原机柜.散热能力]", "edits: [柜子.散热能力]")
+        self.card("cabinet-reuse", text)
+        self.assertTrue(any(p.code == "card-property-ref" for p in dora.check(self.dir)[0]))
+
+    def test_ontology_gaps_unused_classes_and_order(self):
+        from kowiki import dora
+        shutil.copy(PKG / "dora" / "example-ontology.yaml", self.dir / "ontology.yaml")
+        problems, _ = dora.check(self.dir)
+        self.assertNotIn("ontology-gap", {p.code for p in problems})
         self.card("product-config", """id: product-config
 decision: 新增哪些设备
 status: confirmed
@@ -678,7 +723,7 @@ relations:
 actions:
   - {when: 总是, do: 输出新增设备清单, reads: [目标配置], writes: [新增设备清单], equipment: [合路器], basis: doc, ref: HLD, verdict: ok}
 """)
-        gaps = {p.message for p in dora.check(self.dir)[0] if p.code == "knowledge-gap"}
+        gaps = {p.message for p in dora.check(self.dir)[0] if p.code == "ontology-gap"}
         self.assertTrue(any("类“小区规划”" in g for g in gaps))
         self.assertTrue(any("属性“设备.重量”" in g for g in gaps))
         self.assertTrue(any("类“合路器”" in g for g in gaps))
@@ -686,14 +731,14 @@ actions:
         report = "\n".join(lines)
         self.assertEqual(draft["decision_order"], ["product-config", "cabinet-reuse"])
         self.assertIn("- 电源", report)                       # no decision looks at it
-        self.assertEqual(sorted(draft["knowledge_used_by"]["设备"]), ["cabinet-reuse", "product-config"])
+        self.assertEqual(next(o["class"] for o in draft["decisions"][0]["objects"] if o["name"] == "新增设备"), "设备")
         self.assertIn("设备.热耗：卡片", report)                 # two cards, same property, same conditions
 
-    def test_first_knowledge_version_is_proposed_from_cards(self):
+    def test_first_classes_are_proposed_from_cards(self):
         from kowiki import dora
         _, lines = dora.merge(self.dir)
         report = "\n".join(lines)
-        self.assertIn("知识本体的第一批类和属性", report)
+        self.assertIn("第一批类和属性", report)
         self.assertIn("类“机柜”", report)
         self.assertIn("类“热交换器”", report)
         self.assertIn("属性“机柜.散热能力”，单位 W", report)

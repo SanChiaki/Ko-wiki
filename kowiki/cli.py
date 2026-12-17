@@ -263,7 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-record", action="store_true", help="不把今天的快照写进 derived/history.jsonl")
     p.set_defaults(func=cmd_dashboard)
 
-    p = sub.add_parser("dora", help="DORA 决策卡：check 检查卡片并做双源校验分类；merge 把已确认的卡片合并成决策本体草稿")
+    p = sub.add_parser("dora", help="DORA 决策卡：check 检查卡片并做双源校验分类；merge 把已确认的卡片合并进项目的本体草稿")
     p.add_argument("action", choices=["check", "merge"])
     p.add_argument("--dir", default="dora", help="项目里放决策卡的目录（默认 ./dora，卡片在它的 cards/ 下）")
     p.add_argument("--json", action="store_true")
