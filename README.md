@@ -124,3 +124,7 @@ python3 -m kowiki dora merge   # 把已确认的卡片合并成本体草稿和�
 ## 治理
 
 顶层类型冻结，`validate` 会拦住任何增删。新的子类型需要 agent 在知识库的 `proposals/` 里提案，列出至少 5 篇会改用它的现有笔记，由人审批。`lint` 会报告实例过少的子类型，提示合并。建议在 GitHub 上给 `kowiki/AGENTS.md`、`kowiki/protocols/`、`kowiki/template/schema/` 配置 CODEOWNERS 和分支保护，让这些文件的改动必须经人审批。
+
+## 讨论归档
+
+项目在 Claude 里的全部讨论（聊天、讨论串、Artifacts、文档）备份在 [`archive/`](archive/README.md)，结论汇总见 [`archive/决策与结论清单.md`](archive/决策与结论清单.md)。

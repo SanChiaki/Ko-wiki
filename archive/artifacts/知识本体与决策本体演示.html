@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识本体与决策本体演示</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: 给非技术客户看的现场演示，平实、准确
+   IDEA 站点的线路图：设备是站，关系是线，改一处像信号沿线路传过去
+   PICTURE 搬迁站 S-07 的对象图，点“换型号”后影响沿关系逐站点亮，旁边是被找出的决策
+   COLOUR 深绿底，白字，信号浅绿表示已重算，珊瑚红表示出问题
+   TYPE Inter Tight 700 标题 + Inter / 系统中文字体正文
+   LAYOUT 首屏：标题跨顶，下方左图右表；手机上标题、图、表依次堆叠 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1916);--ink:light-dark(#10201c,#e8efec);--mute:light-dark(#4d5f5a,#9fb1ab);--line:light-dark(#d3ddd9,#2a3a36);--panel:light-dark(#f2f6f4,#15231f);--green:#00463c;--lime:#e6f5c8;--coral:#ff6f59;--coralInk:light-dark(#c8371f,#ff8f7d);--okInk:light-dark(#2f7a3b,#a8dc9a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;letter-spacing:-.02em;line-height:1.15;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4.2vw,46px);font-weight:700}
+h2{font-size:clamp(24px,3vw,32px);font-weight:700;margin-bottom:10px}
+h3{font-size:18px;font-weight:700;margin-bottom:6px}
+p{margin:0 0 10px;max-width:70ch}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--green);color:#fff}
+.top p{color:#d7e8e1}
+.top .lead{font-size:17px;margin-top:14px}
+.analogy{margin-top:14px;padding:12px 16px;border-left:3px solid var(--lime);background:rgba(255,255,255,.06);max-width:80ch;color:#eef6f2}
+.nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.nav a{color:var(--lime);text-decoration:none;border:1px solid rgba(230,245,200,.4);padding:8px 14px;border-radius:999px;font-size:15px}
+.nav a:hover,.nav a:focus-visible{background:rgba(230,245,200,.15);outline:none}
+.stage{background:var(--green);color:#fff;padding-top:0}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+button{font:inherit;font-size:16px;min-height:44px;padding:8px 18px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+button:focus-visible{outline:3px solid var(--lime);outline-offset:2px}
+.primary{background:var(--lime);color:var(--green);font-weight:600}
+.primary:hover{background:#fff}
+.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.45)}
+.ghost:hover{background:rgba(255,255,255,.1)}
+.seg{display:inline-flex;border:1px solid rgba(255,255,255,.45);border-radius:10px;overflow:hidden}
+.seg button{border-radius:0;background:transparent;color:#fff;border:0}
+.seg button[aria-pressed=true]{background:#fff;color:var(--green);font-weight:600}
+.grid2{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px;align-items:stretch}
+.fig{position:relative;min-height:400px;background:rgba(0,0,0,.18);border-radius:14px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig text{font-family:Inter,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif}
+.dlist{background:#fff;color:#10201c;border-radius:14px;padding:6px 16px 12px;display:flex;flex-direction:column}
+:root[data-theme=dark] .dlist{background:#0e1916;color:#e8efec}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .dlist{background:#0e1916;color:#e8efec}}
+.drow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);align-items:start;transition:background .3s}
+.drow:last-of-type{border-bottom:0}
+.dot{width:22px;height:22px;border-radius:50%;border:2px solid var(--line);margin-top:2px;display:grid;place-items:center;font-size:13px;font-weight:700}
+.drow.ok .dot{background:var(--okInk);border-color:var(--okInk);color:#fff}
+.drow.bad .dot{background:var(--coral);border-color:var(--coral);color:#fff}
+.drow.stale .dot{border-style:dashed;border-color:var(--coral)}
+.dname{font-weight:600}
+.via{font-size:13px;color:var(--mute)}
+.val{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:15px}
+.val small{display:block;font-size:13px;color:var(--mute)}
+.bad .val b{color:var(--coralInk)}
+.ok .val b{color:var(--okInk)}
+.stale .val b{color:var(--mute)}
+.real{color:var(--coralInk)!important}
+.crit{display:inline-block;font-size:12px;padding:0 6px;border-radius:4px;background:var(--coral);color:#fff;margin-left:6px;vertical-align:2px}
+.sum{margin-top:auto;padding:12px 14px;border-radius:10px;background:var(--panel);font-size:15px}
+.sum b{font-size:20px}
+.note{font-size:13px;color:#cfe3db;margin-top:10px}
+.sec{border-top:1px solid var(--line)}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:16px}
+.panel{background:var(--panel);border-radius:12px;padding:16px 18px;border:1px solid var(--line)}
+.panel.without{border-top:4px solid var(--coral)}
+.panel.with{border-top:4px solid var(--okInk)}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:999px;border:1px solid var(--line);color:var(--mute);margin-right:6px;white-space:nowrap}
+.tag.doc{border-color:#2e6f8e;color:light-dark(#2e6f8e,#8fc3db)}
+.tag.exp{border-color:var(--okInk);color:var(--okInk)}
+.tag.fix{border-color:var(--coral);color:var(--coralInk)}
+.tag.case{border-color:#8a6d1f;color:light-dark(#7a5f12,#e0c477)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:14px}
+.yes{color:var(--okInk);font-weight:600}.no{color:var(--coralInk);font-weight:600}
+.out{margin-top:12px;min-height:60px}
+.q{padding:10px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--line);margin-top:8px}
+.secbtn{background:var(--green);color:#fff}
+.secbtn:hover{background:#0a5e51}
+.secbtn.alt{background:transparent;color:var(--ink);border-color:var(--line)}
+.tree{font-size:15px;line-height:1.9}
+.tree .hit{color:var(--okInk);font-weight:600}
+.tree .src{color:var(--coralInk);font-weight:600}
+.dora{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px}
+.dcol{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.dcol h3 span{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:6px;background:var(--green);color:#fff;margin-right:8px;font-size:15px}
+.item{padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+.item:first-of-type{border-top:0}
+.item .was{font-size:13px;color:var(--mute);text-decoration:line-through}
+.item.on{background:color-mix(in srgb,var(--coral) 14%,transparent);margin:0 -8px;padding:8px}
+.item.go{background:color-mix(in srgb,var(--okInk) 16%,transparent);margin:0 -8px;padding:8px}
+.inputs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px}
+label{display:block;font-size:15px;font-weight:600;margin-bottom:6px}
+input[type=range]{width:100%;accent-color:var(--green);height:28px}
+.rv{font-variant-numeric:tabular-nums;font-weight:400;color:var(--mute);white-space:nowrap}
+.writeback{margin-top:14px;padding:14px 16px;border-radius:10px;border:2px dashed var(--line)}
+.writeback.live{border-color:var(--coral);background:color-mix(in srgb,var(--coral) 8%,transparent)}
+.roles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:12px}
+.foot{font-size:13px;color:var(--mute)}
+@media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}.dora{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.cols,.roles,.inputs,.dora{grid-template-columns:minmax(0,1fr)}.fig{min-height:460px}table{font-size:13px}th,td{padding:6px 4px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header class="band top">
+<div class="wrap">
+<h1>改一个设备，知识本体能找出另外 5 个要重算的结论</h1>
+<p class="lead">决策本体记的是「怎么判断」，知识本体记的是「判断时要看哪些东西，这些东西之间怎么牵连」。单看知识本体确实看不出价值，它的作用是在决策跑起来时显出来的。</p>
+<div class="analogy">打个比方：决策本体像老师傅的判断口诀，知识本体像整张站点的设备和管线图纸。只有口诀没有图纸，换一个站点，师傅就不知道口诀该套在哪儿，改了一处也不知道哪里会跟着出问题。</div>
+<nav class="nav"><a href="#chain">一、改一处，全站联动</a><a href="#gap">二、发现缺了什么</a><a href="#reuse">三、一条经验用到一类设备</a><a href="#card">四、决策本体：一张决策卡</a></nav>
+</div>
+</header>
+
+<section class="band stage" id="chain">
+<div class="wrap">
+<h2>一、改一处，全站联动</h2>
+<p style="color:#d7e8e1">虚构的搬迁站 S-07：3 台射频模块装在同一根抱杆上，原机柜里放基带单元和传输设备。客户要求把射频模块从 R-400 换成功率更大的 R-600。分别在「有知识本体」和「没有知识本体」下点一次，比较被找出的结论。</p>
+<div class="controls">
+<div class="seg" role="group" aria-label="对比模式"><button id="mWith" aria-pressed="true">有知识本体</button><button id="mWithout" aria-pressed="false">没有知识本体</button></div>
+<button class="primary" id="run">把射频模块换成 R-600</button>
+<button class="ghost" id="reset">复原</button>
+</div>
+<div class="grid2">
+<div class="fig" id="figWrap"><svg id="g" role="img" aria-label="站点 S-07 的设备关系图"></svg></div>
+<div class="dlist" id="dlist"></div>
+</div>
+<p class="note">图中的连线（安装于、供电自、容纳于、备电自、配套）就是知识本体里的关系。没有它们，每张决策卡只认识卡里写到的设备，射频换型号这件事传不到抱杆、电源和蓄电池那里。站点和型号数据均为演示用的虚构数据。</p>
+</div>
+</section>
+
+<section class="band sec" id="gap">
+<div class="wrap">
+<h2>二、发现缺了什么，先问再答</h2>
+<p>知识本体规定了「机柜」这类东西必须有哪些属性。决策要用的属性如果勘测时没采到，系统会先追问一线，而不是拿一个默认值硬给结论。客户最怕的关键错误，很多就出在漏了输入。</p>
+<table style="margin-top:12px"><thead><tr><th>机柜应有的属性（来自知识本体）</th><th>谁要用</th><th>S-07 勘测表</th></tr></thead>
+<tbody><tr><td>剩余 U 数</td><td>机柜能否利旧</td><td class="yes">已采：8 U</td></tr>
+<tr><td>空开路数与规格</td><td>机柜能否利旧、空开分配</td><td class="yes">已采：6 路，射频 3 路为 16 A</td></tr>
+<tr><td>散热能力</td><td>机柜能否利旧、机柜散热</td><td class="no">没采：第三方机柜，铭牌缺失</td></tr></tbody></table>
+<div style="margin-top:14px"><button class="secbtn" id="gapRun">让智能体给出「机柜能否利旧」</button></div>
+<div class="cols" id="gapOut">
+<div class="panel without"><h3>没有知识本体</h3><p>智能体不知道散热能力是必填项，直接按常见机柜取了个默认值。</p><div class="out" id="gapA"><span class="foot">点上面的按钮看结果</span></div></div>
+<div class="panel with"><h3>有知识本体</h3><p>智能体对照「机柜」的属性清单，发现散热能力没有值。</p><div class="out" id="gapB"><span class="foot">点上面的按钮看结果</span></div></div>
+</div>
+</div>
+</section>
+
+<section class="band sec" id="reuse">
+<div class="wrap">
+<h2>三、一条经验，用到一类设备</h2>
+<p>访谈时专家只讲了蓄电池：「按实测容量判断能不能利旧，不按年限」。知识本体知道蓄电池、电源线、天线、馈线、机柜都属于「可利旧设备」，所以这条经验能自动变成对其他设备的待确认问题。否则每类设备都要从头访谈一遍。</p>
+<div class="cols">
+<div class="panel"><h3>知识本体里的类</h3><div class="tree" id="tree"></div>
+<div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px"><button class="secbtn" id="reuseWith">有知识本体：推广这条经验</button><button class="secbtn alt" id="reuseWithout">没有知识本体</button></div></div>
+<div class="panel"><h3>生成的待确认问题</h3><div id="qs"><span class="foot">点左边的按钮看结果</span></div></div>
+</div>
+</div>
+</section>
+
+<section class="band sec" id="card">
+<div class="wrap">
+<h2>四、决策本体：一张专家确认过的决策卡</h2>
+<p>决策卡用 DORA 四栏记下老师傅的判断：做什么决策（D）、要看哪些对象和属性（O）、对象之间要满足什么关系（R）、不满足时怎么办（A）。每一条都标了来源，专家改过的地方留着原话，这就是经验的沉淀。拖动下面的输入，看卡片走哪条动作分支。</p>
+<div class="inputs">
+<div><label for="iHeat">新增设备热耗之和 <span class="rv" id="vHeat"></span></label><input type="range" id="iHeat" min="200" max="800" step="10" value="540"></div>
+<div><label for="iU">新增设备高度之和 <span class="rv" id="vU"></span></label><input type="range" id="iU" min="2" max="14" step="1" value="6"></div>
+<div><label for="iI">射频模块最大电流 <span class="rv" id="vI"></span></label><input type="range" id="iI" min="8" max="24" step="1" value="17"></div>
+</div>
+<p class="foot" style="margin-top:6px">原机柜固定为：散热能力 500 W，剩余 8 U，射频空开每路 16 A。</p>
+<div class="dora" id="dora"></div>
+<div class="writeback" id="wb"></div>
+<div class="roles">
+<div class="panel"><h3>决策本体管「怎么判断」</h3><p>判断口诀、取舍、例外、谁确认的、改过什么。客户能直接看到经验在这里一条条沉淀。</p></div>
+<div class="panel"><h3>知识本体管「判断时看什么、谁连着谁」</h3><p>设备有哪些属性、装在哪、电从哪来。它让每张决策卡知道该读哪个对象，也让一张卡的动作能传到别的卡。</p></div>
+</div>
+<p class="foot" style="margin-top:14px">卡片内容改编自演示用的机柜利旧示例卡，站点、专家、型号均为代号。</p>
+</div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- 第一部分：联动 ---------- */
+const MODEL={old:{n:'R-400',p:400,w:20,i:11,boards:2},neu:{n:'R-600',p:560,w:27,i:17,boards:3}};
+const SITE={rru:3,ant:36,poleMax:100,brk:16,frame:120,board:90,trans:150,cabHeat:500,hxP:120,psuCap:2300,battWh:7680,needH:4};
+function calc(m,hx){
+  const heat=SITE.frame+m.boards*SITE.board+SITE.trans;
+  const needHx=heat>SITE.cabHeat;
+  const load=SITE.rru*m.p+heat+(hx&&needHx?SITE.hxP:0);
+  return {boards:m.boards,pole:SITE.ant+SITE.rru*m.w,i:m.i,heat,needHx,load,hours:SITE.battWh/load};
+}
+const A=calc(MODEL.old,true),B=calc(MODEL.neu,true);
+const D=[
+ {id:'cfg',name:'产品配置：基带板数量',via:'射频模块 —配套→ 基带单元',direct:true,nodes:['bbu'],
+  f:r=>({v:r.boards+' 块',ok:true,sub:'R-600 需多 1 块基带板'})},
+ {id:'pole',name:'抱杆承重',crit:true,via:'射频模块 —安装于→ 抱杆',nodes:['pole'],
+  f:r=>({v:r.pole+' / '+SITE.poleMax+' kg',ok:r.pole<=SITE.poleMax,sub:'天线 36 kg + 3 台射频'})},
+ {id:'brk',name:'空开分配',via:'射频模块 —供电自→ 空开',nodes:['brk'],
+  f:r=>({v:r.i+' A / 每路 '+SITE.brk+' A',ok:r.i<=SITE.brk,sub:'每路额定电流 ≥ 设备最大电流'})},
+ {id:'cab',name:'机柜散热',crit:true,via:'基带单元 —容纳于→ 机柜',nodes:['cab','hx'],
+  f:r=>({v:r.heat+' / '+SITE.cabHeat+' W',ok:r.heat<=SITE.cabHeat,sub:r.needHx?'动作：加装热交换器，写回设备清单':'柜内热耗之和 ≤ 散热能力'})},
+ {id:'psu',name:'电源容量',crit:true,via:'射频模块、热交换器 —供电自→ 电源',nodes:['psu'],
+  f:r=>({v:r.load+' / '+SITE.psuCap+' W',ok:r.load<=SITE.psuCap,sub:r.needHx?'含新增热交换器 '+SITE.hxP+' W':'整站功耗 ≤ 电源可用容量'})},
+ {id:'bat',name:'备电时长',via:'电源 —备电自→ 蓄电池',nodes:['bat'],
+  f:r=>({v:r.hours.toFixed(1)+' / '+SITE.needH+' 小时',ok:r.hours>=SITE.needH,sub:'按整站功耗和电池容量计算'})}
+];
+const N={rru:{t:'射频模块 ×3',x:.15,y:.2},bbu:{t:'基带单元',x:.5,y:.2},cab:{t:'原机柜',x:.85,y:.2},
+ pole:{t:'抱杆',x:.15,y:.8},brk:{t:'空开',x:.5,y:.5},hx:{t:'热交换器',x:.85,y:.5},psu:{t:'电源',x:.5,y:.8},bat:{t:'蓄电池',x:.85,y:.8}};
+const NS={rru:{x:.27,y:.09},bbu:{x:.74,y:.09},pole:{x:.2,y:.31},cab:{x:.74,y:.31},brk:{x:.45,y:.53},hx:{x:.78,y:.53},psu:{x:.4,y:.76},bat:{x:.74,y:.93}};
+const E=[['rru','bbu','配套'],['rru','pole','安装于'],['rru','brk','供电自'],['bbu','cab','容纳于'],['hx','cab','安装于'],['brk','psu','供电自'],['hx','psu','供电自'],['psu','bat','备电自']];
+let mode='with',step=-1,timer=null,done=false;
+const lit=new Set();let hxOn=false;
+const svg=$('g');
+function draw(){
+  const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;
+  const small=W<520,fs=small?13:15,pad=small?10:16;
+  const pos={};for(const k in N){const n=small?{...N[k],...NS[k]}:N[k];const tw=[...n.t].length*fs*0.95+pad*2;pos[k]={x:Math.min(Math.max(n.x*W,tw/2+8),W-tw/2-8),y:n.y*H,w:tw,h:fs+20}}
+  let s='';
+  for(const [a,b,l] of E){
+    const p=pos[a],q=pos[b];const ghost=(a==='hx'||b==='hx')&&!hxOn;const on=lit.has(a)&&lit.has(b);
+    const col=on?'#ff6f59':'rgba(255,255,255,.45)';
+    s+=`<line x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="${col}" stroke-width="${on?4:2}" ${ghost?'stroke-dasharray="5 6" opacity=".5"':''}/>`;
+    const mx=(p.x+q.x)/2,my=(p.y+q.y)/2,lw=[...l].length*13+12;
+    if(!ghost)s+=`<rect x="${mx-lw/2}" y="${my-11}" width="${lw}" height="22" rx="11" fill="#00463c" stroke="${col}"/><text x="${mx}" y="${my+5}" text-anchor="middle" font-size="13" fill="${on?'#ffb3a6':'#e6f5c8'}">${esc(l)}</text>`;
+  }
+  for(const k in N){
+    const p=pos[k];const on=lit.has(k);const ghost=k==='hx'&&!hxOn;
+    const fill=on?'#ff6f59':(k==='rru'&&step>=0?'#e6f5c8':'#ffffff');
+    s+=`<g ${ghost?'opacity=".35"':''}><rect x="${p.x-p.w/2}" y="${p.y-p.h/2}" width="${p.w}" height="${p.h}" rx="8" fill="${fill}" ${ghost?'stroke="#fff" stroke-dasharray="4 4" fill-opacity=".1"':''}/><text x="${p.x}" y="${p.y+fs/2-2}" text-anchor="middle" font-size="${fs}" font-weight="600" fill="${ghost?'#fff':'#10201c'}">${esc(N[k].t)}</text></g>`;
+  }
+  if(step>=0)s+=`<text x="${pos.rru.x}" y="${pos.rru.y-pos.rru.h/2-10}" text-anchor="middle" font-size="13" fill="#e6f5c8">R-400 → R-600</text>`;
+  svg.innerHTML=s;
+}
+const ro=new ResizeObserver(draw);ro.observe(svg);
+function list(){
+  const reached=mode==='with'?step:Math.min(step,0);
+  let miss=0,missCrit=0,found=0;
+  const rows=D.map((d,i)=>{
+    const a=d.f(A),b=d.f(B);
+    let cls='',dot='',val=`<b>${esc(a.v)}</b><small>现方案</small>`;
+    if(i<=reached){cls=b.ok?'ok':'bad';dot=b.ok?'✓':'!';val=`<b>${esc(b.v)}</b><small>${esc(b.sub)}</small>`;if(!b.ok)found++}
+    else if(done&&mode==='without'){cls='stale';val=`<b>仍显示通过</b><small class="real">实际 ${esc(b.v)}</small>`;if(!b.ok){miss++;if(d.crit)missCrit++}}
+    return `<div class="drow ${cls}"><div class="dot">${dot}</div><div><div class="dname">${esc(d.name)}${d.crit?'<span class="crit">关键</span>':''}</div><div class="via">${mode==='with'||d.direct?'怎么找到的：'+esc(d.via):'卡里没写射频模块，没被找到'}</div></div><div class="val">${val}</div></div>`;
+  }).join('');
+  let sum='点「把射频模块换成 R-600」开始。';
+  if(step>=0&&!done)sum='正在沿关系往下找……';
+  if(done&&mode==='with')sum=`沿关系找出 <b>${D.length-1}</b> 个要跟着重算的结论，其中 <b>${found}</b> 个不满足，都在出方案前被标出来。`;
+  if(done&&mode==='without')sum=`只改了 1 处。漏掉 <b>${miss}</b> 个已经不成立的结论，其中 <b>${missCrit}</b> 个是关键错误（承重、散热、电源），会直接带进方案。`;
+  $('dlist').innerHTML=`<h3 style="margin:10px 0 4px">受影响的决策</h3>${rows}<div class="sum">${sum}</div>`;
+}
+function render(){lit.clear();const reached=mode==='with'?step:Math.min(step,0);if(step>=0)lit.add('rru');D.forEach((d,i)=>{if(i<=reached)d.nodes.forEach(n=>{if(n!=='hx')lit.add(n)})});hxOn=mode==='with'&&reached>=3;if(hxOn)lit.add('hx');draw();list()}
+function reset(){clearTimeout(timer);step=-1;done=false;render()}
+function run(){
+  reset();const last=mode==='with'?D.length-1:0;step=0;render();
+  const tick=()=>{if(step<last){step++;render();timer=setTimeout(tick,reduce?0:750)}else{done=true;render()}};
+  timer=setTimeout(tick,reduce?0:750);
+}
+function setMode(m){mode=m;$('mWith').setAttribute('aria-pressed',m==='with');$('mWithout').setAttribute('aria-pressed',m==='without');reset()}
+$('mWith').onclick=()=>setMode('with');$('mWithout').onclick=()=>setMode('without');
+$('run').onclick=run;$('reset').onclick=reset;
+render();
+
+/* ---------- 第二部分：缺口 ---------- */
+$('gapRun').onclick=()=>{
+  $('gapA').innerHTML=`<div class="q"><b>结论：利旧</b><br>散热能力按 800 W 计，新增热耗 540 W，满足。<br><span class="no">实际这台柜子只有 500 W，方案到现场装不下热量，返工。</span></div>`;
+  $('gapB').innerHTML=`<div class="q"><b>结论：暂不给出</b>，缺「机柜.散热能力」</div><div class="q">追问一线：原机柜是第三方机柜，请拍机柜铭牌或柜门内侧标签；没有铭牌就报型号和外形尺寸。</div><div class="q foot">补齐后自动重跑「机柜能否利旧」和「机柜散热」两张卡。</div>`;
+};
+
+/* ---------- 第三部分：复用 ---------- */
+const KIDS=[['蓄电池','实测容量'],['电源线','绝缘电阻和外观'],['天线','驻波比'],['馈线','驻波比和插损'],['机柜','密封和锈蚀实测']];
+function tree(on){
+  $('tree').innerHTML='设备<br>└ 可利旧设备<br>'+KIDS.map((c,i)=>`　　└ <span class="${i===0?'src':(on?'hit':'')}">${esc(c[0])}</span>${i===0?'　← 专家讲的是它':''}`).join('<br>');
+}
+tree(false);
+$('reuseWith').onclick=()=>{tree(true);
+  $('qs').innerHTML=`<div class="q"><span class="tag exp">专家原话</span>蓄电池：按实测容量判断，不按年限。</div>`+KIDS.slice(1).map(c=>`<div class="q"><span class="tag fix">候选，待专家确认</span>${esc(c[0])}：是否也按${esc(c[1])}判断能否利旧，而不是按使用年限？</div>`).join('')+`<p class="foot" style="margin-top:8px">下次访谈时专家只需逐条回答对或不对，不用从头讲。</p>`};
+$('reuseWithout').onclick=()=>{tree(false);
+  $('qs').innerHTML=`<div class="q"><span class="tag exp">专家原话</span>蓄电池：按实测容量判断，不按年限。</div><div class="q">系统不知道电源线、天线、馈线、机柜和蓄电池是同一类，经验停在蓄电池这一张卡上。其余 4 类设备要各访谈一次。</div>`};
+
+/* ---------- 第四部分：决策卡 ---------- */
+const CAB={heat:500,u:8,brk:16};
+function card(){
+  const h=+$('iHeat').value,u=+$('iU').value,i=+$('iI').value;
+  $('vHeat').textContent=h+' W';$('vU').textContent=u+' U';$('vI').textContent=i+' A';
+  const okH=h<=CAB.heat,okU=u<=CAB.u,okI=i<=CAB.brk;
+  let act='reuse';if(!okH)act='hx';else if(!okU)act='small';
+  const R=[
+   {t:'新增设备热耗之和 ≤ 原机柜散热能力',v:`${h} W，上限 ${CAB.heat} W`,ok:okH,tags:'<span class="tag doc">文档</span><span class="tag">专家确认</span>'},
+   {t:'新增设备高度之和 ≤ 原机柜剩余 U 数',v:`${u} U，上限 ${CAB.u} U`,ok:okU,tags:'<span class="tag doc">文档</span><span class="tag">专家确认</span>'},
+   {t:'按原机柜空开逐路分配，每路额定电流 ≥ 设备最大电流；不够就加分路配电单元，不换柜',v:`${i} A，每路 ${CAB.brk} A`,ok:okI,tags:'<span class="tag exp">专家补充</span>',was:'草稿里没有这条，S-01 就是靠逐路核对发现少两路'},
+   {t:'锈蚀等级 ≥ 3 级时不利旧',v:'室内柜不适用',ok:true,tags:'<span class="tag fix">专家删除</span>',was:'挪到室外柜的决策卡'}
+  ];
+  const ACT=[
+   {k:'reuse',t:'热耗、U 数都满足：利旧，输出空开分配表',tags:'<span class="tag doc">文档</span>'},
+   {k:'small',t:'只是 U 数不够：旁边加一个小机柜，散热和空开仍按原机柜核对',tags:'<span class="tag case">案例 S-01</span>'},
+   {k:'hx',t:'散热不够：先加装热交换器；装不下或仍不够，再换柜，并把风险写进报告',tags:'<span class="tag fix">专家修正</span>',was:'原来写的是：散热不够就换柜'}
+  ];
+  const O=[['原机柜','剩余 U 数、散热能力、空开路数与规格'],['新增设备','高度、热耗、功耗、最大电流'],['蓄电池','容量（备电校核用）']];
+  $('dora').innerHTML=
+   `<div class="dcol"><h3><span>D</span>决策</h3><div class="item"><b>原站机柜能否利旧</b></div><div class="item">完成标准：给出「利旧 / 加小机柜 / 换柜」之一，并附空开分配表或风险说明</div><div class="item">依赖上游：产品配置给出的新增设备清单</div><div class="item foot">确认人：专家 E1</div></div>`+
+   `<div class="dcol"><h3><span>O</span>对象</h3>${O.map(o=>`<div class="item"><b>${esc(o[0])}</b><br><span class="foot">${esc(o[1])}</span></div>`).join('')}<div class="item foot">对象和属性引用知识本体里的类，卡片不重新定义。</div></div>`+
+   `<div class="dcol"><h3><span>R</span>关系</h3>${R.map(r=>`<div class="item ${r.ok?'':'on'}">${esc(r.t)}<br><span class="${r.ok?'yes':'no'}">${r.ok?'✓':'✗'} ${esc(r.v)}</span><br>${r.tags}${r.was?`<div class="foot">${esc(r.was)}</div>`:''}</div>`).join('')}</div>`+
+   `<div class="dcol"><h3><span>A</span>动作</h3>${ACT.map(a=>`<div class="item ${a.k===act?'go':''}">${a.k===act?'<b>→ </b>':''}${esc(a.t)}<br>${a.tags}${a.was?`<div class="was">${esc(a.was)}</div>`:''}</div>`).join('')}${okI?'':'<div class="item on">空开不够：加装分路配电单元</div>'}</div>`;
+  const wb=$('wb');
+  if(act==='hx'){wb.className='writeback live';wb.innerHTML=`<b>动作回写：</b>设备清单新增「热交换器 ×1，功耗 120 W」。知识本体里热交换器「供电自」电源，于是「电源容量」和「备电时长」两张卡被自动标为要重算，见第一部分。没有知识本体，这条动作就停在机柜卡里。`}
+  else{wb.className='writeback';wb.innerHTML=`<b>动作回写：</b>当前分支不新增设备，下游决策不受影响。把热耗拖到 500 W 以上，看热交换器怎样传到电源和备电。`}
+}
+['iHeat','iU','iI'].forEach(id=>$(id).addEventListener('input',card));
+card();
+}
+</script>
+</body>
+</html>
