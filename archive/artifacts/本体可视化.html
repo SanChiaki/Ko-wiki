@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本体可视化</title>
+<meta name="claude:search" content="一页可以点的中文本体图谱，按仓库里和 Palantir 对齐的新格式：本体只有对象、链接、动作、函数，图上只画对象（圆）和链接（线），动作和函数列在图下面；决策不在本体里，放在上面的作业层，按五问写。选中一条，图上标出它读了哪些属性、会改什么、会新增什么。可以在机柜、电源的例子和 40 个对象的占位数据之间切换。">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* 布局：绿色标题带；一排切换（数据、查找）；中间是对象图谱，图下面是决策、动作、函数三份清单，旁边是卡片；最后是文字说明。
+     图上只有对象（圆）和链接（线）。清单里决策粉色，动作绿色，函数白底；图上绿色表示动作造成的改动 */
+  color-scheme:light dark;
+  --bg:light-dark(#fff,#04140d);
+  --ink:light-dark(#0b0b0b,#eef5f1);
+  --g:#00a86b;
+  --p:light-dark(#ffd6e0,#5c2436);
+  --soft:light-dark(#f1f7f4,#0b2318);
+  --line:light-dark(#0b0b0b,#9fb8ac);
+  --mut:light-dark(#4a4a4a,#b3c7bd);
+  --dim:light-dark(#cfd6d2,#294034);
+  --dimtx:light-dark(#8b938f,#5f776b);
+  --gtx:light-dark(#00754a,#3fd9a0);
+  --on-g:#04140d;
+  --display:"Schibsted Grotesk","PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+  --body:"Schibsted Grotesk","PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--body);overflow-x:clip}
+.band{padding-block:clamp(20px,3vw,34px);padding-inline:max(3vw,16px)}
+.in{max-width:1240px;margin:auto}
+h1{font:800 clamp(28px,4.2vw,42px)/1.12 var(--display);margin:0 0 12px;text-wrap:balance}
+h2{font:800 clamp(20px,2.6vw,26px)/1.2 var(--display);margin:0 0 10px;text-wrap:balance}
+p{margin:0 0 10px;max-width:68ch}
+a{color:inherit}
+.top{background:var(--g);color:var(--on-g)}
+.soft{background:var(--soft)}
+.tag{font-size:13px;color:var(--mut)}
+[hidden]{display:none!important}
+
+/* 切换 */
+.ctl{display:grid;gap:10px;margin-bottom:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cap{font-size:13px;font-weight:800;margin-right:2px}
+.btn{font:600 14px/1.2 var(--body);padding:8px 14px;min-height:40px;border:2px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);cursor:pointer}
+.btn:hover{background:var(--soft)}
+.btn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.btn.sm{min-height:34px;padding:5px 12px;font-size:13px;border-width:1.5px}
+.btn .c{font-weight:400;opacity:.8;margin-left:4px}
+.btn b{font-weight:800;margin-right:4px}
+.btn:focus-visible,.n:focus-visible,.more:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--g);outline-offset:2px}
+.find{display:flex;gap:6px;align-items:center;margin-left:auto}
+.find input,.jump select{font:400 15px/1.2 var(--body);padding:7px 12px;min-height:38px;border:1.5px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);max-width:100%}
+.find input{width:200px}
+@media(max-width:560px){.find{margin-left:0;width:100%}.find input{flex:1;width:auto}}
+.vnote{font-size:14px;margin:0 0 12px;max-width:80ch}
+.found{border:1.5px solid var(--line);padding:10px 14px;margin-bottom:12px;background:var(--bg)}
+.found p{margin:0 0 6px}
+.frw{display:grid;grid-template-columns:64px minmax(0,1fr);gap:4px 10px;padding:4px 0;align-items:baseline}
+.frw b{font-size:13px}
+
+/* 清单按钮：清单、卡片和查找结果里用 */
+.n{font:600 13px/1.3 var(--body);padding:5px 10px;border:1.5px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink);cursor:pointer;text-align:left;position:relative;z-index:1;max-width:100%;overflow-wrap:anywhere}
+.n:hover{box-shadow:0 0 0 1.5px var(--line)}
+.n.dec{background:var(--p)}
+.n.act{background:var(--g);color:var(--on-g)}
+.n.obj{background:var(--ink);color:var(--bg)}
+.n.lnk{border-radius:99px}
+.n.s{font-size:12.5px;padding:3px 8px}
+.n.todo{border-style:dashed}
+.n .c{font-weight:400;font-size:11px;margin-left:6px;opacity:.85;font-variant-numeric:tabular-nums}
+.n.dim{background:var(--bg);border-color:var(--dim);color:var(--dimtx)}
+.n.sel{box-shadow:0 0 0 2.5px var(--bg),0 0 0 5px var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.more{font:600 12.5px/1.2 var(--body);padding:4px 10px;border:1.5px dashed var(--line);border-radius:7px;background:none;color:var(--ink);cursor:pointer}
+.more:hover{background:var(--soft)}
+.pill{display:inline-block;font-size:12px;font-weight:800;padding:1px 9px;border:1.5px solid var(--line);border-radius:99px;white-space:nowrap}
+.pill.dec{background:var(--p)}.pill.act{background:var(--g);color:var(--on-g)}.pill.obj{background:var(--ink);color:var(--bg)}
+.src{font-size:11.5px;font-weight:800;padding:0 6px;border:1.25px solid var(--line);border-radius:4px;white-space:nowrap}
+.src.derived{border-style:dashed}.src.back{border-style:dotted}
+ul.plain{list-style:none;margin:0;padding:0;display:grid;gap:7px;max-width:none}
+ul.plain li{margin:0;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}
+ul.plain .note,ul.plain .pre{font-size:13px}
+ul.plain .pre{font-weight:600;flex-basis:100%}
+.cap2{font-size:13px;color:var(--mut);margin:10px 0 0;max-width:86ch}
+.k-line{display:inline-block;width:26px;height:0;border-top:2px solid var(--line);vertical-align:middle;margin:0 4px 0 2px}
+.k-line.derived{border-top-style:dashed}.k-line.back{border-top-style:dotted}
+
+/* 图谱、清单和卡片的摆法 */
+.wrap{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:1100px){
+ .wrap{grid-template-columns:minmax(0,1fr) 352px;gap:18px;align-items:start}
+ #card{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}
+}
+.jump{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.jump select{border-radius:8px;flex:1;max-width:340px}
+.slot h4 i{font-style:normal;font-weight:400;color:var(--mut);margin-left:6px;font-size:12.5px}
+figure{margin:0}
+
+/* 对象图谱 */
+.mbox{border:1.5px solid var(--line);background:var(--bg);overflow:hidden;line-height:0;min-height:200px}
+.msvg{display:block;font-family:var(--body);user-select:none;-webkit-user-select:none}
+.mbg{fill:var(--bg)}
+.msvg .dot{fill:var(--dim)}
+.mtab rect{fill:var(--ink)}
+.mtab text{fill:var(--bg);font-size:12px;font-weight:800}
+.mn text,.mn tspan,.ml text,.me .lb,.mtab text,.pp text,.bd text{dominant-baseline:central}
+.mn,.ml{cursor:pointer}
+.mn .disc{fill:var(--bg);stroke:var(--line);stroke-width:2}
+.mn text{fill:var(--ink);font-weight:700;text-anchor:middle;pointer-events:none}
+.mn .ring{fill:none;stroke:var(--g);stroke-width:3.5}
+.mn.add:not(.w) .ring{stroke-dasharray:7 4}
+.mn.r .disc{stroke-width:4.5}
+.mn.sel .disc{fill:var(--ink)}
+.mn.sel text{fill:var(--bg)}
+.mn.sel .ring{stroke:var(--line);stroke-width:1.5}
+.mn.dim{opacity:.3}
+.mn:hover .disc{stroke-width:4.5}
+.mn:focus,.ml:focus{outline:none}
+.mn:focus-visible .disc{stroke-width:6}
+.ml:focus-visible rect{stroke-width:3.25}
+.bd rect{fill:var(--g);stroke:var(--line);stroke-width:1.25}
+.bd text{fill:var(--on-g);font-weight:800;text-anchor:middle}
+.me .ln{fill:none;stroke:var(--line);stroke-width:1.8}
+.me .ah{fill:var(--line)}
+.me.isa .ln{stroke-dasharray:4 4;stroke-width:1.4}
+.me .lb{fill:var(--mut);text-anchor:middle;paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
+.ml rect{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+.ml text{fill:var(--ink);font-weight:800;text-anchor:middle}
+.ml:hover rect{fill:var(--soft)}
+.me.hot .ln{stroke-width:3.6}
+.me.pick .ml rect{fill:var(--ink)}
+.me.pick .ml text{fill:var(--bg)}
+.me.dim{opacity:.25}
+.isol{stroke:var(--line);stroke-width:1.25;stroke-dasharray:5 5}
+.isot{fill:var(--mut);font-size:12px;dominant-baseline:central}
+.pp{pointer-events:none}
+.pp rect{fill:var(--bg);stroke:var(--line);stroke-width:1.25}
+.pp text{fill:var(--ink);font-weight:600;text-anchor:middle}
+.pp.w rect{fill:var(--g)}
+.pp.w text{fill:var(--on-g)}
+.pp.n rect{stroke:var(--mut)}
+.pp.n text{font-weight:400}
+@keyframes gfade{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:no-preference){.mn,.me{transition:opacity .18s}.pps{animation:gfade .25s both}}
+.lens{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;font-size:14px;margin:0 0 10px;max-width:none}
+.lens b{font-weight:800}
+.legend{display:flex;flex-wrap:wrap;gap:5px 16px;align-items:center;font-size:13px;color:var(--mut);margin:10px 0 4px;line-height:1.5;max-width:none}
+.legend span{display:inline-flex;align-items:center;white-space:nowrap}
+.legend .k-line{margin:0 6px 0 0}
+.lg{display:inline-block;width:15px;height:15px;border-radius:50%;border:2px solid var(--line);margin-right:5px;background:var(--bg)}
+.lg.r{border-width:4px}
+.lg.w{box-shadow:0 0 0 2px var(--bg),0 0 0 4.5px var(--g);margin:0 9px 0 4px}
+.lg.add{outline:2.5px dashed var(--g);outline-offset:2px;margin:0 9px 0 4px}
+.lgl{font-style:normal;font-weight:800;font-size:11px;color:var(--ink);border:1.5px solid var(--line);border-radius:99px;padding:0 7px;margin-right:5px}
+.boxes{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 18px}
+#defs{margin-top:18px}
+.stack{display:grid;gap:0}
+.layer{border:2px solid var(--line);background:var(--bg);padding:0 14px 16px}
+.layer.job{background:var(--soft)}
+.ltab{display:inline-block;background:var(--ink);color:var(--bg);font-size:12px;font-weight:800;padding:3px 10px;margin:0 0 12px -14px;line-height:1.5}
+.between{font-size:13px;color:var(--mut);margin:0;padding:6px 0 6px 26px;border-left:2px dashed var(--line);margin-left:22px;max-width:none}
+.q5 .sub,.slot .sub{font-size:12.5px;font-weight:800;margin:8px 0 4px}
+.box ul.plain{gap:4px}
+.box ul.plain li{display:block;font-size:13.5px}
+.box ul.plain .note{display:block;font-size:12.5px;color:var(--mut)}
+code{font-size:.92em;overflow-wrap:anywhere}
+.box{border-top:1.5px solid var(--line);padding-top:8px}
+.box h4{font-size:14px;font-weight:800;margin:0}
+.box h4 i{font-style:normal;font-weight:400;color:var(--mut);margin-left:6px;font-size:12.5px}
+.box .what{font-size:12.5px;color:var(--mut);margin:0 0 8px}
+.src-list{list-style:none;padding:0;margin:0;display:grid;gap:10px;max-width:76ch}
+.src-list li{margin:0}
+
+/* 卡片 */
+.card{border:2px solid var(--line);padding:14px 16px 16px;background:var(--bg);font-size:14.5px;container:card/inline-size}
+.chead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.card h3{font:800 20px/1.25 var(--display);margin:0;outline:none}
+.card h4{font-size:13px;font-weight:800;margin:0 0 7px}
+.card p{margin:0 0 5px}
+.card .lead{font-size:15px}
+.meta{font-size:13px;color:var(--mut)}
+.warn{border:1.5px dashed var(--line);padding:6px 10px;font-size:13.5px}
+.slot{border-top:1.5px solid var(--line);padding-top:10px;margin-top:12px}
+.slots{display:grid;gap:0 18px;grid-template-columns:minmax(0,1fr)}
+@container card (min-width:680px){.slots{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.45fr)}}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 12px;margin:0}
+.kv dt{font-weight:800;white-space:nowrap;font-size:13px;padding-top:2px}.kv dd{margin:0}
+.choice{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:2px 12px;padding:7px 0;border-top:1px solid var(--dim)}
+.choice:first-of-type{border-top:0;padding-top:0}
+.choice .why{grid-column:1/-1;font-size:13px;color:var(--mut);margin:2px 0 0}
+.eff{font-size:12.5px;color:var(--mut);display:block;margin-top:3px}
+.props{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-width:none}
+.props li{margin:0}
+.props b{font-weight:800}
+.props .who{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin-top:3px;font-size:12.5px;color:var(--mut)}
+
+/* 文字说明 */
+ol{padding-left:1.3em;margin:0;max-width:72ch}li{margin-bottom:8px}
+.scroll{overflow-x:auto}
+table.big{border-collapse:collapse;width:100%;font-size:14.5px;margin-top:8px}
+.big th,.big td{text-align:left;vertical-align:top;padding:9px 14px 9px 0;border-top:1.5px solid var(--line)}
+.big th{font-weight:800;border-top:0}
+.big td:first-child{font-weight:800;white-space:nowrap}
+@media(max-width:600px){.big{font-size:13px}.big td:first-child{white-space:normal}}
+@media(prefers-reduced-motion:no-preference){.n{transition:box-shadow .12s}}
+</style>
+</head>
+<body>
+
+<header class="band top"><div class="in">
+<h1>本体可视化：对象图谱</h1>
+<p>这一版按仓库里 12 月 19 日合并的新格式来画，和 Palantir 对齐。本体只有四样：对象、链接、动作、函数。图上只画对象（点）和链接（线），动作和函数列在图的下面。决策不在本体里，放在本体上面的作业层。</p>
+<p>选中一条，图上会标出它碰到的地方：读了哪些属性，会改什么，会新增什么。配套的文字说明在 <a href="https://claude.ai/artifact/LNPyh83ATwjeU9fFTaTmmx">企业知识工程范式</a> 的第三部分，改动的来龙去脉在 <a href="https://claude.ai/artifact/DzYt7TJfHtahas8Z3JHtkc">本体底座迁移方案</a>。</p>
+</div></header>
+
+<main>
+<section class="band"><div class="in">
+<div class="ctl">
+<div class="row" role="group" aria-label="数据">
+<span class="cap">数据</span>
+<button class="btn sm" type="button" data-ds="real" aria-pressed="false">仓库里的例子<span class="c"></span></button>
+<button class="btn sm" type="button" data-ds="big" aria-pressed="false">压力测试<span class="c"></span></button>
+<span class="find"><label class="cap" for="q">查找</label><input id="q" type="search" autocomplete="off" placeholder="输入名字"></span>
+</div>
+</div>
+<p class="vnote" id="bignote" hidden><b>现在是压力测试的数据：名字和引用关系都是随机生成的占位内容，没有业务含义。</b></p>
+<div class="found" id="found" data-zone="found" hidden></div>
+<div class="jump"><button type="button" class="more" data-back id="gback" hidden>← 返回上一个</button><label class="cap" for="jump">选一条看</label><select id="jump"></select></div>
+<div class="wrap" id="wrap">
+<div class="stack">
+<section class="layer job" aria-label="作业层" data-zone="jobs">
+<span class="ltab">作业层：决策和总原则。不在本体里</span>
+<div id="jobs"></div>
+</section>
+<p class="between">作业层只引用下面本体里的属性、动作和函数，自己不定义东西</p>
+<section class="layer" aria-label="本体">
+<span class="ltab">本体：对象、链接、动作、函数。所有 Agent 共用</span>
+<p class="lens" id="lens" aria-live="polite"></p>
+<figure>
+<div class="mbox" id="mbox" data-zone="map"></div>
+<figcaption>
+<p class="legend"><span><i class="lg"></i>对象</span><span><i class="lgl">装在</i>链接，可以点</span><span><i class="k-line derived"></i>是一种</span><span><i class="lg r"></i>被读</span><span><i class="lg w"></i>会被改</span><span><i class="lg add"></i>会被新增</span></p>
+<p class="cap2">点的位置是固定的，选什么都不变，变的只是标记。没被碰到的对象和链接变淡。圆下面的小标签是碰到的属性。点一个圆，看这个对象自己的属性和链接。</p>
+</figcaption>
+</figure>
+<div class="boxes" id="defs" data-zone="defs"></div>
+</section>
+</div>
+<aside class="card" id="card" data-zone="card" aria-live="polite"></aside>
+</div>
+</div></section>
+
+<section class="band soft"><div class="in">
+<h2>这张图怎么读</h2>
+<ol>
+<li><b>中间的图是名词。</b>圆是对象，比如机柜、设备。线是链接，比如设备装在机柜里。</li>
+<li><b>图下面是本体里的动词和计算。</b>动作写清它会改什么、新增什么、提交前要过哪些函数。函数是校核和计算，写清它读哪些属性。它们有名字、能被引用，但不是图上的点。</li>
+<li><b>最上面是作业层。</b>决策按五问写：定什么、往哪偏、要说服谁、看哪些依据、怎么选。总原则写一次，很多决策共用。作业层不在本体里，只引用本体。</li>
+<li><b>选一个决策，</b>图上用黑圈标出它看的依据，用绿色标出它的候选动作会造成的改动。五问的内容在旁边的卡片里。</li>
+<li><b>选一个动作，</b>图上用绿色标出它会改、会新增的地方，黑圈是它提交前要校核的属性。选一条函数，黑圈是它读的属性。</li>
+</ol>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>Palantir 是怎么画的</h2>
+<p>下面三条是我在 Palantir 的公开文档里查到的，不是凭印象写的。</p>
+<ul class="src-list">
+<li><b>本体分成两部分。</b>语义部分是对象、属性、链接。动力部分是动作、函数，还有动态权限。两部分都是本体的正式成员。出处：<a href="https://www.palantir.com/docs/foundry/ontology/overview">Ontology overview</a></li>
+<li><b>图谱工具里只画对象和关系。</b>在 Vertex 的图上，点代表对象，线代表对象之间的关系。函数在那里是用来生成图或者算出数值的工具，没有画成点。这一页就是照这个画法画的。出处：<a href="https://www.palantir.com/docs/foundry/vertex/graphs-display-options">Vertex display options</a>，<a href="https://www.palantir.com/docs/foundry/vertex/explore-object-relationships">Explore object relationships</a></li>
+<li><b>另有一个查依赖的工具，会把动作和函数也画成点。</b>它叫 Workflow Lineage，把对象、动作、函数、应用都画成点，用来看一个应用背后依赖哪些对象、动作和函数。所以更准确的说法是：在本体的图谱里动作不是点，在查依赖的图里它是。出处：<a href="https://www.palantir.com/docs/foundry/workflow-lineage/getting-started">Workflow Lineage</a></li>
+</ul>
+</div></section>
+
+<section class="band soft"><div class="in">
+<h2>现在的设计，五句话</h2>
+<p>12 月 19 日按迁移方案定下：决策搬出本体，本体只留四样。</p>
+<ol>
+<li><b>本体只有四样：对象、链接、动作、函数。</b>和 Palantir 对齐，所有 Agent 共用，改它要过本体治理人。</li>
+<li><b>对象和链接是图，动作和函数作用在图上。</b>动作写清改什么、新增什么、提交前要过哪些函数。函数分校核和计算，写清读哪些属性。</li>
+<li><b>决策在本体上面的作业层。</b>按五问写，只引用本体，不定义东西。“默认能利旧就利旧”这样的总原则写一次，很多决策共用。</li>
+<li><b>每跑一次决策，留一条作业记录。</b>记录带状态（假定或已拍板）、前提和出处，属于数据，不属于本体。这一页没有画记录。</li>
+<li><b>动作写清它改了什么、新增了什么，工具就能推出决策的先后。</b>例子里“机柜在前、电源在后”就是这样推出来的：加装的热交换器也是一种设备，它的功耗要算进电源。</li>
+</ol>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>例子里还没定的三处</h2>
+<p>这几处是仓库里的例子现在的样子，图上看得出来，想请你看看要不要改。</p>
+<ol>
+<li><b>蓄电池没有连到任何东西。</b>仓库里只有“装在”和“供电自”两条链接。算备电时长的 F4 要从蓄电池找到电源，可能还缺一条“备电”链接；F4 也还没写它读哪些属性。</li>
+<li><b>换柜不是一个单独的动作。</b>它写在“加装热交换器”的说明里：装不下或加装后仍不够，再换柜。拆成单独的动作，别的决策才能单独选它，图上也能标出换柜会新增机柜。</li>
+<li><b>蓄电池的两条函数挂在“机柜能否利旧”上。</b>F4 和 F5 现在由机柜决策引用。备电和电池年限也许应该单独成一个决策。</li>
+</ol>
+</div></section>
+
+<section class="band soft"><div class="in">
+<h2>哪些来自仓库，哪些是我加的</h2>
+<div class="scroll"><table class="big">
+<thead><tr><th>页面里的内容</th><th>来自哪里</th></tr></thead>
+<tbody>
+<tr><td>对象、链接、动作、函数</td><td>仓库里的例子本体 <code>kowiki/dora/example-ontology.yaml</code>，由机柜、电源两张例子卡合并而成。例子卡本身是编的教学例子，不是真实项目的卡片</td></tr>
+<tr><td>决策和总原则</td><td>仓库里的例子作业层 <code>kowiki/dora/example-jobs.yaml</code>，PR 16 合并</td></tr>
+<tr><td>产品配置这个决策</td><td>卡片还没写，只在机柜决策的依赖里出现</td></tr>
+<tr><td>函数的短名字</td><td>F1 到 F6 是仓库里的编号，后面的短名字是我为了好认加的</td></tr>
+<tr><td>对象的说明文字</td><td>我写的。属性的数据来源取自作业层里决策写的依据</td></tr>
+<tr><td>作业记录</td><td>仓库里有例子 <code>kowiki/dora/example-records.yaml</code>，这一页没有画</td></tr>
+<tr><td>压力测试的数据</td><td>随机生成的占位内容：40 个对象，30 条链接，66 个动作，88 条函数，72 个决策。名字和引用关系都没有业务含义，只用来看东西多了页面会不会乱。每个要素放 6 到 7 个决策是我假设的</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>仓库例子里的全部内容</h2>
+<p>例子里所有定义的清单，不用点也能看全。</p>
+<div class="scroll"><table class="big" id="all">
+<thead><tr><th>在哪</th><th>类型</th><th>名字</th><th>内容</th></tr></thead>
+<tbody></tbody></table></div>
+</div></section>
+</main>
+
+<script>
+(()=>{
+/* ---------- 数据一：仓库里的例子（kowiki/dora/ 下的 example-ontology.yaml 和 example-jobs.yaml，由机柜、电源两张例子卡合并而成） ---------- */
+const REAL={
+ key:'real',first:'d1',
+ elements:[{id:'e0',name:'产品配置'},{id:'e1',name:'机柜'},{id:'e2',name:'电源'}],
+ /* 本体：对象类型 */
+ objects:[
+  {id:'cabinet',name:'机柜',aliases:['柜子'],desc:'装设备的柜子。搬迁时最常问的是它还能不能接着用。',props:[
+   {k:'u',n:'剩余U数',u:'U',src:'勘测'},{k:'heat',n:'散热能力',u:'W',src:'产品文档；第三方机柜看铭牌或一线拍照'},
+   {k:'mcb',n:'空开路数与规格',u:'',src:'勘测'},{k:'rust',n:'锈蚀等级',u:'',src:''}]},
+  {id:'device',name:'设备',desc:'装进机柜的东西。它要占空间、要散热、要用电。',props:[
+   {k:'h',n:'高度',u:'U',src:'产品文档'},{k:'q',n:'热耗',u:'W',src:'产品文档'},
+   {k:'p',n:'功耗',u:'W',src:'产品文档'},{k:'i',n:'最大电流',u:'A',src:''}]},
+  {id:'battery',name:'蓄电池',desc:'停电时给电源备电。',props:[{k:'ah',n:'容量',u:'Ah',src:'勘测'},{k:'age',n:'已用年限',u:'年',src:'勘测'}]},
+  {id:'hex',name:'热交换器',isa:'device',desc:'给机柜散热的设备。它自己也是一种设备，所以同样占空间、同样耗电。',props:[{k:'cool',n:'制冷量',u:'W',src:''}]},
+  {id:'power',name:'电源',desc:'给全站设备供电的电源系统。',props:[{k:'cap',n:'剩余容量',u:'A',src:'勘测'}]},
+ ],
+ /* 本体：链接类型 */
+ links:[
+  {id:'l1',a:'device',b:'cabinet',label:'装在',card:'多对一',say:'设备 装在 机柜',mean:'设备装在哪个机柜里：空间、散热、空开都按机柜汇总。'},
+  {id:'l2',a:'device',b:'power',label:'供电自',card:'多对一',say:'设备 供电自 电源',mean:'设备由哪个电源供电：电源容量按它汇总。'},
+ ],
+ /* 本体：函数。kind：校核是硬约束，计算是要代入数值算的 */
+ funs:[
+  {id:'F1',name:'F1 热耗之和 ≤ 散热能力',full:'新增设备热耗之和 ≤ 原机柜散热能力',kind:'校核',level:'产品规则',uses:['device.q','cabinet.heat']},
+  {id:'F2',name:'F2 高度之和 ≤ 剩余U数',full:'新增设备高度之和 ≤ 原机柜剩余U数',kind:'校核',level:'产品规则',uses:['device.h','cabinet.u']},
+  {id:'F3',name:'F3 空开逐路够用',full:'利旧时按原机柜空开逐路分配给新增设备，每路额定电流 ≥ 该设备最大电流',kind:'校核',level:'项目规则',uses:['cabinet.mcb','device.i'],exc:['空开路数不够时，加装分路配电单元，不换柜']},
+  {id:'F4',name:'F4 备电时长达到要求',full:'备电时长 ≥ 运营商要求',kind:'计算',level:'公司规则',uses:[],when:'运营商有备电要求'},
+  {id:'F5',name:'F5 电池年限 ≤ 5 年',full:'蓄电池已用年限 ≤ 5 年才可利旧',kind:'校核',level:'公司规则',uses:['battery.age']},
+  {id:'F6',name:'F6 功耗折算 ≤ 电源容量',full:'全站设备功耗之和折算成电流后 ≤ 原电源剩余容量',kind:'计算',level:'产品规则',uses:['device.p','power.cap']},
+ ],
+ /* 本体：动作类型。adds 是新增（仓库里叫 creates），edits 是改，criteria 是提交前要通过的函数 */
+ acts:[
+  {id:'a1',name:'利旧机柜',does:'利旧，输出空开分配表',only:true,criteria:['F1','F2','F3'],out:'空开分配表'},
+  {id:'a2',name:'加小机柜',does:'旁边加一个小机柜，散热和空开仍按原机柜核对',adds:['cabinet'],out:'机柜方案'},
+  {id:'a3',name:'加装热交换器',does:'先加装热交换器；装不下或加装后仍不够，再换柜，并把风险写进报告',adds:['hex'],edits:['cabinet.heat'],out:'机柜方案，风险说明'},
+  {id:'a5',name:'利旧电源',does:'利旧电源，输出电源核算表',only:true,criteria:['F6'],out:'电源核算表'},
+  {id:'a6',name:'加整流模块',does:'加整流模块，补足容量',edits:['power.cap'],out:'电源核算表，电源方案'},
+  {id:'a7',name:'换电源',does:'换电源，并把风险写进报告',adds:['power'],out:'电源方案，风险说明'},
+ ],
+ /* 作业层：总原则和决策。决策按五问写，只引用本体 */
+ principles:[{id:'reuse-first',statement:'默认能利旧就利旧',goal:'降成本、缩工期',unless:'一线已经和客户敲定换新的，按敲定的来；碰到底线的，把问题和建议交给一线'}],
+ decs:[
+  {id:'d0',name:'产品配置',el:'e0',state:'todo',gives:'新增设备清单'},
+  {id:'d1',name:'机柜能否利旧',key:'cabinet-reuse',el:'e1',q:'原站机柜能否利旧',done:'给出“利旧 / 加小机柜 / 换柜”之一，并附空开分配表或风险说明',
+   principle:'reuse-first',goal:'少花钱、少占工期，能不换柜就不换',who:'客户',
+   deps:[{on:'d0',why:'要用它给出的新增设备清单'}],
+   reads:['cabinet.u','cabinet.heat','cabinet.mcb','device.h','device.q','device.p','battery.ah','battery.age','device.i'],
+   funs:['F4'],bottom:['F1','F2','F3','F5'],prefer:[],
+   choices:[{when:'热耗、U 数、空开都满足',act:'a1'},{when:'只是 U 数不够',act:'a2'},{when:'散热不够',act:'a3'}],
+   examples:[{case:'S-01',chose:'a3',note:'散热不够，加装热交换器后够用，没有换柜'}]},
+  {id:'d2',name:'电源容量够不够',key:'power-check',el:'e2',q:'原站电源容量够不够',done:'给出“利旧 / 加整流模块 / 换电源”之一，并附电源核算表',
+   principle:'reuse-first',goal:'能扩容就不换电源',who:'',
+   reads:['device.p','power.cap'],funs:['F6'],bottom:[],prefer:[],
+   choices:[{when:'剩余容量够',act:'a5'},{when:'剩余容量不够，还有空槽位',act:'a6'},{when:'剩余容量不够，也没有空槽位',act:'a7'}],examples:[]},
+ ],
+};
+/* ---------- 数据二：压力测试。11 个要素，约 300 个节点，名字和引用关系都是随机生成的占位数据 ---------- */
+function makeBig(){
+ let s=20261217;
+ const rnd=()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+ const ri=n=>Math.floor(rnd()*n),pick=a=>a[ri(a.length)];
+ const some=(a,n)=>{const c=[...a],o=[];while(o.length<n&&c.length)o.push(c.splice(ri(c.length),1)[0]);return o};
+ const two=n=>String(n).padStart(2,'0');
+ const L='ABCDEFGHIJK'.split('');
+ const elements=L.map(c=>({id:'E'+c,name:'要素 '+c}));
+ /* 对象：4 个公用的，每个要素 3 个自己的，另有 3 个零散的 */
+ const objects=[];
+ const mkObj=isa=>{const i=objects.length+1,o={id:'o'+i,name:'对象 '+two(i),desc:'占位对象，没有业务含义。',props:[]};if(isa)o.isa=isa;
+  const np=3+ri(3);for(let k=1;k<=np;k++)o.props.push({k:'p'+k,n:'属性 '+k,u:'',src:'占位'});objects.push(o);return o};
+ const hubs=[mkObj(),mkObj(),mkObj(),mkObj()];
+ const home=L.map((c,e)=>[mkObj(),mkObj(),mkObj(e%3===1?hubs[ri(3)].id:null)]);
+ const kid=mkObj(hubs[3].id);mkObj();mkObj();
+ const propsOf=o=>o.props.map(p=>o.id+'.'+p.k);
+ const O={};objects.forEach(o=>O[o.id]=o);
+ /* 链接：每个要素 2 条，另有几条跨要素的 */
+ const links=[],mkL=(a,b)=>{const l={id:'l'+(links.length+1),a:a.id,b:b.id,label:'连到',say:a.name+' 连到 '+b.name,mean:'占位链接，没有业务含义。'};links.push(l);return l};
+ const elLinks=L.map((c,e)=>[mkL(home[e][0],home[e][1]),mkL(home[e][1],rnd()<.5?home[e][2]:hubs[ri(3)])]);
+ mkL(hubs[0],hubs[1]);mkL(hubs[2],hubs[3]);mkL(kid,hubs[3]);
+ for(let i=0;i<5;i++){const a=ri(11),b=(a+1+ri(10))%11;mkL(home[a][ri(3)],home[b][ri(3)])}
+ /* 决策：每个要素 6 到 7 个，排在连续的 4 步里 */
+ const start=e=>1+Math.floor(e*4/11);
+ const P7=[[2,2,2,1],[1,2,2,2],[2,1,2,2],[2,2,1,2]],P6=[[2,1,2,1],[1,2,2,1],[2,2,1,1],[1,2,1,2],[2,1,1,2],[1,1,2,2]];
+ const decs=[],step={},byEl=L.map(()=>[]),byStep={};
+ L.forEach((c,e)=>{const pat=pick(e%2?P6:P7);let j=0;
+  pat.forEach((cnt,w)=>{for(let i=0;i<cnt;i++){j++;const d={id:'d'+c+j,name:'决策 '+c+j,el:'E'+c,q:'占位问题：要素 '+c+' 的第 '+j+' 个决策点。',who:'专家 '+c,deps:[],reads:[],funs:[],choices:[],_w:w};
+   step[d.id]=start(e)+w;decs.push(d);byEl[e].push(d);(byStep[step[d.id]]??=[]).push(d)}})});
+ const todo=new Set(['dH6','dI7','dJ6','dK7','dK6']);
+ decs.forEach(d=>{if(todo.has(d.id)){d.state='todo';d.gives='结果 '+d.name.slice(3)}});
+ /* 卡片里写明的先后 */
+ const WHY='要用它给出的结果';
+ L.forEach((c,e)=>byEl[e].forEach(d=>{
+  if(d._w>0){const prev=byEl[e].filter(x=>x._w===d._w-1);d.deps.push({on:pick(prev).id,why:WHY});
+   if(rnd()<.3){const more=byEl[e].filter(x=>x._w<d._w&&!d.deps.some(q=>q.on===x.id));if(more.length)d.deps.push({on:pick(more).id,why:WHY})}}
+  else if(step[d.id]>1){const prev=byStep[step[d.id]-1].filter(x=>x.el!==d.el);d.deps.push({on:pick(prev).id,why:WHY})}}));
+ for(let i=0;i<9;i++){const d=pick(decs.filter(x=>step[x.id]>1)),c=decs.filter(x=>x.el!==d.el&&step[x.id]<step[d.id]&&!d.deps.some(q=>q.on===x.id));if(c.length)d.deps.push({on:pick(c).id,why:WHY})}
+ const pred={};decs.forEach(d=>pred[d.id]=d.deps.map(q=>q.on));
+ const isAnc=(a,b)=>{const st=[b],seen=new Set();while(st.length){const x=st.pop();for(const y of pred[x]){if(y===a)return true;if(!seen.has(y)){seen.add(y);st.push(y)}}}return false};
+ /* 函数：每个要素 8 条，最后一条只给第 3 步以后的决策用，它会读第 4 个公用对象 */
+ const funs=[],KIND=['校核','校核','计算'],LEVEL=['产品规则','项目规则','公司规则'];
+ const fpool=L.map((c,e)=>{const out=[];for(let i=1;i<=8;i++){const late=i===8&&e%2===0;
+   const hp=home[e].flatMap(propsOf);let uses,lk=[];
+   if(late)uses=[pick(hp),pick(propsOf(hubs[3]))];
+   else if(rnd()<.55){const l=pick(elLinks[e]);uses=[pick(propsOf(O[l.a])),pick(propsOf(O[l.b]))];lk=[l.id];if(rnd()<.3)uses.push(pick(propsOf(hubs[0])))}
+   else{uses=some(hp,1+ri(2));if(rnd()<.65)uses.push(pick(propsOf(hubs[rnd()<.6?0:1+ri(2)])))}
+   const f={id:'f'+c+i,name:'函数 '+c+i,full:'占位规则，没有业务含义',kind:pick(KIND),level:pick(LEVEL),uses,links:lk,_late:late};funs.push(f);out.push(f)}return out});
+ const live=e=>byEl[e].filter(d=>!todo.has(d.id));
+ const okFor=(f,d)=>!f._late||step[d.id]>=3;
+ L.forEach((c,e)=>{
+  fpool[e].forEach((f,i)=>{if((e===4&&i===5)||(e===8&&i===2))return;const c2=live(e).filter(d=>okFor(f,d)&&d.funs.length<4);if(c2.length)pick(c2).funs.push(f.id)});
+  live(e).forEach(d=>{const c2=fpool[e].filter(f=>okFor(f,d)&&!d.funs.includes(f.id)&&!((e===4&&f.id==='fE6')||(e===8&&f.id==='fI3')));
+   if(!d.funs.length&&c2.length)d.funs.push(pick(c2).id)})});
+ for(let i=0;i<7;i++){const d=pick(decs.filter(x=>!todo.has(x.id)&&x.funs.length<4)),e=L.indexOf(d.el[1]),o=ri(11);if(o!==e){const f=pick(fpool[o].filter(x=>okFor(x,d)));if(f&&!d.funs.includes(f.id))d.funs.push(f.id)}}
+ const F={};funs.forEach(f=>F[f.id]=f);
+ decs.forEach(d=>{d.reads=[...new Set(d.funs.flatMap(f=>F[f].uses))]});
+ /* 动作：每个要素 6 个 */
+ const acts=[],apool=L.map((c,e)=>{const out=[];for(let i=1;i<=6;i++){const a={id:'a'+c+i,name:'动作 '+c+i,does:'占位动作，没有业务含义',out:'结果 '+c+i};acts.push(a);out.push(a)}return out});
+ const A={};acts.forEach(a=>A[a.id]=a);
+ const choose=(d,a)=>{if(!d.choices.some(x=>x.act===a.id))d.choices.push({when:'情况 '+(d.choices.length+1),act:a.id})};
+ L.forEach((c,e)=>{
+  apool[e].forEach((a,i)=>{if((e===2&&i===4)||(e===9&&i===1)||(e===0&&i===5))return;choose(pick(live(e)),a)});
+  live(e).forEach(d=>{let guard=0;while(d.choices.length<2&&guard++<20){const a=pick(apool[e]);if(!((e===2&&a.id==='aC5')||(e===9&&a.id==='aJ2')||(e===0&&a.id==='aA6')))choose(d,a)}})});
+ for(let i=0;i<5;i++){const d=pick(decs.filter(x=>!todo.has(x.id)&&x.choices.length<4)),e=L.indexOf(d.el[1]),o=ri(11);if(o!==e)choose(d,pick(apool[o].filter(a=>!['aC5','aJ2','aA6'].includes(a.id))))}
+ /* 示范一个影响面大的动作：要素 A 第 1 步的决策可以选它，它新增的对象是第 4 个公用对象的一种 */
+ const lead=byEl[0].find(d=>step[d.id]===1);choose(lead,A.aA6);
+ /* 动作改了什么：只留下不打乱先后的那些 */
+ const readers={};decs.forEach(d=>d.reads.forEach(k=>(readers[k]??=[]).push(d.id)));
+ const line=id=>{const out=[];let o=O[id];while(o){out.push(o);o=o.isa?O[o.isa]:null}return out};
+ let backLeft=3;
+ const test=(a,props,cap)=>{const us=decs.filter(d=>d.choices.some(x=>x.act===a.id)).map(d=>d.id);let fwd=0,bk=0;
+  for(const X of us)for(const k of props)for(const Y of readers[k]||[]){if(Y===X)continue;if(step[Y]>step[X])fwd++;else if(isAnc(Y,X))bk++;else return false}
+  if(fwd>cap||bk>backLeft||bk>1)return false;backLeft-=bk;return true};
+ A.aA6.adds=[kid.id];
+ acts.forEach(a=>{if(a.adds)return;const e=L.indexOf(a.id[1]),r=rnd();
+  if(r<.4){a.only=true;return}
+  if(r<.48)return;
+  for(let t=0;t<6;t++){
+   if(rnd()<.7){const k=pick(home[e].flatMap(propsOf));if(test(a,[k],8)){a.edits=[k];return}}
+   else{const o=pick(home[e]);if(test(a,line(o.id).flatMap(propsOf),8)){a.adds=[o.id];return}}}
+  a.only=true});
+ funs.forEach(f=>{delete f._late});
+ decs.forEach(d=>{delete d._w;if(todo.has(d.id)){d.reads=[];d.funs=[];d.choices=[];return}
+  /* 作业层的写法：校核函数是底线，计算函数是依据 */
+  d.bottom=d.funs.filter(f=>F[f].kind==='校核');d.funs=d.funs.filter(f=>F[f].kind!=='校核');
+  d.principle='p-all';d.who=pick(['客户','一线','']);d.done='占位：给出一个动作';d.prefer=[];d.examples=[]});
+ /* 只出结果的动作，提交前要过本要素的一两条校核函数 */
+ acts.forEach(a=>{if(!a.only)return;const e=L.indexOf(a.id[1]),c=fpool[e].filter(f=>f.kind==='校核');if(c.length)a.criteria=some(c,1+ri(2)).map(f=>f.id)});
+ /* 打开时先看哪个：前后都有邻居、又不太多的一个 */
+ return{key:'big',elements,objects,links,funs,acts,decs,principles:[{id:'p-all',statement:'占位总原则',goal:'占位'}],first:null};
+}
+/* ---------- 把一份数据整理成索引：谁引用谁、谁先谁后 ---------- */
+function build(ds){
+ const N={};
+ const put=(type,d,name)=>{N[d.id]={id:d.id,type,d,name:name||d.name}};
+ ds.decs.forEach(d=>put('dec',d));ds.objects.forEach(d=>put('obj',d));ds.links.forEach(d=>put('lnk',d,d.say));ds.funs.forEach(d=>put('fun',d));ds.acts.forEach(d=>put('act',d));
+ const P={};ds.objects.forEach(o=>o.props.forEach(p=>P[o.id+'.'+p.k]={o,p}));
+ const objOf=k=>k.slice(0,k.lastIndexOf('.'));
+ const pname=k=>P[k].o.name+'的'+P[k].p.n;
+ const lineage=id=>{const out=[];let o=N[id]&&N[id].d;const seen=new Set();while(o&&!seen.has(o.id)){out.push(o.id);seen.add(o.id);o=o.isa?N[o.isa].d:null}return out};
+ const readers={};ds.decs.forEach(d=>(d.reads||[]).forEach(k=>(readers[k]??=[]).push(d.id)));
+ const REL={},use={};Object.keys(N).forEach(id=>{REL[id]=new Set();use[id]=new Set()});
+ const rel=(a,b)=>{if(a!==b&&REL[a]&&REL[b]){REL[a].add(b);REL[b].add(a)}};
+ ds.objects.forEach(o=>{if(o.isa)rel(o.id,o.isa)});
+ ds.links.forEach(l=>{rel(l.id,l.a);rel(l.id,l.b)});
+ ds.funs.forEach(f=>{f.uses.forEach(k=>rel(f.id,objOf(k)));(f.links||[]).forEach(l=>rel(f.id,l))});
+ ds.acts.forEach(a=>{(a.adds||[]).forEach(o=>rel(a.id,o));(a.edits||[]).forEach(k=>rel(a.id,objOf(k)));(a.criteria||[]).forEach(f=>rel(a.id,f))});
+ const uses=(d,b)=>{rel(d,b);use[b].add(d)};
+ ds.decs.forEach(d=>{
+  (d.reads||[]).forEach(k=>uses(d.id,objOf(k)));
+  [...(d.funs||[]),...(d.bottom||[])].forEach(f=>{uses(d.id,f);(N[f].d.links||[]).forEach(l=>uses(d.id,l))});
+  (d.choices||[]).forEach(c=>{uses(d.id,c.act);const a=N[c.act].d;(a.adds||[]).forEach(o=>uses(d.id,o));(a.edits||[]).forEach(k=>uses(d.id,objOf(k)))})});
+ /* 先后：卡片写明的，加上从动作的影响推出来的 */
+ const edges=[],back=[],succ={},pred={},impact={};
+ ds.decs.forEach(d=>{succ[d.id]=[];pred[d.id]=[]});
+ const link=e=>{edges.push(e);succ[e.from].push(e.to);pred[e.to].push(e.from)};
+ ds.decs.forEach(d=>(d.deps||[]).forEach(x=>link({from:x.on,to:d.id,kind:'written',why:x.why})));
+ const reach=(a,b)=>{const st=[a],seen=new Set([a]);while(st.length){const x=st.pop();if(x===b)return true;for(const y of succ[x])if(!seen.has(y)){seen.add(y);st.push(y)}}return false};
+ const cand=new Map();
+ ds.decs.forEach(X=>(X.choices||[]).forEach(c=>{const a=N[c.act].d;
+  const hit=(k,why)=>(readers[k]||[]).forEach(Y=>{if(Y===X.id)return;
+   const key=X.id+'>'+Y;if(!cand.has(key))cand.set(key,{from:X.id,to:Y,via:a.id,why});
+   const list=impact[a.id]??=[];if(!list.some(x=>x.to===Y))list.push({to:Y,from:X.id,why,prop:k})});
+  (a.adds||[]).forEach(C=>lineage(C).forEach(oid=>N[oid].d.props.forEach(p=>hit(oid+'.'+p.k,oid===C?'新增的'+N[C].name+'，它的'+p.n+'后面要读':'新增的'+N[C].name+'要算进'+N[oid].name+'的'+p.n))));
+  (a.edits||[]).forEach(k=>hit(k,'“'+a.name+'”会改'+pname(k)))}));
+ cand.forEach(e=>{
+  const w=edges.find(x=>x.from===e.from&&x.to===e.to);
+  if(w){w.also=e;return}
+  if(reach(e.to,e.from)){back.push({...e,kind:'back'});return}
+  link({...e,kind:'derived'})});
+ edges.forEach(e=>{rel(e.from,e.to)});back.forEach(e=>{rel(e.from,e.to)});
+ Object.keys(impact).forEach(a=>impact[a].forEach(x=>{rel(a,x.to);x.back=back.some(b=>b.from===x.from&&b.to===x.to)}));
+ const lv={};const level=id=>lv[id]??(lv[id]=1+Math.max(0,...pred[id].map(level)));
+ ds.decs.forEach(d=>level(d.id));
+ const steps=Math.max(1,...Object.values(lv));
+ let first=ds.first;
+ if(!first||!N[first]){let best=null,bs=-1;ds.decs.forEach(d=>{const b=pred[d.id].length,a=succ[d.id].length;if(b>=1&&a>=2&&b+a<=6&&(d.choices||[]).length>=2){const sc=b+a-Math.abs(lv[d.id]-Math.ceil(steps/2));if(sc>bs){bs=sc;best=d.id}}});first=best||ds.decs[0].id}
+ const count={dec:ds.decs.length,obj:ds.objects.length,lnk:ds.links.length,fun:ds.funs.length,act:ds.acts.length};
+ count.all=count.dec+count.obj+count.lnk+count.fun+count.act;
+ return{ds,N,P,objOf,pname,readers,REL,use,edges,back,impact,lv,steps,first,count};
+}
+/* ---------- 共用：状态、清单按钮、每条定义的事实 ---------- */
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const TYPE={dec:'决策',obj:'对象',lnk:'链接',fun:'函数',act:'动作'};
+const DATA={real:REAL,big:makeBig()};
+const INDEX={real:build(DATA.real),big:build(DATA.big)};
+let IX=INDEX.real;
+let state={ds:'real',sel:null,hist:[],q:'',open:[]};
+const SRC=e=>e.kind==='written'?'卡片写明':'工具推出';
+const flip=(a,k)=>{const i=a.indexOf(k);if(i<0)a.push(k);else a.splice(i,1)};
+
+function chip(id,o){o=o||{};const n=IX.N[id];if(!n)return'';
+ let c='n '+n.type;if(o.s)c+=' s';const todo=n.type==='dec'&&n.d.state==='todo';if(todo)c+=' todo';
+ if(o.lit){if(id===state.sel)c+=' sel';else if(!o.lit.has(id))c+=' dim'}
+ return'<button type="button" class="'+c+'" data-go="'+id+'" title="'+TYPE[n.type]+'：'+esc(n.name)+(todo?'（还没访谈）':'')+'">'+esc(n.name)+(o.count?'<span class="c">'+IX.use[id].size+'</span>':'')+'</button>'}
+function chips(ids,key,lim){lim=lim||8;const open=state.open.includes(key),vis=open?ids:ids.slice(0,lim);
+ return vis.map(id=>chip(id,{s:1})).join('')+(ids.length>lim?'<button type="button" class="more" data-more="'+key+'">'+(open?'收起':'还有 '+(ids.length-lim)+' 个')+'</button>':'')}
+function cut(list,key,lim,fn){const open=state.open.includes(key),vis=open?list:list.slice(0,lim);
+ return vis.map(fn).join('')+(list.length>lim?'<li><button type="button" class="more" data-more="'+key+'">'+(open?'收起':'还有 '+(list.length-lim)+' 个')+'</button></li>':'')}
+function eff(a){const{N,pname}=IX,o=[];
+ if(a.adds&&a.adds.length)o.push('新增'+a.adds.map(x=>N[x].name).join('、'));
+ if(a.edits&&a.edits.length)o.push('改'+a.edits.map(pname).join('、'));
+ if(a.only)o.push('只出结果，不改对象');
+ return o.length?o.join('；'):'还没写清它改了什么'}
+
+/* 一条定义的事实：卡片和图谱都从这里取 */
+function F(id){
+ const n=IX.N[id],d=n.d,{N,P,ds,edges,back,objOf,use}=IX;
+ const byObj=keys=>{const by={};(keys||[]).forEach(k=>(by[objOf(k)]??=[]).push(P[k].p.n));return Object.entries(by)};
+ if(n.type==='dec')return{n,d,el:ds.elements.find(e=>e.id===d.el),step:IX.lv[id],
+   before:edges.filter(e=>e.to===id),after:edges.filter(e=>e.from===id),
+   backOut:back.filter(e=>e.from===id),backIn:back.filter(e=>e.to===id),
+   reads:byObj(d.reads),nread:(d.reads||[]).length,funs:d.funs||[],bottom:d.bottom||[],choices:d.choices||[],
+   pri:(ds.principles||[]).find(p=>p.id===d.principle)};
+ if(n.type==='act'){const users=[];ds.decs.forEach(x=>(x.choices||[]).forEach(c=>{if(c.act===id)users.push({id:x.id,when:c.when})}));
+  return{n,d,users,impact:IX.impact[id]||[],crit:d.criteria||[]}}
+ if(n.type==='fun')return{n,d,uses:byObj(d.uses),links:d.links||[],
+   bottomOf:ds.decs.filter(x=>(x.bottom||[]).includes(id)).map(x=>x.id),calcOf:ds.decs.filter(x=>(x.funs||[]).includes(id)).map(x=>x.id),
+   critOf:ds.acts.filter(a=>(a.criteria||[]).includes(id)).map(a=>a.id)};
+ if(n.type==='obj')return{n,d,kids:ds.objects.filter(o=>o.isa===id).map(o=>o.id),
+   links:ds.links.filter(l=>l.a===id||l.b===id).map(l=>l.id),
+   funs:ds.funs.filter(f=>f.uses.some(k=>objOf(k)===id)).map(f=>f.id),
+   acts:ds.acts.filter(a=>(a.adds||[]).includes(id)||(a.edits||[]).some(k=>objOf(k)===id)).map(a=>({id:a.id,how:[(a.adds||[]).includes(id)?'新增它':'',...(a.edits||[]).filter(k=>objOf(k)===id).map(k=>'改'+P[k].p.n)].filter(Boolean).join('，')})),
+   decs:[...use[id]]};
+ return{n,d,funs:ds.funs.filter(f=>(f.links||[]).includes(id)).map(f=>f.id),decs:[...use[id]]}}
+
+/* ---------- 卡片：图谱旁边的文字说明 ---------- */
+function ordSlot(f){
+ const row=(e,id)=>'<li>'+chip(id,{s:1})+'<span class="src '+e.kind+'">'+SRC(e)+'</span><span class="note">'+esc(e.why||'')+'</span></li>';
+ const list=(es,side,key,none,pick)=>'<dt>'+side+'</dt><dd>'+(es.length?'<ul class="plain">'+cut(es,key,5,e=>row(e,pick(e)))+'</ul>':'<span class="tag">'+none+'</span>')+'</dd>';
+ let h='<section class="slot"><h4>先后</h4><dl class="kv">'+list(f.before,'在它之前','bf','没有，它可以最先做',e=>e.from)+list(f.after,'在它之后','af','没有别的决策等它',e=>e.to);
+ const bk=[...f.backOut.map(e=>'<li>'+chip(e.to,{s:1})+'<span class="note">它排在前面，但'+esc(e.why)+'。它可能要回头再核一遍，由人决定。</span></li>'),
+  ...f.backIn.map(e=>'<li>'+chip(e.from,{s:1})+'<span class="note">它排在后面，但'+esc(e.why)+'。这个决策可能要回头再核一遍。</span></li>')];
+ if(bk.length)h+='<dt>回头改</dt><dd><ul class="plain">'+bk.join('')+'</ul></dd>';
+ return h+'</dl></section>'}
+const ask=(t,sub)=>'<h4>'+t+(sub?'<i>'+sub+'</i>':'')+'</h4>';
+const CARD={
+ dec(f){const{d}=f,{N,P}=IX;let h='<p class="meta">要素：'+esc(f.el.name)+'，第 '+f.step+' 步</p>';
+  if(d.state==='todo')return h+'<p class="warn">这个决策的卡片还没写。'+(d.gives?'目前只知道别的决策要用它给出的'+esc(d.gives)+'。':'')+'</p>'+ordSlot(f);
+  h+='<section class="slot q5">'+ask('定什么')+'<p class="lead">'+esc(d.q||'')+'</p>'+(d.done?'<p class="tag">做到什么算完：'+esc(d.done)+'</p>':'')+'</section>';
+  h+='<section class="slot q5">'+ask('往哪偏')+(f.pri?'<p>总原则：'+esc(f.pri.statement)+(f.pri.goal?'（'+esc(f.pri.goal)+'）':'')+'</p>':'')+(d.goal?'<p>这个决策的目标：'+esc(d.goal)+'</p>':'')+(!f.pri&&!d.goal?'<p class="tag">没写。</p>':'')+'</section>';
+  h+='<section class="slot q5">'+ask('要说服谁')+'<p>'+(d.who?esc(d.who):'<span class="tag">空着，方案这边自己定</span>')+'</p></section>';
+  h+='<section class="slot q5">'+ask('看哪些依据',f.nread+' 个属性，来自 '+f.reads.length+' 个对象')+'<ul class="plain">'+f.reads.map(([o,ps])=>'<li>'+chip(o,{s:1})+'<span class="note">'+esc(ps.join('、'))+'</span></li>').join('')+'</ul>'+
+   (f.funs.length?'<p class="sub">要算的</p><div class="chips">'+chips(f.funs,'funs')+'</div>':'')+'</section>';
+  h+='<section class="slot q5">'+ask('怎么选')+
+   '<p class="sub">底线：碰了就不能选</p>'+(f.bottom.length?'<div class="chips">'+chips(f.bottom,'bottom')+'</div>':'<p class="tag">没有。</p>')+
+   ((d.prefer||[]).length?'<p class="sub">偏好</p><ul>'+d.prefer.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'')+
+   '<p class="sub">什么情况选哪个动作</p>'+f.choices.map(c=>'<div class="choice"><span>'+esc(c.when)+'</span><span>'+chip(c.act,{s:1})+'<span class="eff">'+esc(eff(N[c.act].d))+'</span></span></div>').join('')+
+   ((d.examples||[]).length?'<p class="sub">参考案例</p><ul class="plain">'+d.examples.map(x=>'<li><b>'+esc(x.case)+'</b>'+chip(x.chose,{s:1})+'<span class="note">'+esc(x.note||'')+'</span></li>').join('')+'</ul>':'')+'</section>';
+  return h+ordSlot(f)},
+ act(f){const{d}=f,{N,P,objOf}=IX;let h='<p class="lead">'+esc(d.does||'')+'</p><section class="slot"><h4>它改了什么</h4><dl class="kv">';
+  if(d.adds&&d.adds.length)h+='<dt>新增</dt><dd class="chips">'+d.adds.map(o=>chip(o,{s:1})+(N[o].d.isa?'<span class="tag">是一种'+esc(N[N[o].d.isa].name)+'</span>':'')).join('')+'</dd>';
+  if(d.edits&&d.edits.length)h+='<dt>改</dt><dd class="chips">'+d.edits.map(k=>chip(objOf(k),{s:1})+'<span>的'+esc(P[k].p.n)+'</span>').join('')+'</dd>';
+  if(d.only)h+='<dt>改什么</dt><dd>什么都不改，只出结果</dd>';
+  if(!(d.adds&&d.adds.length)&&!(d.edits&&d.edits.length)&&!d.only)h+='<dt>改什么</dt><dd><span class="warn">还没写清。工具会把它列为“只有文字的动作”</span></dd>';
+  if(d.out)h+='<dt>交出的结果</dt><dd>'+esc(d.out)+'</dd>';
+  h+='<dt>提交前要通过</dt><dd>'+(f.crit.length?'<span class="chips">'+chips(f.crit,'crit')+'</span>':'<span class="tag">没写提交条件</span>')+'</dd>';
+  h+='</dl></section><section class="slot"><h4>被这些决策列为候选<i>'+f.users.length+' 个</i></h4>'+(f.users.length?'<ul class="plain">'+cut(f.users,'us',6,u=>'<li>'+chip(u.id,{s:1})+'<span class="note">当：'+esc(u.when)+'</span></li>')+'</ul>':'<p class="tag">还没有决策选用它。</p>')+'</section>';
+  h+='<section class="slot"><h4>做完会影响谁</h4>'+(f.impact.length?'<ul class="plain">'+cut(f.impact,'im',6,x=>'<li>'+chip(x.to,{s:1})+'<span class="note">'+esc(x.why)+(x.back?'。这个决策排在前面，可能要回头再核一遍':'，所以它要排在后面')+'</span></li>')+'</ul>':'<p class="tag">没有别的决策读它新增或改动的东西。</p>')+'</section>';
+  return h},
+ fun(f){const{d}=f;let h='<p class="lead">'+esc(d.full||'')+'</p><p class="meta">'+esc([d.kind,d.level].filter(Boolean).join('，'))+(d.when?'。只在“'+esc(d.when)+'”时适用':'')+'</p>'+
+   ((d.exc||[]).length?'<p class="tag">例外：'+esc(d.exc.join('；'))+'</p>':'')+(d.note?'<p class="tag">'+esc(d.note)+'</p>':'');
+  h+='<section class="slot"><h4>读这些属性</h4>'+(f.uses.length?'<ul class="plain">'+f.uses.map(([o,ps])=>'<li>'+chip(o,{s:1})+'<span class="note">'+esc(ps.join('、'))+'</span></li>').join('')+'</ul>':'<p class="warn">仓库里这条函数还没写它读哪些属性。</p>')+'</section>';
+  if(f.links.length)h+='<section class="slot"><h4>沿着这些链接找</h4><div class="chips">'+chips(f.links,'links')+'</div></section>';
+  const grp=(t,ids,key,none)=>'<section class="slot"><h4>'+t+'<i>'+ids.length+' 个</i></h4>'+(ids.length?'<div class="chips">'+chips(ids,key)+'</div>':'<p class="tag">'+none+'</p>')+'</section>';
+  h+=grp('被这些决策当作底线',f.bottomOf,'bo','没有。');
+  if(f.calcOf.length||d.kind!=='校核')h+=grp('被这些决策拿来算',f.calcOf,'ca','没有。');
+  h+=grp('被这些动作当作提交条件',f.critOf,'cr','没有。');
+  return h},
+ obj(f){const{d}=f,{N,readers}=IX;let h='<p class="lead">'+esc(d.desc||'')+'</p>'+((d.aliases||[]).length?'<p class="tag">也叫：'+esc(d.aliases.join('、'))+'</p>':'');
+  if(d.isa)h+='<p class="chips">它是一种'+chip(d.isa,{s:1})+'<span>继承'+esc(N[d.isa].name)+'的全部属性：'+esc(N[d.isa].d.props.map(p=>p.n).join('、'))+'</span></p>';
+  if(f.kids.length)h+='<p class="chips">它下面还有'+chips(f.kids,'kids')+'</p>';
+  h+='<section class="slot"><h4>属性<i>'+d.props.length+' 个</i></h4><ul class="props">'+d.props.map(p=>{const rs=readers[d.id+'.'+p.k]||[];
+   return'<li><b>'+esc(p.n)+'</b>'+(p.u?'（'+esc(p.u)+'）':'')+(p.src?'<span class="tag">　数从哪来：'+esc(p.src)+'</span>':'')+'<div class="who">'+(rs.length?'读它的决策'+chips(rs,'p-'+p.k,3):'还没有决策读它')+'</div></li>'}).join('')+'</ul></section>';
+  h+='<section class="slot"><h4>用到它的决策<i>'+f.decs.length+' 个</i></h4>'+(f.decs.length?'<div class="chips">'+chips(f.decs,'decs',10)+'</div>':'<p class="tag">还没有决策用到它。</p>')+'</section>';
+  if(f.links.length)h+='<section class="slot"><h4>链接<i>'+f.links.length+' 条</i></h4><div class="chips">'+chips(f.links,'links')+'</div></section>';
+  h+='<section class="slot"><h4>读它的函数<i>'+f.funs.length+' 条</i></h4>'+(f.funs.length?'<div class="chips">'+chips(f.funs,'funs')+'</div>':'<p class="tag">还没有函数读它。</p>')+'</section>';
+  h+='<section class="slot"><h4>会新增或改它的动作<i>'+f.acts.length+' 个</i></h4>'+(f.acts.length?'<ul class="plain">'+cut(f.acts,'acts',6,a=>'<li>'+chip(a.id,{s:1})+'<span class="note">'+esc(a.how)+'</span></li>')+'</ul>':'<p class="tag">没有动作会新增或改它。</p>')+'</section>';
+  return h},
+ lnk(f){const{d}=f,{N}=IX;return'<p class="lead">'+esc(d.mean||'')+'</p><section class="slot"><h4>两端的对象</h4><div class="chips">'+chip(d.a,{s:1})+'<span>'+esc(d.label||'连到')+'</span>'+chip(d.b,{s:1})+(d.card?'<span class="tag">'+esc(d.card)+'</span>':'')+'</div></section>'+
+  '<section class="slot"><h4>沿着它找的函数<i>'+f.funs.length+' 条</i></h4>'+(f.funs.length?'<div class="chips">'+chips(f.funs,'funs')+'</div>':'<p class="tag">还没有函数写明沿着它找。</p>')+'</section>'+
+  '<section class="slot"><h4>经函数用到它的决策<i>'+f.decs.length+' 个</i></h4>'+(f.decs.length?'<div class="chips">'+chips(f.decs,'decs')+'</div>':'<p class="tag">还没有。</p>')+'</section>'}
+};
+const ROLE={obj:'本体：图上的点',lnk:'本体：图上的线',act:'本体：作用在图上，不是点',fun:'本体：在图上算，不是点',dec:'作业层：不在本体里'};
+function drawCard(){const f=F(state.sel),n=f.n;
+ $('card').innerHTML='<div class="chead"><span class="pill '+n.type+'">'+TYPE[n.type]+'</span><span class="tag">'+ROLE[n.type]+'</span></div><h3 tabindex="-1">'+esc(n.name)+'</h3>'+CARD[n.type](f)}
+
+/* ---------- 找节点 ---------- */
+function drawFound(){const box=$('found'),q=state.q.trim().toLowerCase();
+ if(!q){box.hidden=true;box.innerHTML='';return}
+ const has=s=>String(s||'').toLowerCase().includes(q);
+ const hit=n=>has(n.name)||(n.type==='obj'&&n.d.props.some(p=>has(p.n)))||(n.type==='fun'&&has(n.d.full))||(n.type==='dec'&&has(n.d.q));
+ const groups=['dec','obj','lnk','fun','act'].map(t=>[t,Object.values(IX.N).filter(n=>n.type===t&&hit(n))]).filter(g=>g[1].length);
+ const total=groups.reduce((a,g)=>a+g[1].length,0);
+ box.hidden=false;
+ box.innerHTML=total?'<p class="tag">找到 '+total+' 条，点一个看它。</p>'+groups.map(([t,ns])=>'<div class="frw"><b>'+TYPE[t]+' '+ns.length+'</b><span class="chips">'+ns.slice(0,12).map(n=>chip(n.id,{s:1})).join('')+(ns.length>12?'<span class="tag">还有 '+(ns.length-12)+' 个，再多输入几个字</span>':'')+'</span></div>').join(''):'<p class="tag">没有名字里带“'+esc(state.q.trim())+'”的定义。</p>'}
+
+/* ---------- 刷新 ---------- */
+function sync(){
+ document.querySelectorAll('[data-ds]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.ds===state.ds));const c=IX===INDEX[b.dataset.ds]?IX.count:INDEX[b.dataset.ds].count;b.querySelector('.c').textContent=c.obj+' 个对象，'+c.dec+' 个决策'});
+ $('bignote').hidden=state.ds!=='big';
+ const q=$('q');if(q.value!==state.q)q.value=state.q;q.placeholder=state.ds==='big'?'输入名字，比如 A3':'输入名字，比如 功耗';
+ $('jump').value=state.sel;$('gback').hidden=!state.hist.length}
+function refresh(){
+ const a=document.activeElement,zone=a&&a.closest?a.closest('[data-zone]'):null,zid=zone&&zone.dataset.zone,key=a&&a.dataset?(a.dataset.go||a.dataset.more):null;
+ sync();drawFound();drawMap();drawDefs();drawCard();
+ if(zid){const z=document.querySelector('[data-zone="'+zid+'"]');if(z){const el=(key&&(z.querySelector('[data-go="'+key+'"]')||z.querySelector('[data-more="'+key+'"]')))||z.querySelector('h3[tabindex]');if(el)el.focus({preventScroll:true})}}}
+function reveal(){const r=$('mbox').getBoundingClientRect();
+ if(r.top<-60||r.top>innerHeight*.6)scrollTo({top:r.top+scrollY-64,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
+function go(id){if(!IX.N[id])return;
+ if(id!==state.sel){state.hist.push(state.sel);if(state.hist.length>40)state.hist.shift();state.sel=id;state.open=state.open.filter(k=>k.startsWith('box-'))}
+ refresh();reveal()}
+function back(){const id=state.hist.pop();if(id&&IX.N[id]){state.sel=id;state.open=state.open.filter(k=>k.startsWith('box-'));refresh();reveal()}}
+function jumpList(){const{ds,N}=IX,opt=id=>'<option value="'+id+'">'+esc(N[id].name)+'</option>';let o='';
+ ds.elements.forEach(el=>{o+='<optgroup label="作业层：'+esc(el.name)+' 的决策">'+ds.decs.filter(d=>d.el===el.id).map(d=>opt(d.id)).join('')+'</optgroup>'});
+ [['act','本体：动作'],['fun','本体：函数'],['obj','本体：对象'],['lnk','本体：链接']].forEach(([t,nm])=>{o+='<optgroup label="'+nm+'">'+Object.values(N).filter(n=>n.type===t).map(n=>opt(n.id)).join('')+'</optgroup>'});
+ $('jump').innerHTML=o}
+function load(reset){IX=INDEX[state.ds]||INDEX.real;
+ if(reset||!IX.N[state.sel]){state.sel=IX.first;state.hist=[];state.open=[]}
+ state.hist=state.hist.filter(id=>IX.N[id]);jumpList();refresh()}
+/* ---------- 对象图谱：点是对象，线是链接。动作、函数、决策不是点，选中一条，就在图上标出它碰到的地方 ---------- */
+let gW=0;const MAPS={},SHOW=8;
+/* 字宽的估计，以字号为单位：汉字 1，字母数字约 0.6 */
+const cw=ch=>{const c=ch.charCodeAt(0);return c>0x2e7f?1:ch===' '?.3:/[A-Z]/.test(ch)?.68:/[0-9a-z]/.test(ch)?.56:.62};
+const tw=s=>{let w=0;for(const ch of s)w+=cw(ch);return w};
+const f1=v=>(Math.round(v*10)/10).toString();
+function clip(s,em){if(tw(s)<=em)return s;let o='',w=0;for(const ch of s){if(w+cw(ch)>em-1)break;o+=ch;w+=cw(ch)}return o.trim()+'…'}
+/* 把名字排进半径 R 的圆里：先试着在空格处换行，不行再按字数平均分 */
+function wrap(name,R,fs,maxL){
+ const lh=fs*1.22,capOf=(L,i)=>{const y=Math.abs((i-(L-1)/2)*lh)+fs*.52;return y>=R?0:(2*Math.sqrt(R*R-y*y)-4)/fs};
+ const toks=name.split(' ').filter(Boolean),s=toks.join(' '),total=tw(s);
+ for(let L=1;L<=maxL;L++){const lines=[];let cur='',ok=true;
+  for(const t of toks){
+   if(cur&&tw(cur+' '+t)<=capOf(L,lines.length)){cur+=' '+t;continue}
+   if(cur){lines.push(cur);cur=''}
+   if(lines.length>=L||tw(t)>capOf(L,lines.length)){ok=false;break}
+   cur=t}
+  if(ok){if(cur)lines.push(cur);if(lines.length<=L)return{lines,L,lh}}}
+ for(let L=1;L<=maxL;L++){const out=[];let rest=s;
+  for(let i=0;i<L&&rest;i++){const c=capOf(L,i),lim=i===L-1?c:Math.min(c,total/L+.45);let o='',w=0;
+   for(const ch of rest){if(w+cw(ch)>lim)break;o+=ch;w+=cw(ch)}
+   if(!o)break;out.push(o.trim());rest=rest.slice(o.length).trimStart()}
+  if(!rest)return{lines:out,L,lh};
+  if(L===maxL){const i=Math.max(0,out.length-1);out[i]=clip((out[i]||'')+rest,capOf(L,i));return{lines:out,L,lh}}}
+ return{lines:[s],L:1,lh}}
+
+/* 排位置：有线连着的对象互相拉近，所有对象互相推开，算一次就固定下来。之后选什么，点的位置都不变 */
+/* 排位置：有线连着的对象互相拉近，所有对象互相推开，算一次就固定下来。之后选什么，点的位置都不变。
+   每个点下面给属性标签留出位置。没有连到任何东西的对象单独排在最下面一行 */
+function mapLayout(W){
+ const key=state.ds+'/'+W;if(MAPS[key])return MAPS[key];
+ const{ds}=IX,ph=W<620,r=ph?25:33,O=ds.objects,big=O.length>12,cap=big?(ph?0:1):4;
+ const deg={},E0=[];O.forEach(o=>deg[o.id]=0);
+ ds.links.forEach(l=>{E0.push([l.a,l.b]);deg[l.a]++;deg[l.b]++});O.forEach(o=>{if(o.isa){E0.push([o.id,o.isa]);deg[o.id]++;deg[o.isa]++}});
+ const Cn=O.filter(o=>deg[o.id]),Iso=O.filter(o=>!deg[o.id]),n=Cn.length,ix={};Cn.forEach((o,i)=>ix[o.id]=i);
+ const rows=o=>Math.min(o.props.length,cap),hwOf=o=>rows(o)?Math.max(r+8,cap>1?64:44):r+10,topPad=r+8,botOf=o=>r+(rows(o)?16+rows(o)*21:8);
+ const E=E0.map(([a,b])=>[ix[a],ix[b]]);
+ const P=Cn.map((o,i)=>{const t=i*2.39996,d=Math.sqrt(i+.5);return{x:Math.cos(t)*d,y:Math.sin(t)*d}});
+ const k=1.6;let T=1.2;
+ for(let it=0;it<460&&n>1;it++){const D=P.map(()=>({x:0,y:0}));
+  for(let i=0;i<n;i++)for(let j=0;j<i;j++){const dx=P[i].x-P[j].x,dy=P[i].y-P[j].y,d=Math.hypot(dx,dy)||.01,f=k*k/d/d;D[i].x+=dx*f;D[i].y+=dy*f;D[j].x-=dx*f;D[j].y-=dy*f}
+  E.forEach(([a,b])=>{const dx=P[a].x-P[b].x,dy=P[a].y-P[b].y,f=(Math.hypot(dx,dy)||.01)/k;D[a].x-=dx*f;D[a].y-=dy*f;D[b].x+=dx*f;D[b].y+=dy*f});
+  P.forEach((p,i)=>{D[i].x-=p.x*.07;D[i].y-=p.y*.07;const m=Math.hypot(D[i].x,D[i].y)||.01,s=Math.min(m,T)/m;p.x+=D[i].x*s;p.y+=D[i].y*s});
+  T*=.992}
+ /* 转到最宽的方向朝横（手机上朝竖），再按连线的长度放大 */
+ let mx=0,my=0;P.forEach(p=>{mx+=p.x/n;my+=p.y/n});let sxx=0,syy=0,sxy=0;P.forEach(p=>{p.x-=mx;p.y-=my;sxx+=p.x*p.x;syy+=p.y*p.y;sxy+=p.x*p.y});
+ const th=.5*Math.atan2(2*sxy,sxx-syy),c=Math.cos(-th),si=Math.sin(-th);
+ P.forEach(p=>{const x=p.x*c-p.y*si,y=p.x*si+p.y*c;if(ph){p.x=y;p.y=x}else{p.x=x;p.y=y}});
+ const lens=E.map(([a,b])=>Math.hypot(P[a].x-P[b].x,P[a].y-P[b].y)).sort((a,b)=>a-b),med=lens.length?lens[lens.length>>1]:1;
+ let x0=1e9,x1=-1e9;P.forEach(p=>{x0=Math.min(x0,p.x);x1=Math.max(x1,p.x)});
+ const aw=W-2*(ph?40:72),g=ph?10:16;let sc=(ph?150:big?150:210)/(med||1);if((x1-x0)*sc>aw)sc=aw/((x1-x0)||1);
+ /* 点多的时候先把图铺满宽度，再按所有方块加起来要多大的地方，把高度拉开，免得后面硬推 */
+ let y0=1e9,y1=-1e9;P.forEach(p=>{y0=Math.min(y0,p.y);y1=Math.max(y1,p.y)});
+ let sx=sc,sy=sc;if(big){sx=aw/((x1-x0)||1);const need=Cn.reduce((a,o)=>a+(2*hwOf(o)+g)*(topPad+botOf(o)+g),0)*(ph?1.1:1.3);sy=Math.max(sc,need/(aw*((y1-y0)||1)))}
+ const cx=W/2,midx=(x0+x1)/2;
+ const Q=Cn.map((o,i)=>({id:o.id,x:cx+(P[i].x-midx)*sx,y:P[i].y*sy,r,hw:hwOf(o),up:topPad,dn:botOf(o)}));
+ /* 把点和它下面的标签当成一个方块，互相推开，不许叠在一起 */
+ for(let it=0;it<600;it++){let moved=false;
+  for(let i=0;i<n;i++)for(let j=0;j<i;j++){const A=Q[i],B=Q[j],ox=A.hw+B.hw+g-Math.abs(A.x-B.x),oy=Math.min(A.y+A.dn,B.y+B.dn)-Math.max(A.y-A.up,B.y-B.up)+g;
+   if(ox>0&&oy>0){moved=true;if(ox<oy){const s=(A.x<B.x?-1:1)*(ox/2+.5);A.x+=s;B.x-=s}else{const s=(A.y<B.y?-1:1)*(oy/2+.5);A.y+=s;B.y-=s}}}
+  Q.forEach(q=>{q.x=Math.max(q.hw+6,Math.min(W-q.hw-6,q.x))});if(!moved)break}
+ for(let pass=0;pass<4;pass++){Q.sort((a,b)=>a.y-b.y);let any=false;
+  for(let i=0;i<Q.length;i++)for(let j=0;j<i;j++){const A=Q[j],B=Q[i],ox=A.hw+B.hw+g-Math.abs(A.x-B.x),oy=A.y+A.dn-(B.y-B.up)+g;if(ox>0&&oy>0){B.y+=oy;any=true}}
+  if(!any)break}
+ let minT=1e9,maxB=0;Q.forEach(q=>{minT=Math.min(minT,q.y-q.up)});const sh=46-minT;Q.forEach(q=>{q.y+=sh;maxB=Math.max(maxB,q.y+q.dn)});
+ if(!n)maxB=24;
+ /* 没有连到任何东西的对象 */
+ let sepY=null;
+ if(Iso.length){sepY=maxB+18;let x=0,y=sepY+34+r,rowH=0;const items=[];
+  Iso.forEach(o=>{const hw=hwOf(o),dn=botOf(o);if(x&&x+2*hw>W-12){x=0;y+=rowH+g}if(!x)x=12;items.push({id:o.id,x:x+hw,y,r,hw,up:topPad,dn});x+=2*hw+g;rowH=Math.max(rowH,topPad+dn)});
+  items.forEach(q=>{Q.push(q);maxB=Math.max(maxB,q.y+q.dn)})}
+ const pos={};Q.forEach(q=>pos[q.id]=q);
+ return MAPS[key]={W,H:Math.ceil(maxB+20),r,ph,cap,pos,list:Q,sepY}}
+
+/* 一条定义在图上的足迹：碰到哪些对象的哪些属性（读、改、新增），沿着哪些链接 */
+function foot(id){const n=IX.N[id],d=n.d,{N,objOf,ds}=IX,T={},L=new Set(),I=new Set();
+ const t=o=>T[o]??={r:[],w:[],add:false,sel:false};
+ const rd=keys=>(keys||[]).forEach(k=>{const x=t(objOf(k));if(!x.r.includes(k))x.r.push(k)});
+ const act=a=>{const A=N[a].d;(A.adds||[]).forEach(o=>{t(o).add=true});(A.edits||[]).forEach(k=>{const x=t(objOf(k));if(!x.w.includes(k))x.w.push(k)})};
+ if(n.type==='dec'){rd(d.reads);[...(d.funs||[]),...(d.bottom||[])].forEach(f=>(N[f].d.links||[]).forEach(l=>L.add(l)));(d.choices||[]).forEach(c=>act(c.act))}
+ else if(n.type==='fun'){rd(d.uses);(d.links||[]).forEach(l=>L.add(l))}
+ else if(n.type==='act'){act(id);(d.criteria||[]).forEach(f=>{rd(N[f].d.uses);(N[f].d.links||[]).forEach(l=>L.add(l))})}
+ else if(n.type==='obj'){t(id).sel=true;ds.links.forEach(l=>{if(l.a===id||l.b===id){L.add(l.id);t(l.a);t(l.b)}});
+  if(d.isa){t(d.isa);I.add(id)}ds.objects.forEach(o=>{if(o.isa===id){t(o.id);I.add(o.id)}})}
+ else{t(d.a);t(d.b);L.add(id)}
+ /* 新增的对象如果是别的对象的一种，把那条“是一种”也亮出来：算进上位对象的属性，靠的就是它 */
+ Object.keys(T).forEach(o=>{if(T[o].add&&N[o].d.isa){t(N[o].d.isa);I.add(o)}});
+ L.forEach(l=>{t(N[l].d.a);t(N[l].d.b)});
+ return{T,L,I}}
+/* 两个点之间的线：直线被别的点挡住时改走弧线 */
+function route(A,B,all,cx,cy,arrow,W){
+ const dx=B.x-A.x,dy=B.y-A.y,len=Math.hypot(dx,dy)||1,mx=(A.x+B.x)/2,my=(A.y+B.y)/2;
+ let nx=-dy/len,ny=dx/len;if(nx*(mx-cx)+ny*(my-cy)<0){nx=-nx;ny=-ny}
+ const obs=all.filter(o=>o!==A&&o!==B);
+ const clear=off=>{const qx=mx+nx*2*off,qy=my+ny*2*off;
+  for(let k=1;k<20;k++){const t=k/20,u=1-t,x=u*u*A.x+2*t*u*qx+t*t*B.x,y=u*u*A.y+2*t*u*qy+t*t*B.y;
+   if(x<12||x>W-12||y<30)return false;
+   for(const o of obs)if(Math.hypot(x-o.x,y-o.y)<o.r+7)return false}return true};
+ let off=[0,24,-24,48,-48,80,-80,120,-120].find(clear);if(off==null)off=0;
+ const qx=mx+nx*2*off,qy=my+ny*2*off,un=(x,y)=>{const l=Math.hypot(x,y)||1;return[x/l,y/l]};
+ const[ax,ay]=un(qx-A.x,qy-A.y),[bx,by]=un(qx-B.x,qy-B.y),gB=B.r+(arrow?5:3);
+ const sx=A.x+ax*(A.r+3),sy=A.y+ay*(A.r+3),tx=B.x+bx*gB,ty=B.y+by*gB,ex=arrow?tx+bx*7:tx,ey=arrow?ty+by*7:ty;
+ return{sx,sy,qx,qy,tx,ty,d:'M'+f1(sx)+','+f1(sy)+(off?'Q'+f1(qx)+','+f1(qy)+' ':'L')+f1(ex)+','+f1(ey),
+  ah:arrow?'M'+f1(tx)+','+f1(ty)+'L'+f1(tx+bx*10-by*4.4)+','+f1(ty+by*10+bx*4.4)+'L'+f1(tx+bx*10+by*4.4)+','+f1(ty+by*10-bx*4.4)+'z':'',
+  px:.25*sx+.5*qx+.25*tx,py:.25*sy+.5*qy+.25*ty,room:Math.hypot(tx-sx,ty-sy)-(arrow?20:10),low:Math.max(sy,ty,.25*sy+.5*qy+.25*ty)}}
+const LENS={
+ dec:f=>f.n.d.state==='todo'?'这个决策的卡片还没写，所以图上还没有它碰到的地方。':'决策在作业层，不在本体里。图上标出它引用到的地方：黑圈是它看的依据，绿圈是它的候选动作会改或会新增的对象。',
+ fun:f=>f.uses.length?'图上标出这条函数读的属性。'+(f.links.length?'粗线是它沿着找的链接。':''):'仓库里这条函数还没写它读哪些属性，所以图上没有标记。',
+ act:f=>{const d=f.n.d,c=f.crit.length?'黑圈是它提交前要校核的属性。':'';return d.only?'这个动作只出结果，不改图上的东西。'+c:(d.adds||d.edits)?'绿色标出这个动作会新增、会改的地方。'+c:'这个动作还没写清它改了什么。'+c},
+ obj:()=>'选中的是一个对象。它的属性列在圆的下面，连着它的线是链接。作用于它的动作、读它的函数和决策在旁边的卡片里。',
+ lnk:()=>'选中的是一条链接：图上的一条线，连着两个对象。'};
+function drawMap(){
+ const box=$('mbox'),W=Math.max(300,Math.floor(box.clientWidth));gW=W;
+ const M=mapLayout(W),{pos,list,r,ph}=M,{N,P,ds}=IX,sel=state.sel,n=N[sel],FT=foot(sel),T=FT.T,fs=ph?10.5:11.5;
+ let low=M.H,eh='',nh='',ph2='';
+ const TG={};
+ if(M.cap)list.forEach(o=>{const d=N[o.id].d,t=T[o.id];if(!t)return;
+  let tags=t.sel?d.props.map(p=>['n',p.n]):[...t.w.map(k=>['w',(t.r.includes(k)?'读、改 ':'改 ')+P[k].p.n]),...t.r.filter(k=>!t.w.includes(k)).map(k=>['r','读 '+P[k].p.n])];
+  if(!tags.length)return;
+  if(M.cap===1&&tags.length>1)tags=[[t.w.length?'w':t.sel?'n':'r',t.sel?tags.length+' 个属性':[t.r.length?'读 '+t.r.length+' 项':'',t.w.length?'改 '+t.w.length+' 项':''].filter(Boolean).join('，')]];
+  else if(tags.length>M.cap){const m=tags.length-M.cap+1;tags=tags.slice(0,M.cap-1);tags.push(['n','还有 '+m+' 个'])}
+  const it=tags.map(([c,s],i)=>{const pw=tw(s)*10.5+14;return{c,s,pw,x:Math.max(pw/2+4,Math.min(W-pw/2-4,o.x)),y:o.y+r+19+i*21}});
+  TG[o.id]={it,l:Math.min(...it.map(q=>q.x-q.pw/2))-3,r:Math.max(...it.map(q=>q.x+q.pw/2))+3,t:o.y+r+8,b:it[it.length-1].y+12}});
+ const boxes=Object.values(TG);
+ const spot=(R,w)=>{const at=t=>{const u=1-t;return[u*u*R.sx+2*t*u*R.qx+t*t*R.tx,u*u*R.sy+2*t*u*R.qy+t*t*R.ty]};
+  for(const t of [.5,.42,.58,.34,.66,.27,.73]){const[x,y]=at(t),l=x-w/2-9,rr=x+w/2+9,tp=y-11,bt=y+11;
+   if(boxes.some(b=>l<b.r&&rr>b.l&&tp<b.b&&bt>b.t))continue;
+   if(list.some(o=>Math.max(l-o.x,0,o.x-rr)**2+Math.max(tp-o.y,0,o.y-bt)**2<(o.r+3)**2))continue;
+   return[x,y]}
+  return at(.5)};
+ const edge=(a,b,label,cls,go,tip)=>{const R=route(pos[a],pos[b],list,W/2,M.H/2,true,W),w=tw(label)*fs;low=Math.max(low,R.low+16);[R.px,R.py]=spot(R,w);R.px=Math.max(w/2+12,Math.min(W-w/2-12,R.px));
+  eh+='<g class="me '+cls+'"><title>'+esc(tip)+'</title><path class="ln" d="'+R.d+'"/><path class="ah" d="'+R.ah+'"/>'+
+   (R.room<w+12?'':go?'<g class="ml" data-go="'+go+'" tabindex="0" role="button" aria-label="'+esc('链接：'+tip)+'" transform="translate('+f1(R.px)+','+f1(R.py)+')"><rect x="'+f1(-w/2-8)+'" y="-10" width="'+f1(w+16)+'" height="20" rx="10"/><text font-size="'+fs+'">'+esc(label)+'</text></g>'
+    :'<text class="lb" font-size="'+fs+'" x="'+f1(R.px)+'" y="'+f1(R.py)+'">'+esc(label)+'</text>')+'</g>'};
+ const st=(hot,a,b)=>hot?'hot':T[a]&&T[b]?'':'dim';
+ ds.links.forEach(l=>edge(l.a,l.b,l.label||'链接','lnk '+(sel===l.id?'hot pick':st(FT.L.has(l.id),l.a,l.b)),l.id,l.say));
+ ds.objects.forEach(o=>{if(o.isa)edge(o.id,o.isa,'是一种','isa '+st(FT.I.has(o.id),o.id,o.isa),null,o.name+' 是一种 '+N[o.isa].name)});
+ list.forEach(o=>{const d=N[o.id].d,t=T[o.id],fsz=r>30?12.5:11,w=wrap(d.name,r,fsz,3);
+  const cls='mn'+(!t?' dim':'')+(t&&t.sel?' sel':'')+(t&&t.add?' add':'')+(t&&t.w.length?' w':'')+(t&&t.r.length?' r':'');
+  const say=[t&&t.r.length?'读 '+t.r.map(k=>P[k].p.n).join('、'):'',t&&t.w.length?'改 '+t.w.map(k=>P[k].p.n).join('、'):'',t&&t.add?'会新增':''].filter(Boolean).join('；');
+  nh+='<g transform="translate('+f1(o.x)+','+f1(o.y)+')"><g class="'+cls+'" data-go="'+o.id+'" tabindex="0" role="button" aria-label="'+esc('对象：'+d.name+(say?'。'+say:''))+'"><title>'+esc('对象：'+d.name+(say?'。'+say:''))+'</title>'+
+   (t&&(t.add||t.w.length||t.sel)?'<circle class="ring" r="'+(r+6)+'"/>':'')+'<circle class="disc" r="'+r+'"/><text font-size="'+fsz+'">'+w.lines.map((l,i)=>'<tspan x="0" y="'+f1((i-(w.L-1)/2)*w.lh)+'">'+esc(l)+'</tspan>').join('')+'</text>'+
+   (t&&t.add?'<g class="bd" transform="translate('+f1(r*.8)+','+f1(-r*.86)+')"><rect x="-17" y="-9" width="34" height="18" rx="9"/><text font-size="10.5">新增</text></g>':'')+'</g></g>';
+  /* 属性标签：排在圆的下面 */
+  const tg=TG[o.id];if(!tg)return;
+  tg.it.forEach(q=>{low=Math.max(low,q.y+20);ph2+='<g class="pp '+q.c+'" transform="translate('+f1(q.x)+','+f1(q.y)+')"><rect x="'+f1(-q.pw/2)+'" y="-9" width="'+f1(q.pw)+'" height="18" rx="4"/><text font-size="10.5">'+esc(q.s)+'</text></g>'})});
+ const H=Math.ceil(low),cap='对象图谱：点是对象，线是链接',iso=M.sepY==null?'':'<line class="isol" x1="0" x2="'+W+'" y1="'+f1(M.sepY)+'" y2="'+f1(M.sepY)+'"/><text class="isot" x="12" y="'+f1(M.sepY+16)+'">没有连到别的对象</text>';
+ box.innerHTML='<svg id="msvg" class="msvg" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="group" aria-label="'+esc('对象图谱：'+list.length+' 个对象，'+ds.links.length+' 条链接。现在标出的是'+TYPE[n.type]+'“'+n.name+'”碰到的地方')+'">'+
+  '<defs><pattern id="mdots" width="22" height="22" patternUnits="userSpaceOnUse"><circle class="dot" cx="11" cy="11" r="1.1"/></pattern></defs>'+
+  '<rect class="mbg" width="'+W+'" height="'+H+'"/><rect width="'+W+'" height="'+H+'" fill="url(#mdots)"/>'+
+  '<g class="mtab"><rect width="'+f1(tw(cap)*12+20)+'" height="22"/><text x="10" y="11">'+cap+'</text></g>'+iso+
+  '<g>'+eh+'</g><g>'+nh+'</g><g class="pps">'+ph2+'</g></svg>';
+ $('lens').innerHTML='<span class="pill '+n.type+'">'+TYPE[n.type]+'</span><b>'+esc(n.name)+'</b><span>'+LENS[n.type](F(sel))+'</span>'}
+/* 清单：作业层的决策放在图的上面，本体里的动作、函数放在图的下面。和选中的东西有关的排在前面 */
+const BOX={dec:['决策','什么情况选哪个动作，按五问写，只引用本体'],act:['动作','能做什么，做了会改图上的什么'],fun:['函数','校核和计算，读图上的哪些属性']};
+function boxHTML(t,R){const{N,use}=IX,[name,what]=BOX[t],all=Object.values(N).filter(x=>x.type===t),big=all.length>SHOW,open=state.open.includes('box-'+t);
+ const ord=big?[...all].sort((a,b)=>R.has(b.id)-R.has(a.id)||(t==='dec'?0:use[b.id].size-use[a.id].size)):all,vis=open?ord:ord.slice(0,SHOW),rel=all.filter(x=>R.has(x.id)).length;
+ return'<div class="box"><h4>'+name+'<i>'+all.length+' 个'+(big?'，和选中的有关 '+rel+' 个':'')+'</i></h4><p class="what">'+what+'</p><div class="chips">'+vis.map(x=>chip(x.id,{lit:R})).join('')+
+  (big?'<button type="button" class="more" data-more="box-'+t+'">'+(open?'收起':'看全部 '+all.length+' 个')+'</button>':'')+'</div></div>'}
+function drawDefs(){const R=new Set([state.sel,...IX.REL[state.sel]]),pr=IX.ds.principles||[];
+ $('jobs').innerHTML='<div class="boxes">'+boxHTML('dec',R)+'<div class="box"><h4>总原则<i>'+pr.length+' 条</i></h4><p class="what">很多决策共用的倾向，写一次</p>'+
+  (pr.length?'<ul class="plain">'+pr.map(p=>'<li><b>'+esc(p.statement)+'</b>'+(p.goal?'<span class="note">为了'+esc(p.goal)+'</span>':'')+(p.unless?'<span class="note">例外：'+esc(p.unless)+'</span>':'')+'</li>').join('')+'</ul>':'<p class="tag">没有。</p>')+'</div></div>';
+ $('defs').innerHTML=boxHTML('act',R)+boxHTML('fun',R)}
+
+/* ---------- 事件和启动 ---------- */
+document.addEventListener('click',e=>{
+ const t=e.target.closest('[data-go],[data-more],[data-ds],[data-back]');if(!t)return;const d=t.dataset;
+ if(d.go)go(d.go);
+ else if(d.more){flip(state.open,d.more);refresh()}
+ else if(d.ds){if(d.ds!==state.ds){state.ds=d.ds;load(true)}}
+ else if('back'in d)back()});
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.closest&&e.target.closest('#mbox [tabindex]')){e.preventDefault();e.target.closest('[tabindex]').dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
+$('q').addEventListener('input',e=>{state.q=e.target.value;drawFound()});
+$('jump').addEventListener('change',e=>go(e.target.value));
+{const mb=$('mbox');let raf=0;new ResizeObserver(()=>{const w=Math.floor(mb.clientWidth);if(w&&Math.abs(w-gW)>1&&state.sel){cancelAnimationFrame(raf);raf=requestAnimationFrame(drawMap)}}).observe(mb)}
+
+/* 仓库例子里的全部内容：不用点也能看全 */
+{const ix=INDEX.real,ds=DATA.real,rows=[];
+ ds.objects.forEach(o=>rows.push(['本体，图上的点','对象',o.name,(o.isa?'是一种'+ix.N[o.isa].name+'。':'')+'属性：'+o.props.map(p=>p.n+(p.u?'（'+p.u+'）':'')).join('、')]));
+ ds.links.forEach(l=>rows.push(['本体，图上的线','链接',l.say,l.mean+(l.card?'（'+l.card+'）':'')]));
+ ds.acts.forEach(a=>rows.push(['本体，列在图下面','动作',a.name,a.does+'。'+(a.adds?'新增：'+a.adds.map(o=>ix.N[o].name).join('、')+'。':'')+(a.edits?'改：'+a.edits.map(ix.pname).join('、')+'。':'')+(a.only?'只出结果，什么都不改。':'')+(a.criteria?'提交前要通过：'+a.criteria.join('、')+'。':'')+'交出：'+a.out]));
+ ds.funs.forEach(f=>rows.push(['本体，列在图下面','函数',f.name,f.full+'。'+f.kind+'，'+f.level+(f.when?'，只在“'+f.when+'”时适用':'')]));
+ (ds.principles||[]).forEach(p=>rows.push(['作业层','总原则',p.statement,'为了'+p.goal+'。例外：'+p.unless]));
+ ds.decs.forEach(d=>rows.push(['作业层','决策',d.name,d.state==='todo'?'卡片还没写。要给出'+d.gives:d.choices.map(c=>c.when+'：'+ix.N[c.act].name).join('；')+(d.bottom.length?'。底线：'+d.bottom.join('、'):'')]));
+ document.querySelector('#all tbody').innerHTML=rows.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('')}
+
+function start(saved){
+ if(saved&&typeof saved==='object'){const{ds,sel,hist,q,open}=saved;state={...state,...Object.fromEntries(Object.entries({ds,sel,hist,q,open}).filter(x=>x[1]!==undefined))}}
+ if(!INDEX[state.ds])state.ds='real';
+ ['hist','open'].forEach(k=>{if(!Array.isArray(state[k]))state[k]=[]});
+ if(typeof state.q!=='string')state.q='';
+ load(false)}
+if(window.claude&&window.claude.hot&&window.claude.hot.snapshot)window.claude.hot.snapshot(()=>state);
+if(window.claude&&window.claude.hot&&window.claude.hot.ready)window.claude.hot.ready(start);else start(window.claude&&window.claude.hot&&window.claude.hot.data||{});
+})();
+</script>
+</body>
+</html>

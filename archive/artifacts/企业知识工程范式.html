@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>企业知识工程范式</title>
+<meta name="claude:search" content="一页中文研究笔记，目的是为企业建立知识工程范式。先讲 Palantir 等本体驱动企业怎么做，配泳道图和一张范式对比图；再给出我们自己的范式：数据底座、本体、作业层、Agent 四层，六类角色，十九个活动各自的输入、输出和合格标准；最后以方案智能体为例填一遍。白底、绿色和粉色色块，附来源链接，并标出哪些有出处、哪些是推断或建议。">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#0b0b0b,#eef5f1);--g:#00a86b;--p:light-dark(#ffd6e0,#3a1c25);--soft:light-dark(#f1f7f4,#0b2318);--line:light-dark(#0b0b0b,#9fb8ac);--mut:light-dark(#4a4a4a,#b3c7bd)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Schibsted Grotesk","PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+.band{padding-block:clamp(26px,4vw,52px);padding-inline:max(5vw,16px)}
+.in{max-width:1240px;margin:auto}
+h1{font-size:clamp(30px,4.6vw,48px);line-height:1.1;font-weight:800;margin:0 0 14px}
+h2{font-size:clamp(22px,3vw,30px);line-height:1.2;font-weight:800;margin:0 0 12px}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:inherit}
+.top{background:var(--g);color:#04140d}
+.pink{background:var(--p)}
+.soft{background:var(--soft)}
+nav{display:flex;gap:10px;margin-top:16px}
+nav a{flex:none;padding:10px 14px;border:2px solid #04140d;border-radius:99px;text-decoration:none;font-weight:600;font-size:14px;min-height:44px}
+.scroll{overflow-x:auto}
+.nw2 th:nth-child(-n+2),.nw2 td:nth-child(-n+2){white-space:nowrap}
+figure{margin:18px 0 0}
+figcaption{font-size:14px;color:var(--mut);margin-top:8px;max-width:80ch}
+.sw{border:2px solid var(--line);background:var(--bg)}
+svg{display:block}
+svg text{font-family:inherit}
+.key{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:14px;margin-top:10px}
+.key i{display:inline-block;width:30px;height:16px;border:2px solid var(--line);vertical-align:-3px;margin-right:6px}
+.key i.d{border-style:dashed}
+table{border-collapse:collapse;width:100%;font-size:14.5px;margin-top:8px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px 10px 0;border-top:1.5px solid var(--line)}
+th{font-weight:800;border-top:0}
+td:first-child{font-weight:800;white-space:nowrap}
+.tag{font-size:13px;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:22px 28px}
+.grid p{font-size:15px}
+.part h2{margin:0}.part p{margin:6px 0 0}
+.layers div{border:2px solid var(--line);padding:12px 16px;margin-top:-2px}.layers b{display:block}.layers div:first-child{background:var(--p)}.layers div:last-child{background:var(--g);color:#04140d}
+ol{padding-left:1.3em;margin:0;max-width:72ch}li{margin-bottom:8px}
+.src{font-size:14px;columns:2 320px;padding-left:1.2em}
+.src li{break-inside:avoid;margin-bottom:6px;overflow-wrap:anywhere}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-top:1.5px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:5.5em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:5em;margin-inline-start:-5.5em;font-weight:800}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band top"><div class="in">
+<h1>企业知识工程范式：先看 Palantir 怎么做，再落到我们自己的 Agent</h1>
+<p>目的是在企业内建立一套知识工程范式：在统一的数据底座上建本体，再在“数据底座加本体”这个基座上构建不同的 Agent。构建过程让业务人员多参与，研发少参与。</p>
+<p>这页最核心的产物在第三部分：19 个活动，每个都写明谁负责、拿到什么、交出什么、怎么算合格。前两部分讲它是从哪里学来的。</p>
+<p>Palantir 没有公开过统一的“知识工程流程”，第一部分是根据它的官方文档、财报信息、实施伙伴的公开流程和媒体报道综合的。实线框有出处，虚线框是推断。第三、四部分是给我们的建议稿，没有定。</p>
+<nav class="scroll"><a href="#palantir">一 他们怎么做</a><a href="#paradigm">二 范式</a><a href="#ours">三 我们的范式</a><a href="#activities">活动清单</a><a href="#solution">四 方案智能体示例</a><a href="#open">待定问题</a><a href="#sources">来源</a></nav>
+</div></header>
+<div class="band top part"><div class="in"><h2>第一部分 他们怎么做</h2><p>Palantir 的项目交付、角色分工、Agent 构建，以及其他本体企业</p></div></div>
+<section class="band" id="palantir"><div class="in">
+<h2>Palantir 的知识工程：六类角色，五个阶段</h2>
+<p>横向是时间，纵向是角色。左右滑动查看全图。</p>
+<figure>
+<div class="scroll sw"><svg id="s1" role="img" aria-label="Palantir 知识工程泳道图：选题、Bootcamp 冷启动、试点、上线、运营热循环五个阶段，六类角色各自的活动"></svg></div>
+<div class="key"><span><i></i>有公开出处</span><span><i class="d"></i>推断或综合</span></div>
+<figcaption>冷启动就是 Bootcamp：工程师先用客户已有数据搭出第一版本体，专家到场对着它改，不是先开会访谈再建模。运营阶段产生的新需求回到选题，开始下一个用例。</figcaption>
+</figure>
+</div></section><section class="band soft"><div class="in">
+<h2>角色怎么分工</h2>
+<div class="grid">
+<div><h3>Echo（部署策略师）</h3><p>偏产品和业务。负责业务问题、指标、客户关系和节奏，设计符合客户实际做法的工作流，有时也写代码。</p></div>
+<div><h3>Delta（前置部署工程师）</h3><p>偏技术。写代码、建数据管道、对接客户系统、搭本体和应用。Palantir 的说法是研发做“一个能力给很多客户”，Delta 做“一个客户需要的很多能力”。</p></div>
+<div><h3>客户专家和一线用户</h3><p>不负责建模。负责指出哪些概念重要、叫法对不对，定义“什么算对”，把隐性规则和边角案例交出来变成评测题。</p></div>
+<div><h3>客户高层</h3><p>给出最痛的问题，在冷启动后决定是否继续，在试点后按事先约定的指标签字。</p></div>
+<div><h3>客户数据与治理方</h3><p>开放数据权限，审批本体变更。本体改动走分支和提案，由资源的所有者逐项批准。</p></div>
+<div><h3>Palantir 研发，以及 AI FDE</h3><p>研发把多个客户反复出现的需求做成平台功能。2025 年起平台里多了 AI FDE 这个 agent，可以按自然语言指令建管道、改本体，改动同样以提案形式交给人审。</p></div>
+</div>
+</div></section><section class="band" id="stages"><div class="in">
+<h2>每个阶段的输入、输出和验收标准</h2>
+<div><table class="stack">
+<thead><tr><th>阶段</th><th>输入</th><th>主要活动</th><th>输出</th><th>验收标准</th></tr></thead>
+<tbody>
+<tr><td>1 选题</td><td>高层给的 3 到 5 个高成本痛点，源系统清单</td><td>Echo 和业务负责人排序，只选 1 个用例</td><td>一个用例，它要推动的一个指标和基线，需要的数据源</td><td>指标和基线在动工前说定，并指定由谁签字。<span class="tag">出处是实施伙伴的公开流程，Palantir 官方没有公开模板</span></td></tr>
+<tr><td>2 冷启动<br>1 到 5 天</td><td>客户自己的真实数据，到场的业务人员</td><td>Delta 和客户一起动手。先认出真实世界里的实体，再把源数据映射进去，不照搬源表结构</td><td>在平台上配置并部署好的首批用例，接入和培训用户的 MVP 计划</td><td>官方没有写数字标准。实际的标尺是客户愿不愿意继续。财报里举过 16 天签下七位数合同、25 天从原型到付费试点的例子</td></tr>
+<tr><td>3 试点<br>约 4 到 8 周</td><td>第一版本体，专家的隐性规则和边角案例</td><td>Delta 建管道、函数、动作和应用。专家定义什么算对，工程师写成评测集</td><td>可用的应用，评测集，对照基线的实测结果</td><td>三道关。评测集按客户的风险承受度定通过线。提问演练：让没参与建模的人用通用工具回答真实业务问题，记录对错、用时和卡壳处。约定指标对照基线达标。<span class="tag">周数来自伙伴案例</span></td></tr>
+<tr><td>4 上线</td><td>通过试点的本体和应用</td><td>本体变更走分支和提案评审，配权限，接通向源系统的写回</td><td>生产环境里的本体、权限和写回通道</td><td>所需审批齐全。核心类型上线后结构保持稳定，只扩展不改动</td></tr>
+<tr><td>5 运营热循环<br>持续</td><td>用户和 agent 的真实决策</td><td>决策留痕自动记录。失败案例补进评测。Echo 排下一个用例。研发把共性需求做成产品</td><td>决策数据，更新后的评测集，下一个用例</td><td>改动之后老题仍然通过，没见过的新题也能过。相同类型出现两次是警告，出现三次就重构</td></tr>
+</tbody></table></div>
+<p style="margin-top:16px">提问演练值得单独说一下。Palantir 的文档明确讲，结构评审只能证明本体自洽，证明不了人能用。所以题目要从组织的日常节奏里来，比如领导反复问的问题、靠老专家才能查清的事，不能从本体已经能答的东西里出题。做完人的演练后，把同样的题交给 AI 再跑一遍：AI 能答而人卡住，说明命名和说明要改；人能答而 AI 答不出，说明业务逻辑还在人脑里，需要显式写出来。</p>
+</div></section><section class="band pink" id="agent"><div class="in">
+<h2>Agent 构建实践：专家不是被访谈，而是在审 Agent 的建议时把经验留下来</h2>
+<p>上面那张图讲的是 Palantir 怎么交付一个本体项目，偏传统。它构建 Agent 的做法有另一套说法，主要来自 2025 到 2026 年的开发者大会演示、Agent 文档和一篇讲评测的白皮书。核心观点是：企业真正的资产不是模型，而是“在我们这里什么算一个好决策”。评测集就是装这个判断的容器。</p>
+<p>它把这个过程叫“摊销式推理”。一开始 Agent 每个案例都要现想，成本高。专家每审一次，验证过的判断就沉淀成更便宜的形式：先变成考题，重复出现的理由再变成规则、约束或工具，最后也可能训练进模型。</p>
+<figure>
+<div class="scroll sw"><svg id="s3" role="img" aria-label="Palantir Agent 构建泳道图：临时分析、任务型 Agent、人审下运行、分拣沉淀、自动化五个阶段，五类角色各自的活动"></svg></div>
+<div class="key"><span><i></i>有公开出处</span><span><i class="d"></i>推断或综合</span></div>
+<figcaption>四个自动化层级来自开发者大会的演示：临时分析、任务型 Agent、嵌入应用、自动运行，可以往上升也可以往下退。中间的“提议、人审、记录、分拣”循环来自评测白皮书。把两者接成一条线是我的综合。</figcaption>
+</figure>
+<div style="margin-top:22px"><table class="stack">
+<thead><tr><th>阶段</th><th>输入</th><th>主要活动</th><th>输出</th><th>验收标准</th></tr></thead>
+<tbody>
+<tr><td>1 临时分析</td><td>专家手头的文档和一个具体任务</td><td>专家直接拿文档问模型，核对引用。工程师定下 Agent 的目的、最少需要的数据和工具、哪些动作必须人审</td><td>一个验证过可行的任务，Agent 的范围说明</td><td>回答带引用，专家能逐条核对。人审范围在规划阶段就定下，因为数据权限和自动化程度事后难改</td></tr>
+<tr><td>2 任务型 Agent</td><td>范围说明，专家心里的“好决策”</td><td>固化成可共享、有版本的 Agent：指令、上下文、工具。文档搬进本体。专家写第一批考题</td><td>Agent 初版，初始评测集</td><td>上线前必须在真实场景的考题上达到机构标准。考的内容包括：硬约束、目标冲突时的取舍、输入变了能否跟着变、工具用得对不对、解释可追溯、遇到真正没见过的情况会上报</td></tr>
+<tr><td>3 人审下运行</td><td>真实业务对象和事件</td><td>Agent 在沙盘里提建议，不直接生效。专家接受、修改或驳回。平台记录现场状态、建议、动作和反馈</td><td>带上下文的决策记录</td><td>没有人确认，改动不合并。每个决策都留下当时的数据、专家的反应和结果</td></tr>
+<tr><td>4 分拣沉淀</td><td>决策记录</td><td>工程师和团队逐个判断：这是可复用的要求、Agent 的缺陷，还是一次性例外</td><td>新考题，新规则、约束或工具</td><td>标准的变更要审批、有版本、可回退。用来开发某个改动的案例，不能是证明它有效的唯一证据。接受不等于对，驳回也可能只是情况变了</td></tr>
+<tr><td>5 自动化</td><td>通过评测的 Agent</td><td>发布成函数，按计划或事件自动运行。人只处理升级上来的情况</td><td>自动运行的 Agent，持续增长的评测集</td><td>换模型或改提示后老题仍然通过。全程可观测：每一步动作、调用链和消耗都有日志</td></tr>
+</tbody></table></div>
+<h3 style="margin-top:22px">公开案例里能看到的共同做法</h3>
+<p>这些来自对 2026 年 9 月 Palantir 客户大会 12 个案例的第三方整理，数字多数是客户自报或演示级别，只能当方向参考。</p>
+<div class="grid">
+<div><h3>先有对象，再有 Agent</h3><p>保险经纪公司 Acrisure 的第一步不是换更强的模型，而是把客户、承保方、合同、报价这些散落的数据整理成互相连接的业务对象。它用很多个小的、按角色分工的 Agent，不做一个万能 Agent。</p></div>
+<div><h3>Agent 提议，人拍板</h3><p>电气设备商伊顿的 Agent 在报价前标出一个安全要求会导致某部件可能要等一年，最后选哪家供应商由人定。几乎所有案例都是这个模式，确认后的决策才写回业务系统。</p></div>
+<div><h3>专家的决定和理由就是训练材料</h3><p>英伟达把计划员最终的分配方案和理由，连同优化器的输出一起记录下来，用来训练小模型。在一个分配任务的开发集上，训练后的模型得分 86.7%，基础模型只有 17.5%。模型是分批受控重训，不是在线更新。</p></div>
+<div><h3>自治是一级一级放的</h3><p>先覆盖现有流程，再往外扩。美国联邦航空局的链条是发现、分析、决定、执行、验证，Agent 不下达飞行指令。</p></div>
+</div>
+</div></section><section class="band" id="others"><div class="in">
+<h2>其他本体驱动企业的做法和教训</h2>
+<p>“相关本体企业的事件”我理解为其他走本体路线的公司的实践和公开报道过的事。如果你指的是别的，告诉我。</p>
+<div class="grid">
+<div><h3>Cognite 的客户 Skagerak Kraft</h3><p>挪威一家有 52 座水电站的发电企业。几位领域专家每周拿出几小时，持续近一年，按四步走：概念化、定义实现、灌数据部署、迭代。模型分两层，企业级核心模型加各用例的方案模型。专家用 Excel 和白板参与，不用写代码，并新设了“数据负责人”角色。</p></div>
+<div><h3>微软 Fabric IQ</h3><p>2025 年 11 月在 Ignite 发布。它的冷启动思路是把已有的 Power BI 语义模型直接升级成本体，微软说 Fabric 里这样的模型约有 2000 万个。和你的想法一致：先用已有资产起步。</p></div>
+<div><h3>空客 Skywise</h3><p>Palantir 和空客的合作先从空客内部的制造、工程和服务运营做起，做出价值后，2017 年 6 月才发布成面向整个航空业的平台。先一个内部用例，再扩大。</p></div>
+<div><h3>英国 NHS 联邦数据平台</h3><p>一个教训。2025 年的报道里，Palantir 自己的负责人承认向老旧系统写回比读取更难。决策如果还要人工再录入一遍旧系统，效率就丢了大半。也有医院认为接入后功能反而变少。本体做得再好，动作落不了地就不值钱。</p></div>
+</div>
+</div></section><section class="band soft" id="lowdev"><div class="in">
+<h2>Palantir 怎么减少对研发的依赖：靠平台和 Agent，不是靠流程</h2>
+<p>先说实话。Palantir 起家时恰恰是工程师最重的模式，2016 年之前它的前置工程师比产品研发还多。它没有消除这个瓶颈，而是分三步把它挪走了。</p>
+<div class="grid">
+<div><h3>第一步：重复的活做成平台件</h3><p>研发把多个客户反复出现的需求做成通用能力。现场团队在数据模型、权限、工作流引擎这些可复用的积木上搭，不为每个客户从头定制。</p></div>
+<div><h3>第二步：给业务侧无代码工具</h3><p>平台同时提供无代码、低代码和全代码三种工作台。Agent 可以在可视化界面里定义指令、加工具、预览、发布。Cognite 的客户更直接，专家用 Excel 和白板参与建模。</p></div>
+<div><h3>第三步：让 Agent 干工程师的活</h3><p>AI FDE 按自然语言指令建管道、改本体、写函数并自己跑测试，改动以提案的形式交给人审。</p></div>
+<div><h3>业务人员始终只产出三样东西</h3><p>判断什么重要，也就是选题和指标。定义什么算对，也就是考题。审具体的建议，也就是接受、修改或驳回。他们从头到尾不需要写模型或代码。</p></div>
+</div>
+<p style="margin-top:14px">对我们的含义：研发只做能复用的东西；业务人员的产出保持在自然语言、表格和判定这三种形态；两者之间的翻译工作交给 Agent。</p>
+</div></section>
+<div class="band top part"><div class="in"><h2>第二部分 范式</h2><p>把他们的做法抽象成一张图</p></div></div>
+<section class="band" id="paradigm"><div class="in">
+<h2>知识工程的范式：从“先把知识问全”变成“围着一个决策转圈”</h2>
+<p>把后面三张泳道图里的角色和阶段都拿掉，剩下的骨架就是右边这个环。左边是传统范式，用来对比。两者的差别在三处：从哪里起步，专家做什么，知识最后存在哪里。</p>
+<figure>
+<div class="scroll sw"><svg id="s0" role="img" aria-label="知识工程范式对比图：左边是传统范式，访谈、建模、建库、交付一条直线；右边是新范式，选一个决策、冷启动、Agent 提议、专家审、记录分拣、沉淀、过评测放行，围绕评测集循环"></svg></div>
+<figcaption>传统范式里知识单向流动，卡在专家说不清自己怎么判断这一步。新范式里专家不需要说清，只需要对着 Agent 的具体建议说对、改或不对，判断就被评测集接住了。右图是我对 Palantir 公开做法的抽象，不是它官方发布的图。左图是教科书里对专家系统时代的通行描述。</figcaption>
+</figure>
+<div style="margin-top:20px"><table>
+<thead><tr><th></th><th>传统范式</th><th>新范式</th></tr></thead>
+<tbody>
+<tr><td>从哪起步</td><td>把一个领域的知识整理全</td><td>一个要改善的具体决策</td></tr>
+<tr><td>专家做什么</td><td>被访谈，写文档，评审模型</td><td>改草稿，出考题，审 Agent 的建议</td></tr>
+<tr><td>知识存在哪</td><td>文档和本体</td><td>评测集、规则和工具、本体，三样一起</td></tr>
+<tr><td>怎么验收</td><td>评审会，专家签字</td><td>考题通过，提问演练，业务指标对照基线</td></tr>
+<tr><td>怎么更新</td><td>隔一段时间立项升级</td><td>每一次人审都在更新</td></tr>
+</tbody></table></div>
+<p style="margin-top:16px">环每转一圈，专家的判断就往更便宜的形式沉一层：最开始 Agent 每个案例都要现想，然后变成考题，重复出现的理由变成规则和工具，最后才可能训练进模型。本体在这里是地基，它提供对象、链接和动作，让 Agent 的建议和专家的修改都落在同一套东西上。</p>
+</div></section><div class="band top part"><div class="in"><h2>第三部分 我们的范式</h2><p>四层基座，六类角色，19 个活动</p></div></div>
+<section class="band" id="ours"><div class="in">
+<h2>四层基座，一个环，六类角色</h2>
+<p>知识工程就是不断往下面四层里填东西，并保证填进去的是对的。上一部分的环负责“怎么填”，这里的角色和活动负责“谁来填”。</p>
+<div class="grid" style="align-items:start">
+<div class="layers">
+<div><b>Agent 层</b>方案智能体、其他 Agent。负责执行决策：照作业层里的决策，对一个具体对象做判断。每个 Agent 自带评测集和输出模板，自己不藏决策逻辑</div>
+<div><b>作业层：决策和总原则</b>决策按五问写：定什么、往哪偏、要说服谁、看哪些依据、怎么选。只引用本体，自己不定义对象和规则。面对同一件事的 Agent 共用同一个决策。作业层不在本体里</div>
+<div><b>本体：对象、链接、动作、函数</b>描述业务里有什么、怎么连、能做什么、怎么算。只有这四样，和 Palantir 的本体对齐，所有 Agent 共用。不分资源本体和决策本体</div>
+<div><b>数据底座</b>接入的业务数据、文档资料、已有的计算工具。作业记录也放在这里：每次选了什么，是假定还是已拍板，以什么为前提，出处在哪，专家怎么改的</div>
+</div>
+<div><h3>业务负责人</h3><p>选场景，定指标，验收放行。产出是场景卡和放行决定。</p>
+<h3>领域专家</h3><p>改草稿，答访谈，出考题，审方案。产出全是判定和原因，不写模型。</p></div>
+<div><h3>知识工程师（业务侧）</h3><p>整个过程的组织者，对应 Palantir 的 Echo。备料，组织演练和访谈，分拣反馈。要懂业务、会用 Agent，不需要会写代码。</p>
+<h3>Agent（kowiki）</h3><p>对应 Delta 和 AI FDE。录入资料，起草本体和作业层里的决策，校验合并，试跑，作业。</p></div>
+<div><h3>本体治理人</h3><p>审批本体的变更（对象、链接、动作、函数），定期体检。保证多个 Agent 共用的这一层不被改乱。作业层里决策的修改，由那件事的专家确认，不用过治理人。</p>
+<h3>研发</h3><p>只做三件可复用的事：接数据源，做计算工具和写回接口，维护评测运行环境。</p></div>
+</div>
+<h3 style="margin-top:22px">本体只有四样，决策在本体上面的作业层</h3>
+<p>本体只有对象、链接、动作、函数四样，名字和含义与 Palantir 的本体对齐，所有 Agent 共用。决策不在本体里，放在本体上面的作业层，只引用本体。每跑一次决策留下的作业记录放在数据底座。<span class="tag">12 月 19 日按迁移方案定下，替换了 12 月 17 日“决策是本体上面一层”的草稿。仓库里的工具已经按这个改了（PR 16）。</span></p>
+<div style="margin:12px 0 16px"><table class="stack nw2">
+<thead><tr><th>在哪</th><th>是什么</th><th>Palantir 的叫法</th><th>说明</th><th>方案智能体里的例子</th></tr></thead>
+<tbody>
+<tr><td>作业层</td><td><b>决策</b></td><td>没有这一类</td><td>按五问写：定什么、往哪偏、要说服谁、看哪些依据、怎么选。只引用本体，不定义东西</td><td>机柜能否利旧：碰了 F1、F2、F3、F5 这些底线就不能利旧；散热不够，加装热交换器</td></tr>
+<tr><td>作业层</td><td><b>总原则</b></td><td>没有这一类</td><td>很多决策共用的倾向，写一次</td><td>默认能利旧就利旧，为了降成本、缩工期</td></tr>
+<tr><td>本体</td><td><b>对象</b></td><td>对象类型和属性。“是一种”相当于接口</td><td>业务里有什么东西，每样东西有哪些数</td><td>机柜，有剩余 U 数和散热能力。热交换器是一种设备</td></tr>
+<tr><td>本体</td><td><b>链接</b></td><td>链接类型</td><td>东西之间怎么连</td><td>设备装在机柜，设备供电自电源</td></tr>
+<tr><td>本体</td><td><b>动作</b></td><td>动作类型</td><td>一次受控的修改：改哪些属性，新增什么，提交前要通过哪些函数。有自己的名字，同一个动作可以被多个决策选用</td><td>加装热交换器：新增一台热交换器，提高机柜的散热能力</td></tr>
+<tr><td>本体</td><td><b>函数</b></td><td>函数</td><td>校核和计算。可以当动作的提交条件，也可以当决策的底线</td><td>F1：新增设备热耗之和不超过原机柜散热能力</td></tr>
+<tr><td>数据底座</td><td><b>作业记录</b></td><td>动作提交的记录</td><td>每跑一次决策留一条：选了什么，是假定还是已拍板，以什么为前提，出处</td><td>S-01 站机柜：加装热交换器，假定，等一线回话。电源那条以它为前提</td></tr>
+</tbody></table></div>
+<p><b>规矩只有一条：作业层只引用，不定义。</b>判断一句话该放哪，就问“换一件事，这句话还成立吗”。</p>
+<ol style="margin-bottom:14px">
+<li>“设备热耗之和不超过机柜散热能力”，换什么事都成立，放进本体当函数。</li>
+<li>“加装热交换器会提高散热能力，也会多耗电”，也都成立，放进本体当动作。</li>
+<li>“默认能利旧就利旧”，很多决策都用得上，放在作业层当总原则。</li>
+<li>“散热不够就加装热交换器”，只在“机柜能否利旧”这件事上成立，留在决策里。</li>
+<li>“这个项目客户不接受加小机柜”，只对这个项目成立，记在项目数据里，当作一线敲定的事项。</li>
+</ol>
+<p>“决策”这个词其实指三样东西，各在一处：</p>
+<div style="margin:8px 0 16px"><table class="stack">
+<thead><tr><th>决策的哪一部分</th><th>放在哪</th><th>例子</th></tr></thead>
+<tbody>
+<tr><td>定义</td><td>作业层，在本体上面</td><td>散热不够就加装热交换器，因为默认能利旧就利旧</td></tr>
+<tr><td>执行</td><td>Agent 层</td><td>方案智能体给某个搬迁站判断机柜能否利旧</td></tr>
+<tr><td>记录</td><td>数据底座</td><td>这个站选了加装，先记成假定；一线回话后改成已拍板，不同意就只重做以它为前提的结果</td></tr>
+</tbody></table></div>
+<p><b>为什么这样放。</b></p>
+<ol style="margin-bottom:14px">
+<li>和行业对齐。Palantir 的本体里没有决策，只有这四样。我们的本体也只留四样，就能和它一一对上，说法、做法都能直接借。</li>
+<li>底座要给很多 Agent 共用。本体所有 Agent 都用得上，决策只有面对同一件事的 Agent 才用得上。比如以后做一个处理机柜高温告警的 Agent，它用得上机柜、F1 这条校核和加装热交换器这个动作，用不上“能否利旧”。</li>
+<li>两处改动的快慢和批准人不同。本体改一处影响所有 Agent，改得少，由本体治理人批。决策在专家审方案的循环里经常改，由那件事的专家确认就够。</li>
+<li>作业层只有判断和理由，业务人员可以全权负责。需要研发的只有本体里动作的写回接口和函数的计算工具。</li>
+<li>不把决策藏进 Agent，是因为它是知识工程的管理单位：访谈一次谈一个，专家一次审一个，评测按它算通过线，放权也按它来。它得是作业层里有编号、有负责人的正式条目。出方案的 Agent 和审方案的 Agent 面对同一件事，就用同一个决策。</li>
+</ol>
+<p>这不是回到两个本体。作业层不定义任何对象和规则，只引用本体，所以不会出现两份定义。下文说的“决策卡”是决策给专家看和改的表单。专家确认后由工具合并：硬约束和计算变成本体里的函数，每个动作变成一个动作类型，偏好和选择逻辑留在作业层的决策里。</p>
+<p>和 Palantir 的差别只在作业层。他们把“选哪个动作”的逻辑放在应用和 Agent 里，本体里只留下动作提交的记录。我们把这部分单独写成作业层，用固定的五问格式，让业务人员来写，因为专家的经验主要就在这里。</p>
+<p>配套有一页可以点开看的图：<a href="https://claude.ai/artifact/Ctqz9nkm8E5sEfqS3nMVjC"><b>本体可视化</b></a>。它用机柜和电源两个要素，画出本体里的对象和链接；选中一个动作、函数或决策，图上标出它读了什么、改了什么。</p>
+<p>仓库里的工具已经改成这个格式：本体在 <code>dora/ontology.yaml</code>，作业层在 <code>dora/jobs.yaml</code>，作业记录在 <code>dora/records/</code>。DORA 访谈的问法没有变，变的是前后两头：</p>
+<ol style="margin-bottom:14px">
+<li><b>起草</b>：Agent 先看本体里已有的对象、属性、动作和函数，再起草决策卡，连不上的地方就是要问的空白。</li>
+<li><b>访谈</b>：专家看到的仍然是决策卡，逐条判对、改、删、补，按五问补齐。问动作时多问一句“做完之后，哪样东西的哪个数变了”。</li>
+<li><b>写回</b>：确认后合并时多一步拆分。硬约束和计算变成本体里的函数，动作变成动作类型；偏好和选择逻辑留在作业层的决策里；只对一个项目成立的，记进项目数据。本体缺的东西，作为提案交治理人审批。</li>
+<li><b>排序</b>：决策的先后可以从“上游动作改了什么、新增了什么，下游又读了它”推出来，卡片里没写明的会列出来请人确认。</li>
+</ol>
+<figure>
+<div class="scroll sw"><svg id="s2" role="img" aria-label="我们的知识工程泳道图：底座、选场景、冷启动、热循环、试跑评测、上岗与回流六个阶段，六类角色的十九个活动"></svg></div>
+<div class="key"><span><i></i>仓库里已有的能力</span><span><i class="d"></i>建议新增</span></div>
+<figcaption>框里的编号对应下面活动清单的编号。研发只出现在最左和最右两个框。冷启动由 Agent 起草，专家只改不写；上岗之后，知识主要来自专家对方案的每一次修改。</figcaption>
+</figure>
+</div></section>
+
+<section class="band soft" id="activities"><div class="in">
+<h2>活动清单：每个活动谁负责，拿到什么，交出什么，怎么算合格</h2>
+<p>这是这套范式里最重要的一张表。每个角色只看自己那几行，就知道该干什么。合格标准里的具体数字都还没定。</p>
+<div><table class="stack">
+<thead><tr><th>活动</th><th>负责</th><th>输入</th><th>输出</th><th>合格标准</th></tr></thead>
+<tbody>
+<tr><td>0 接入数据和工具</td><td>研发</td><td>源系统清单，已有计算工具，数据权限</td><td>可查询的数据集，可调用的工具接口，字段说明</td><td>抽样核对与源系统一致。每个字段有业务含义说明</td></tr>
+<tr><td>1 选场景</td><td>业务负责人</td><td>候选痛点清单</td><td>场景卡：一个决策，成功指标和基线，一票否决项，签字人</td><td>指标能量化。否决项写成清单。有人签字</td></tr>
+<tr><td>2 备料</td><td>知识工程师</td><td>场景卡</td><td>资料清单，金标集，分成学习用和考试用两份</td><td>每份资料标明来源和可信度。考试用的那份不给建模环节看</td></tr>
+<tr><td>3 起草</td><td>Agent</td><td>资料，学习用金标，数据集</td><td>本体 v0 草稿（对象、链接、动作、函数），和作业层的决策草稿。决策以决策卡的形式展示</td><td>通过 kowiki 校验。每一条都带出处。每个决策引用的属性、函数和动作在本体里都存在</td></tr>
+<tr><td>4 改稿</td><td>领域专家</td><td>本体 v0 草稿，作业层的决策以决策卡展示</td><td>逐条判定：对、改、删、补，附原因</td><td>所有条目都有判定，没有跳过的</td></tr>
+<tr><td>5 提问演练</td><td>知识工程师组织，没参与建模的人或另一个 Agent 作答</td><td>来自日常工作的真实问题，本体 v0</td><td>演练记录：对错、用时、卡在哪。答不出的问题清单</td><td>通过率达线。每个失败都归了因：缺概念、缺关系、命名不清还是缺数据</td></tr>
+<tr><td>6 冻结 v0</td><td>本体治理人</td><td>改稿结果，演练记录</td><td>有版本号的本体 v0</td><td>新类型过了准入。没有重复类型。命名用业务人员认得的词</td></tr>
+<tr><td>7 访谈</td><td>知识工程师</td><td>答不出的问题清单，作业层里还不完整的决策</td><td>访谈记录，按 DORA 整理的决策卡。动作能说清的，写明它改了哪个对象的哪个属性</td><td>只问文档答不了的问题。一次访谈只谈一个决策点</td></tr>
+<tr><td>8 确认决策卡</td><td>领域专家</td><td>整理后的决策卡</td><td>确认过的决策卡</td><td>逐条确认。适用条件写清楚</td></tr>
+<tr><td>9 校验合并</td><td>Agent</td><td>确认过的决策卡，文档里的知识</td><td>拆分后写回：换一件事还成立的内容进本体，选择逻辑和偏好留在作业层，只对一个项目成立的记进项目数据。冲突清单：专家独有、文档独有、互相矛盾</td><td>每条冲突都有结论和裁决人。作业层只引用，不自己定义对象和规则。工具推出的决策先后有人确认过</td></tr>
+<tr><td>10 出考题</td><td>领域专家，知识工程师协助</td><td>考试用金标，否决项清单</td><td>评测集：题目、标准答案、哪些错算关键错误</td><td>每个要素有题。每条否决项有题。题目不来自建模用过的材料</td></tr>
+<tr><td>11 试跑</td><td>Agent</td><td>本体，评测集</td><td>评测报告，错例清单</td><td>按要素隔离跑，上游用标准答案，这样能定位是哪个要素出的错</td></tr>
+<tr><td>12 错例归因</td><td>领域专家</td><td>错例清单</td><td>根因表：缺知识、规则错、数据错、Agent 推理错</td><td>每个错例有根因和处理人</td></tr>
+<tr><td>13 验收放行</td><td>业务负责人</td><td>评测报告，根因表</td><td>放行决定，自治级别</td><td>关键错误为零。每个要素单独过线，平均分只作参考。不过线回到活动 7</td></tr>
+<tr><td>14 作业</td><td>Agent</td><td>真实项目数据</td><td>建议稿，每个结论带出处，作业记录（假定或已拍板，带前提）</td><td>输出是建议，不直接生效。没有出处的结论要标出来</td></tr>
+<tr><td>15 审方案</td><td>领域专家</td><td>建议稿</td><td>接受、修改或驳回，附原因</td><td>修改和驳回必须写原因，哪怕一句话</td></tr>
+<tr><td>16 分拣反馈</td><td>知识工程师</td><td>审核记录</td><td>对作业层决策的修改，本体的候选条目（函数、动作等），新考题，例外记录，给研发的工具需求</td><td>每条反馈都有去向。一次性例外只记录，不进本体</td></tr>
+<tr><td>17 审批和体检</td><td>本体治理人</td><td>本体的变更提案（对象、链接、动作、函数），体检报告</td><td>本体新版本，变更记录</td><td>改动后老考题仍然通过。有版本，可回退。核心类型只扩展不改动。只改作业层决策的，由专家在活动 8 或 15 确认，不走这一关</td></tr>
+<tr><td>18 做通用工具</td><td>研发</td><td>分拣出来的工具需求</td><td>可复用的计算工具或写回接口</td><td>同类需求出现第三次才做。做出来的东西别的 Agent 也能用</td></tr>
+</tbody></table></div>
+<p style="margin-top:16px">数一下分工：业务负责人 2 个活动，专家 5 个，知识工程师 5 个，Agent 4 个，治理人 2 个，研发 2 个。业务侧人员交出来的东西全是自然语言、表格和判定，把它们变成结构化本体的工作都在 Agent 那四行里。</p>
+</div></section>
+<div class="band top part"><div class="in"><h2>第四部分 以方案智能体为例</h2><p>同一张活动清单，填上具体内容</p></div></div>
+<section class="band" id="solution"><div class="in">
+<h2>同一张清单，填上方案智能体的内容</h2>
+<p>方案智能体只是其中一个 Agent。下面按之前讨论过的搬迁场景填一遍，用来检验这套范式落到具体场景时每一行是否说得清。先做哪几个要素、通过线定多少都没定，表里的是举例。</p>
+<div><table class="stack">
+<thead><tr><th>活动</th><th>负责</th><th>在方案智能体里具体是什么</th><th>交出来的东西</th></tr></thead>
+<tbody>
+<tr><td>0 接入数据和工具</td><td>研发</td><td>把站点勘测数据、设备清单和已有的功耗计算、标准布线工具接成 Agent 能调用的形式</td><td>站点数据集，计算工具接口</td></tr>
+<tr><td>1 选场景</td><td>方案业务负责人</td><td>选搬迁场景，先做一两个要素，比如机柜利旧和抱杆载荷</td><td>场景卡：关键错误为零，每个要素单独过线</td></tr>
+<tr><td>2 备料</td><td>知识工程师</td><td>收集产品文档、规范、专家串讲记录，以及已经验收的站点方案</td><td>资料清单。历史方案分两份，一份学习一份考试</td></tr>
+<tr><td>3 起草</td><td>Agent</td><td>从资料里整理出站点、机柜、电源、抱杆、设备这些对象和它们之间的链接，以及规则和动作，同时起草每个要素的决策卡</td><td>本体 v0 草稿，和作业层的决策草稿</td></tr>
+<tr><td>4 改稿</td><td>方案设计专家</td><td>逐条看草稿。比如指出“单板容量是算出来的，不是规则”</td><td>逐条判定和原因</td></tr>
+<tr><td>5 提问演练</td><td>知识工程师，新手设计师作答</td><td>拿真实问题考本体，比如“这个站的机柜能不能利旧，依据是什么”</td><td>答不出的问题清单</td></tr>
+<tr><td>6 冻结 v0</td><td>本体治理人</td><td>检查有没有把同一个东西建成两个类型</td><td>站点方案本体 v0</td></tr>
+<tr><td>7 访谈</td><td>知识工程师</td><td>只问文档答不了的，比如“利旧是看实测状态还是看年限”</td><td>DORA 决策卡</td></tr>
+<tr><td>8 确认决策卡</td><td>方案设计专家</td><td>逐条确认，并说明这条经验在什么条件下适用</td><td>确认过的决策卡</td></tr>
+<tr><td>9 校验合并</td><td>Agent</td><td>对比专家说法和文档写法，比如项目规则有没有超出产品规则的范围。写回时拆分：“热耗不超过散热能力”到处成立，下沉成函数；“散热不够先加装再换柜”留在机柜利旧这个决策里</td><td>更新后的本体，冲突清单</td></tr>
+<tr><td>10 出考题</td><td>方案设计专家</td><td>从考试用的历史方案里，给每个要素定标准答案，标出哪些错属于关键错误</td><td>评测集</td></tr>
+<tr><td>11 试跑</td><td>Agent</td><td>每个要素单独跑，上游要素直接用标准答案</td><td>各要素得分，错例清单</td></tr>
+<tr><td>12 错例归因</td><td>方案设计专家</td><td>判断错在哪。上游的产品配置和选型错了要优先修</td><td>根因表</td></tr>
+<tr><td>13 验收放行</td><td>方案业务负责人</td><td>看关键错误是否为零，每个要素是否过线，决定先以什么方式上岗</td><td>放行决定，自治级别</td></tr>
+<tr><td>14 作业</td><td>Agent</td><td>拿真实项目的输入生成方案里对应的要素，每个结论标明依据</td><td>方案建议稿，作业记录</td></tr>
+<tr><td>15 审方案</td><td>方案设计师</td><td>像审同事的方案一样审，改了哪里、为什么改，写一句话</td><td>审核记录</td></tr>
+<tr><td>16 分拣反馈</td><td>知识工程师</td><td>把修改分成三类。比如“机柜加了换热器但没回写设备清单”属于可复用的要求</td><td>候选规则，新考题，例外记录</td></tr>
+<tr><td>17 审批和体检</td><td>本体治理人</td><td>审批新规则，确认老考题还能通过</td><td>本体新版本</td></tr>
+<tr><td>18 做通用工具</td><td>研发</td><td>如果多个要素都要算“容量是否大于需求之和”，就做成一个通用工具</td><td>可复用的工具</td></tr>
+</tbody></table></div>
+</div></section>
+<section class="band soft" id="open"><div class="in">
+<h2>和 Palantir 的对应关系，以及四个还没定的问题</h2>
+<div><table class="stack">
+<thead><tr><th>Palantir 的做法</th><th>我们的对应</th><th>差别</th></tr></thead>
+<tbody>
+<tr><td>Bootcamp 冷启动</td><td>活动 3 到 6</td><td>他们的原料是系统里的数据，我们的原料主要是文档和历史方案</td></tr>
+<tr><td>Echo</td><td>知识工程师</td><td>他们是厂商派驻的人，我们需要从业务侧培养</td></tr>
+<tr><td>Delta 和 AI FDE</td><td>Agent（kowiki）</td><td>我们一开始就让 Agent 承担，不先配工程师</td></tr>
+<tr><td>专家定义什么算对</td><td>活动 10 到 13</td><td>基本一致</td></tr>
+<tr><td>沙盘提议，人审，记录，分拣</td><td>活动 14 到 16</td><td>他们由平台自动记录，我们要自己设计记录格式</td></tr>
+<tr><td>本体变更走提案</td><td>活动 6 和 17</td><td>基本一致</td></tr>
+<tr><td>研发做平台通用能力</td><td>活动 0 和 18</td><td>基本一致</td></tr>
+<tr><td>公开资料里没有</td><td>活动 7 到 9 的 DORA 访谈</td><td>这是我们自己的。隐性经验多的场景需要它，但只用来补冷启动留下的空白</td></tr>
+<tr><td>本体有对象、链接、动作、函数四类，动作会修改对象</td><td>本体同样只有这四样，决策放在本体外面的作业层</td><td>四样照搬。作业层是我们加的：他们把“选哪个动作”的逻辑放在应用和 Agent 里，只留下提交记录；我们把它按五问写成作业层，让专家能审，多个 Agent 能共用，又不打乱本体</td></tr>
+</tbody></table></div>
+<h3 style="margin-top:22px">四个还没定的问题</h3>
+<ol>
+<li><b>知识工程师由谁来当。</b>研发的瓶颈减轻之后，这个角色会成为新瓶颈。Palantir 的 Echo 同样稀缺。它有 5 个活动，是清单里最重的业务侧角色。</li>
+<li><b>数据底座第一步接什么。</b>方案智能体可以只靠文档和历史方案起步，活动 0 做得很薄。但如果目标是统一底座，就要决定哪些业务数据一开始就接进来。</li>
+<li><b>通过线和自治级别由谁定，定多少。</b>表里所有“过线”“达线”都依赖它。Palantir 的官方文档也不给数字，只说按风险承受度定。</li>
+<li><b>作业层的五问够不够用。</b>决策放在哪已经定了：12 月 19 日决定搬出本体，放到作业层。还要拿第二个 Agent 过一遍：它用得上的东西应该都在本体里，用不上的应该都在作业层。第二个 Agent 做什么还没定。</li>
+</ol>
+</div></section>
+<section class="band" id="sources"><div class="in">
+<h2>来源</h2>
+<p>Echo 和 Delta 的称呼与分工来自第三方文章和招聘信息，不是 Palantir 官方流程文件。各阶段的周数来自实施伙伴的案例，不代表所有项目。</p>
+<ol class="src">
+<li><a href="https://palantir.com/docs/foundry/ontology/ontology-best-practices/">Palantir 文档：本体设计最佳实践</a></li>
+<li><a href="https://palantir.com/docs/foundry/ontology/ontology-design-validation/">Palantir 文档：本体设计验证（提问演练）</a></li>
+<li><a href="https://www.palantir.com/docs/foundry/ontology/why-ontology">Palantir 文档：为什么要建本体（数据、逻辑、动作、安全，决策留痕）</a></li>
+<li><a href="https://palantir.com/docs/foundry/ontologies/review-ontology-proposals/">Palantir 文档：评审本体提案</a></li>
+<li><a href="https://community.palantir.com/t/guide-writing-effective-evals/2856">Palantir 开发者社区：如何写有效的评测</a></li>
+<li><a href="https://www.palantir.com/docs/foundry/ai-fde/overview">Palantir 文档：AI FDE</a></li>
+<li><a href="https://www.hannovermesse.de/apollo/hannover_messe_2024/obs/Binary/A1354173/Palantir%20AIP%20Bootcamp.pdf">Palantir AIP Bootcamp 介绍页（汉诺威工博会 2024）</a></li>
+<li><a href="https://www.benzinga.com/markets/equities/24/08/40183808/palantir-reports-83-surge-in-commercial-customers-in-us-thanks-to-boot-camps-plans-to-continue-l">Benzinga：财报会上关于 Bootcamp 的数字</a></li>
+<li><a href="https://newsletter.pragmaticengineer.com/p/forward-deployed-engineers">The Pragmatic Engineer：前置部署工程师</a></li>
+<li><a href="https://fde.academy/blog/palantir-deployment-strategist-vs-forward-deployed-engineer">FDE Academy：部署策略师与前置工程师的区别</a></li>
+<li><a href="https://www.a16z.com/the-palantirization-of-everything">a16z：The Palantirization of Everything</a></li>
+<li><a href="https://www.palantir.com/assets/xrfr7uokpv1b/4mztHRLrQU3T5CoNpX7QUH/3e1ecde0ca3344937b813e55e8ea118b/Evals_as_the_Substrate_for_Sovereign_AI.pdf">Palantir 白皮书：Evals as the Substrate for Sovereign AI</a></li>
+<li><a href="https://palantir.com/docs/foundry/aip/agent-stack/">Palantir 文档：The Agent Stack</a></li>
+<li><a href="https://palantir.com/docs/foundry/agents/use-cases/">Palantir 文档：Agent 使用场景</a></li>
+<li><a href="https://palantir.com/docs/foundry/architecture-center/aip-architecture">Palantir 文档：AIP 架构</a></li>
+<li><a href="https://readray.ai/en/notes/palantir-ontology-20251119/launch-ontology-driven-agents-devcon-2">DevCon 2 演示笔记：本体驱动的 Agent 四个层级（第三方整理）</a></li>
+<li><a href="https://www.besthub.dev/articles/palantir-aipcon-11-how-ontology-turns-ai-agents-into-operational-handoffs-across-12-enterprise-cases-f03dc6758ff8">AIPCon 11 的 12 个企业案例（第三方整理）</a></li>
+<li><a href="https://www.ernestchiang.com/en/posts/2026/before-claude-managed-agents-breaking-down-palantir-five-layer-framework/">DevCon 5 演示分析：生产级 Agent 的五层（第三方整理）</a></li>
+<li><a href="https://www.bdemerson.com/article/palantir-proof-of-value">实施伙伴文章：Palantir 价值验证流程</a></li>
+<li><a href="https://www.cognite.com/en/blog/one-customers-guide-to-data-modeling-with-cognite-data-fusion">Cognite：Skagerak Kraft 的数据建模做法</a></li>
+<li><a href="https://venturebeat.com/data/microsofts-fabric-iq-teaches-ai-agents-to-understand-business-operations-not">VentureBeat：微软 Fabric IQ</a></li>
+<li><a href="https://www.airbus.com/en/newsroom/press-releases/2017-06-airbus-launches-skywise-aviations-open-data-platform">空客新闻稿：Skywise 发布</a></li>
+<li><a href="https://www.theregister.com/2025/07/10/writeback_to_ageing_nhs_systems/">The Register：NHS 旧系统写回难题</a></li>
+<li><a href="https://www.theregister.com/2025/05/16/nhs_hospitals_palantir/">The Register：部分医院质疑平台效用</a></li>
+</ol>
+</div></section>
+<script>
+{
+const CW=142,NW=122,NH=78,LH=102,LW=112,HH=50,TR=26,FS=12;
+const wrap=(s,max=9.4)=>{const out=[];let cur='',w=0;for(const ch of s){const cw=ch.charCodeAt(0)<256?0.56:1;if(w+cw>max&&!'，、。：；）'.includes(ch)){out.push(cur);cur='';w=0}cur+=ch;w+=cw}if(cur)out.push(cur);return out};
+const draw=(id,d)=>{
+const cols=d.stages.reduce((a,s)=>a+s[1],0),W=LW+cols*CW+10,H=HH+TR+d.lanes.length*LH+6;
+const nx=c=>LW+c*CW+10,ny=l=>HH+TR+l*LH+(LH-NH)/2;
+let o=`<defs><marker id="${id}a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--line)"/></marker></defs>`;
+let c0=0;
+d.stages.forEach((s,i)=>{const x=LW+c0*CW,w=s[1]*CW;
+o+=`<rect x="${x}" y="0" width="${w}" height="${HH}" fill="${i%2?'var(--p)':'var(--g)'}"/><text x="${x+10}" y="21" font-size="14" font-weight="800" fill="${i%2?'var(--ink)':'#04140d'}">${s[0]}</text><text x="${x+10}" y="40" font-size="12" fill="${i%2?'var(--ink)':'#04140d'}">${s[2]}</text>`;
+if(i)o+=`<line x1="${x}" y1="0" x2="${x}" y2="${H}" stroke="var(--line)" stroke-width="1" stroke-dasharray="2 4"/>`;c0+=s[1]});
+d.lanes.forEach((l,i)=>{const y=HH+TR+i*LH;
+o+=`<rect x="0" y="${y}" width="${LW}" height="${LH}" fill="var(--soft)"/><line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="var(--line)" stroke-width="1.5"/>`;
+wrap(l,7.6).forEach((t,k,a)=>o+=`<text x="10" y="${y+LH/2-(a.length-1)*8+k*16+4}" font-size="13" font-weight="800" fill="var(--ink)">${t}</text>`)});
+o+=`<line x1="${LW}" y1="${HH}" x2="${LW}" y2="${H}" stroke="var(--line)" stroke-width="1.5"/>`;
+const N={};d.nodes.forEach(n=>N[n[0]]=n);
+d.edges.forEach(e=>{const a=N[e[0]],b=N[e[1]];let p;
+const ax=nx(a[1]),ay=ny(a[2]),bx=nx(b[1]),by=ny(b[2]);
+if(e[2]){const ty=HH+TR/2+3;p=`M${ax+NW/2} ${ay}V${ty}H${bx+NW/2}V${by-2}`;
+o+=`<text x="${(ax+bx+NW)/2}" y="${ty-5}" font-size="12" font-weight="600" text-anchor="middle" fill="var(--ink)">${e[2]}</text>`}
+else if(a[1]==b[1])p=by>ay?`M${ax+NW/2} ${ay+NH}V${by-2}`:`M${ax+NW/2} ${ay}V${by+NH+2}`;
+else{const m=bx-10;p=`M${ax+NW} ${ay+NH/2}H${m}V${by+NH/2}H${bx-2}`}
+o+=`<path d="${p}" fill="none" stroke="var(--line)" stroke-width="1.5" ${e[2]?'stroke-dasharray="6 4"':''} marker-end="url(#${id}a)"/>`});
+d.nodes.forEach(n=>{const x=nx(n[1]),y=ny(n[2]),ls=wrap(n[3]);
+o+=`<rect x="${x}" y="${y}" width="${NW}" height="${NH}" rx="6" fill="var(--bg)" stroke="var(--line)" stroke-width="${n[4]?1.5:2}" ${n[4]?'stroke-dasharray="5 4"':''}/>`;
+ls.forEach((t,k)=>o+=`<text x="${x+7}" y="${y+NH/2-(ls.length-1)*7.5+k*15+4}" font-size="${FS}" fill="var(--ink)">${t}</text>`)});
+const s=document.getElementById(id);s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.setAttribute('width',W);s.setAttribute('height',H);s.innerHTML=o};
+
+// node: [id, col, lane, text, dashed?]
+draw('s1',{
+lanes:['客户高层','客户专家和一线用户','Echo 部署策略师','Delta 前置工程师','客户数据与治理方','Palantir 研发'],
+stages:[['1 选题',2,'几天到几周'],['2 冷启动 Bootcamp',3,'1 到 5 天'],['3 试点',4,'约 4 到 8 周'],['4 上线',2,'走提案审批'],['5 运营热循环',3,'持续']],
+nodes:[
+['a',0,0,'提出 3 到 5 个最痛的业务问题'],
+['b',1,2,'只选 1 个用例，定指标和基线'],
+['c',1,4,'盘点源系统，开放数据权限',1],
+['d',2,3,'接入已有数据，搭出第一版本体：对象、链接、动作'],
+['e',3,1,'到场上手，对着能跑的本体改叫法、补缺漏'],
+['f',4,2,'交付首批已部署用例和 MVP 计划'],
+['g',5,0,'决定是否进入试点',1],
+['h',6,1,'定义什么算对，交出隐性规则和边角案例'],
+['i',6,3,'建管道、函数、动作和应用，写评测集'],
+['j',7,1,'提问演练：非建模者答真实业务问题'],
+['k',8,0,'按事先约定的指标验收并签字'],
+['l',9,4,'评审本体变更提案，逐项批准，配权限'],
+['m',10,3,'部署到生产，接通向源系统的写回'],
+['n',11,1,'在应用里做真实决策，每次决策被记录'],
+['o',12,2,'看失败案例和新需求，排下一个用例',1],
+['p',12,3,'失败案例补进评测，改逻辑和本体'],
+['q',13,5,'把多个客户的共性需求做成平台能力']],
+edges:[['a','b'],['a','c'],['b','d'],['c','d'],['d','e'],['e','f'],['f','g'],['g','i'],['h','i'],['i','j'],['j','k'],['k','l'],['l','m'],['m','n'],['n','o'],['n','p'],['p','q'],['o','b','下一个用例回到选题']]});
+
+draw('s2',{
+lanes:['业务负责人','领域专家','知识工程师（业务侧）','Agent kowiki','本体治理人','研发'],
+stages:[['0 底座',1,'做一次，可复用'],['1 选场景',2,'定指标和否决项'],['2 冷启动',4,'从已有知识做出 demo'],['3 热循环',4,'补空白，出考题'],['4 试跑评测',3,'对照考题'],['5 上岗与回流',5,'持续']],
+nodes:[
+['n0',0,5,'0 接入数据源和已有计算工具',1],
+['n1',1,0,'1 选一个场景，定指标和一票否决项',1],
+['n2',2,2,'2 备料：资料清单和金标集，分学习和考试',1],
+['n3',3,3,'3 起草本体 v0 和决策卡，条条带出处'],
+['n4',4,1,'4 逐条判草稿：对、改、删、补，写原因'],
+['n5',5,2,'5 组织提问演练，记下答不出的问题',1],
+['n6',6,4,'6 审批并冻结为本体初版',1],
+['n7',7,2,'7 DORA 访谈：只问文档答不了的决策'],
+['n8',8,1,'8 回答并逐条确认决策卡'],
+['n9',9,3,'9 双源校验，拆分写回本体，列冲突'],
+['n10',10,1,'10 出考题：标准答案和否决项',1],
+['n11',11,3,'11 按要素试跑，对照考题打分',1],
+['n12',12,1,'12 复核错例，归到根因',1],
+['n13',13,0,'13 验收放行，定自治级别',1],
+['n14',14,3,'14 正式作业，出建议稿，结论带出处',1],
+['n15',15,1,'15 审方案：接受、修改或驳回，写原因',1],
+['n16',16,2,'16 分拣反馈：规则、考题，还是例外',1],
+['n17',17,4,'17 审批本体变更，定期体检',1],
+['n18',18,5,'18 把重复出现的需求做成通用工具',1]],
+edges:[['n0','n3'],['n1','n2'],['n2','n3'],['n3','n4'],['n4','n5'],['n5','n6'],['n6','n7'],['n7','n8'],['n8','n9'],['n9','n10'],['n10','n11'],['n11','n12'],['n12','n13'],['n13','n14'],['n14','n15'],['n15','n16'],['n16','n17'],['n16','n18'],['n16','n7','新的空白回到下一轮']]});
+
+draw('s3',{
+lanes:['标准负责人','专家操作员','工程师','Agent','本体与平台'],
+stages:[['1 临时分析',2,'先验证任务可行'],['2 任务型 Agent',4,'固化并出考题'],['3 人审下运行',3,'提议、审、记录'],['4 分拣沉淀',3,'经验变考题和规则'],['5 自动化',2,'人只管例外']],
+nodes:[
+['a',0,1,'拿文档直接问模型，核对引用'],
+['b',1,2,'定目的、最少的数据和工具、哪些动作要人审'],
+['c',2,2,'固化成有版本的智能体：指令、上下文、工具'],
+['d',3,1,'写第一批考题：好决策长什么样'],
+['e',4,3,'跑评测集，暴露失败'],
+['f',5,0,'达到机构标准才放行'],
+['g',6,3,'在沙盘里提出决策建议，不直接生效'],
+['h',7,1,'接受、修改或驳回'],
+['i',8,4,'记录现场状态、建议、动作和反馈'],
+['j',9,2,'分拣案例：可复用要求、缺陷，还是例外'],
+['k',10,2,'重复的理由写成规则或工具，案例进评测'],
+['l',11,0,'批准标准变更，有版本、可回退'],
+['m',12,3,'发布成函数，按计划或事件自动运行'],
+['n',13,1,'只处理升级上来的新情况',1]],
+edges:[['a','b'],['b','c'],['c','d'],['d','e'],['e','f'],['f','g'],['g','h'],['h','i'],['i','j'],['j','k'],['k','l'],['l','m'],['m','n'],['l','e','改动后重测']]});
+}
+</script>
+<script>
+{
+const W=1160,H=500;let o='<defs><marker id="s0a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--line)"/></marker></defs>';
+const box=(x,y,w,h,ls,f)=>{o+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${f||'var(--bg)'}" stroke="var(--line)" stroke-width="2"/>`;ls.forEach((t,k)=>o+=`<text x="${x+w/2}" y="${y+h/2-(ls.length-1)*9+k*18+5}" font-size="13" text-anchor="middle" font-weight="${f&&!k?800:400}" fill="${f=='var(--g)'?'#04140d':'var(--ink)'}">${t}</text>`)};
+const arr=(d,dash)=>o+=`<path d="${d}" fill="none" stroke="var(--line)" stroke-width="1.5" ${dash?'stroke-dasharray="6 4"':''} marker-end="url(#s0a)"/>`;
+const lab=(x,y,t,a)=>o+=`<text x="${x}" y="${y}" font-size="12" font-weight="600" text-anchor="${a||'start'}" fill="var(--ink)">${t}</text>`;
+o+=`<rect x="0" y="0" width="400" height="${H}" fill="var(--soft)"/><line x1="400" y1="0" x2="400" y2="${H}" stroke="var(--line)" stroke-width="1.5"/>`;
+o+='<text x="20" y="32" font-size="16" font-weight="800" fill="var(--ink)">传统范式：一条直线</text><text x="440" y="32" font-size="16" font-weight="800" fill="var(--ink)">新范式：围着评测集转的环</text>';
+[['访谈专家，把知识问全'],['知识工程师建模'],['建成知识库或本体'],['做成系统，交付']].forEach((l,i)=>{box(40,60+i*104,200,56,l);if(i<3)arr(`M140 ${116+i*104}V${162+i*104}`)});
+lab(150,144,'访谈记录');lab(150,248,'模型');lab(150,352,'上线');
+['卡点：专家说不','清自己怎么判断'].forEach((t,k)=>lab(258,82+k*17,t));
+['交付之后知识','就开始过时'].forEach((t,k)=>lab(258,394+k*17,t));
+box(470,60,170,60,['选一个决策','只做一个用例']);
+box(720,60,170,60,['冷启动：用已有资料','搭本体和初版 Agent']);
+box(970,60,170,60,['Agent 提议','在沙盘里，不直接生效']);
+box(970,220,170,60,['专家审','接受、修改或驳回']);
+box(970,380,170,60,['记录并分拣','要求、缺陷还是例外']);
+box(720,380,170,60,['沉淀','考题、规则和工具、本体']);
+box(470,380,170,60,['过评测才放行','逐级放开自治']);
+box(710,205,190,90,['评测集','在这里什么算','一个好决策'],'var(--g)');
+arr('M640 90H718');arr('M890 90H968');arr('M1055 120V218');arr('M1055 280V378');arr('M970 410H892');arr('M720 410H642');
+arr('M805 380V297');lab(813,345,'验证过的案例成为考题');
+arr('M710 250H600V378');lab(606,330,'把关');
+arr('M510 380V122');lab(504,255,'下一个决策','end');
+arr('M970 250H902',1);lab(936,242,'修改最宝贵','middle');
+lab(805,475,'每转一圈，判断沉一层：逐案现想 → 考题 → 规则和工具 → 模型','middle');
+const s=document.getElementById('s0');s.setAttribute('viewBox',`0 0 ${W} ${H}`);s.setAttribute('width',W);s.setAttribute('height',H);s.innerHTML=o;
+}
+</script>
+</body>
+</html>
