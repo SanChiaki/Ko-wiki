@@ -2,6 +2,15 @@
 
 这里记的是 Ko-wiki 本身（规则、手册、本体模板、工具）的改动。知识库的操作日志在知识库目录的 `log.md` 里。
 
+## [2026-12-19] protocol | 本体只留四样，决策搬到作业层
+
+- 应人的要求，和 Palantir 的本体对齐：项目的本体 `dora/ontology.yaml` 只有四样，所有 Agent 共用：`objects` 对象类型（原来的 `classes`）、`links` 链接类型（新增）、`actions` 动作类型、`functions` 函数。决策移出本体，放进上面的作业层 `dora/jobs.yaml`，只引用本体。这改掉了 12-17 的“决策是本体里的一类节点”。
+- `dora merge` 写两份草稿：`ontology.draft.yaml` 和 `jobs.draft.yaml`。卡片的硬约束和计算合并成带编号的函数（`F1`…，`kind` 为 `check` 或 `calculation`）；偏好留在决策里；每个动作变成一个动作类型，写明 `edits`、`creates`、`outputs`、`criteria`（执行前必须通过的函数，相当于 Palantir 的提交条件）和 `used_by`。决策按五问写：`what`（问题、完成标准、候选动作）、`why`（总原则、目标）、`who`（要说服谁）、`where`（读哪些属性、用哪些计算函数）、`how`（底线、偏好、什么情况选哪个、参考案例）。作业层的 `principles` 是很多决策共用的总原则，由人批准后维护。
+- 决策卡新增可选字段：`principle`、`goal`、`persuade`、`examples`、`links`，动作的 `id`（动作类型的名字）和 `requires`（执行前必须满足的关系）。老卡片不用改也能合并。
+- 新增作业记录 `dora/records/<项目>.yaml`：每个站跑一次决策的结果，写明选了什么、`assumed` 还是 `settled`、谁拍的板、依赖哪些别的记录。`dora check` 检查它们，并列出待确认的记录和以假定为前提的结果。新增模板 `record-template.yaml` 和例子 `example-records.yaml`。
+- `dora check` 新增 `ontology-old-format`、`ontology-link`、`job-gap`、`card-action-id`、`card-requires` 和 `record-*` 一组检查；缺口现在也包括链接类型和总原则。合并报告新增“项目级的函数”，提醒一线和客户敲定的事不该进本体。
+- 旧格式（`classes`、`rules`、`decisions` 都在 `ontology.yaml`）和更早的 `knowledge.yaml` 仍然读得到，下一次 `merge` 写出新格式。例子改成 `example-ontology.yaml` 加 `example-jobs.yaml`。`protocols/interview.md`、skill `kowiki-interview`、`kowiki/AGENTS.md` 和 README 相应改写。知识库的标准本体没有改。
+
 ## [2026-12-17] protocol | 动作写精确：改了什么、加了什么
 
 - 决策卡的动作新增 `adds`（给现场新增了哪一类东西）和 `only_outputs`（只出结果，不改也不加）。加上已有的 `edits`，每个动作都能说清它动了什么。`equipment` 保留，只用于“用到但不留在现场”的设备。

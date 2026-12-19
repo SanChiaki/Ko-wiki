@@ -1,18 +1,19 @@
-# 例子：一个项目的本体（项目里的 dora/ontology.yaml）。项目只有这一个本体，里面有三类节点：
-#   classes    类：有什么，每个类有哪些属性。学资料时整理出来，或者从决策卡里提议、人批准后补进来。
-#              wiki 可选，指向 Ko-wiki 知识库里讲这个类的页面 id。
-#   rules      规则：从决策卡的关系合并而来，properties 写成“类.属性”。
-#   decisions  决策：一个决策节点连着它读的类和属性（objects、reads）、依据的规则（rules）和它的动作（actions）。
-#              动作写清它动了什么：edits 改了哪个“类.属性”，adds 新增了哪一类东西，only_outputs 只出结果。
-#              工具据此推出决策的先后。类可以写 is_a（热交换器是一种设备），新增的热交换器就会被算进读“设备”的决策。
-# classes 由人批准后维护；rules 和 decisions 由 python3 -m kowiki dora merge 从已确认的决策卡生成，要改就改卡片。
+# 例子：一个项目的本体（项目里的 dora/ontology.yaml）。本体只有四样，和 Palantir 的本体对齐，所有 Agent 共用：
+#   objects    对象类型：有什么，每类有哪些属性。is_a 表示“是一种”（热交换器是一种设备），子类继承父类的属性，
+#              作用相当于 Palantir 的接口。wiki 可选，指向 Ko-wiki 知识库里讲它的页面 id。
+#   links      链接类型：对象之间怎么连，比如“设备装在机柜”“设备供电自电源”。cardinality 写一对一还是多对一。
+#   actions    动作类型：能对现场做的事。edits 改了哪个“对象类型.属性”，creates 新增哪一类东西，outputs 写出什么结果，
+#              only_outputs 表示只出结果不动现场，criteria 是执行前必须通过的函数（相当于 Palantir 的提交条件）。
+#   functions  函数：算得出唯一答案的东西。kind 为 check 的是校核（硬约束），calculation 是要代入数值算的。
+# 决策不在本体里，在上面的作业层（example-jobs.yaml）。纯计算 Agent 直接调函数；要取舍、靠经验的才走作业层。
+# objects 和 links 由人批准后维护；actions 和 functions 由 python3 -m kowiki dora merge 从已确认的决策卡生成，要改就改卡片。
 # 这个例子由 kowiki/dora/example-cabinet-reuse.yaml 和 example-power-check.yaml 合并而成。
 version: 1
-generated_on: '2026-12-17'
+generated_on: '2026-12-19'
 generated_from:
 - cabinet-reuse
 - power-check
-classes:
+objects:
   机柜:
     aliases:
     - 柜子
@@ -49,202 +50,138 @@ classes:
     properties:
       剩余容量:
         unit: A
-rules:
-- id: R1
+links:
+- name: 装在
+  from: 设备
+  to: 机柜
+  cardinality: many-to-one
+  note: 设备装在哪个机柜里：空间、散热、空开都按机柜汇总
+- name: 供电自
+  from: 设备
+  to: 电源
+  cardinality: many-to-one
+  note: 设备由哪个电源供电：电源容量按它汇总
+actions:
+- id: 利旧机柜
+  does: 利旧，输出空开分配表
+  outputs:
+  - 空开分配表
+  criteria:
+  - F1
+  - F2
+  - F3
+  only_outputs: true
+  used_by:
+  - cabinet-reuse
+- id: 加小机柜
+  does: 旁边加一个小机柜，散热和空开仍按原机柜核对
+  creates:
+  - 机柜
+  outputs:
+  - 机柜方案
+  used_by:
+  - cabinet-reuse
+- id: 加装热交换器
+  does: 先加装热交换器；装不下或加装后仍不够，再换柜，并把风险写进报告
+  edits:
+  - 机柜.散热能力
+  creates:
+  - 热交换器
+  outputs:
+  - 机柜方案
+  - 风险说明
+  used_by:
+  - cabinet-reuse
+- id: 利旧电源
+  does: 利旧电源，输出电源核算表
+  outputs:
+  - 电源核算表
+  criteria:
+  - F6
+  only_outputs: true
+  used_by:
+  - power-check
+- id: 加整流模块
+  does: 加整流模块，补足容量
+  edits:
+  - 电源.剩余容量
+  outputs:
+  - 电源核算表
+  - 电源方案
+  used_by:
+  - power-check
+- id: 换电源
+  does: 换电源，并把风险写进报告
+  creates:
+  - 电源
+  outputs:
+  - 电源方案
+  - 风险说明
+  used_by:
+  - power-check
+functions:
+- id: F1
   statement: 新增设备热耗之和 <= 原机柜散热能力
-  properties:
+  kind: check
+  reads:
   - 设备.热耗
   - 机柜.散热能力
-  kind: hard
   level: product
   applies_when: {}
   exceptions: []
-  decisions:
+  used_by:
   - cabinet-reuse
-- id: R2
+- id: F2
   statement: 新增设备高度之和 <= 原机柜剩余U数
-  properties:
+  kind: check
+  reads:
   - 设备.高度
   - 机柜.剩余U数
-  kind: hard
   level: product
   applies_when: {}
   exceptions: []
-  decisions:
+  used_by:
   - cabinet-reuse
-- id: R3
+- id: F3
   statement: 利旧时按原机柜空开逐路分配给新增设备，每路额定电流 >= 该设备最大电流
-  properties:
+  kind: check
+  reads:
   - 机柜.空开路数与规格
   - 设备.最大电流
-  kind: hard
   level: project
   applies_when: {}
   exceptions:
   - 空开路数不够时，加装分路配电单元，不换柜
-  decisions:
+  used_by:
   - cabinet-reuse
-- id: R4
+- id: F4
   statement: 备电时长 >= 运营商要求
-  properties: []
   kind: calculation
+  reads: []
   level: company
   applies_when:
     运营商有备电要求: true
   exceptions: []
-  decisions:
+  used_by:
   - cabinet-reuse
-- id: R5
+- id: F5
   statement: 蓄电池已用年限 <= 5 年才可利旧
-  properties:
+  kind: check
+  reads:
   - 蓄电池.已用年限
-  kind: hard
   level: company
   applies_when: {}
   exceptions: []
-  decisions:
+  used_by:
   - cabinet-reuse
-- id: R6
+- id: F6
   statement: 全站设备功耗之和折算成电流后 <= 原电源剩余容量
-  properties:
+  kind: calculation
+  reads:
   - 设备.功耗
   - 电源.剩余容量
-  kind: calculation
   level: product
   applies_when: {}
   exceptions: []
-  decisions:
+  used_by:
   - power-check
-decisions:
-- id: cabinet-reuse
-  decision: 原站机柜能否利旧
-  element: 机柜
-  done_when: 给出“利旧 / 加小机柜 / 换柜”之一，并附空开分配表或风险说明
-  objects:
-  - name: 原机柜
-    class: 机柜
-    keys:
-    - name: 剩余U数
-      source: 勘测
-    - name: 散热能力
-      source: 产品文档；第三方机柜看铭牌或一线拍照
-    - name: 空开路数与规格
-      source: 勘测
-  - name: 新增设备
-    class: 设备
-    keys:
-    - name: 高度
-      source: 产品文档
-    - name: 热耗
-      source: 产品文档
-    - name: 功耗
-      source: 产品文档
-  - name: 蓄电池
-    class: 蓄电池
-    keys:
-    - name: 容量
-      source: 勘测
-    - name: 已用年限
-      source: 勘测
-  reads:
-  - 机柜.剩余U数
-  - 机柜.散热能力
-  - 机柜.空开路数与规格
-  - 设备.高度
-  - 设备.热耗
-  - 设备.功耗
-  - 蓄电池.容量
-  - 蓄电池.已用年限
-  - 设备.最大电流
-  rules:
-  - R1
-  - R2
-  - R3
-  - R4
-  - R5
-  actions:
-  - when: 热耗、U 数、空开都满足
-    do: 利旧，输出空开分配表
-    reads:
-    - 原机柜
-    - 新增设备
-    writes:
-    - 空开分配表
-    only_outputs: true
-  - when: 只是 U 数不够
-    do: 旁边加一个小机柜，散热和空开仍按原机柜核对
-    reads:
-    - 原机柜
-    - 新增设备
-    writes:
-    - 机柜方案
-    adds:
-    - 机柜
-  - when: 散热不够
-    do: 先加装热交换器；装不下或加装后仍不够，再换柜，并把风险写进报告
-    reads:
-    - 原机柜
-    - 新增设备
-    writes:
-    - 机柜方案
-    - 风险说明
-    edits:
-    - 机柜.散热能力
-    adds:
-    - 热交换器
-  depends_on:
-  - card: product-config
-    takes: 新增设备清单
-- id: power-check
-  decision: 原站电源容量够不够
-  element: 电源
-  done_when: 给出“利旧 / 加整流模块 / 换电源”之一，并附电源核算表
-  objects:
-  - name: 全站设备
-    class: 设备
-    keys:
-    - name: 功耗
-      source: 产品文档
-  - name: 原电源
-    class: 电源
-    keys:
-    - name: 剩余容量
-      source: 勘测
-  reads:
-  - 设备.功耗
-  - 电源.剩余容量
-  rules:
-  - R6
-  actions:
-  - when: 剩余容量够
-    do: 利旧电源，输出电源核算表
-    reads:
-    - 全站设备
-    - 原电源
-    writes:
-    - 电源核算表
-    only_outputs: true
-  - when: 剩余容量不够，还有空槽位
-    do: 加整流模块，补足容量
-    reads:
-    - 全站设备
-    - 原电源
-    writes:
-    - 电源核算表
-    - 电源方案
-    edits:
-    - 电源.剩余容量
-  - when: 剩余容量不够，也没有空槽位
-    do: 换电源，并把风险写进报告
-    reads:
-    - 全站设备
-    - 原电源
-    writes:
-    - 电源方案
-    - 风险说明
-    adds:
-    - 电源
-  depends_on: []
-decision_order:
-- cabinet-reuse
-- power-check
