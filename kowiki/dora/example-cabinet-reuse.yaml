@@ -5,19 +5,24 @@
 #   只有专家说 空开路数要逐路核对（expert + added），备电按运营商要求（guess + ok）
 #   只有文档写 锈蚀等级（doc + removed）
 #   两边冲突   电池年限（doc + fixed）
-# 这张卡是本体里一个决策节点给专家看的样子。合并后的本体见 kowiki/dora/example-ontology.yaml。
-# 卡片引用本体里已有的类和属性，不重新定义：
-#   对象的 class 指向本体里的类，keys 用类的属性；关系的 properties 写“对象.属性”；
-#   动作写清楚它动了什么：edits 改了哪个属性，adds 新增了哪一类东西，只出结果的写 only_outputs。
+# 卡片是给专家看的表单。dora merge 把它拆到两层（见 example-ontology.yaml 和 example-jobs.yaml）：
+#   本体（所有 Agent 共用）：对象指向的对象类型、links 指向的链接类型；
+#     硬约束和计算变成函数；每个动作变成一个动作类型（id 是它的名字）。
+#   作业层（这个决策自己）：五问，what 定什么、why 往哪偏、who 要说服谁、where 看哪些依据、how 怎么选。
+# 卡片只引用本体，不重新定义：对象的 class 指向对象类型，keys 用它的属性；关系的 properties 写“对象.属性”；
+#   动作写清楚它动了什么：edits 改了哪个属性，adds 新增了哪一类东西，只出结果的写 only_outputs；
+#   requires 写这个动作执行前必须满足的关系（原文照抄），合并后成为动作类型的提交条件。
 # 第三个动作新增了热交换器。热交换器是一种设备（本体里 is_a: 设备），要耗电，
 # 所以“电源容量够不够”（example-power-check.yaml）必须排在这张卡后面，把它算进去。这个先后是工具推出来的。
 # 它依赖上游的“产品配置”决策给出的新增设备清单。
-
 id: cabinet-reuse
 decision: 原站机柜能否利旧
 element: 机柜
 status: confirmed
 done_when: 给出“利旧 / 加小机柜 / 换柜”之一，并附空开分配表或风险说明
+principle: reuse-first          # 往哪偏：引用作业层的总原则“默认利旧”
+goal: 少花钱、少占工期，能不换柜就不换
+persuade: 客户                  # 要说服谁：客户想换新柜时，要拿依据和类似站点去谈
 case: 搬迁站 S-01
 expert: E1
 confirmed_by: [E1]
@@ -52,6 +57,14 @@ objects:
       - {name: 已用年限, unit: 年, source: 勘测}
     basis: case
     ref: S-01
+    verdict: ok
+
+links:
+  - link: 装在
+    from: 新增设备
+    to: 原机柜
+    basis: doc
+    ref: 利旧指导书 3.1
     verdict: ok
 
 relations:
@@ -108,15 +121,21 @@ relations:
     note: 这类室内站不用看锈蚀；室外柜才看。这条要挪到室外柜的决策卡里
 
 actions:
-  - when: 热耗、U 数、空开都满足
+  - id: 利旧机柜
+    when: 热耗、U 数、空开都满足
     do: 利旧，输出空开分配表
     reads: [原机柜, 新增设备]
     writes: [空开分配表]
     only_outputs: true
+    requires:
+      - 新增设备热耗之和 <= 原机柜散热能力
+      - 新增设备高度之和 <= 原机柜剩余U数
+      - 利旧时按原机柜空开逐路分配给新增设备，每路额定电流 >= 该设备最大电流
     basis: doc
     ref: 利旧指导书 3.1
     verdict: ok
-  - when: 只是 U 数不够
+  - id: 加小机柜
+    when: 只是 U 数不够
     do: 旁边加一个小机柜，散热和空开仍按原机柜核对
     reads: [原机柜, 新增设备]
     writes: [机柜方案]
@@ -124,7 +143,8 @@ actions:
     basis: case
     ref: S-01
     verdict: ok
-  - when: 散热不够
+  - id: 加装热交换器
+    when: 散热不够
     do: 先加装热交换器；装不下或加装后仍不够，再换柜，并把风险写进报告
     reads: [原机柜, 新增设备]
     writes: [机柜方案, 风险说明]
@@ -134,6 +154,9 @@ actions:
     verdict: fixed
     was: 散热不够就换柜
     note: 多数站加装热交换器就够，比换柜省；S-01 就是这样处理的
+
+examples:                       # 参考案例：教 Agent 怎么取舍，也是说服客户的论据
+  - {case: S-01, chose: 加装热交换器, note: 散热不够，加装热交换器后够用，没有换柜}
 
 open_questions:
   - 第三方机柜没有铭牌时，散热能力怎么取值

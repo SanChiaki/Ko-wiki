@@ -193,9 +193,10 @@ def cmd_dora(args) -> int:
                 print(p, file=sys.stderr)
             print("拒绝合并：请先修复上面的错误（python3 -m kowiki dora check）", file=sys.stderr)
             return 2
-        draft_path, report_path, draft, lines = dora_mod.write_merge(folder)
+        draft_paths, report_path, drafts, lines = dora_mod.write_merge(folder)
         print("\n".join(lines).rstrip())
-        print(f"\n已写入 {draft_path} 和 {report_path}。请把报告给人看，人批准后再把草稿改名为 {dora_mod.APPROVED}")
+        written = "、".join(str(p) for p in [*draft_paths, report_path])
+        print(f"\n已写入 {written}。请把报告给人看，人批准后再把两份草稿改名为 {dora_mod.APPROVED} 和 {dora_mod.JOBS}")
         return 0
     if args.json:
         _emit({"ok": not has_errors(problems), "problems": [p.as_dict() for p in problems], "cards": summary})
@@ -263,7 +264,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-record", action="store_true", help="不把今天的快照写进 derived/history.jsonl")
     p.set_defaults(func=cmd_dashboard)
 
-    p = sub.add_parser("dora", help="DORA 决策卡：check 检查卡片并做双源校验分类；merge 把已确认的卡片合并进项目的本体草稿")
+    p = sub.add_parser("dora", help="DORA 决策卡：check 检查卡片和作业记录，并做双源校验分类；merge 把已确认的卡片合并成本体草稿和作业层草稿")
     p.add_argument("action", choices=["check", "merge"])
     p.add_argument("--dir", default="dora", help="项目里放决策卡的目录（默认 ./dora，卡片在它的 cards/ 下）")
     p.add_argument("--json", action="store_true")

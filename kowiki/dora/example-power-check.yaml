@@ -3,6 +3,8 @@
 #   这张卡要读“设备.功耗”。机柜那张卡有一个动作会新增热交换器，热交换器是一种设备（本体里 is_a: 设备）。
 #   两张卡的 depends_on 都没提到对方，dora merge 仍然把机柜排在电源前面，
 #   并在报告里写出“新增的热交换器要算进 设备.功耗”。少了这一步，电源就会按没有热交换器的功耗去算。
+# 它还说明作业层的写法：principle 引用总原则“默认利旧”，persuade 留空表示方案这边自己定，不用说服客户；
+# 第一个动作的 requires 写明利旧电源前必须通过的核算，合并后成为动作类型的提交条件。
 # 案例、专家都用代号。
 
 id: power-check
@@ -10,6 +12,9 @@ decision: 原站电源容量够不够
 element: 电源
 status: confirmed
 done_when: 给出“利旧 / 加整流模块 / 换电源”之一，并附电源核算表
+principle: reuse-first
+goal: 能扩容就不换电源
+persuade: ""                    # 要说服谁：没有，方案这边自己定
 case: 搬迁站 S-01
 expert: E2
 confirmed_by: [E2]
@@ -31,6 +36,14 @@ objects:
     ref: S-01
     verdict: ok
 
+links:
+  - link: 供电自
+    from: 全站设备
+    to: 原电源
+    basis: doc
+    ref: 产品文档
+    verdict: ok
+
 relations:
   - statement: 全站设备功耗之和折算成电流后 <= 原电源剩余容量
     objects: [全站设备, 原电源]
@@ -43,22 +56,26 @@ relations:
     note: 全站设备包括其他决策新增的设备，不只是产品配置给的清单
 
 actions:
-  - when: 剩余容量够
+  - id: 利旧电源
+    when: 剩余容量够
     do: 利旧电源，输出电源核算表
     reads: [全站设备, 原电源]
     writes: [电源核算表]
     only_outputs: true
+    requires: [全站设备功耗之和折算成电流后 <= 原电源剩余容量]
     basis: doc
     ref: 产品文档
     verdict: ok
-  - when: 剩余容量不够，还有空槽位
+  - id: 加整流模块
+    when: 剩余容量不够，还有空槽位
     do: 加整流模块，补足容量
     reads: [全站设备, 原电源]
     writes: [电源核算表, 电源方案]
     edits: [原电源.剩余容量]
     basis: guess
     verdict: ok
-  - when: 剩余容量不够，也没有空槽位
+  - id: 换电源
+    when: 剩余容量不够，也没有空槽位
     do: 换电源，并把风险写进报告
     reads: [全站设备, 原电源]
     writes: [电源方案, 风险说明]

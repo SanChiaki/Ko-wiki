@@ -1,23 +1,27 @@
 # DORA 决策卡模板。复制到项目的 dora/cards/<id>.yaml 再填。做法见 kowiki/protocols/interview.md。
-# 每一条 O、R、A 都有：
+# 每一条 O、链接、R、A 都有：
 #   basis    依据：doc 文档 / case 历史案例 / guess 你的猜测 / expert 专家访谈时新补的
 #   ref      出处：文档条款、案例代号（basis 为 doc 或 case 时必填）
 #   verdict  专家的结论：ok 对 / fixed 改过 / removed 不成立或不用 / added 新补。草稿阶段不填
 #   was      verdict 为 fixed 时，改之前的写法
 #   note     专家给的理由（fixed、removed 时必填）
-# 项目只有一个本体（dora/ontology.yaml，例子见 kowiki/dora/example-ontology.yaml），决策是其中的一类节点。
-# 这张卡就是一个决策节点给专家看和改的样子。它引用本体里已有的类和属性，不重新定义：
-#   对象写 class 指向本体的类，keys 用那个类的属性；关系的 properties 写“对象.属性”；
-#   动作要写清它动了什么，三样选其一（前两样可以同时写）：
-#     edits 改了哪个“对象.属性”；adds 新增了哪一类东西；什么都不动、只出结果的，写 only_outputs: true。
-#   工具据此推出决策的先后，查出“上游加了东西、下游没算进去”这类漏洞。
-#   本体里没有的，dora check 会列成本体缺口。
-
+# 卡片是给专家看和改的表单。dora merge 把它拆到两层（例子见 kowiki/dora/example-ontology.yaml 和 example-jobs.yaml）：
+#   本体 dora/ontology.yaml（所有 Agent 共用的四样）：对象类型、链接类型、动作类型、函数。
+#     对象写 class 指向对象类型，keys 用它的属性；links 用本体里的链接类型；
+#     关系里的硬约束（hard）和计算（calculation）变成函数，偏好（preference）留在决策里；
+#     每个动作变成一个动作类型，id 是它的名字。动作要写清它动了什么，三样选其一（前两样可以同时写）：
+#       edits 改了哪个“对象.属性”；adds 新增了哪一类东西；什么都不动、只出结果的，写 only_outputs: true。
+#     requires 写这个动作执行前必须满足的关系（照抄 statement），合并后成为动作类型的提交条件。
+#   作业层 dora/jobs.yaml（这个决策自己）：五问，what 定什么、why 往哪偏、who 要说服谁、where 看哪些依据、how 怎么选。
+# 本体和作业层里没有的，dora check 会列成缺口，人点头后再补。
 id: example-decision            # 小写字母、数字、连字符，和文件名一致
 decision: 这里写要做的决定，一句话
 element: ""                     # 属于哪个要素或模块，可选
 status: draft                   # draft 草稿 / interviewing 访谈中 / confirmed 专家已逐条确认
 done_when: 什么结果算做对了
+principle: ""                   # 往哪偏：引用作业层的哪条总原则（jobs.yaml 的 principles），比如 reuse-first
+goal: ""                        # 这个决策自己的目标，一句话，比如“少花钱、少占工期”
+persuade: ""                    # 要说服谁：客户 / 一线；方案这边自己定就留空
 case: ""                        # 访谈围绕的真实案例代号
 expert: ""                      # 专家代号，不写真名
 confirmed_by: []                # status 为 confirmed 时必填
@@ -30,6 +34,15 @@ objects:
     aliases: []                 # 别的叫法，合并时用来去重
     keys:                       # 要看的关键属性
       - {name: 属性名, unit: "", source: 数据从哪里来}
+    basis: guess
+    ref: ""
+    verdict: ""
+    note: ""
+
+links:                          # 对象之间怎么连，用本体里的链接类型
+  - link: 装在                  # 链接类型的名字
+    from: 对象名                # 写 objects 里的 name
+    to: 对象名
     basis: guess
     ref: ""
     verdict: ""
@@ -49,7 +62,8 @@ relations:
     note: ""
 
 actions:
-  - when: 什么情况下
+  - id: ""                      # 动作类型的名字，比如“加装热交换器”。不写时用“卡片 id-序号”
+    when: 什么情况下
     do: 怎么做
     reads: [对象名]             # 读哪些对象
     writes: []                  # 写出什么结果（下游决策的 depends_on 会引用它）
@@ -57,9 +71,12 @@ actions:
     adds: []                    # 这个动作给现场新增了哪一类东西（本体里的类），比如“热交换器”
     only_outputs: false         # 只出结果、不改也不加任何东西时写 true
     equipment: []               # 可选：只是用到、不留在现场的设备类，比如测试仪表
+    requires: []                # 可选：执行前必须满足的关系，照抄 relations 里的 statement
     basis: guess
     ref: ""
     verdict: ""
     note: ""
+
+examples: []                    # 参考案例：[{case: 案例代号, chose: 选了哪个动作, note: 为什么}]。教 Agent 取舍，也是说服客户的论据
 
 open_questions: []              # 没问清的、专家说先跳过的
