@@ -659,12 +659,14 @@ actions: []
         from kowiki import dora
         example = yaml.safe_load((PKG / "dora" / "example-ontology.yaml").read_text(encoding="utf-8"))
         shutil.copy(PKG / "dora" / "example-ontology.yaml", self.dir / "ontology.yaml")
+        shutil.copy(PKG / "dora" / "example-power-check.yaml", self.dir / "cards" / "power-check.yaml")
+        self.assertEqual([p for p in dora.check(self.dir)[0] if p.code != "card-depends"], [])
         draft, _ = dora.merge(self.dir)
         for part in ("classes", "rules", "decisions", "decision_order"):
             self.assertEqual(draft[part], example[part], part)
         node = draft["decisions"][0]                        # a decision is a node linked to classes, rules and actions
         self.assertIn("机柜.散热能力", node["reads"])
-        self.assertEqual(node["rules"], [r["id"] for r in draft["rules"]])
+        self.assertEqual(node["rules"], [r["id"] for r in draft["rules"] if "cabinet-reuse" in r["decisions"]])
         self.assertEqual(node["actions"][2]["edits"], ["机柜.散热能力"])
 
     def test_legacy_knowledge_file_is_folded_into_the_ontology(self):
@@ -697,6 +699,67 @@ actions:
         text = self.EXAMPLE.read_text(encoding="utf-8").replace("edits: [原机柜.散热能力]", "edits: [柜子.散热能力]")
         self.card("cabinet-reuse", text)
         self.assertTrue(any(p.code == "card-property-ref" for p in dora.check(self.dir)[0]))
+
+    def test_added_things_reach_the_decisions_that_must_count_them(self):
+        """Step 2: the cabinet decision adds a heat exchanger; the power decision reads 设备.功耗 and must come after."""
+        import yaml
+        from kowiki import dora
+        shutil.copy(PKG / "dora" / "example-ontology.yaml", self.dir / "ontology.yaml")
+        shutil.copy(PKG / "dora" / "example-power-check.yaml", self.dir / "cards" / "power-check.yaml")
+        draft, lines = dora.merge(self.dir)
+        report = "\n".join(lines)
+        self.assertEqual(draft["decision_order"], ["cabinet-reuse", "power-check"])   # neither card names the other
+        self.assertIn("- cabinet-reuse → power-check：新增的热交换器要算进 设备.功耗", lines)
+        self.assertIn("动作一共 6 个，6 个写清了", report)
+        self.assertEqual(draft["decisions"][0]["actions"][0]["only_outputs"], True)
+        self.assertEqual(draft["decisions"][0]["actions"][2]["adds"], ["热交换器"])
+
+        # without is_a the tool cannot know a heat exchanger is a device: the loophole stays hidden
+        onto = yaml.safe_load((self.dir / "ontology.yaml").read_text(encoding="utf-8"))
+        del onto["classes"]["热交换器"]["is_a"]
+        (self.dir / "ontology.yaml").write_text(yaml.safe_dump(onto, allow_unicode=True), encoding="utf-8")
+        self.assertFalse(any("power-check：" in line for line in dora.merge(self.dir)[1]))
+        onto["classes"]["热交换器"]["is_a"] = "用电设备"
+        (self.dir / "ontology.yaml").write_text(yaml.safe_dump(onto, allow_unicode=True), encoding="utf-8")
+        self.assertIn("ontology-is-a", {p.code for p in dora.check(self.dir)[0]})
+
+    def test_actions_that_only_have_text_are_listed(self):
+        from kowiki import dora
+        text = self.EXAMPLE.read_text(encoding="utf-8")
+        self.card("cabinet-reuse", text.replace("    only_outputs: true\n", "").replace("adds: [热交换器]", "adds: [热交换器]\n    only_outputs: true"))
+        self.assertIn("card-action-effect", {p.code for p in dora.check(self.dir)[0]})
+        _, lines = dora.merge(self.dir)
+        report = "\n".join(lines)
+        self.assertIn("动作一共 3 个，2 个写清了", report)
+        self.assertIn("- cabinet-reuse：利旧，输出空开分配表", lines)
+
+    def test_results_nobody_writes_and_actions_that_reach_back(self):
+        from kowiki import dora
+        self.card("product-config", """id: product-config
+decision: 新增哪些设备
+status: confirmed
+done_when: 给出新增设备清单
+confirmed_by: [E3]
+confirmed_on: 2026-12-02
+objects:
+  - {name: 新增设备, class: 设备, keys: [{name: 功耗, unit: W}], basis: doc, ref: HLD, verdict: ok}
+relations: []
+actions:
+  - {when: 总是, do: 输出清单, reads: [新增设备], writes: [设备清单], only_outputs: true, basis: doc, ref: HLD, verdict: ok}
+""")
+        (self.dir / "ontology.yaml").write_text(
+            "version: 1\nclasses:\n  设备: {properties: {功耗: {}, 高度: {}, 热耗: {}, 最大电流: {}}}\n"
+            "  热交换器: {is_a: 设备}\n  机柜: {properties: {剩余U数: {}, 散热能力: {}, 空开路数与规格: {}}}\n"
+            "  蓄电池: {properties: {容量: {}, 已用年限: {}}}\n", encoding="utf-8")
+        draft, lines = dora.merge(self.dir)
+        report = "\n".join(lines)
+        # the cabinet card takes 新增设备清单, the upstream card writes 设备清单
+        self.assertIn("- cabinet-reuse 要用 product-config 的“新增设备清单”，但 product-config 没有哪个动作的 writes 写出它", lines)
+        # the cabinet card depends on product-config, yet it adds a device that product-config's list should hold
+        # the order written on the cards stands; the reach back is listed for a person
+        self.assertEqual(draft["decision_order"], ["product-config", "cabinet-reuse"])
+        self.assertNotIn("循环依赖", report)
+        self.assertIn("- cabinet-reuse 动了 product-config 读过的：新增的热交换器要算进 设备.功耗", lines)
 
     def test_ontology_gaps_unused_classes_and_order(self):
         from kowiki import dora
