@@ -79,7 +79,8 @@ const paint = (n) => (n == null ? 'muted' : n >= r().threshold ? 'ok' : n >= 60 
 const bar = (s, cls = '') =>
   `<div class="meter ${cls}"><div style="width:${Math.max(0, Math.min(100, s || 0))}%"></div></div>`;
 const percent = (s) => (s == null ? '未测' : fmt(s) + '%');
-const chooseReport = (x) => `r${x.rev}　${date(x.time)}　${cut(x.target, 22)}`;
+const chooseReport = (x) =>
+  `r${x.rev}　${x.alignment === 'index' ? '按页码' : x.alignment === 'content' ? '按内容' : '评测'}　${date(x.time)}　${cut(x.target, 22)}`;
 const access = () => review() || U.s.demo;
 function setup() {
   const s = U.s;

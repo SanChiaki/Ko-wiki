@@ -49,6 +49,7 @@ export const words = {
   question: '交付问题',
   link: '链接',
   draft: '访谈中',
+  rehearsed: '演练完成',
   returned: '已退回',
   submitted: '待评审',
   approved: '已审核 · 待采用',

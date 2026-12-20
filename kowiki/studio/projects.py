@@ -313,6 +313,7 @@ def bundle_findings(s):
             "limits": "访谈状态 · "
             + {
                 "draft": "草稿",
+                "rehearsed": "模拟访谈 · 未获业务确认",
                 "submitted": "待评审",
                 "returned": "已退回",
                 "approved": "已发布，尚未采用",

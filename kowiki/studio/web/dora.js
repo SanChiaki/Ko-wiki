@@ -29,6 +29,7 @@ import {
   toast,
 } from './ui.js';
 import { evidenceLink, sourceName } from './sources.js';
+import { sliceTabs, interviewSlice } from './atlas.js';
 const prompts = {
   D: ['决策', '这次究竟要做什么决定？', '请列出可能结论、适用范围和做对的标准。哪些情况必须暂缓决定？'],
   O: [
@@ -106,6 +107,8 @@ function newThread(id, ev) {
   );
 }
 function lifecycle(c) {
+  if (c?.status === 'rehearsed')
+    return tip('本记录为模拟问答，仅供项目试跑。未获真实专家确认，不能发布或直接采用。', 'warn');
   const phase =
     c && ['submitted', 'approved', 'active'].includes(c.status)
       ? ['submitted', 'approved', 'active'].indexOf(c.status) + 2
@@ -165,9 +168,10 @@ function answerCard(c, k, check = false) {
   if (!v) return '';
   const editableHere = editable(c);
   return `<article class="answer-card">
- <div class="pushrow"><div class="inline"><span class="topic-letter">${k}</span><b>${prompts[k][0]}</b>${pill(categories[v.category], v.category === 'conflict' ? 'amber' : v.category === 'both' ? 'green' : '')}</div>${editableHere ? btn('doraStep', '修改', 'edit', 'link slim', k) : ''}</div>
- <p class="prose">${esc(c.answers[k])}</p>
- ${v.note ? `<details open><summary>${esc(verdicts[v.verdict])}的依据</summary><p>${esc(v.note)}</p><small>原说法　${esc(c.prompts[k]?.text)}</small></details>` : ''}
+ <div class="pushrow"><div class="inline"><span class="topic-letter">${k}</span><b>${prompts[k][0]}</b>${pill(c.simulation_only ? '模拟回答' : categories[v.category], v.category === 'conflict' ? 'amber' : v.category === 'both' ? 'green' : '')}</div>${editableHere ? btn('doraStep', '修改', 'edit', 'link slim', k) : ''}</div>
+ ${c.questions?.[k] ? `<p class="prose"><b>访谈问题</b>　${esc(c.questions[k])}</p>` : ''}
+ <p class="prose">${c.questions?.[k] ? (c.simulation_only ? '<b>模拟回答</b>　' : '<b>专家回答</b>　') : ''}${esc(c.answers[k])}</p>
+ ${v.note ? `<details open><summary>${esc(c.simulation_only ? '模拟回答' : verdicts[v.verdict])}的依据</summary><p>${esc(v.note)}</p><small>原说法　${esc(c.prompts[k]?.text)}</small></details>` : ''}
  ${check ? `<label class="check"><input type="checkbox" name="confirmed" required value="${k}">确认本条内容</label>` : ''}
  </article>`;
 }
@@ -188,12 +192,14 @@ function compose(c) {
  </div>`;
 }
 function right(c) {
+  if (U.sliceTab === 'map')
+    return `<aside class="dora-context at-slice-view">${sliceTabs()}${interviewSlice(c)}</aside>`;
   const refs = c.evidence ? [c.evidence] : [];
   const all = Object.values(U.s.knowledge?.entries || {}).filter(
     (e) =>
       e.object === c.object && e.id !== c.id && ['hypothesis', 'observed', 'open', 'method'].includes(e.basis)
   );
-  return `<aside class="dora-context">
+  return `<aside class="dora-context">${sliceTabs()}
  <div class="pushrow"><h3>决策卡</h3>${pill(Object.keys(c.answers).length + ' / 4')}</div>
  ${seq.map((k) => `<div class="mini-answer"><b>${k}　${prompts[k][0]}</b><p>${esc(cut(c.answers[k], 140) || '尚待确认')}</p></div>`).join('')}
  <div class="actions">${btn('openObject', '查看决策图', 'graph', 'slim', c.object)}${btn('doraLog', '变更记录', 'time', 'slim', c.id)}</div>
@@ -234,7 +240,7 @@ function reviewBlock(c) {
 }
 function thread(c) {
   const edit = editable(c);
-  return `<div class="interview-top"><div><div class="inline">${badge(c.status)}${U.s.demo ? pill('模拟访谈', 'amber') : ''}</div><h2>${esc(c.title)}</h2><small>${esc(nameOf(c.object))}　·　${esc(c.author)}　·　${date(c.time)}</small></div>${ico('doraExport', 'download', '下载访谈记录', c.id)}</div>
+  return `<div class="interview-top"><div><div class="inline">${badge(c.status)}${U.s.demo || c.simulation_only ? pill('模拟访谈', 'amber') : ''}</div><h2>${esc(c.title)}</h2><small>${esc(nameOf(c.object))}　·　${esc(c.author)}　·　${date(c.time)}</small></div>${ico('doraExport', 'download', '下载访谈记录', c.id)}</div>
  ${lifecycle({ ...c, status: c.status })}
  ${c.status === 'returned' ? tip('退回意见　' + c.comment, 'warn') : ''}
  <div class="dora-body">${edit ? compose(c) : reviewBlock(c)}${right(c)}</div>`;
@@ -292,7 +298,20 @@ U.changes['interview-doc'] = (v) => {
   $('#interview-location').hidden = !v;
   $('#interview-location input').required = !!v;
 };
+// Toggling the graph must not replace the interview form or its unsaved explanation.
+function changeSlice(update) {
+  const pane = $('.dora-context'),
+    c = current();
+  if (!pane || !c) return;
+  const memory = $('.at-slice-ops', pane)?.scrollTop || 0;
+  Object.assign(U, update);
+  pane.outerHTML = right(c);
+  const list = $('.at-slice-ops');
+  if (list) list.scrollTop = memory;
+}
 act({
+  sliceView: (value) => changeSlice({ sliceTab: value }),
+  slicePick: (k) => changeSlice({ sliceImpl: U.sliceImpl === k ? '' : k }),
   doraNew: () => newThread(),
   askObject: (id, _, __, ev) => newThread(id, ev),
   interviewSource: (arg) => {
@@ -310,6 +329,7 @@ act({
   },
   doraThread: (k) => {
     U.thread = k;
+    U.sliceImpl = '';
     U.interviewStep = '';
     navigate('dora');
   },

@@ -105,7 +105,7 @@ function chat() {
  ${
    write
      ? `<div class="compose"><form data-form="speak"><textarea rows="3" id="draft-msg" name="text" maxlength="2400" placeholder="说说你的要求，或询问当前页面…" aria-label="给方案助手发送消息" required>${esc(U.chatDraft)}</textarea>
- <div class="pushrow"><div class="minirow">${ico('upload', 'add', '导入项目资料', 'input')}<button class="model-choice" data-act="mode" type="button"><i></i>${U.mode === 'local' ? '本地推演' : '模型对话'}${ic('down', 13)}</button></div>
+ <div class="pushrow"><div class="minirow">${ico('upload', 'add', '导入项目资料', 'input')}<button class="model-choice" data-act="mode" type="button"><i></i>${U.mode === 'local' ? '本地推演' : U.s.modelName === 'deepseek-flash' ? 'dsh · Flash' : '模型对话'}${ic('down', 13)}</button></div>
  <button class="send" type="submit" aria-label="发送消息">${ic('send', 20)}</button></div></form><small>Enter 发送 · Shift + Enter 换行</small></div>`
      : `<div class="compose">${tip('当前身份只读，切换为设计人可编辑。')}</div>`
  }
@@ -563,7 +563,7 @@ act({
     modal(
       '对话方式',
       `<div class="action-list"><button data-act="chatMode" data-arg="local">${ic('bolt', 20)}<div><b>本地推演</b><small>离线查看依据、修改参数、按模板出稿。支持有限的问法。</small></div>${U.mode === 'local' ? ic('check') : ''}</button>
- <button data-act="chatMode" data-arg="model" ${U.s.model ? '' : 'disabled'}>${ic('spark', 20)}<div><b>模型对话</b><small>${U.s.model ? '将当前事实、页面、已选知识与近期对话发往配置的模型服务。提案需要手工确认。' : '服务端尚未配置模型，当前可使用本地推演。'}</small></div>${U.mode === 'model' ? ic('check') : ''}</button></div>`,
+ <button data-act="chatMode" data-arg="model" ${U.s.model ? '' : 'disabled'}>${ic('spark', 20)}<div><b>${U.s.modelName === 'deepseek-flash' ? 'dsh · Flash' : '模型对话'}</b><small>${U.s.model ? (U.s.modelName === 'deepseek-flash' ? '由本机 dsh 调用 DeepSeek Flash。将当前事实、页面、已选知识与近期对话发送到模型服务。提案需手工确认。' : '将当前事实、页面、已选知识与近期对话发往配置的模型服务。提案需要手工确认。') : '此项目未开启模型，当前可使用本地推演。'}</small></div>${U.mode === 'model' ? ic('check') : ''}</button></div>`,
       'small'
     ),
   chatMode: (mode) => {

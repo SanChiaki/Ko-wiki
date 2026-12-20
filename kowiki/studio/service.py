@@ -55,6 +55,7 @@ def state(store, s, actor):
     authorize(s, actor)
     admin = assessor(s, actor)
     full = privileged(s, actor)
+    can_use_model = assistant.available(s)
     public = {
         k: s[k]
         for k in (
@@ -80,7 +81,8 @@ def state(store, s, actor):
         history=store.history(s["id"]),
         reports=[],
         checks={},
-        model=assistant.available(),
+        model=can_use_model,
+        modelName=assistant.model_name() if can_use_model else None,
     )
     public["controls"] = scenarios.controls(s, public["facts"])
     if actor.role == "viewer" and not s["demo"]:
@@ -401,15 +403,18 @@ def download(store, s, actor, params):
         row = interviews.find(s, params["id"])
         require(actor.name == row["author"] or assessor(s, actor), "无此访谈权限")
         data = deepcopy(row)
-        data["simulation_only"] = s["demo"]
-        if s["demo"] and data.get("card"):
+        data["simulation_only"] = bool(s["demo"] or row.get("simulation_only"))
+        if data["simulation_only"] and data.get("card"):
             data["card"]["simulation_only"] = True
             data.pop("proposal", None)
         return row["id"] + ".json", encode(data).encode()
     if what == "method":
         actor.check("reviewer")
         row = interviews.find(s, params["id"])
-        require(not s["demo"] and row["status"] in ("approved", "active"), "仅可导出真实审核通过的方法")
+        require(
+            not s["demo"] and not row.get("simulation_only") and row["status"] in ("approved", "active"),
+            "仅可导出真实审核通过的方法",
+        )
         from .. import registry
 
         file = registry.release_path(

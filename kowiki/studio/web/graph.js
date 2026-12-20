@@ -23,6 +23,7 @@ import {
   words,
 } from './ui.js';
 import { availableCases, instance, projectTools, inputLinks } from './instances.js';
+import { atlas, afterAtlas } from './atlas.js';
 const palette = {
   source: ['#2365a8', '#ebf5ff', 'file', '项目原件'],
   decision: ['#6a46d2', '#f2edff', 'target', '决策点'],
@@ -501,18 +502,15 @@ function edgeDetail(ix) {
 }
 export function graph() {
   const examples = availableCases();
-  if (!U.gMode) {
-    const first = examples[0]?.[0];
-    const defined = first && sources().some((l) => l.from === first && l.role === 'input');
-    U.gMode = first && !defined ? 'project' : decisions().length ? 'flow' : 'all';
-  }
+  if (!U.gMode) U.gMode = 'atlas';
   if (U.gMode === 'project' && !examples.length) U.gMode = 'all';
   const g = ag(),
-    m = (U.gMap = layout(build()));
+    m = (U.gMap = U.gMode === 'atlas' ? null : layout(build()));
   return `<div class="titlebar"><div><h1>本体图谱</h1><p>${names().length} 个对象　${sources().length} 条链接　${decisions().length} 个决策点　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
  <div class="actions">${tabbar(
    'gMode',
    [
+     ['atlas', '本体全景', 'layout'],
      ['flow', '决策流', 'flow'],
      ...(examples.length ? [['project', '项目实例', 'file']] : []),
      ['all', '业务全图', 'graph'],
@@ -521,14 +519,18 @@ export function graph() {
    U.gMode
  )}
  ${btn('gModules', '项目选版', 'stack')}</div></div>
- <section class="graph-grid">
+ ${
+   U.gMode === 'atlas'
+     ? atlas()
+     : `<section class="graph-grid">
  <div class="g-canvas card"><div class="g-tools"><div class="g-search-wrap">${search('graph-query', '查找对象、属性或方法')}<div class="matches" hidden></div></div>
  ${U.gMode === 'project' ? projectTools() : `<select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, k + ' · ' + v])], U.gLayer)}</select>`}
  ${btn('gFocus', '只看关联', 'filter', 'slim ' + (U.gFocus ? 'active' : ''), '', ['detail', 'project'].includes(U.gMode) ? 'disabled' : '')}</div>
  <div class="graph-stage">${scene(m)}
  <div class="zoom-group">${ico('gZoom', 'minus', '缩小', '0.84')}<button data-act="gReset" aria-label="恢复适应大小" id="zoom-state">100%</button>${ico('gZoom', 'add', '放大', '1.2')}${ico('gReset', 'zoom', '适应窗口')}</div></div>
  <div class="g-caption"><span class="enter">上游输入</span><span class="dec">决策点</span><span class="leave">下游影响</span><div class="push"></div><small>${m.nodes.length} 个节点 · 滚轮缩放，拖动平移</small></div></div>
- <aside class="g-detail card scroll" data-scroll="g-${esc(U.gSelected)}">${detail()}</aside></section>`;
+ <aside class="g-detail card scroll" data-scroll="g-${esc(U.gSelected)}">${detail()}</aside></section>`
+ }`;
 }
 function transform() {
   let el = $('#viewport');
@@ -548,6 +550,7 @@ function zoom(k, p) {
   transform();
 }
 export function afterGraph() {
+  if (U.gMode === 'atlas') return afterAtlas();
   const svg = $('#graph-svg');
   if (!svg) return;
   transform();
@@ -625,6 +628,8 @@ function change(k, v) {
 }
 act({
   gMode: (m) => {
+    if (m === 'atlas' && U.gMode !== 'atlas' && U.gSelected && ag().objects[U.gSelected])
+      return U.handlers.atPick(U.gSelected);
     U.gFocus = false;
     if (m === 'project') U.gLayer = '';
     change('gMode', m);

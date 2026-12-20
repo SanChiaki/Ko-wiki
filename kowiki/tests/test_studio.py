@@ -1096,5 +1096,124 @@ class TestScopeAndAcceptance(Workspace):
             self.change("deck", op="page", pageType="script", title="无效类型")
 
 
+class TestFlash(Workspace):
+    def test_imported_technical_table_preserves_units_and_ids(self):
+        box = {"kind": "text", "size": 20, "w": 235, "h": 165, "keepWords": True}
+        for value, token in (
+            ("已有3条线路，长度为3000mm待核", "3000mm"),
+            ("本次设计需要覆盖S1+S2的设备", "S1+S2"),
+            ("材料状态待补，SITE-1234缺资料", "SITE-1234"),
+        ):
+            lines, _, overflow = deck.wrap(value, box)
+            self.assertFalse(overflow)
+            self.assertEqual("".join(lines), value)
+            self.assertTrue(any(token in line for line in lines))
+            self.assertFalse(any(line.startswith("，") for line in lines))
+        self.assertTrue(deck.wrap("A" * 80, {**box, "w": 10, "h": 20})[2])
+
+    def test_dsh_is_project_scoped_and_preserves_projection(self):
+        from kowiki.studio import dsh
+
+        self.make(demo=False)
+        self.s["findings"] = [{"secret": "restricted-learning-observation"}]
+        self.s["checks"] = {"gold": {"secret": "restricted-holdout"}}
+        self.s["conversations"] = [{"secret": "restricted-interview"}]
+        with (
+            patch.dict(os.environ, {"KOWIKI_MODEL_PROVIDER": "dsh", "KOWIKI_DSH_PROJECTS": ""}),
+            patch.object(dsh, "available", return_value=True),
+            patch.object(
+                dsh, "run", return_value=('```json\n{"text":"试算建议","proposal":null}\n```', {})
+            ) as runner,
+        ):
+            self.assertFalse(assistant.available(self.s))
+            os.environ["KOWIKI_DSH_PROJECTS"] = "unrelated"
+            with self.assertRaises(ValueError):
+                assistant.prepare(self.s, {"text": "hello", "model": True}, self.user)
+            runner.assert_not_called()
+            os.environ["KOWIKI_DSH_PROJECTS"] = "other, " + self.pid
+            self.assertTrue(assistant.available(self.s))
+            self.assertFalse(assistant.available({**self.s, "demo": True}))
+            messages = assistant.prepare(self.s, {"text": "hello", "model": True}, self.user)
+            self.assertEqual(messages[-1]["model"], "deepseek-flash")
+            self.assertEqual(messages[-1]["text"], "试算建议")
+            self.assertNotIn("restricted-", runner.call_args.args[0])
+            self.assertIn("hello", runner.call_args.args[0])
+            key = next(iter(self.s["fields"]))
+            template = "{{" + key + "}}"
+            proposal = {
+                "kind": "slides",
+                "pages": [{"title": "核对", "points": [{"text": "项目 " + template, "keys": [key]}]}],
+            }
+            runner.return_value = (
+                encode({"text": template + " / {{missing_field}}", "proposal": proposal}),
+                {},
+            )
+            reply = assistant.prepare(self.s, {"text": "按项目补一页", "model": True}, self.user)[-1]
+            self.assertIn(model.display(self.s["fields"][key]["value"]), reply["text"])
+            self.assertIn("待核（未绑定字段 missing_field）", reply["text"])
+            self.assertEqual(reply["proposal"], proposal)
+            runner.return_value = ('{"text":"bad","proposal":{"kind":"publish"}}', {})
+            with self.assertRaises(ValueError):
+                assistant.prepare(self.s, {"text": "hello", "model": True}, self.user)
+
+    def test_dsh_harness_guards(self):
+        from kowiki.studio import dsh
+
+        config = dsh.PATCH.read_text()
+        dsh._check(config)
+        for bad in (
+            config.replace("deepseek-flash", "another"),
+            config.replace("deepseek-official", "elsewhere"),
+            config.replace("disabled: true", "disabled: false"),
+            config + "\n- id: tool-additional\n  name: additional\n",
+        ):
+            with self.assertRaises(ValueError):
+                dsh._check(bad)
+        ok = b'{"type":"final","reason":{"kind":"completed"},"text":"valid"}'
+        self.assertEqual(
+            dsh._events(
+                b'{"type":"thinking","text":"ignore"}\n{"type":"status","phase":"step_end","usage":{"inputTokens":12}}\n'
+                + ok
+            ),
+            ("valid", {"inputTokens": 12}),
+        )
+        for bad in (
+            b"",
+            b"{}",
+            b'{"type":"tool_call"}\n' + ok,
+            ok.replace(b"completed", b"cancelled"),
+            b"[1]",
+        ):
+            with self.assertRaises(ValueError):
+                dsh._events(bad)
+
+    def test_simulated_private_interview_cannot_become_a_release(self):
+        self.make(demo=False)
+        thread = self.invoke("start", object=station.CABLE, simulation_only=True)["conversations"][0]
+        tid = thread["id"]
+        answers = {"D": "是否暂缓？", "O": "来源与范围", "R": "示例假设，需验证", "A": "保留待定"}
+        for key, answer in answers.items():
+            self.invoke("answer", id=tid, step=key, answer=answer, question=key + " 阶段追问")
+        self.invoke("submit", id=tid, confirmed=answers, accept="后续需要真人核对")
+        row = self.s["conversations"][0]
+        self.assertTrue(row["card"]["simulation_only"])
+        self.assertEqual(row["status"], "rehearsed")
+        self.assertNotIn("confirmed_by", row["card"])
+        self.assertEqual(row["questions"]["R"], "R 阶段追问")
+        self.assertEqual(row["verdicts"]["R"]["basis"], "simulation")
+        self.assertFalse(self.s["demo"])
+        for op in ("approve", "activate", "return"):
+            with self.assertRaisesRegex(ValueError, "演练"):
+                self.invoke(
+                    op, actor=self.reviewer, id=tid, checked=True, digest=row["digest"], comment="不能采用"
+                )
+        with self.assertRaises(ValueError):
+            service.download(self.db, self.s, self.reviewer, {"what": "method", "id": tid})
+        _, data = service.download(self.db, self.s, self.reviewer, {"what": "interview", "id": tid})
+        self.assertTrue(json.loads(data)["simulation_only"])
+        self.assertNotIn("proposal", json.loads(data))
+        self.assertFalse(self.s["releases"])
+
+
 if __name__ == "__main__":
     unittest.main()

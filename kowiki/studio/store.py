@@ -219,6 +219,7 @@ class Store:
                 for r in db.execute(
                     """SELECT id,rev,time,actor,
                         json_extract(data,'$.target') AS target, json_extract(data,'$.basis') AS basis,
+                        json_extract(data,'$.delivery.alignment') AS alignment,
                         json_extract(data,'$.delivery.score') AS delivery,
                         json_extract(data,'$.ontology.score') AS ontology
                         FROM reports WHERE project=? ORDER BY rowid DESC LIMIT 60""",

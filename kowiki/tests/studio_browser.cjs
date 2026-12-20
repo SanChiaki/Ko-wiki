@@ -11,7 +11,14 @@ const { chromium } = require('playwright');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ko-studio-browser-')),
   python = process.env.PYTHON || 'python3';
 const args = ['-m', 'kowiki', 'studio'];
-const rawEnv = { ...process.env, KOWIKI_MODEL_URL: '', KOWIKI_MODEL: '', KOWIKI_MODEL_KEY: '' };
+const rawEnv = {
+  ...process.env,
+  KOWIKI_MODEL_PROVIDER: '',
+  KOWIKI_DSH_PROJECTS: '',
+  KOWIKI_MODEL_URL: '',
+  KOWIKI_MODEL: '',
+  KOWIKI_MODEL_KEY: '',
+};
 const grant = spawnSync(
   python,
   [
@@ -143,6 +150,40 @@ async function main() {
   await page.locator('.tr-output').waitFor();
   assert.match(await page.locator('.tr-lead').innerText(), /配电端/);
   await nav('graph');
+  await page.locator('#at-graph').waitFor();
+  assert.equal(await page.locator('.at-dp').count(), 3);
+  await page.locator('[data-act=atPick].at-node[data-arg="solution.CabinetAssessment"]').press('Enter');
+  assert.match(await page.locator('.at-inspector').innerText(), /机柜/);
+  assert.ok((await page.locator('.at-pulse').count()) >= 4);
+  for (const role of ['read', 'write']) {
+    const color = await page
+      .locator('.at-legend .at-dot.' + role)
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    assert.equal(
+      await page
+        .locator('.at-edge.on.' + role)
+        .first()
+        .evaluate((el) => getComputedStyle(el).stroke),
+      color
+    );
+  }
+  await click('atPick', 'solution.CableReuseAssessment');
+  await page
+    .locator('.at-operations [data-act=atImpl][data-arg="functions:solution.cable-reuse-gap"]')
+    .click();
+  assert.match(await page.locator('.at-inspector').innerText(), /判断逻辑/);
+  assert.ok((await page.locator('.at-node.at-fade').count()) > 0);
+  assert.equal(await page.locator('.at-legend .at-dot.logic').count(), 1);
+  await click('atFocus');
+  assert.equal(await page.locator('.at-node.at-fade').count(), 0);
+  await click('atWide');
+  await page.locator('.atlas.is-wide').waitFor();
+  await page.keyboard.press('Escape');
+  await click('atReset');
+  await page.locator('#at-search').fill('CableResourceSummary');
+  assert.equal(await page.locator('.at-tree [data-filter]:visible').count(), 1);
+  await click('atReset');
+  await click('gMode', 'flow');
   await page.locator('.g-node.sel').waitFor();
   await click('gPick', 'solution.CabinetAssessment');
   assert.ok((await page.locator('.liquid').count()) >= 4);
@@ -183,6 +224,13 @@ async function main() {
   await click('askEntry', 'case-4');
   await click('demoExpert');
   await save(() => submit('beginInterview'));
+  await page.locator('#reply-dora').fill('尚未提交的说明');
+  await click('sliceView', 'map');
+  await page.locator('.at-mini-graph .at-node').first().waitFor();
+  await click('slicePick');
+  await page.locator('.at-mini-graph .at-node[data-role=logic]').waitFor();
+  await click('sliceView', 'card');
+  assert.equal(await page.locator('#reply-dora').inputValue(), '尚未提交的说明');
   for (const [k, value] of Object.entries({
     D: '告警终点如何确定？',
     O: '核对同站设备与机柜状态。',
@@ -275,10 +323,22 @@ async function main() {
   assert.match(await page.locator('.story-sheet h2').innerText(), /需求/);
   const story = await download('storyFile');
   assert.match(fs.readFileSync(await story.path(), 'utf8'), /电源线/);
+  await nav('graph');
+  await click('gMode', 'atlas');
   for (const width of [390, 960, 1366]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 760 });
     for (const route of ['work', 'graph', 'trace', 'report', 'knowledge', 'dora', 'tour']) {
       await nav(route);
+      if (route === 'graph' && width === 390) {
+        await click('atBrowse');
+        await page.locator('#at-finder').fill('CabinetAssessment');
+        await page
+          .locator('.at-side-browser [data-act=atPick][data-arg="solution.CabinetAssessment"]')
+          .click();
+        await click('atDetails');
+        await page.locator('.at-inspector').waitFor();
+        await page.locator('.at-bar [data-act=atReset]').click();
+      }
       const issue = await page.evaluate(() => {
         const els = [
           document.documentElement,
@@ -299,6 +359,8 @@ async function main() {
   await click('choose', 'stock');
   await page.locator('button.proj').filter({ hasText: '盘点复核' }).waitFor();
   await nav('graph');
+  await page.locator('#at-graph').waitFor();
+  await click('gMode', 'flow');
   await page.locator('.g-node.sel').waitFor();
   assert.match(await page.locator('.io-flow').innerText(), /建议复盘/);
   await nav('report');

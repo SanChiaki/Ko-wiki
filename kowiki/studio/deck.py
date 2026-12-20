@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import sys
 import unicodedata
 from copy import deepcopy
@@ -132,6 +133,46 @@ def geometry(item, shapes):
     return out
 
 
+# A technical reference, sector list or dimension must stay legible in a
+# narrow column. This is opt-in to preserve existing published renderings.
+_WORD = re.compile(
+    r"(?:[A-Za-z0-9]+(?:[./_×+*:-][A-Za-z0-9]+)*(?: ?(?:mm|km|kW|MHz|GHz|RRU|AAU|m|W|台|站|组|根|条|行|个|年|米))?|.)[，。、；：）！？%]*"
+)
+
+
+def _technical_lines(part, width, capacity):
+    tokens = _WORD.findall(part)
+    units = [sum(map(width, word)) for word in tokens]
+    if any(size > capacity for size in units):
+        return None
+    result = []
+    total = sum(units)
+    left = 0
+    while left < len(tokens):
+        if total <= capacity:
+            result.append("".join(tokens[left:]))
+            break
+        taken, end = 0, left
+        best = None
+        while end < len(tokens) and taken + units[end] <= capacity:
+            taken += units[end]
+            end += 1
+            if total - taken <= capacity:
+                # Prefer a balanced final pair of lines with a natural clause break.
+                bonus = 3 if tokens[end - 1][-1] in "，、。；" else 0
+                penalty = abs(taken - total * 0.53) - bonus
+                if best is None or penalty < best[0]:
+                    best = penalty, taken, end
+        if best is not None:
+            _, taken, end = best
+        if end == left:
+            return None
+        result.append("".join(tokens[left:end]))
+        total -= taken
+        left = end
+    return result or [""]
+
+
 def wrap(value, v):
     if not value:
         return [], v["size"], False
@@ -147,6 +188,15 @@ def wrap(value, v):
     for size in range(v["size"], lower - 1, -1):
         lines = []
         for part in value.split("\n"):
+            if v.get("keepWords"):
+                wrapped = _technical_lines(part, width, usable / size)
+                if wrapped is not None:
+                    lines.extend(wrapped)
+                    continue
+                if size > lower:
+                    # Try a smaller font before falling back to the character split.
+                    lines = None
+                    break
             row, units = "", 0
             for c in part:
                 if (units + width(c)) * size > usable and row:
@@ -155,7 +205,7 @@ def wrap(value, v):
                 row += c
                 units += width(c)
             lines.append(row)
-        if len(lines) * size * 1.27 <= v["h"] - min(padding, 4):
+        if lines is not None and len(lines) * size * 1.27 <= v["h"] - min(padding, 4):
             return lines, size, False
     return lines, size, True
 

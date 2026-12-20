@@ -74,6 +74,7 @@ def start(store, s, body, actor):
         "title": title,
         "author": actor.name,
         "status": "draft",
+        "simulation_only": body.get("simulation_only") is True,
         "answers": {},
         "log": [],
         "time": now(),
@@ -114,6 +115,11 @@ def _proposal(row):
         + "\n\n输出与后续动作\n\n"
         + a["A"],
     }
+    if row.get("simulation_only"):
+        # Simulated answers are never attributed to a real confirming expert.
+        card.update(status="interviewing", simulation_only=True)
+        card.pop("confirmed_by")
+        card.pop("confirmed_on")
     errors = [p.message for p in dora.check_card(Path(card["id"] + ".yaml"), card) if p.level == "error"]
     require(not errors, " / ".join(errors))
     proposal = acquisition.Proposal(module, {"module": module})
@@ -153,6 +159,10 @@ def update(store, s, body, actor):
                 "note": note,
             }
             source["category"] = dora.category(source)
+            if row.get("simulation_only"):
+                source.update(basis="simulation", category="pending")
+            if body.get("question"):
+                row.setdefault("questions", {})[step] = short(body["question"], 1000)
             row["answers"][step] = answer
             row["verdicts"][step] = source
             row["log"].append({"step": step, "answer": answer, "time": now(), "verification": source})
@@ -174,8 +184,12 @@ def update(store, s, body, actor):
                 "actor": actor.name,
             }
         )
+        if row.get("simulation_only"):
+            row["status"] = "rehearsed"
+            return "保存访谈演练，仅供项目试用"
         return "提交方法提案"
     actor.check("reviewer")
+    require(not row.get("simulation_only"), "演练结果不允许正式评审、发布或采用")
     if row["author"] == actor.name:
         raise Forbidden("需要由另一位审核人进行评审")
     if op in ("approve", "return"):

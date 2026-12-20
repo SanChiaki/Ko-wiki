@@ -116,6 +116,9 @@ function resetView() {
     entry: '',
     librarySearch: '',
     thread: '',
+    atlas: null,
+    sliceTab: 'card',
+    sliceImpl: '',
     gSelected: '',
     gMode: '',
     gTransform: null,
@@ -334,6 +337,16 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (!U.s || e.defaultPrevented || $('#modal').open) return;
+  if (e.key === 'Escape' && U.view === 'graph' && U.gMode === 'atlas' && U.atlas?.big) {
+    e.preventDefault();
+    U.handlers.atWide();
+    return;
+  }
+  if (['Enter', ' '].includes(e.key) && e.target.closest('.at-node[data-act]')) {
+    e.preventDefault();
+    e.target.closest('.at-node[data-act]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return;
+  }
   if (U.view === 'work') editorKey(e);
 });
 window.addEventListener('hashchange', () => {
