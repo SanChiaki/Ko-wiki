@@ -1,1 +1,1 @@
-"""Ko-wiki: deterministic tools for a markdown + ontology knowledge base."""
+"""Ko-wiki project learning, replay and controlled delivery tools."""

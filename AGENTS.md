@@ -1,20 +1,13 @@
-# 给 agent 的说明
+# Ko-wiki 仓库说明
 
-<!-- ko-wiki:start（把 Ko-wiki 接进别的项目时，只需要把这一段并进那个项目自己的 AGENTS.md） -->
-## Ko-wiki 知识库
+<!-- ko-wiki:start -->
+在使用 Ko-wiki 学习历史资料、制作交付件、回放或访谈前，先读 [项目使用规则](kowiki/AGENTS.md)。技能入口位于 `kowiki/skills/`，已链接到 `.agents/skills/` 与 `.claude/skills/`。项目目标、资料、候选与版本锁都属于具体项目。
 
-这个项目带有 Ko-wiki：一个由 agent 维护的个人知识库。它的规则、手册和工具都在 `kowiki/` 文件夹里；知识库本身全局只有一份，不在这个项目里。
-
-只有在下面这些事情上才用到它，其他工作不受它的规则约束：
-
-- 人要你把一份资料学进知识库。
-- 人问的问题可能在知识库里有答案，或者要你参考知识库做决定。
-- 人要你给知识库做体检。
-- 人要你访谈专家、整理决策卡（DORA 访谈）。
-
-遇到这些事，先完整读 `kowiki/AGENTS.md`，再照里面指的手册做。用 `python3 -m kowiki where` 找到知识库的位置。支持 skill 的 harness 可以直接用 `kowiki/skills/` 下的四个 skill：`kowiki-ingest`、`kowiki-query`、`kowiki-lint`、`kowiki-interview`。它们已经链接到通用的 `.agents/skills/` 和 Claude Code 的 `.claude/skills/`。
+只有用户要求维护或查询 Markdown 知识库时，才使用 [Wiki 应用说明](kowiki/wiki/AGENTS.md) 和 `python3 -m kowiki wiki`。项目工具不要求创建全局知识库。
 <!-- ko-wiki:end -->
 
-## 本仓库自己的规则
+## 开发和评审
 
-这个仓库就是 Ko-wiki 本身。改 `kowiki/` 里的工具后运行 `python3 -m unittest discover -s kowiki/tests`。`kowiki/AGENTS.md`、`kowiki/protocols/` 和 `kowiki/template/schema/ontology.yaml` 的改动需要人审批。改标准本体时必须把它的 `version` 加一，并把 `kowiki/tests/fixtures/mini/schema/ontology.yaml` 换成同样的内容；版本号不变，已有的知识库就不会自动更新。
+- 在仓库根目录运行 `python3 -m unittest discover -s kowiki/tests`。示例、文档和公开测试只使用合成资料。
+- 对 `kowiki/AGENTS.md`、`kowiki/protocols/` 及 Wiki 应用的对应规则、协议和标准模板的更新要经过人工审批。标准模板现在位于 `kowiki/wiki/template/schema/ontology.yaml`。更改其内容时增加版本号，并同步 `kowiki/tests/fixtures/mini/schema/ontology.yaml`。
+- 不得把用户的实际项目、模型日志、原始对照或私有路径提交到本仓库。

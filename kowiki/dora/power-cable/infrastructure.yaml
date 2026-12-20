@@ -1,0 +1,16 @@
+# 合成示例。规格、汇总数、单根实物各有自己的身份。
+module: infrastructure
+objects:
+  CableSpecification:
+    identity: 规格目录及目录内的规格编码
+    aliases: [电源线规格]
+    properties:
+      cross_section: {type: number, unit: mm²}
+      conductor_material: {type: string}
+  Site:
+    identity: 资产台账中的站点标识
+    properties:
+      site_id: {type: string}
+links: []
+functions: []
+actions: []

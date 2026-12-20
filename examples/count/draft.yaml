@@ -1,0 +1,42 @@
+# 手写的合成候选，演示接口。项目历史答案仅放 findings。
+ontology:
+  module: stock
+  objects:
+    Batch:
+      identity: 项目内的批次编号
+      properties:
+        total: {type: integer, unit: 件}
+    InventoryReport: {}
+  links:
+    - {name: included_in, from: Batch, to: InventoryReport, role: output}
+  functions: []
+  actions: []
+questions:
+  counted:
+    question: 本批次已确认的物品有多少件？
+    acceptance: 按同一批次内已确认的物品编号去重，有缺号时说明影响。
+    scope: batch
+    object: Batch
+    mapping: total
+guidance: 盘点前先核对编号的唯一性范围。多次扫描可能对应同一件物品。批次间是否可以相加需要单独确认。
+mappings:
+  total:
+    input: scan
+    sheet: data
+    op: distinct
+    field: 编号
+    where: {批次: "$scope", 状态: 已确认}
+    property: Batch.total
+    unit: 件
+findings:
+  - question: counted
+    answer: 当时的 A 批次为 2 件，B 批次为 1 件。
+    basis: observed
+    evidence:
+      - {ref: report@1, location: 'line:1', quote: 批次 A 已核清 2 件}
+      - {ref: report@1, location: 'line:2', quote: 重复扫描不增加件数}
+      - {ref: scan@1, location: 'data!B2', header: 编号, value: A01}
+    counterevidence:
+      - {ref: scan@1, location: 'data!B3', header: 编号, value: A01}
+      - {ref: scan@1, location: 'data!C6', header: 状态, value: 待核}
+    limits: 按台账总行数计数会把重复扫描与待核项目计入。

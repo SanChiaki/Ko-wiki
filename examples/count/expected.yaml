@@ -1,0 +1,4 @@
+# 独立对照只交给评测者。
+items:
+  first: {question: counted, scope: 'batch:A', value: 1, unit: 件, kind: mapping}
+  second: {question: counted, scope: 'batch:B', value: 3, unit: 件, kind: mapping}
