@@ -5,12 +5,13 @@ objects:
     identity: 规格目录及目录内的规格编码
     aliases: [电源线规格]
     properties:
-      cross_section: {type: number, unit: mm²}
-      conductor_material: {type: string}
+      cross_section: {label: 导体截面积, type: number, unit: mm²}
+      conductor_material: {label: 导体材料, type: string}
   Site:
+    label: 物理站点
     identity: 资产台账中的站点标识
     properties:
-      site_id: {type: string}
+      site_id: {label: 站点标识, type: string}
 links: []
 functions: []
 actions: []

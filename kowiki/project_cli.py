@@ -8,8 +8,18 @@ from .ontology import require
 
 
 def configure(sub):
-    ontology = sub.add_parser("ontology", help="发布本体模块和 Method，锁定项目版本，查询决策上下文")
+    ontology = sub.add_parser("ontology", help="版本发布、锁定、决策上下文与本体可视化")
     commands = ontology.add_subparsers(dest="operation", required=True)
+    view = commands.add_parser("view", help="生成可离线打开的本体图谱与决策流")
+    select = view.add_mutually_exclusive_group(required=True)
+    select.add_argument("--candidate", help="仅展示候选中允许复用的内容")
+    select.add_argument("--lock", help="从项目的版本锁读取定义")
+    view.add_argument("--dir", type=Path, default=Path("."))
+    view.add_argument("--registry", type=Path, help="有模块依赖或版本锁时需提供")
+    show = view.add_mutually_exclusive_group()
+    show.add_argument("--project", help="显式包含此项目在所选版本锁下的决策记录及证据")
+    show.add_argument("--run", help="显式包含本项目一次回放的评审稿，不包含对照答案")
+    view.add_argument("--out", type=Path, required=True, help="新的 .html 路径")
     publish = commands.add_parser("publish", help="发布经人审核的本体 YAML 或 Method Markdown")
     publish.add_argument("source", type=Path)
     publish.add_argument("--version", required=True)
@@ -83,6 +93,12 @@ def decision_data(args):
 def execute(args):
     if args.command == "decision":
         return decision_data(args)
+    if args.operation == "view":
+        from .viewer import project_view, write
+
+        data = project_view(args.dir, args.registry, lock=args.lock, candidate=args.candidate,
+                            project=args.project, run=args.run)
+        return write(args.out, data)
     if args.operation == "publish":
         target = registry.publish(args.registry, args.source, args.version, args.approved_by,
                                   module=args.module, applies_to=args.applies_to)

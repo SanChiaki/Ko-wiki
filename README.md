@@ -17,6 +17,18 @@ python3 -m unittest discover -s kowiki/tests
 
 [盘点示例](examples/delivery.py) 在临时目录使用手写的[合成候选](examples/count/draft.yaml)，演示两次扫描清单的列顺序改变后，怎样按列名重新统计。应看到两个批次分别为 1 件、3 件，第一项在两处引用。它还演示了第二个项目只拿发布版本和新输入出稿。[电源线示例](examples/power_cable.py) 展示了取舍、改判和受控动作。两者都不连接线上服务。
 
+## 看懂一次决策
+
+```sh
+python3 -m examples.ontology_view --out ./ontology-view.html
+```
+
+用浏览器打开生成的文件。先看为什么需求 6 根、利旧 4 根、预计新增 2 根。点「对比修订」看现场核验怎样改变结果，再用「条件推演」试试保留 1 根备用。点选卡片可以查证据和计算，切到「本体图谱」和「概念目录」可查看对象、链接、函数、动作。
+
+[![电源线利旧示例的决策输入、判断逻辑和输出](docs/ontology-view.png)](docs/ontology-view.md)
+
+用自己的候选或项目锁生成页面，见[本体浏览器指南](docs/ontology-view.md)。默认只导出定义和可复用知识。含项目记录的文件须按项目资料保管。
+
 ## 用自己的材料
 
 ```sh

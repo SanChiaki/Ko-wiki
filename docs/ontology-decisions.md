@@ -26,8 +26,11 @@ python3 -m examples.power_cable --out "$P"
 python3 -m kowiki decision check --dir "$P" --registry "$P/registry"
 python3 -m kowiki decision show --dir "$P" --registry "$P/registry" --project DEMO --id approved-1
 python3 -m kowiki decision impact --dir "$P" --registry "$P/registry" --project DEMO --source survey
+python3 -m kowiki ontology view --dir "$P" --registry "$P/registry" --lock baseline --project DEMO --out "$P/decisions.html"
 python3 -m kowiki decision export --dir "$P" --registry "$P/registry" --project DEMO --lock baseline --scope scenario:T1 --output solution.SolutionDeck
 ```
+
+打开 `decisions.html`，从一条记录的输入追到其交付去向。带算式和假设推演的独立演示见[本体浏览器](ontology-view.md)。
 
 [示例宿主](../examples/power_cable.py) 在内存里模拟审核与受控调用。`approved-1` 预计新增三根。新增勘测证据后，`approved-2` 将其修订为两根。同一条新记录也可按 `电源线工程量估算` 导出。`export` 给出可供方案或下游程序引用的 JSON，包含记录号、理由和证据。它不绘制 PPT，也不产生订单。
 

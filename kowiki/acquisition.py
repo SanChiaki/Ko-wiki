@@ -132,6 +132,7 @@ class Proposal:
         previous = self.objects.get(oid, {})
         self.objects[oid] = obj = {
             **previous, "role": "decision", "description": card["decision"],
+            **({"label": card["label"]} if text(card.get("label")) else {}),
             "properties": card.get("result_properties") or previous.get("properties")
                           or {"conclusion": {"type": "string", "required": True}},
             "actions": [], "functions": [], "source_card": cid,
@@ -182,6 +183,7 @@ class Proposal:
             require(fid not in self.functions, f"函数标识冲突 {fid}")
             self.functions[fid] = {
                 "id": fid, **content, "kind": "check" if rel["kind"] == "hard" else "calculation",
+                **({"label": rel["label"]} if text(rel.get("label")) else {}),
                 "source": source,
             }
             if "returns" in rel:
