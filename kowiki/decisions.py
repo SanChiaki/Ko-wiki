@@ -9,7 +9,7 @@ import yaml
 
 from . import registry
 from .core import Problem
-from .ontology import qualify, require, text, values_match
+from .ontology import Catalog, qualify, require, text, values_match
 
 PENDING = ("draft", "assumed")
 APPROVED = ("confirmed", "settled")
@@ -45,10 +45,15 @@ class Book:
         self.folder, self.releases, self.strict = folder, releases, strict
         self.problems: list[Problem] = []
         self.rows: dict[Key, dict] = {}
-        self.paths, self.catalogs = {}, {}
-        self.versions = {}
-        self.premises, self.replaces = {}, {}
-        self.retired, self.stale, self.pending, self.invalid = set(), set(), set(), set()
+        self.paths: dict[Key, str] = {}
+        self.catalogs: dict[Key, Catalog] = {}
+        self.versions: dict[str, Catalog] = {}
+        self.premises: dict[Key, set[Key]] = {}
+        self.replaces: dict[Key, Key] = {}
+        self.retired: set[Key] = set()
+        self.stale: set[Key] = set()
+        self.pending: set[Key] = set()
+        self.invalid: set[Key] = set()
         self.legacy_options = legacy_options
         for path, data in [*read_records(folder), *extra]:
             where = f"records/{path.name}"
@@ -65,7 +70,7 @@ class Book:
                 if not isinstance(row, dict) or not text(row.get("id")):
                     self.problems.append(Problem("error", "record-field", where, f"records[{i}] 缺少文本 id"))
                     continue
-                key = (pid, row["id"])
+                key = (str(pid), row["id"])
                 if key in self.rows:
                     self.invalid.add(key)
                     self.problems.append(Problem("error", "record-id", where,
@@ -210,12 +215,20 @@ class Book:
                     self._issue(key, "revision", "只能撤销已确认的决定")
                 self.replaces[key] = old
                 graph[key].add(old)
+        sorter = TopologicalSorter(graph)
         try:
-            order = list(TopologicalSorter(graph).static_order())
-        except CycleError as exc:
-            for key in set(exc.args[1]):
-                self._issue(key, "cycle", "前提或替代关系成环")
-            return
+            sorter.prepare()
+        except CycleError:
+            # get_ready still yields independent components. Isolate the affected
+            # records, including descendants, without disabling other projects.
+            pass
+        order = []
+        while sorter.is_active():
+            ready = sorter.get_ready()
+            order.extend(ready)
+            sorter.done(*ready)
+        for key in sorted(graph.keys() - set(order)):
+            self._issue(key, "cycle", "前提或替代关系成环，或依赖循环中的记录")
         for key in reversed(order):
             if key in self.replaces and (key in self.retired or self.rows[key].get("status") not in PENDING):
                 self.retired.add(self.replaces[key])
@@ -265,7 +278,7 @@ class Book:
     def current(self, key):
         return (key in self.catalogs and self.rows[key].get("status") == "confirmed"
                 and key not in self.retired | self.stale | self.pending | self.invalid
-                and not any(p.code in ("record-yaml", "record-cycle") for p in self.problems))
+                and not any(p.code == "record-yaml" for p in self.problems))
 
     def describe(self, key):
         require(key in self.rows, "找不到指定的项目记录")

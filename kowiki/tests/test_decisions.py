@@ -67,6 +67,15 @@ class DecisionTests(unittest.TestCase):
             self.cli("export", "--project", "P", "--lock", "baseline", "--scope", scope,
                      "--output", output, status=2)
 
+    def test_explicit_prohibition_and_unknown_permission_are_distinct(self):
+        row = deepcopy(self.approved)
+        row["evidence"][2]["value"] = None
+        row["evidence"][3]["value"] = "禁止"
+        row["result"].update(reuse_quantity=0, new_quantity=6)
+        self.assertTrue(power_cable.check_quantity(row))
+        row["evidence"][3]["value"] = None
+        self.assertFalse(power_cable.check_quantity(row))
+
     def test_unknown_is_not_zero(self):
         self.assertEqual(power_cable.new_quantity({"required_quantity": 6, "reuse_quantity": 0}), 6)
         with self.assertRaises(ValueError):
@@ -123,6 +132,14 @@ class DecisionTests(unittest.TestCase):
         new = self.save([a, {**self.draft, "supersedes": "a"}, {**b, "supersedes": self.draft["id"]}])
         self.assertFalse(new.current(("P", "a")))
         self.assertTrue(new.current(("P", "b")))
+
+    def test_one_cycle_does_not_invalidate_independent_records(self):
+        cycle = {**self.approved, "id": "cycle", "premises": ["cycle"], "scope": {"kind": "site", "id": "S"}}
+        downstream = {**self.approved, "id": "b", "premises": ["cycle"], "scope": {"kind": "site", "id": "B"}}
+        book = self.save([cycle, downstream, self.approved])
+        self.assertTrue(book.current(("P", "a")))
+        self.assertFalse(book.current(("P", "cycle")))
+        self.assertFalse(book.current(("P", "b")))
 
     def test_revocation_and_transitive_impact_stay_local(self):
         a = self.approved

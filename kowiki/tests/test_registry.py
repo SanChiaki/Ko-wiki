@@ -149,3 +149,36 @@ applies_to: [solution.Assessment]
                          "--dir", str(self.folder), "--registry", str(self.repo), "--lock", "a"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["decisions"][0]["object"], "solution.Assessment")
+
+    def test_existing_wiki_method_can_be_pinned_without_modifying_source(self):
+        from kowiki.core import KB
+        from kowiki.validate import validate
+
+        source = Path(__file__).parent / "fixtures" / "mini"
+        kb = self.folder / "kb"
+        shutil.copytree(source, kb)
+        page = kb / "wiki" / "reuse.md"
+        page.write_text("""---
+id: reuse
+title: 核实来源
+type: method
+domain: [general]
+summary: 单独检查每个范围的输入。
+relations:
+  from_source: [book]
+---
+请先核实来源。
+""", encoding="utf-8")
+        original = page.read_bytes()
+        self.assertFalse([p for p in validate(KB(kb)) if p.level == "error"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = main(["ontology", "publish", str(page), "--registry", str(self.repo), "--module", "solution",
+                         "--applies-to", "solution.Assessment", "--version", "1.0.0", "--approved-by", "reviewer"])
+        self.assertEqual(code, 0)
+        self.assertEqual(original, page.read_bytes())
+        page.write_text("后续编辑", encoding="utf-8")
+        registry.lock_project(self.folder, self.repo, "wiki", ["solution@1.0.0"], ["solution.reuse@1.0.0"])
+        locked = self.load("wiki").context("solution.Assessment")["methods"]["solution.reuse"]
+        self.assertIn("核实来源", locked["body"])
+        self.assertEqual(locked["relations"]["from_source"], ["book"])
+        self.assertEqual(locked["wiki_revision"], registry.digest(original))

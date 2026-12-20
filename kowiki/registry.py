@@ -64,23 +64,33 @@ def write_once(path: Path, content: str) -> None:
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def parse_document(source: str, method: bool):
+def parse_document(source: str, method: bool, *, module=None, applies_to=None):
     if method:
         match = FRONTMATTER.match(source)
-        require(match and text(match.group(2)), "Method 需要 frontmatter 和非空正文")
+        if not match or not text(match.group(2)):
+            raise ValueError("Method 需要 frontmatter 和非空正文")
         data, body = read_yaml(match.group(1)), match.group(2)
     else:
         data, body = read_yaml(source), None
     require(isinstance(data, dict), "文件必须包含 YAML 映射")
+    if module is not None or applies_to is not None:
+        require(method and module and applies_to, "绑定已有 Wiki 方法页需同时提供 --module 和 --applies-to")
+        require("module" not in data and "applies_to" not in data, "不可覆盖页面已有的模块或作用域")
+        relations = data.get("relations")
+        require(isinstance(relations, dict) and relations.get("from_source"), "Wiki 方法页缺少 from_source 出处")
+        data.update(module=module, applies_to=applies_to, wiki_revision=digest(source.encode("utf-8")))
     identifier(data.get("module"))
     if method:
         identifier(data.get("id"))
         require(data.get("type") == "method", "Method 缺少 type: method")
-        require(names(data.get("applies_to"), "applies_to"), "Method 需要声明适用的对象")
+        targets = names(data.get("applies_to"), "applies_to")
+        require(targets and all(len(k.split(".")) == 2 and text(k.partition(".")[2]) for k in targets),
+                "Method 需要完整的 模块.对象 引用")
     return data, body
 
 
 def release_path(registry: Path, key: str, ver: str, method: bool) -> Path:
+    require(text(key), "发布名必须是文本")
     parts = key.split(".")
     require(len(parts) == (2 if method else 1), f"无效发布名 {key}")
     for part in parts:
@@ -89,13 +99,14 @@ def release_path(registry: Path, key: str, ver: str, method: bool) -> Path:
     return registry / kind / key / (version(ver) + ext)
 
 
-def publish(registry: Path, source: Path, ver: str, approved_by: str) -> Path:
+def publish(registry: Path, source: Path, ver: str, approved_by: str, *, module=None, applies_to=None) -> Path:
     """Record the review attribution. The host/repository controls who may publish."""
     require(text(approved_by), "必须记录审批人代号")
     method = source.suffix == ".md"
-    data, body = parse_document(source.read_text(encoding="utf-8"), method)
+    data, body = parse_document(source.read_text(encoding="utf-8"), method, module=module, applies_to=applies_to)
     key = data["module"] + ("." + data["id"] if method else "")
     target = release_path(registry, key, ver, method)
+    require(not data.get("simulation_only"), "模拟访谈不能发布")
     require(not data.get("review_required"), "先处理草稿中的 review_required 再发布")
     data.update(version=ver, approved_by=approved_by.strip())
     if method:
@@ -114,8 +125,9 @@ def publish(registry: Path, source: Path, ver: str, approved_by: str) -> Path:
 def resolve(registry: Path, modules: dict, methods: dict) -> tuple[Catalog, dict]:
     """Resolve exact dependencies, refusing conflicting transitive pins."""
     queue = list(modules.items())
-    lock = {"modules": {}, "methods": {}}
-    definitions, pages = {}, {}
+    lock: dict[str, dict] = {"modules": {}, "methods": {}}
+    definitions: dict[str, dict] = {}
+    pages = {}
 
     def read(key, ver, method):
         path = release_path(registry, key, ver, method)
@@ -134,11 +146,12 @@ def resolve(registry: Path, modules: dict, methods: dict) -> tuple[Catalog, dict
             continue
         data, _ = read(key, ver, False)
         definitions[key] = data
+        require(isinstance(data.get("imports", {}), dict), f"{key} 引用列表无效")
         queue.extend(data.get("imports", {}).items())
     for key, data in definitions.items():
         pins = data.get("dependencies")
-        require(isinstance(pins, dict) and set(data.get("imports", {})) <= pins.keys(),
-                f"发布文件缺少依赖摘要 {key}")
+        if not isinstance(pins, dict) or not set(data.get("imports", {})) <= pins.keys():
+            raise ValueError(f"发布文件缺少依赖摘要 {key}")
         for name, pin in pins.items():
             require(lock["modules"].get(name) == pin, f"依赖内容变化 {key} → {name}")
     for key, ver in methods.items():

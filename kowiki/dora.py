@@ -3,24 +3,8 @@
 New projects use acquisition.propose() for ontology objects and Markdown
 methods. The legacy merge() API below is retained for existing integrations.
 
-Two layers, two files, aligned with Palantir's ontology:
-
-- dora/ontology.yaml  the ontology. Four kinds of definition, shared by every agent:
-                      object types (with properties; is_a works like Palantir's interfaces), link types,
-                      action types (what they edit, create, output; which checks must pass first) and
-                      functions (checks and calculations: anything with one right answer).
-- dora/jobs.yaml      the job layer above it: decisions and the principles they share. A decision only
-                      references the ontology (the five questions: what, why, who, where, how). It never
-                      defines objects or rules and never edits data itself; the action it picks does.
-
-Each run of a decision in a project is a record (dora/records/*.yaml): what was chosen, its status
-(assumed or settled), the other records it rests on, and where it came from.
-
-Cards live in the host project (default ./dora/cards/*.yaml), not in the knowledge base. A card is
-the form a decision takes while an expert reviews it; merge splits it into the two layers. The
-procedure is kowiki/protocols/interview.md. Nothing here calls an LLM: the tool checks structure,
-classifies each item for the two-source check, and does the bookkeeping of merging. Deciding whether
-two objects are really the same thing is left to a person.
+Cards live in the host project. Nothing here calls an LLM. The two-file
+ontology/jobs representation and positional F-numbers are legacy only.
 """
 from __future__ import annotations
 
@@ -31,8 +15,9 @@ from pathlib import Path
 import yaml
 
 from .core import ID_PATTERN, Problem
-from .registry import read_yaml
 from .decisions import Book, read_records
+from .ontology import text
+from .registry import dump, read_yaml
 
 CARDS_DIR = "cards"
 RECORDS_DIR = "records"
@@ -88,7 +73,43 @@ def _read_yaml(path: Path) -> dict:
     if not path.exists():
         return {}
     data = read_yaml(path.read_text(encoding="utf-8"))
-    return data if isinstance(data, dict) else {}
+
+    def check_shape(ok, label):
+        if not ok:
+            raise yaml.YAMLError(f"{path.name} 的 {label} 结构无效")
+
+    check_shape(isinstance(data, dict), "YAML 根节点")
+    for key in ("objects", "classes", "imports", "principles"):
+        check_shape(isinstance(data.get(key, {}), dict), key)
+    for part in ("objects", "classes"):
+        for name, obj in data.get(part, {}).items():
+            check_shape(text(name) and isinstance(obj, dict), f"{part}.{name}")
+            check_shape(isinstance(obj.get("aliases", []), list) and all(text(a) for a in obj.get("aliases", [])),
+                        f"{name}.aliases")
+            props = obj.get("properties", {})
+            check_shape(isinstance(props, dict) and all(text(k) and isinstance(v, dict) for k, v in props.items()),
+                        f"{name}.properties")
+    for key in ("actions", "functions", "links", "decisions"):
+        items = data.get(key, [])
+        check_shape(isinstance(items, list), key)
+        seen = set()
+        for item in items:
+            check_shape(isinstance(item, dict), key)
+            if key == "links":
+                check_shape(all(text(item.get(k)) for k in ("name", "from", "to")), key)
+                continue
+            check_shape(text(item.get("id")) and item["id"] not in seen, f"{key}.id")
+            seen.add(item["id"])
+            for field in ("used_by", "criteria"):
+                values = item.get(field, [])
+                check_shape(isinstance(values, list) and all(text(v) for v in values), f"{key}.{field}")
+            if key == "decisions":
+                for field in ("what", "why", "where", "how"):
+                    check_shape(isinstance(item.get(field, {}), dict), f"{key}.{field}")
+                options = item.get("what", {}).get("options", [])
+                check_shape(isinstance(options, list) and all(text(a) for a in options), f"{key}.what.options")
+                check_shape(isinstance(item.get("why", {}).get("principle", ""), str), f"{key}.why.principle")
+    return data
 
 
 def _read_classes(path: Path, keys=("objects", "classes")):
@@ -296,7 +317,7 @@ def check_card(path: Path, card) -> list[Problem]:
         err("card-field", "result_properties 应为属性映射")
     if out:
         return out
-    if not card.get("decision"):
+    if not text(card.get("decision")):
         err("card-field", "缺少 decision")
     for field in ("goal", "principle", "persuade"):
         if card.get(field) is not None and not isinstance(card.get(field), str):
@@ -306,11 +327,12 @@ def check_card(path: Path, card) -> list[Problem]:
         err("card-status", f"status 必须是 {' / '.join(STATUS)}")
     confirmed = status == "confirmed"
     if confirmed:
-        if not card.get("done_when"):
+        if not text(card.get("done_when")):
             err("card-field", "已确认的卡片必须写 done_when（什么结果算做对了）")
-        if not card.get("confirmed_by"):
+        people = card.get("confirmed_by")
+        if not text(people) and not (isinstance(people, list) and people and all(text(p) for p in people)):
             err("card-confirm", "已确认的卡片必须写 confirmed_by（专家代号）")
-        if not card.get("confirmed_on"):
+        if not (text(card.get("confirmed_on")) or isinstance(card.get("confirmed_on"), date)):
             err("card-confirm", "已确认的卡片必须写 confirmed_on")
 
     known: set[str] = set()
@@ -326,14 +348,18 @@ def check_card(path: Path, card) -> list[Problem]:
                 err("card-field", f"{label} 必须是映射")
                 continue
             for key in ("aliases", "objects", "properties", "reads", "writes", "requires", "edits", "adds", "equipment", "exceptions"):
-                if item.get(key) is not None and not isinstance(item[key], list):
-                    err("card-field", f"{label}.{key} 必须是列表")
+                if item.get(key) is not None and (not isinstance(item[key], list) or
+                                                  (key != "exceptions" and not all(text(v) for v in item[key]))):
+                    err("card-field", f"{label}.{key} 必须是有效列表")
                     return out
-            if not item.get(required):
+            for key in ("id", "class"):
+                if item.get(key) is not None and not isinstance(item[key], str):
+                    err("card-field", f"{label}.{key} 必须是文本")
+            if not text(item.get(required)):
                 err("card-field", f"{label} 缺少 {required}")
-            if section == "actions" and not item.get("when"):
+            if section == "actions" and not text(item.get("when")):
                 err("card-field", f"{label} 缺少 when")
-            if section == "links" and not (item.get("from") and item.get("to")):
+            if section == "links" and not (text(item.get("from")) and text(item.get("to"))):
                 err("card-field", f"{label} 要写 from 和 to（两头各是哪个对象）")
             if section == "objects":
                 for name in _names(item):
@@ -341,7 +367,7 @@ def check_card(path: Path, card) -> list[Problem]:
                         err("card-object-dup", f"对象名 {name} 在这张卡里出现了两次")
                     known.add(name)
                 keys = item.get("keys") or []
-                if not isinstance(keys, list) or not all(isinstance(k, dict) and k.get("name") for k in keys):
+                if not isinstance(keys, list) or not all(isinstance(k, dict) and text(k.get("name")) for k in keys):
                     err("card-field", f"{label} 的 keys 每一项都要有 name")
             if section == "relations":
                 if item.get("id"):
@@ -372,7 +398,7 @@ def check_card(path: Path, card) -> list[Problem]:
                 warn("card-status", f"{label} 已有专家结论，卡片 status 还是 draft")
 
     for n, dep in enumerate(card.get("depends_on") or [], 1):
-        if not isinstance(dep, dict) or not dep.get("card"):
+        if not isinstance(dep, dict) or not text(dep.get("card")):
             err("card-field", f"depends_on[{n}] 要写 card（上游决策卡的 id）和 takes（用到它的哪个结果）")
     for n, ex in enumerate(card.get("examples") or [], 1):
         if not isinstance(ex, dict) or not ex.get("case"):
@@ -504,7 +530,7 @@ def _known_options(folder: Path, cards, strict=False) -> dict[str, set[str]]:
     if not strict:
         for _, card in cards:
             if (isinstance(card, dict) and card.get("id") and card.get("status") == "confirmed"
-                    and not card.get("simulation_only")):
+                    and not card.get("simulation_only") and isinstance(card.get("actions", []), list)):
                 out.setdefault(str(card["id"]), {aid for aid, _ in action_ids(card)})
     return out
 
@@ -600,34 +626,51 @@ def merge(folder: Path) -> tuple[dict, list[str]]:
                 out.append(full)
         return out
 
-    # Functions: every hard rule and calculation, once. Preferences stay with their decision.
-    functions: dict[str, dict] = {}
-    raw_kind: dict[str, str] = {}
+    # Even in compatibility exports, text alone cannot identify a check. Reuse
+    # old short numbers only for the exact same contract within this project.
+    def signature(definition):
+        return dump({k: definition.get(k) for k in
+                     ("statement", "kind", "level", "reads", "applies_when", "exceptions")})
+
+    old_ids = {signature(f): f["id"] for f in approved.get("functions") or []
+               if isinstance(f, dict) and f.get("id")}
+    reserved = set(old_ids.values())
+    functions, first, criteria = {}, {}, {}
+    next_id = 1
     for card in cards:
+        refs = criteria[card["id"]] = {}
         for rel in _live(card.get("relations")):
             if rel.get("kind") == "preference":
                 continue
-            key = _norm(rel["statement"])
-            slot = functions.setdefault(key, {
-                "id": f"F{len(functions) + 1}", "statement": rel["statement"],
-                "kind": "check" if rel.get("kind") == "hard" else "calculation",
-                "reads": [], "level": rel.get("level"),
-                "applies_when": rel.get("applies_when") or {}, "exceptions": list(rel.get("exceptions") or []),
-                "used_by": [],
-            })
-            raw_kind.setdefault(key, rel.get("kind"))
-            if rel.get("level") != slot["level"]:
-                conflicts.append(f"规则“{rel['statement']}”层级不一致：{slot['level']}（{slot['used_by'][0]}），{rel.get('level')}（{card['id']}）")
-            if rel.get("kind") != raw_kind[key]:
-                conflicts.append(f"规则“{rel['statement']}”类别不一致：{raw_kind[key]}，{rel.get('kind')}（卡片 {card['id']}）")
-            for prop in to_class(card, rel.get("properties")):
-                if prop not in slot["reads"]:
-                    slot["reads"].append(prop)
-            for e in rel.get("exceptions") or []:
-                if e not in slot["exceptions"]:
-                    slot["exceptions"].append(e)
+            entry = {"statement": rel["statement"], "kind": "check" if rel.get("kind") == "hard" else "calculation",
+                     "reads": to_class(card, rel.get("properties")), "level": rel.get("level"),
+                     "applies_when": rel.get("applies_when") or {}, "exceptions": list(rel.get("exceptions") or [])}
+            key = signature(entry)
+            if key not in functions:
+                while f"F{next_id}" in reserved:
+                    next_id += 1
+                fid = old_ids.get(key) or f"F{next_id}"
+                reserved.add(fid)
+                functions[key] = {"id": fid, **entry, "used_by": []}
+            slot = functions[key]
+            previous = first.setdefault(_norm(rel["statement"]), slot)
+            for field, label in (("level", "层级"), ("kind", "类别")):
+                if entry[field] != previous[field]:
+                    conflicts.append(f"规则“{entry['statement']}”{label}不一致：{previous[field]}，{entry[field]}（卡片 {card['id']}）")
+            for token in (rel.get("id"), rel["statement"]):
+                if token:
+                    refs.setdefault(_norm(token), set()).add(slot["id"])
             if card["id"] not in slot["used_by"]:
                 slot["used_by"].append(card["id"])
+
+    def action_criteria(card, action):
+        result = []
+        for token in action.get("requires") or []:
+            matches = criteria[card["id"]].get(_norm(token), set())
+            if len(matches) != 1:
+                conflicts.append(f"{card['id']} 的提交条件“{token}”不唯一或缺失，请按条目 id 指定")
+            result.extend(sorted(matches))
+        return result
 
     # Action types: every live action, named by its id; two cards may name the same one.
     actions: dict[str, dict] = {}
@@ -642,7 +685,7 @@ def merge(folder: Path) -> tuple[dict, list[str]]:
                                  ("creates", [lookup.get(_norm(e), str(e)) for e in a.get("adds") or []]),
                                  ("outputs", [str(w) for w in a.get("writes") or []]),
                                  ("uses", [lookup.get(_norm(e), str(e)) for e in a.get("equipment") or []]),
-                                 ("criteria", [functions[_norm(r)]["id"] for r in a.get("requires") or [] if _norm(r) in functions])):
+                                 ("criteria", action_criteria(card, a))):
                 for v in value:
                     slot.setdefault(field, [])
                     if v not in slot[field]:

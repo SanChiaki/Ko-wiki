@@ -88,6 +88,8 @@ applies_to: [solution.CableReuseAssessment]
 依据为合成案例 EX-01 第一次复核记录。
 ```
 
+已有全局 Wiki 的 `type: method` 页面可以在通过 Wiki 校验后直接作为发布源，无须改动原页。给 `ontology publish 页面.md` 额外传 `--module solution --applies-to solution.CableReuseAssessment`，生成带原文摘要与 `from_source` 出处的独立快照。仅显式指定的页面会被读取，不跟随全局 Wiki 自动更新。
+
 `context` 通过 `role: output` 的 Link 和动作的 `outputs` 反查决策，返回定义、相关对象、动作、函数和适用的已锁定方法。没有返回候选时，先核实输出名和关系。它不会把未知解释成零，也不会从单个样本推断企业政策。
 
 ### 提出决策并留下依据
@@ -110,13 +112,13 @@ python3 -m kowiki decision show --dir "$D" --registry "$R" --project DEMO --id e
 ### 引入第二个业务
 
 ```sh
-python3 -m kowiki ontology compare "$E/detailed-design.yaml" --dir "$D" --registry "$R" --lock baseline
+python3 -m kowiki ontology compare "$E/design-candidate.yaml" --dir "$D" --registry "$R" --lock baseline
 python3 -m kowiki ontology publish "$E/detailed-design.yaml" --registry "$R" --version 1.0.0 --approved-by demo
 python3 -m kowiki ontology lock --dir "$D" --registry "$R" --lock design detailed-design@1.0.0
 python3 -m kowiki ontology context --dir "$D" --registry "$R" --lock design --object detailed-design.InstalledCable
 ```
 
-`compare` 用名称、别名和共同属性召回候选。它可能返回空集合。核对样例、身份、时间、单位、来源和写入权。决定直接引用、在业务内增加关联对象，还是把稳定的公共定义提炼到共享模块。两个相同的根数不能证明实物身份相同。已完成对齐的示例直接导入共享规格，具体实物与设计仍归详细设计模块。
+`compare` 用名称、别名和共同属性召回候选。它可能返回空集合。核对样例、身份、时间、单位、来源和写入权。决定直接引用、在业务内增加关联对象，还是把稳定的公共定义提炼到共享模块。两个相同的根数不能证明实物身份相同。对齐前的候选与已有规格共享截面积和导体材质，但每一根实物的身份不同。经核对的示例直接导入共享规格，具体实物与设计仍归详细设计模块。
 
 - 发布目录在 `modules/<模块>/<版本>.yaml` 和 `methods/<模块>.<页面>/<版本>.md` 保留历史。项目锁位于 `locks/<名称>.yaml`。版本使用 `x.y.z`，重复发布和覆盖已有锁都会被拒绝。
 - 修改专家建议可以只发 Method。修改详细设计属性只发详细设计模块。改变身份、含义或计量口径时，保留旧定义，规划映射和数据回放，再使用新的主版本。版本号由维护者给出，工具不自动判断语义兼容性。

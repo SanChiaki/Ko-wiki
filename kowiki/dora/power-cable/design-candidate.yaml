@@ -1,0 +1,10 @@
+# 对齐前的合成候选，供 compare 核对。它把一根实物和一种规格写到了一起。
+module: detailed-design
+objects:
+  DCPowerCable:
+    aliases: [电源线规格]
+    identity: 站点与现场线缆编号
+    properties:
+      cross_section: {type: number, unit: mm²}
+      conductor_material: {type: string}
+      actual_length: {type: number, unit: m}

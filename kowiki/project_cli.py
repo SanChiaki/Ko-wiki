@@ -18,6 +18,8 @@ def configure(sub):
     publish.add_argument("source", type=Path)
     publish.add_argument("--version", required=True)
     publish.add_argument("--approved-by", required=True)
+    publish.add_argument("--module", help="绑定已有 Wiki method 页面时指定模块")
+    publish.add_argument("--applies-to", action="append", help="已有 Wiki method 页面的适用对象，可多次指定")
     lock = commands.add_parser("lock", help="创建只写一次的项目版本锁")
     lock.add_argument("modules", nargs="+", metavar="module@x.y.z")
     lock.add_argument("--method", action="append", default=[], metavar="module.id@x.y.z")
@@ -86,7 +88,8 @@ def execute(args):
     if args.command == "decision":
         return decision_data(args)
     if args.operation == "publish":
-        target = registry.publish(args.registry, args.source, args.version, args.approved_by)
+        target = registry.publish(args.registry, args.source, args.version, args.approved_by,
+                                  module=args.module, applies_to=args.applies_to)
         return {"published": str(target)}
     if args.operation == "lock":
         target = registry.lock_project(args.dir, args.registry, args.lock, args.modules, args.method)

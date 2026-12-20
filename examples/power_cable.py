@@ -48,12 +48,14 @@ def check_quantity(row):
     result = row["result"]
     demand, existing, verified = (facts.get(k) for k in ("required_quantity", "existing_quantity", "verified_quantity"))
     reuse = result.get("reuse_quantity")
-    if not all(type(x) is int and x >= 0 for x in (demand, existing, verified, reuse)):
+    if not all(type(x) is int and x >= 0 for x in (demand, reuse)) or reuse > demand:
         return False
-    return (facts.get("reuse_permission") in ("允许", "禁止") and
-            (facts["reuse_permission"] == "允许" or reuse == 0) and
-            reuse <= verified <= existing and reuse <= demand and
-            result.get("new_quantity") == new_quantity({**facts, "reuse_quantity": reuse}))
+    if result.get("new_quantity") != new_quantity({**facts, "reuse_quantity": reuse}):
+        return False
+    if facts.get("reuse_permission") == "禁止":
+        return reuse == 0
+    return (facts.get("reuse_permission") == "允许" and
+            all(type(x) is int and x >= 0 for x in (existing, verified)) and reuse <= verified <= existing)
 
 
 def run(folder):

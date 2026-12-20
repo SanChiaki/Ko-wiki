@@ -1,6 +1,7 @@
 """Four definition kinds. Decisions use ordinary object properties and links."""
 from __future__ import annotations
 
+import math
 from difflib import SequenceMatcher
 from graphlib import TopologicalSorter
 
@@ -44,7 +45,7 @@ def entries(data: dict, section: str) -> list:
 def values_match(value, kind: str) -> bool:
     return {
         "string": text(value), "boolean": type(value) is bool, "integer": type(value) is int,
-        "number": type(value) in (int, float), "array": isinstance(value, list),
+        "number": type(value) is int or (type(value) is float and math.isfinite(value)), "array": isinstance(value, list),
         "object": isinstance(value, dict), None: True,
     }.get(kind, False)
 
@@ -55,14 +56,18 @@ class Catalog:
     def __init__(self, modules: dict, methods: dict):
         self.modules = modules
         self.methods = methods
-        self.objects, self.actions, self.functions, self.links = {}, {}, {}, []
-        self.fields = {}
+        self.objects: dict[str, dict] = {}
+        self.actions: dict[str, dict] = {}
+        self.functions: dict[str, dict] = {}
+        self.links: list[dict] = []
+        self.fields: dict[str, dict] = {}
         parents = {}
         dependencies = {}
         for module, data in modules.items():
             require(not ({"jobs", "principles", "decisions", "decision_order", "rules", "classes"} & data.keys()),
                     f"{module} 仍有旧定义，请先运行 dora migrate")
             imports = data.get("imports", {})
+            require(isinstance(imports, dict), f"{module} 的 imports 应为映射")
             dependencies[module] = set(imports)
             for dep, version in imports.items():
                 require(dep in modules and modules[dep].get("version") == version, f"{module} 缺少 {dep}@{version}")
@@ -71,6 +76,7 @@ class Catalog:
             for name, obj in objects.items():
                 oid = qualify(module, local(name))
                 require(isinstance(obj, dict), f"{oid} 应为对象定义")
+                names(obj.get("aliases", []), oid + ".aliases")
                 self.objects[oid] = obj
                 bases = obj.get("is_a", [])
                 bases = [bases] if isinstance(bases, str) else names(bases, oid + ".is_a")
@@ -89,13 +95,14 @@ class Catalog:
             require(oid in self.objects, f"缺少父对象 {oid}")
             fields = self.objects[oid].get("properties", {})
             require(isinstance(fields, dict), f"{oid}.properties 应为映射")
-            merged = {}
+            merged: dict[str, dict] = {}
             for props in [*(self.fields[base] for base in parents[oid]), fields]:
                 for name, spec in props.items():
                     local(name)
                     require(isinstance(spec, dict), f"{oid}.{name} 需要属性定义")
                     require(spec.get("type") in (None, "string", "boolean", "integer", "number", "array", "object"),
                             f"{oid}.{name} 未知类型")
+                    require(type(spec.get("required", False)) is bool, f"{oid}.{name} 的 required 应是布尔值")
                     require(name not in merged or spec == merged[name], f"{oid} 不能覆盖继承的属性 {name}")
                     merged[name] = spec
             self.fields[oid] = merged
@@ -112,6 +119,13 @@ class Catalog:
         for link in self.links:
             for side in ("from", "to"):
                 require(link[side] in self.objects, f"链接 {link['name']} 未知对象 {link[side]}")
+            required = link.get("fields", {})
+            require(isinstance(required, dict), "链接 fields 应声明读取的字段与单位")
+            available = self.fields[link["to"]]
+            for name, unit in required.items():
+                require(name in available, f"链接 {link['name']} 引用未知属性 {link['to']}.{name}")
+                expected = available[name].get("unit")
+                require(not unit or not expected or unit == expected, f"属性 {link['to']}.{name} 单位不符")
         for oid, obj in self.objects.items():
             owner = oid.split(".")[0]
             for section, target in (("actions", self.actions), ("functions", self.functions)):
@@ -169,7 +183,7 @@ class Catalog:
             for link in self.links:
                 if link.get("role") == "output" and link["to"] == target:
                     todo.append(link["from"])
-            for oid, obj in self.objects.items():
+            for oid in self.objects:
                 if any(target in self.actions[a].get("outputs", []) for a in self.binding(oid, "actions")):
                     todo.append(oid)
         return [self.context(oid) for oid in sorted(seen)
@@ -178,10 +192,14 @@ class Catalog:
     def candidates(self, draft: dict) -> list[dict]:
         """Recall by names, aliases and fields. No automatic identity or mapping."""
         result = []
-        for name, obj in draft.get("objects", {}).items():
+        require(isinstance(draft.get("objects"), dict), "草案缺少对象定义")
+        for name, obj in draft["objects"].items():
             local(name)
-            query = {name, *obj.get("aliases", [])}
+            require(isinstance(obj, dict), f"{name} 需要对象定义")
+            query = {name, *names(obj.get("aliases", []), "aliases")}
             fields = obj.get("properties", {})
+            require(isinstance(fields, dict) and all(text(k) and isinstance(s, dict) for k, s in fields.items()),
+                    f"{name} 需要属性映射")
             for oid, candidate in self.objects.items():
                 shared = sorted(fields.keys() & self.fields[oid].keys())
                 labels = {oid.partition(".")[2], *candidate.get("aliases", [])}

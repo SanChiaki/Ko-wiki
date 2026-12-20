@@ -7,18 +7,17 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-
-import yaml
 from pathlib import Path
 
-from . import acquisition
+import yaml
+
+from . import acquisition, project_cli
 from . import dashboard as dashboard_mod
 from . import dora as dora_mod
 from . import graph as graph_mod
 from . import home as home_mod
 from . import infer as infer_mod
 from . import lint as lint_mod
-from . import project_cli
 from .core import KB
 from .search import search
 from .validate import has_errors, validate

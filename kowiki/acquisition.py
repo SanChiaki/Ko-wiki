@@ -1,16 +1,16 @@
 """Project-local DORA proposals. Cards are acquisition evidence, never a runtime plan."""
 from __future__ import annotations
 
-from copy import deepcopy
 import shutil
 import tempfile
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
 
 from . import dora
 from .ontology import local, names, qualify, require, text
-from .registry import digest, dump, identifier, read_yaml
+from .registry import digest, dump, identifier
 
 
 def _stable(value) -> str:
@@ -85,6 +85,8 @@ class Proposal:
         self.module = identifier(module)
         self.issues, self.notes, self.local_rules = [], [], []
         self.methods, self.provenance = {}, {}
+        self.legacy_functions = {}
+        self.types = {}
         self.jobs = jobs
         self.old = {d["id"]: d for d in jobs.get("decisions") or base.get("decisions") or []}
         self.objects = deepcopy(base.get("objects") or base.get("classes") or knowledge.get("classes") or {})
@@ -92,17 +94,25 @@ class Proposal:
         self.imports = base.get("imports") or {}
         self.functions, self.actions = {}, {}
         self.originals = {"ontology": base, "jobs": jobs, "knowledge": knowledge}
+        if any(source.get("simulation_only") for source in self.originals.values()):
+            self.issues.append("输入含模拟材料，不能用于正式发布")
         self.aliases = dora._class_lookup(self.objects)
         self.seen = set()
 
     def _link(self, name, start, end, **extra):
-        if not any((x["name"], x["from"], x["to"], x.get("as_role")) ==
-                   (name, start, end, extra.get("as_role")) for x in self.links):
-            self.links.append({"name": name, "from": start, "to": end, **extra})
+        for link in self.links:
+            if (link["name"], link["from"], link["to"], link.get("as_role")) != (
+                    name, start, end, extra.get("as_role")):
+                continue
+            if any(link.get(k) != v for k, v in extra.items()):
+                self.issues.append(f"链接 {start} → {end} ({name}) 与已有定义或限定条件不同")
+            return
+        self.links.append({"name": name, "from": start, "to": end, **extra})
 
     def _input(self, card, obj, oid, roles):
         cls = roles[dora._norm(obj["name"])]
-        self._link("assesses", oid, cls, role="input", as_role=obj["name"])
+        fields_read = {k["name"]: k.get("unit") or None for k in obj.get("keys") or []}
+        self._link("assesses", oid, cls, role="input", as_role=obj["name"], fields=fields_read)
         if "." in cls:  # imported definition belongs to its owner
             return
         if cls not in self.objects:
@@ -121,8 +131,9 @@ class Proposal:
         oid = local(card.get("object_type") or cid)
         require(oid not in self.seen, f"两张卡指向同一个决策 {oid}，请先合并访谈意见")
         self.seen.add(oid)
+        self.types[cid] = oid
         before = len(self.issues)
-        if card.get("simulation_only"):
+        if card.get("simulation_only") or any(source.get("simulation_only") for source in self.originals.values()):
             self.issues.append(f"{cid} 是模拟访谈，不能用于正式发布")
         if oid in self.objects and self.objects[oid].get("role") != "decision":
             raise ValueError(f"决策 {oid} 与现有资源同名，请指定独立的 object_type")
@@ -223,6 +234,17 @@ class Proposal:
         }
         changed = [k for k, (a, b) in fields.items() if a and a != b]
         extras = set(old) - {"id", "element", "what", "why", "who", "where", "how", "depends_on"}
+        sections = {"what": {"question", "done_when", "options"}, "why": {"principle", "goal"},
+                    "where": {"reads", "objects", "functions"},
+                    "how": {"choose", "examples", "bottom_lines", "prefer"}}
+        for section, keys in sections.items():
+            extras.update(f"{section}.{k}" for k in old.get(section, {}) if k not in keys)
+        objects = [{"name": o["name"], "class": o.get("class") or "",
+                    "keys": [{k: item[k] for k in ("name", "source") if item.get(k)}
+                             for item in o.get("keys") or []]} for o in dora._live(card.get("objects"))]
+        old_objects = old.get("where", {}).get("objects")
+        if old_objects is not None and old_objects != objects:
+            changed.append("where.objects")
         if changed or extras:
             self.issues.append(f"{card['id']} 的旧版有差异或手工补充，核对 {', '.join(sorted(set(changed) | extras))}")
             return old
@@ -231,13 +253,31 @@ class Proposal:
     def _carry_over(self):
         base = self.originals["ontology"]
         # Never silently discard legacy-only definitions or annotations.
+        def same_rule(old, candidate):
+            return (all(candidate.get(k) == old.get(k) for k in ("statement", "kind", "level"))
+                    and all((candidate.get(k) or empty) == (old.get(k) or empty)
+                            for k, empty in (("reads", []), ("applies_when", {}), ("exceptions", []))))
         for kind, target in (("functions", self.functions), ("actions", self.actions)):
             for item in base.get(kind) or []:
                 key = item["id"]
                 if item.get("level") == "project":
                     self.local_rules.append({"legacy_id": key, "constraint": item})
                     continue
+                if kind == "functions" and item.get("used_by") and self.provenance:
+                    matches = [k for k, f in target.items() if same_rule(item, f)
+                               and f["source"]["card"] in item["used_by"]]
+                    if not matches:
+                        self.issues.append(f"旧函数 {key} 无等价定义，请核对条件和范围")
+                    else:
+                        self.legacy_functions[key] = matches
+                        self.notes.append(f"旧函数 {key} 对应 {'、'.join(matches)}，按原版本解读旧记录")
+                    continue
                 if key in target:
+                    if kind == "actions":
+                        mapped = {k for old_id in item.get("criteria", [])
+                                  for k in self.legacy_functions.get(old_id, [old_id])}
+                        if mapped != set(target[key].get("criteria", [])):
+                            self.issues.append(f"动作 {key} 的提交条件与旧版不同，须核对")
                     if any(target[key].get(k) != v for k, v in item.items()
                            if k not in ("sources", "source", "used_by", "criteria") and v):
                         self.issues.append(f"已发布 {kind} {key} 与访谈不同，原定义见 review.yaml")
@@ -245,9 +285,7 @@ class Proposal:
                 if self.provenance and item.get("used_by"):
                     # Never treat the old positional F-number as today's function.
                     self.notes.append(f"旧 {kind} {key} 及其引用见 review.yaml，按原版本解读")
-                    if kind == "actions" or not any(f.get("statement") == item.get("statement")
-                                                   for f in target.values()):
-                        self.issues.append(f"核对未匹配的旧 {kind} {key}")
+                    self.issues.append(f"核对未匹配的旧 {kind} {key}")
                     continue
                 target[key] = item
         for cid, old in self.old.items():
@@ -257,6 +295,7 @@ class Proposal:
             what, why = old.get("what") or {}, old.get("why") or {}
             card = {"id": cid, "decision": what.get("question") or old.get("decision") or cid,
                     "done_when": what.get("done_when"), "principle": why.get("principle")}
+            self.types[cid] = cid
             self.objects[cid] = {
                 "role": "decision", "description": card["decision"],
                 "properties": {"conclusion": {"type": "string", "required": True}},
@@ -267,11 +306,18 @@ class Proposal:
 
     def render(self) -> dict[str, str]:
         self._carry_over()
+        for cid, evidence in self.provenance.items():
+            for upstream in evidence["card"].get("depends_on") or []:
+                source = self.types.get(upstream["card"])
+                if source:
+                    self._link("uses_result", self.types[cid], source, role="input", takes=upstream.get("takes"))
+                else:
+                    self.notes.append(f"{cid} 使用 {upstream['card']} 的结果，可在下次访谈或项目内核对")
         base = self.originals["ontology"]
         if base.get("rules") or base.get("relations"):
             self.issues.append("旧 rules / relations 原样保存在 review.yaml，请逐项核对适用范围")
         if base.get("review_required"):
-            self.issues.extend(base["review_required"])
+            self.issues.extend(names(base["review_required"], "review_required"))
         if not self.objects:
             self.issues.append("没有可用定义，检查卡片的确认状态")
         onto = {"module": self.module, "imports": self.imports,
@@ -279,7 +325,8 @@ class Proposal:
                 "functions": list(self.functions.values()), "actions": list(self.actions.values())}
         if self.issues:
             onto["review_required"] = self.issues
-        review = {"inputs": self.originals, "confirmed": self.provenance, "project_only": self.local_rules}
+        review = {"inputs": self.originals, "confirmed": self.provenance, "project_only": self.local_rules,
+                  "legacy_function_ids": self.legacy_functions}
         report = [
             f"# {self.module} 本体提案", "",
             f"确认卡 {len(self.provenance)} 张，Method {len(self.methods)} 篇，项目限定条目 {len(self.local_rules)} 项。",
@@ -303,19 +350,15 @@ class Proposal:
 def propose(folder: Path, module: str | None = None) -> dict[str, str]:
     """No writes. All files in the result are local candidates for review."""
     def read(name):
-        path = folder / name
-        if not path.exists():
-            return {}
-        data = read_yaml(path.read_text(encoding="utf-8"))
-        require(isinstance(data, dict), f"{path} 应为映射")
-        return data
+        return dora._read_yaml(folder / name)
 
     base, jobs = read(dora.APPROVED), read(dora.JOBS)
     require(not module or module == base.get("module", module), "模块名与现有定义不同，请先核对所有权")
     proposal = Proposal(module or base.get("module", "business"), base, jobs, read(dora.LEGACY_KNOWLEDGE))
     for path, card in dora.load(folder):
         errors = [str(p) for p in dora.check_card(path, card) if p.level == "error"]
-        require(not errors, "\n".join(errors))
+        if errors or not isinstance(card, dict):
+            raise ValueError("\n".join(errors))
         if card.get("status") == "confirmed":
             proposal.add(card)
     return proposal.render()
