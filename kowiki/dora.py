@@ -1,4 +1,7 @@
-"""DORA decision cards: check them, and merge confirmed cards into the project's ontology and job layer.
+"""DORA input validation and backward-compatible two-file export.
+
+New projects use acquisition.propose() for ontology objects and Markdown
+methods. The legacy merge() API below is retained for existing integrations.
 
 Two layers, two files, aligned with Palantir's ontology:
 
@@ -28,6 +31,7 @@ from pathlib import Path
 import yaml
 
 from .core import ID_PATTERN, Problem
+from .registry import read_yaml
 
 CARDS_DIR = "cards"
 RECORDS_DIR = "records"
@@ -73,7 +77,7 @@ def load(folder: Path) -> list[tuple[Path, object]]:
     cards = []
     for path in sorted((folder / CARDS_DIR).glob("*.yaml")):
         try:
-            cards.append((path, yaml.safe_load(path.read_text(encoding="utf-8"))))
+            cards.append((path, read_yaml(path.read_text(encoding="utf-8"))))
         except yaml.YAMLError as exc:
             cards.append((path, exc))
     return cards
@@ -82,7 +86,7 @@ def load(folder: Path) -> list[tuple[Path, object]]:
 def _read_yaml(path: Path) -> dict:
     if not path.exists():
         return {}
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = read_yaml(path.read_text(encoding="utf-8"))
     return data if isinstance(data, dict) else {}
 
 
@@ -281,6 +285,16 @@ def check_card(path: Path, card) -> list[Problem]:
         err("card-id", "id 必须由小写字母、数字、连字符组成")
     elif cid != path.stem:
         err("card-id", f"id {cid} 和文件名 {path.stem} 不一致")
+    for field in ("objects", "links", "relations", "actions", "depends_on", "examples", "impacts", "open_questions"):
+        if card.get(field) is not None and not isinstance(card[field], list):
+            err("card-field", f"{field} 必须是列表")
+    for field in ("object_type", "method"):
+        if field in card and not isinstance(card[field], str):
+            err("card-field", f"{field} 应为文本")
+    if "result_properties" in card and not isinstance(card["result_properties"], dict):
+        err("card-field", "result_properties 应为属性映射")
+    if out:
+        return out
     if not card.get("decision"):
         err("card-field", "缺少 decision")
     for field in ("goal", "principle", "persuade"):
@@ -299,6 +313,7 @@ def check_card(path: Path, card) -> list[Problem]:
             err("card-confirm", "已确认的卡片必须写 confirmed_on")
 
     known: set[str] = set()
+    relation_ids = set()
     for section, required in SECTIONS.items():
         items = card.get(section) or []
         if not isinstance(items, list):
@@ -309,6 +324,10 @@ def check_card(path: Path, card) -> list[Problem]:
             if not isinstance(item, dict):
                 err("card-field", f"{label} 必须是映射")
                 continue
+            for key in ("aliases", "objects", "properties", "reads", "writes", "requires", "edits", "adds", "equipment", "exceptions"):
+                if item.get(key) is not None and not isinstance(item[key], list):
+                    err("card-field", f"{label}.{key} 必须是列表")
+                    return out
             if not item.get(required):
                 err("card-field", f"{label} 缺少 {required}")
             if section == "actions" and not item.get("when"):
@@ -324,6 +343,11 @@ def check_card(path: Path, card) -> list[Problem]:
                 if not isinstance(keys, list) or not all(isinstance(k, dict) and k.get("name") for k in keys):
                     err("card-field", f"{label} 的 keys 每一项都要有 name")
             if section == "relations":
+                if item.get("id"):
+                    if str(item["id"]) in relation_ids:
+                        err("card-relation-id", f"{label} 的 id 重复")
+                    if item.get("verdict") != "removed":
+                        relation_ids.add(str(item["id"]))
                 if item.get("kind") not in KIND:
                     err("card-enum", f"{label} 的 kind 必须是 {' / '.join(KIND)}")
                 if item.get("level") not in LEVEL:
@@ -373,7 +397,7 @@ def check_card(path: Path, card) -> list[Problem]:
                     err("card-action-id", f"actions[{n}] 的 id {act['id']} 在这张卡里出现了两次")
                 seen_ids.add(str(act["id"]))
             for req in act.get("requires") or []:
-                if _norm(req) not in statements:
+                if _norm(req) not in statements and str(req) not in relation_ids:
                     warn("card-requires", f"actions[{n}] 的 requires 写了“{req}”，这张卡的 relations 里没有这一句")
     for section in ("relations", "actions"):
         for n, item in enumerate(card.get(section) or [], 1):
@@ -399,13 +423,14 @@ def check(folder: Path) -> tuple[list[Problem], dict]:
     try:
         knowledge = load_classes(folder)
         links = load_links(folder)
+        imports = _read_yaml(folder / APPROVED).get("imports") or {}
         if legacy_pending(folder):
             problems.append(Problem("info", "ontology-legacy", LEGACY_KNOWLEDGE, f"对象类型还放在 {LEGACY_KNOWLEDGE}：下次 dora merge 会把它们并进 {APPROVED} 的 objects，批准后可以删掉这个文件"))
         if old_format(folder):
             problems.append(Problem("info", "ontology-old-format", APPROVED, f"{APPROVED} 还是旧格式（classes、rules、decisions 在一起）：下次 dora merge 会写出新格式，本体只留对象、链接、动作、函数，决策搬到 {JOBS}"))
     except yaml.YAMLError as exc:
         problems.append(Problem("error", "ontology-yaml", APPROVED, f"YAML 解析失败：{exc}"))
-        knowledge, links = {}, []
+        knowledge, links, imports = {}, [], {}
     try:
         has_jobs = (folder / JOBS).exists()
         principles = load_principles(folder)
@@ -420,13 +445,17 @@ def check(folder: Path) -> tuple[list[Problem], dict]:
                 problems.append(Problem("warning", "ontology-is-a", APPROVED, f"对象类型“{name}”写了 is_a: {parent}，但本体里没有“{parent}”"))
     for link in links:
         for end in ("from", "to"):
-            if knowledge is not None and _norm(link.get(end)) not in lookup:
+            target = str(link.get(end))
+            if "." in target and target.partition(".")[0] in imports:
+                continue  # the exact external class is checked against the registry before release
+            if knowledge is not None and _norm(target) not in lookup:
                 problems.append(Problem("warning", "ontology-link", APPROVED, f"链接类型“{link.get('name')}”的 {end} 是“{link.get(end)}”，本体里没有这个对象类型"))
     if not cards:
         problems.append(Problem("warning", "card-none", str(folder / CARDS_DIR), "没有找到决策卡"))
     for path, card in cards:
-        problems += check_card(path, card)
-        if not isinstance(card, dict):
+        current = check_card(path, card)
+        problems += current
+        if not isinstance(card, dict) or any(p.level == "error" for p in current):
             continue
         cid = card.get("id")
         if isinstance(cid, str):
@@ -449,9 +478,9 @@ def check(folder: Path) -> tuple[list[Problem], dict]:
             problems.append(Problem("warning", "job-gap", path.name, f"{JOBS} 里没有总原则“{card['principle']}”：问清后提议补进 principles"))
     ids = set(seen)
     for path, card in cards:
-        if isinstance(card, dict):
-            for dep in card.get("depends_on") or []:
-                if isinstance(dep, dict) and dep.get("card") and dep["card"] not in ids:
+        if isinstance(card, dict) and isinstance(card.get("depends_on"), list):
+            for dep in card["depends_on"]:
+                if isinstance(dep, dict) and dep.get("card") and str(dep["card"]) not in ids:
                     problems.append(Problem("warning", "card-depends", path.name, f"依赖的决策卡 {dep['card']} 还不存在：这是一个还没访谈的决策点"))
     problems += check_records(folder, cards)
     return problems, summary
@@ -466,7 +495,7 @@ def _known_options(folder: Path, cards) -> dict[str, set[str]]:
         if isinstance(d, dict) and d.get("id"):
             out.setdefault(str(d["id"]), set()).update(str(x) for x in ((d.get("what") or {}).get("options") or []))
     for _, card in cards:
-        if isinstance(card, dict) and card.get("id"):
+        if isinstance(card, dict) and card.get("id") and card.get("status") == "confirmed":
             out.setdefault(str(card["id"]), set()).update(aid for aid, _ in action_ids(card))
     return out
 
@@ -475,7 +504,7 @@ def load_records(folder: Path) -> list[tuple[Path, object]]:
     out = []
     for path in sorted((folder / RECORDS_DIR).glob("*.yaml")):
         try:
-            out.append((path, yaml.safe_load(path.read_text(encoding="utf-8"))))
+            out.append((path, read_yaml(path.read_text(encoding="utf-8"))))
         except yaml.YAMLError as exc:
             out.append((path, exc))
     return out

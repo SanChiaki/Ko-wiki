@@ -586,7 +586,7 @@ class DoraTests(unittest.TestCase):
 
     def test_merge_refuses_broken_cards(self):
         self.card("bad", "id: other\ndecision: d\nstatus: draft\n")
-        code, _ = run("dora", "merge", "--dir", str(self.dir))
+        code, _ = run("dora", "merge", "--legacy", "--dir", str(self.dir))
         self.assertEqual(code, 2)
         self.assertFalse((self.dir / "ontology.draft.yaml").exists())
         self.assertFalse((self.dir / "jobs.draft.yaml").exists())
@@ -626,7 +626,7 @@ relations:
     verdict: added
 actions: []
 """)
-        code, out = run("dora", "merge", "--dir", str(self.dir))
+        code, out = run("dora", "merge", "--legacy", "--dir", str(self.dir))
         self.assertEqual(code, 0)
         onto = yaml.safe_load((self.dir / "ontology.draft.yaml").read_text(encoding="utf-8"))
         jobs = yaml.safe_load((self.dir / "jobs.draft.yaml").read_text(encoding="utf-8"))
@@ -651,10 +651,10 @@ actions: []
 
     def test_merge_diffs_against_approved_version(self):
         import yaml
-        run("dora", "merge", "--dir", str(self.dir))
+        run("dora", "merge", "--legacy", "--dir", str(self.dir))
         (self.dir / "ontology.draft.yaml").rename(self.dir / "ontology.yaml")
         (self.dir / "jobs.draft.yaml").rename(self.dir / "jobs.yaml")
-        code, out = run("dora", "merge", "--dir", str(self.dir))
+        code, out = run("dora", "merge", "--legacy", "--dir", str(self.dir))
         onto = yaml.safe_load((self.dir / "ontology.draft.yaml").read_text(encoding="utf-8"))
         jobs = yaml.safe_load((self.dir / "jobs.draft.yaml").read_text(encoding="utf-8"))
         self.assertEqual((onto["version"], jobs["version"]), (2, 2))

@@ -7,8 +7,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+
+import yaml
 from pathlib import Path
 
+from . import acquisition
 from . import dashboard as dashboard_mod
 from . import dora as dora_mod
 from . import graph as graph_mod
@@ -184,6 +187,30 @@ def cmd_init(args) -> int:
 
 def cmd_dora(args) -> int:
     folder = Path(args.dir)
+    if not folder.is_dir():
+        print(f"找不到项目目录 {folder}", file=sys.stderr)
+        return 2
+    if args.action == "migrate" or (args.action == "merge" and not args.legacy
+                                     and not (folder / dora_mod.JOBS).exists()
+                                     and not (folder / dora_mod.LEGACY_KNOWLEDGE).exists()):
+        try:
+            files = acquisition.propose(folder, args.module)
+            output = args.out or (folder / "proposal" if args.action == "merge" else None)
+            if output:
+                acquisition.write_proposal(output, files)
+            if args.json:
+                _emit({"preview": output is None, "path": str(output) if output else None,
+                       "files": list(files), "report": files["report.md"]})
+            else:
+                print(files["report.md"])
+                print(f"已写入评审目录 {output}" if output else "只读预览。用 --out 指定新的评审目录。")
+            return 0
+        except (ValueError, yaml.YAMLError, OSError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+    if args.action == "merge" and (args.module or args.out):
+        print("旧项目请用 dora migrate --out 导出新的本体与 Method。", file=sys.stderr)
+        return 2
     if not (folder / dora_mod.CARDS_DIR).is_dir():
         print(f"找不到 {folder / dora_mod.CARDS_DIR}：决策卡放在项目的 dora/cards/ 下，或用 --dir 指定。模板见 kowiki/dora/", file=sys.stderr)
         return 2
@@ -265,8 +292,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-record", action="store_true", help="不把今天的快照写进 derived/history.jsonl")
     p.set_defaults(func=cmd_dashboard)
 
-    p = sub.add_parser("dora", help="DORA 决策卡：check 检查卡片和作业记录，并做双源校验分类；merge 把已确认的卡片合并成本体草稿和作业层草稿")
-    p.add_argument("action", choices=["check", "merge"])
+    p = sub.add_parser("dora", help="检查访谈卡片，生成本体与 Method 提案，预览旧项目迁移")
+    p.add_argument("action", choices=["check", "merge", "migrate"])
+    p.add_argument("--module", help="新模块名，默认取自 ontology.yaml 或 business")
+    p.add_argument("--out", type=Path, help="评审目录，migrate 省略时只读预览")
+    p.add_argument("--legacy", action="store_true", help="兼容导出旧双文件草稿")
     p.add_argument("--dir", default="dora", help="项目里放决策卡的目录（默认 ./dora，卡片在它的 cards/ 下）")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_dora)

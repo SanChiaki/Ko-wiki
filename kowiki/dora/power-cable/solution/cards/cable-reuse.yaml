@@ -1,0 +1,79 @@
+# 纯合成演示，不代表任何企业的技术规定或审批。
+id: cable-reuse
+object_type: CableReuseAssessment
+decision: 方案中计划利旧多少电源线，预计新增多少？
+done_when: 给出有依据的数量，或解释待核事项及影响范围。
+status: confirmed
+confirmed_by: [example-reviewer]
+confirmed_on: '2026-01-01'
+goal: 在可用资源和改造风险之间权衡
+persuade: 方案评审人
+method: |
+  客户许可与现场适配要分别核实。设备台数不直接等于用线需求，
+  现网数量也不等于可利旧数量。先确认规格、范围、版本和去重依据。
+  许可不明时保留未知。明确禁止时，技术合格的线缆也不能计入利旧。
+  设计阶段要逐根核实。这里的估算不能作为采购批准。
+result_properties:
+  conclusion: {type: string, required: true}
+  reuse_quantity: {type: integer, unit: 根}
+  new_quantity: {type: integer, unit: 根}
+impacts: [MaterialEstimate]
+objects:
+  - name: 现有资源
+    class: CableResourceSummary
+    keys:
+      - {name: existing_quantity, unit: 根, source: 资源汇总表}
+      - {name: verified_quantity, unit: 根, source: 同范围的核验记录}
+      - {name: reuse_permission, source: 客户要求及其版本}
+    basis: doc
+    ref: 示例资源表第 1 行
+    verdict: ok
+  - name: 目标配置
+    class: SolutionItem
+    keys:
+      - {name: required_quantity, unit: 根, source: 设计需求核算表}
+    basis: doc
+    ref: 示例配置表第 1 行
+    verdict: ok
+relations:
+  - id: quantity
+    statement: 需求量和允许计入的利旧量均已核实，单位和范围一致，且数量无冲突
+    properties: [目标配置.required_quantity, 现有资源.verified_quantity, 现有资源.reuse_permission]
+    kind: hard
+    level: company
+    basis: expert
+    verdict: added
+  - id: gap
+    statement: 在适用范围内，预计新增量等于需求量减去计入的利旧量，最低为零
+    kind: calculation
+    level: company
+    applies_when: {用途: 数量估算}
+    properties: [目标配置.required_quantity, 现有资源.verified_quantity]
+    exceptions: [来源或单位未核实则不能计算]
+    basis: doc
+    ref: 合成示例说明第 2 条
+    verdict: ok
+  - id: preference
+    statement: 可优先考虑经核实且获准利旧的资源，结合施工风险取舍
+    kind: preference
+    level: company
+    basis: expert
+    verdict: added
+actions:
+  - id: estimate
+    when: 已确认数量和适用条件
+    do: 提交估算及理由
+    writes: [电源线工程量估算]
+    requires: [quantity]
+    only_outputs: true
+    basis: expert
+    verdict: added
+  - id: request-review
+    when: 任一关键事实未明确
+    do: 记录待核依据和影响范围
+    writes: [方案待确认事项]
+    only_outputs: true
+    basis: expert
+    verdict: added
+examples:
+  - {case: EX-01, chose: request-review, note: 现场记录为空，不能解释为零根。}
