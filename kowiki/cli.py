@@ -211,10 +211,10 @@ def cmd_dora(args) -> int:
     if args.action == "merge" and (args.module or args.out):
         print("旧项目请用 dora migrate --out 导出新的本体与 Method。", file=sys.stderr)
         return 2
-    if not (folder / dora_mod.CARDS_DIR).is_dir():
+    if not (folder / dora_mod.CARDS_DIR).is_dir() and not (args.action == "check" and (folder / "records").is_dir()):
         print(f"找不到 {folder / dora_mod.CARDS_DIR}：决策卡放在项目的 dora/cards/ 下，或用 --dir 指定。模板见 kowiki/dora/", file=sys.stderr)
         return 2
-    problems, summary = dora_mod.check(folder)
+    problems, summary = dora_mod.check(folder, strict=args.strict, registry=args.registry)
     if args.action == "merge":
         if has_errors(problems):
             for p in problems:
@@ -296,6 +296,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=["check", "merge", "migrate"])
     p.add_argument("--module", help="新模块名，默认取自 ontology.yaml 或 business")
     p.add_argument("--out", type=Path, help="评审目录，migrate 省略时只读预览")
+    p.add_argument("--strict", action="store_true", help="严格检查项目作用域、来源、动作与前提")
+    p.add_argument("--registry", type=Path, help="版本锁对应的本地发布目录")
     p.add_argument("--legacy", action="store_true", help="兼容导出旧双文件草稿")
     p.add_argument("--dir", default="dora", help="项目里放决策卡的目录（默认 ./dora，卡片在它的 cards/ 下）")
     p.add_argument("--json", action="store_true")

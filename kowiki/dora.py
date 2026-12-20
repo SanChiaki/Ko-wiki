@@ -32,6 +32,7 @@ import yaml
 
 from .core import ID_PATTERN, Problem
 from .registry import read_yaml
+from .decisions import Book, read_records
 
 CARDS_DIR = "cards"
 RECORDS_DIR = "records"
@@ -415,7 +416,7 @@ def check_card(path: Path, card) -> list[Problem]:
     return out
 
 
-def check(folder: Path) -> tuple[list[Problem], dict]:
+def check(folder: Path, *, strict=False, registry=None) -> tuple[list[Problem], dict]:
     problems: list[Problem] = []
     seen: dict[str, str] = {}
     summary: dict[str, dict] = {}
@@ -482,94 +483,44 @@ def check(folder: Path) -> tuple[list[Problem], dict]:
             for dep in card["depends_on"]:
                 if isinstance(dep, dict) and dep.get("card") and str(dep["card"]) not in ids:
                     problems.append(Problem("warning", "card-depends", path.name, f"依赖的决策卡 {dep['card']} 还不存在：这是一个还没访谈的决策点"))
-    problems += check_records(folder, cards)
+    problems += check_records(folder, cards, strict=strict, registry=registry)
     return problems, summary
 
 
 # ---- records ---------------------------------------------------------------------------------
 
-def _known_options(folder: Path, cards) -> dict[str, set[str]]:
-    """Decision id -> the action type ids it can choose, from the approved job layer and the cards."""
-    out: dict[str, set[str]] = {}
-    for d in _read_yaml(folder / JOBS).get("decisions") or []:
-        if isinstance(d, dict) and d.get("id"):
-            out.setdefault(str(d["id"]), set()).update(str(x) for x in ((d.get("what") or {}).get("options") or []))
-    for _, card in cards:
-        if isinstance(card, dict) and card.get("id") and card.get("status") == "confirmed":
-            out.setdefault(str(card["id"]), set()).update(aid for aid, _ in action_ids(card))
+def _known_options(folder: Path, cards, strict=False) -> dict[str, set[str]]:
+    """An unconfirmed or simulated card never grants an action. Strict legacy
+    checks only accept options from the approved pair of files."""
+    out = {}
+    jobs = _read_yaml(folder / JOBS)
+    if jobs:
+        actions = {a["id"] for a in _read_yaml(folder / APPROVED).get("actions") or []
+                   if isinstance(a, dict) and a.get("id")}
+        for d in jobs.get("decisions") or []:
+            if isinstance(d, dict) and d.get("id"):
+                choices = set((d.get("what") or {}).get("options") or [])
+                out[str(d["id"])] = choices & actions if strict else choices
+    if not strict:
+        for _, card in cards:
+            if (isinstance(card, dict) and card.get("id") and card.get("status") == "confirmed"
+                    and not card.get("simulation_only")):
+                out.setdefault(str(card["id"]), {aid for aid, _ in action_ids(card)})
     return out
 
 
 def load_records(folder: Path) -> list[tuple[Path, object]]:
-    out = []
-    for path in sorted((folder / RECORDS_DIR).glob("*.yaml")):
-        try:
-            out.append((path, read_yaml(path.read_text(encoding="utf-8"))))
-        except yaml.YAMLError as exc:
-            out.append((path, exc))
-    return out
+    return list(read_records(folder))
 
 
-def check_records(folder: Path, cards) -> list[Problem]:
-    """Records of decisions run in a project: well formed, pointing at real decisions and options, and
-    which results rest on choices that are still assumed (the list of things to confirm)."""
-    files = load_records(folder)
-    if not files:
+def check_records(folder: Path, cards, *, strict=False, registry=None) -> list[Problem]:
+    if not (folder / RECORDS_DIR).is_dir():
         return []
-    options = _known_options(folder, cards)
-    out: list[Problem] = []
-    rows: dict[str, tuple[str, dict]] = {}
-    for path, data in files:
-        where = f"{RECORDS_DIR}/{path.name}"
-        if isinstance(data, Exception):
-            out.append(Problem("error", "record-yaml", where, f"YAML 解析失败：{data}"))
-            continue
-        if not isinstance(data, dict) or not isinstance(data.get("records"), list):
-            out.append(Problem("error", "record-yaml", where, "记录文件要有 project 和 records 列表"))
-            continue
-        for n, rec in enumerate(data["records"], 1):
-            label = f"records[{n}]"
-            if not isinstance(rec, dict) or not rec.get("id"):
-                out.append(Problem("error", "record-field", where, f"{label} 要有 id"))
-                continue
-            rid = str(rec["id"])
-            if rid in rows:
-                out.append(Problem("error", "record-id", where, f"记录 {rid} 和 {rows[rid][0]} 里的重复"))
-            rows[rid] = (where, rec)
-            dec, chose = str(rec.get("decision") or ""), rec.get("chose")
-            if dec not in options:
-                out.append(Problem("warning", "record-decision", where, f"记录 {rid} 的决策 {dec or '（没写）'} 在作业层和决策卡里都找不到"))
-            elif chose and options[dec] and str(chose) not in options[dec]:
-                out.append(Problem("warning", "record-choice", where, f"记录 {rid} 选了 {chose}，它不是决策 {dec} 的候选动作：{'、'.join(sorted(options[dec]))}"))
-            if rec.get("status") not in RECORD_STATUS:
-                out.append(Problem("error", "record-status", where, f"记录 {rid} 的 status 必须是 {' / '.join(RECORD_STATUS)}"))
-            if rec.get("status") == "settled" and not rec.get("settled_by"):
-                out.append(Problem("error", "record-field", where, f"记录 {rid} 已拍板，要写 settled_by（谁拍的板）"))
-            review = rec.get("review") or {}
-            if review and (not isinstance(review, dict) or review.get("verdict") not in REVIEW):
-                out.append(Problem("error", "record-review", where, f"记录 {rid} 的 review.verdict 必须是 {' / '.join(REVIEW)}"))
-    for rid, (where, rec) in rows.items():
-        for p in rec.get("premises") or []:
-            if str(p) not in rows:
-                out.append(Problem("warning", "record-premise", where, f"记录 {rid} 的前提 {p} 不存在"))
-    for rid, (where, rec) in rows.items():
-        if rec.get("status") == "assumed":
-            out.append(Problem("info", "record-assumed", where, f"待确认：{rid}（{rec.get('decision')} 选 {rec.get('chose')}），一线或客户回话后改成 settled"))
-        resting = sorted(a for a in _premises(rid, rows) if rows[a][1].get("status") == "assumed")
-        if resting:
-            out.append(Problem("info", "record-rests-on", where, f"{rid} 以假定的 {'、'.join(resting)} 为前提：那边答案变了，这条要重做"))
-    return out
-
-
-def _premises(rid: str, rows: dict) -> set[str]:
-    """Every record this one rests on, directly or through other records."""
-    seen, todo = set(), list(rows[rid][1].get("premises") or [])
-    while todo:
-        p = str(todo.pop())
-        if p in rows and p not in seen and p != rid:
-            seen.add(p)
-            todo += list(rows[p][1].get("premises") or [])
-    return seen
+    try:
+        options = _known_options(folder, cards, strict)
+    except yaml.YAMLError as exc:
+        return [Problem("error", "record-definition", str(folder), str(exc))]
+    return Book(folder, registry, strict=strict, legacy_options=options).problems
 
 
 # ---- merge ---------------------------------------------------------------------------------

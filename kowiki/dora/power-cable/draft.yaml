@@ -1,0 +1,21 @@
+# 合成项目的一条草稿。空白是未知，只有经过核实的 0 才填 0。
+id: estimate-1
+decision: solution.CableReuseAssessment
+lock: baseline
+scope: {kind: scenario, id: T1}
+status: draft
+chose: estimate
+methods: [solution.cable-reuse@1.0.0]
+result:
+  conclusion: 部分利旧
+  reuse_quantity: 3
+  new_quantity: 3
+rationale: 需求六根，四根现网资源中有三根已核实可利旧，按已核实量估算。
+assumptions: [现场未核实的一根暂不计入]
+uncertainties: [第四根待详细设计核实]
+premises: []
+evidence:
+  - {source: design, version: '1', location: '需求!B2', property: solution.SolutionItem.required_quantity, value: 6, unit: 根}
+  - {source: inventory, version: '1', location: '汇总!C2', property: solution.CableResourceSummary.existing_quantity, value: 4, unit: 根}
+  - {source: survey, version: '1', location: '核实!D2', property: solution.CableResourceSummary.verified_quantity, value: 3, unit: 根}
+  - {source: client, version: '1', location: 第 4 条, property: solution.CableResourceSummary.reuse_permission, value: 允许}
