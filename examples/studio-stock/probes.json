@@ -1,0 +1,12 @@
+[
+  {"kind":"field","object":"inventory.Batch","field":"booked","unit":"件","type":"integer","label":"计量单位明确"},
+  {"kind":"link","start":"inventory.Recount","end":"inventory.Batch","role":"input","label":"判断读取盘点批次"},
+  {"kind":"function","object":"inventory.Recount","key":"inventory.variance","label":"差额计算已绑定"},
+  {"kind":"discover","output":"inventory.ReviewNote","decision":"inventory.Recount","label":"从复核单反查决定"},
+  {"kind":"behavior","object":"inventory.Recount","result":"decision","label":"等于阈值","critical":true,
+    "input":{"booked":50,"counted":51,"limit":1},"expected":"无需复盘"},
+  {"kind":"behavior","object":"inventory.Recount","result":"decision","label":"超过阈值","critical":true,
+    "input":{"booked":50,"counted":52,"limit":1},"expected":"建议复盘"},
+  {"kind":"behavior","object":"inventory.Recount","result":"decision","label":"实盘数未知","critical":true,
+    "input":{"booked":50,"counted":null,"limit":1},"expected":null}
+]

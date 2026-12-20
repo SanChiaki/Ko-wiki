@@ -1,0 +1,5 @@
+页码,要素名称,要素代号,判定方式,期望值,单位,容差,权重,关键项,扣分说明,关联对象
+count,实盘件数,count/counted,数值,18,件,0,2,是,请核对批次。,inventory.Batch
+count,绝对差额,count/gap,等于,绝对差额 2 件,,,3,是,请检查是否按绝对值计算。,inventory.Recount
+count,复核结论,count/decision,等于,建议复盘,,,4,是,差额超过允许范围，应建议复盘。,inventory.Recount
+count,复核依据,count/decision,有据,,,,1,是,请补齐可复核的输入。,inventory.Recount

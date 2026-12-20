@@ -17,6 +17,20 @@ python3 -m unittest discover -s kowiki/tests
 
 [盘点示例](examples/delivery.py) 在临时目录使用手写的[合成候选](examples/count/draft.yaml)，演示两次扫描清单的列顺序改变后，怎样按列名重新统计。应看到两个批次分别为 1 件、3 件，第一项在两处引用。它还演示了第二个项目只拿发布版本和新输入出稿。[电源线示例](examples/power_cable.py) 展示了取舍、改判和受控动作。两者都不连接线上服务。
 
+## 在网页中生成和验收方案
+
+```sh
+python3 -m kowiki studio serve --dir "$HOME/ko-studio-demo" --demo
+```
+
+打开 [Ko-wiki Studio](http://127.0.0.1:8765/)。先到「本体 → 项目实例」，从三份合成表格追到工程量清单。在「试改条件」把预留量从 0 改为 1 根，检查新增量和工作稿。再到「评测」查看接地证据缺失时的扣分与阻断。「讲解」提供七段现场演示和可离线打开的讲稿。
+
+[![站点方案的原件、输入值、决策、结果和引用页](docs/studio-flow.png)](docs/studio.md)
+
+[使用和部署](docs/studio.md) · [评测设计](docs/studio-assessment.md) · [盘点复核实例](examples/studio-stock/)
+
+演示项目允许在本机切换身份，只使用合成资料。内部项目应使用独立的受控目录及各自凭证。
+
 ## 看懂一次决策
 
 ```sh

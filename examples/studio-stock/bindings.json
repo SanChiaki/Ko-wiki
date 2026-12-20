@@ -1,0 +1,10 @@
+{
+  "format": "ko-bindings/1",
+  "scope": "D01",
+  "inputs": {"inventory": "inventory@1"},
+  "rules": [
+    {"key": "booked", "mapping": {"input": "inventory", "sheet": "data", "field": "账面件数", "op": "single", "unit": "件", "where": {"批次": "$scope"}}},
+    {"key": "counted", "mapping": {"input": "inventory", "sheet": "data", "field": "实盘件数", "op": "single", "unit": "件", "where": {"批次": "$scope"}}},
+    {"key": "limit", "mapping": {"input": "inventory", "sheet": "data", "field": "允许差额", "op": "single", "unit": "件", "where": {"批次": "$scope"}}}
+  ]
+}
