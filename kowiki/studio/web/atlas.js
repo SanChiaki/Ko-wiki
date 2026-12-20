@@ -350,6 +350,8 @@ export function network(a) {
     n.picked = n.k === focus;
     const left = paths.some((e) => e.on && e.a === n.k && e.kind !== 'ref');
     const right = paths.some((e) => e.on && e.b === n.k && e.kind !== 'ref');
+    // A decision can itself be downstream of the selected input. Keep its icon and direction.
+    n.downstream = right && !left;
     if (!['decision', 'logic', 'text'].includes(n.type) && focus && n.lit)
       n.type = left && right ? 'both' : left ? 'read' : right ? 'write' : 'ref';
   }
@@ -363,7 +365,7 @@ function positions(map, mini = false) {
   const width = mini || phone ? base : Math.max(base, maxCols * 124);
   const mid = map.nodes.filter((t) => t.picked || (!map.focus && t.type === 'decision'));
   const rest = map.nodes.filter((t) => !mid.includes(t));
-  const right = rest.filter((t) => t.type === 'write' || t.type === 'text');
+  const right = rest.filter((t) => t.downstream || t.type === 'write' || t.type === 'text');
   const left = rest.filter((t) => !right.includes(t));
   const bands = [];
   const arrange = (items, cols, mode) => {

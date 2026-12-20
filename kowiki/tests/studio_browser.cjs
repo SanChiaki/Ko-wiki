@@ -152,6 +152,13 @@ async function main() {
   await nav('graph');
   await page.locator('#at-graph').waitFor();
   assert.equal(await page.locator('.at-dp').count(), 3);
+  await click('atPick', 'solution.CableResourceSummary');
+  const yFor = (id) =>
+    page
+      .locator('.at-node[data-arg="' + id + '"]')
+      .evaluate((node) => node.transform.baseVal.getItem(0).matrix.f);
+  assert.ok((await yFor('solution.CableReuseAssessment')) > (await yFor('solution.CableResourceSummary')));
+  await click('atReset');
   await page.locator('[data-act=atPick].at-node[data-arg="solution.CabinetAssessment"]').press('Enter');
   assert.match(await page.locator('.at-inspector').innerText(), /机柜/);
   assert.ok((await page.locator('.at-pulse').count()) >= 4);
