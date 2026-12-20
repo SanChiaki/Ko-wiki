@@ -1,0 +1,399 @@
+"""Two scores, independent contracts, visible denominators, blockers and blind spots."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+
+from ..ontology import require
+from ..registry import digest
+from ..sources import fingerprint
+from . import deck, fidelity, files, model, rubric, visual
+from .store import encode
+
+VERSION = "studio-1.5"
+WEIGHTS = {"elements": 65, "fidelity": 25, "evidence": 10}
+
+
+def install(store, s, doc):
+    role = doc["role"]
+    spec = {"ref": doc["ref"], "sha": doc["sha"], "name": doc["name"]}
+    if role == "rubric":
+        spec["rows"] = rubric.parse_rows(files.read(store, s, doc["ref"]))
+    elif role == "probes":
+        spec["rows"] = rubric.parse_probes(store.blob(s["id"], doc["sha"]))
+    elif role in ("gold", "submission"):
+        spec["pages"] = len(fidelity.extract(store.blob(s["id"], doc["sha"])))
+    else:
+        raise ValueError("验收文件类型不符")
+    s["checks"][role] = spec
+
+
+def seed(store, s):
+    """Explicitly labeled self-regression reference, never an independent customer oracle."""
+    rows = rubric.example_rows()
+    for name, role, raw in [
+        ("合成要素表.xlsx", "rubric", rubric.workbook(rows)),
+        ("独立能力用例.json", "probes", encode(rubric.example_probes()).encode()),
+        ("初始版式基线.pptx", "gold", deck.powerpoint(s)),
+    ]:
+        install(store, s, files.register(store, s, name, raw, role))
+    s["baseline"]["synthetic"] = s["checks"]["gold"]["sha"]
+
+
+def summary(rows):
+    total = sum(r["weight"] for r in rows)
+    failures = [r for r in rows if r["pass"] is False]
+    pending = [r for r in rows if r["pass"] is None]
+
+    def loss_of(r):
+        if r["pass"] is not False:
+            return 0
+        partial = r.get("review", {}).get("percent", 0) if r.get("op") == "judge" else 0
+        return r["weight"] * (1 - partial / 100)
+
+    loss = sum(loss_of(r) for r in failures)
+    remaining = sum(r["weight"] for r in pending)
+    for r in rows:
+        r["deduction"] = None if r["pass"] is None else round(100 * loss_of(r) / total, 3) if total else 0
+    high = round(max(0, 100 * (1 - loss / total)), 2) if total else None
+    return {
+        "score": high if not pending else None,
+        "range": [round(max(0, 100 * (1 - (loss + remaining) / total)), 2), high] if pending else None,
+        "awaiting": len(pending),
+        "passed": len(rows) - len(failures) - len(pending),
+        "total": len(rows),
+        "critical": [r["label"] for r in failures if r["critical"]],
+        "rows": rows,
+    }
+
+
+def score(store, s, *, submission=None, alignment="content", threshold=85, reviews=None):
+    require(type(threshold) in (int, float) and 0 < threshold <= 100, "验收阈值应在 0 到 100 之间")
+    checks = s["checks"]
+    data = model.resolve(s)
+    if submission:
+        doc = s["docs"].get(submission)
+        require(doc is not None and doc["role"] == "submission", "只能评测已登记的待评文件")
+        raw = store.blob(s["id"], doc["sha"])
+        target = doc["name"]
+    else:
+        raw = deck.powerpoint(s, data)
+        target = "当前工作稿"
+    pages = deepcopy(fidelity.extract(raw))
+    # Foreign IDs and matching text are not proof of provenance.
+    trusted = not submission or digest(raw) == digest(deck.powerpoint(s, data))
+    traces = data["trace"] if trusted else {}
+    for p in pages:
+        for row in p["items"]:
+            if row["id"] in traces:
+                row["label"] = traces[row["id"]]["label"]
+    rules = checks.get("rubric", {}).get("rows", [])
+    checked = rubric.test_elements(rules, pages, traces)
+    for result in checked:
+        # The only supported override is a rubric item explicitly delegated to human review.
+        if result["op"] != "judge" or result["pass"] is not None:
+            continue
+        vote = (reviews or {}).get(str(result["row"]))
+        if vote:
+            result.update(
+                review=vote, note=vote["reason"], why="" if vote["percent"] == 100 else vote["reason"]
+            )
+            result["pass"] = vote["percent"] == 100
+    elements = summary(checked)
+    # These summaries refer to existing scored rows, not new sources of points.
+    scenes = {}
+    for i, item in enumerate(elements["rows"]):
+        if not item.get("group"):
+            continue
+        group = scenes.setdefault(
+            item["group"],
+            {
+                "name": item["group"],
+                "candidates": item["candidates"],
+                "rows": [],
+                "anchors": [],
+                "passed": 0,
+            },
+        )
+        group["rows"].append(i)
+        group["passed"] += int(item["pass"] is True)
+        if item["op"] == "anchor":
+            group["anchors"].append(item["expected"])
+    elements["scenes"] = list(scenes.values())
+    gold = checks.get("gold")
+    comparison = (
+        fidelity.compare(fidelity.extract(store.blob(s["id"], gold["sha"])), pages, alignment)
+        if gold
+        else []
+    )
+    rendering = visual.enrich(store, s["id"], comparison, gold and gold["sha"], digest(raw))
+    fidelity_score = round(sum(r["score"] for r in comparison) / len(comparison), 2) if comparison else None
+    # Denominator counts business content, not blank shapes or section labels.
+    business = [r for r in traces.values() if r["status"] != "template"]
+    evidence = summary(
+        [
+            dict(
+                label=r["label"],
+                token=r["id"],
+                weight=1,
+                critical=False,
+                pageNumber=r["page"],
+                actual=r["status"],
+                expected="linked",
+                **{
+                    "pass": r["status"] == "linked",
+                    "why": ""
+                    if r["status"] == "linked"
+                    else {
+                        "edited": "含人工或模型修改，需核实可采信来源。",
+                        "pending": "至少一项上游输入或决策待核。",
+                        "unbound": "缺少原始依据。",
+                    }[r["status"]],
+                },
+            )
+            for r in business
+        ]
+    )
+    factors = {"elements": elements["score"], "fidelity": fidelity_score, "evidence": evidence["score"]}
+    used = sum(w for k, w in WEIGHTS.items() if factors[k] is not None)
+    total = (
+        round(sum(WEIGHTS[k] * v for k, v in factors.items() if v is not None) / used, 2) if used else None
+    )
+    blockers = list(elements["critical"])
+    if trusted:
+        for hit in elements["rows"]:
+            trace = traces.get(hit.get("token"), {})
+            if (
+                hit["critical"]
+                and hit["pass"]
+                and hit["op"] != "pending"
+                and trace.get("status") in ("edited", "pending", "unbound")
+            ):
+                blockers.append(hit["label"] + "的依据尚待复核")
+        blockers.extend(
+            f"第 {p['number']} 页的 {it['label']} 文本溢出"
+            for p in data["pages"]
+            for it in p["items"]
+            if it.get("overflow")
+        )
+    if any(not r["actual"] for r in comparison):
+        blockers.append("存在缺失的参考页")
+    # A score is a measurement; a verdict also needs coverage and critical checks.
+    substandard = [key for key, v in factors.items() if v is not None and v < threshold]
+    overlap = bool(
+        gold
+        and any(
+            d["role"] in ("history", "input", "reference") and d["sha"] == gold["sha"]
+            for d in s["docs"].values()
+        )
+    )
+    state = (
+        "blocked"
+        if blockers
+        else ("incomplete" if used < 100 or overlap else "failed" if substandard else "pass")
+    )
+    probes = checks.get("probes", {}).get("rows", [])
+    onto = ontology_report(s, probes, threshold)
+    diagnosis = differential(s, data, elements["rows"], onto, trusted)
+    contract = {k: v["sha"] for k, v in checks.items() if k in ("rubric", "probes", "gold")}
+    basis = fingerprint([VERSION, contract, WEIGHTS, alignment, threshold, rendering])
+    return {
+        "engine": VERSION,
+        "basis": basis,
+        "target": target,
+        "targetRef": submission,
+        "fileDigest": digest(raw),
+        "selection": s["selection"],
+        "ontologyDigest": fingerprint([s["modules"], s["methods"]]),
+        "threshold": threshold,
+        "sources": contract,
+        "demo": s["demo"],
+        "ontology": onto,
+        "diagnosis": diagnosis,
+        "delivery": {
+            "score": total,
+            "coverage": used,
+            "factors": factors,
+            "weights": WEIGHTS,
+            "state": state,
+            "blockers": blockers,
+            "elements": elements,
+            "trainingOverlap": overlap,
+            "below": substandard,
+            "rendering": rendering,
+            "trusted": trusted,
+            "evidence": evidence,
+            "alignment": alignment,
+            "pages": comparison,
+            "regression": bool(gold and gold["sha"] == s["baseline"].get("synthetic")),
+        },
+    }
+
+
+# Fixed family weights keep a long list of type checks from swamping decision behaviour.
+GROUPS = [
+    ("定义", 20, ("field", "object")),
+    ("依赖与接口", 25, ("link", "action", "method", "function")),
+    ("交付反查", 20, ("discover", "mapping", "question")),
+    ("独立回放", 35, ("behavior", "mapping_case", "record_case")),
+]
+
+
+def contrast_pairs(tests):
+    """Compare matched cases with one changed field and the same declared output."""
+    pairs = []
+    signatures = [{k: fingerprint(v) for k, v in r["input"].items()} for _, r in tests]
+    expected = [fingerprint(r["expected"]) for _, r in tests]
+    for j, (right, b) in enumerate(tests):
+        for i, (left, a) in enumerate(tests[:j]):
+            if (
+                a["result"] != b["result"]
+                or a["input"].keys() != b["input"].keys()
+                or expected[i] == expected[j]
+            ):
+                continue
+            delta = [k for k in signatures[i] if signatures[i][k] != signatures[j][k]]
+            if len(delta) != 1:
+                continue
+            pairs.append(
+                {
+                    "a": left,
+                    "b": right,
+                    "key": delta[0],
+                    "result": a["result"],
+                    "pass": a["pass"] and b["pass"],
+                }
+            )
+            if len(pairs) >= 100:
+                return pairs
+    return pairs
+
+
+def ontology_report(s, probes, threshold):
+    graph = model.ontology(s)
+    rows = rubric.run_probes(s, probes)
+    report = summary(rows)
+    coverage = []
+    for name, weight, kinds in GROUPS:
+        matched = [r for r in rows if r["kind"] in kinds]
+        points = summary(matched)
+        for r in matched:
+            r["family"] = name
+        coverage.append(
+            {
+                "name": name,
+                "weight": weight,
+                "count": len(matched),
+                "passed": points["passed"],
+                "score": points["score"],
+            }
+        )
+    measured = sum(v["weight"] for v in coverage if v["count"])
+    report["score"] = (
+        round(sum(v["weight"] * v["score"] for v in coverage if v["count"]) / measured, 2)
+        if measured
+        else None
+    )
+    for r in rows:
+        group = next(g for g in coverage if g["name"] == r["family"])
+        r["deduction"] = round(r["deduction"] * group["weight"] / measured, 3)
+    decisions = []
+    for key, obj in graph["objects"].items():
+        if obj.get("role") != "decision":
+            continue
+        tests = [(i, r) for i, r in enumerate(rows) if r["kind"] == "behavior" and r["object"] == key]
+        decisions.append(
+            {
+                "id": key,
+                "name": obj.get("label", key),
+                "count": len(tests),
+                "passed": sum(t["pass"] for _, t in tests),
+                "pairs": contrast_pairs(tests),
+                "outcomes": len({fingerprint(t["expected"]) for _, t in tests}),
+            }
+        )
+    gaps = [v["name"] + "缺少独立用例" for v in coverage if not v["count"]]
+    gaps.extend(v["name"] + "未做决策回放" for v in decisions if not v["count"])
+    gaps.extend(v["name"] + "缺少只改变一项输入的对照" for v in decisions if v["count"] and not v["pairs"])
+    below = [v["name"] for v in coverage if v["score"] is not None and v["score"] < threshold]
+    diagnostics = rubric.diagnostics(s)
+    report.update(
+        coverage=coverage,
+        decisions=decisions,
+        missing=gaps,
+        measured=measured,
+        diagnostics=diagnostics,
+        below=below,
+        state=(
+            "blocked"
+            if report["critical"]
+            else "incomplete"
+            if gaps or not measured
+            else "failed"
+            if below
+            else "pass"
+        ),
+    )
+    return report
+
+
+def differential(s, data, elements, onto, trusted):
+    """Give a falsifiable direction for inspection, never infer the model's hidden reasoning."""
+    out = []
+    graph = model.ontology(s)
+    for rule in elements:
+        if rule["pass"] is not False:
+            continue
+        token = rule.get("token")
+        trace = data["trace"].get(token) if trusted else None
+        visited = trace["path"] if trace else []
+        decisions = list(
+            dict.fromkeys(
+                data["facts"][k].get("object")
+                for k in visited
+                if graph["objects"].get(data["facts"][k].get("object"), {}).get("role") == "decision"
+            )
+        )
+        explicit = rule.get("object")
+        if explicit and explicit not in decisions:
+            decisions.append(explicit)
+        tests = [
+            row
+            for row in onto["rows"]
+            if decisions and any(row.get(k) in decisions for k in ("object", "decision", "start", "end"))
+        ]
+        if rule.get("review"):
+            group, why = "review", "审核人按要素表判读。" + rule["review"]["reason"]
+        elif not trusted:
+            group, why = "unknown", "外部文稿未与本次导出绑定。仅能核对交付差异。"
+        elif explicit and explicit not in graph["objects"]:
+            group, why = "schema", "专家标记的对象在当前项目选版中不存在。"
+        elif any(not r["pass"] and r["kind"] != "behavior" for r in tests):
+            group, why = "schema", "相关定义或接口检查失败。先验证版本、依赖或映射。"
+        elif rule.get("group") and (len(rule["candidates"]) != 1 or rule["elsewhere"]):
+            group, why = "output", "场景「" + rule["group"] + "」未能完整呈现在同一页。" + rule["why"]
+        elif not trace:
+            group, why = "output", "没有定位到唯一页面要素。先复核页码、要素代号和页面是否缺失。"
+        elif any(data["facts"][k].get("pending") for k in visited):
+            group, why = "input", "上游存在未决信息，核实空值、冲突或缺少的授权。"
+        elif trace["status"] in ("edited", "unbound"):
+            group, why = "source", "该路径含改写或缺少凭据。先比对输入和手工修订。"
+        elif any(not r["pass"] for r in tests):
+            group, why = "behavior", "定义可查，但相关独立用例失败。复核取舍与实现。"
+        elif any(r["kind"] == "behavior" for r in tests):
+            group, why = "projection", "已测条件通过。本次项目口径、数据绑定和页面表达仍需逐一复核。"
+        else:
+            group, why = "unknown", "缺少能区分原因的决策测试，补充独立对照后再定位。"
+        out.append(
+            {
+                "label": rule["label"],
+                "row": rule["row"],
+                "group": group,
+                "why": why,
+                "objects": decisions,
+                "token": token,
+                "tests": [t["label"] for t in tests],
+                "failed": [t["label"] for t in tests if not t["pass"]],
+            }
+        )
+    return out

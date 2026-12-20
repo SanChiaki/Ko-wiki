@@ -31,11 +31,13 @@ def dora_command(args):
 
 def build_parser():
     from . import app_cli
+    from .studio import cli as studio_cli
 
     parser = argparse.ArgumentParser(prog="kowiki", description="从交付问题学习业务，在隔离项目里试用和回放")
     sub = parser.add_subparsers(dest="command", required=True)
     app_cli.configure(sub)
     project_cli.configure(sub)
+    studio_cli.configure(sub)
     dora = sub.add_parser("dora", help="可选的专家访谈卡校验与提案")
     dora.add_argument("operation", choices=["check", "merge"])
     dora.add_argument("--dir", type=Path, default=Path("."))
