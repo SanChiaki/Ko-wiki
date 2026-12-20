@@ -1,6 +1,7 @@
 # 纯合成演示，不代表任何企业的技术规定或审批。
 id: cable-reuse
 object_type: CableReuseAssessment
+label: 电源线利旧评估
 decision: 方案中计划利旧多少电源线，预计新增多少？
 done_when: 给出有依据的数量，或解释待核事项及影响范围。
 status: confirmed
@@ -14,9 +15,9 @@ method: |
   许可不明时保留未知。明确禁止时，技术合格的线缆也不能计入利旧。
   设计阶段要逐根核实。这里的估算不能作为采购批准。
 result_properties:
-  conclusion: {type: string, required: true}
-  reuse_quantity: {type: integer, unit: 根}
-  new_quantity: {type: integer, unit: 根}
+  conclusion: {label: 结论, type: string, required: true}
+  reuse_quantity: {label: 计入利旧, type: integer, unit: 根}
+  new_quantity: {label: 预计新增, type: integer, unit: 根}
 impacts: [MaterialEstimate]
 objects:
   - name: 现有资源
@@ -37,6 +38,7 @@ objects:
     verdict: ok
 relations:
   - id: quantity
+    label: 数量与许可核验
     statement: 需求量和允许计入的利旧量均已核实，单位和范围一致，且数量无冲突
     properties: [目标配置.required_quantity, 现有资源.existing_quantity, 现有资源.verified_quantity, 现有资源.reuse_permission]
     result_inputs: [reuse_quantity, new_quantity]
@@ -45,6 +47,7 @@ relations:
     basis: expert
     verdict: added
   - id: gap
+    label: 计算新增量
     statement: 在适用范围内，预计新增量等于需求量减去计入的利旧量，最低为零
     kind: calculation
     level: company

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__SCRIPT_HASH__'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Ko-wiki · 本体浏览器</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<header class="app-header">
+  <div class="frame app-bar">
+    <div class="brand" aria-label="Ko-wiki 本体浏览器">
+      <svg width="34" height="36" viewBox="0 0 34 36" fill="none" aria-hidden="true">
+        <path fill="#0a524c" d="M1 9 16 1v9L9 14v13l-8-4z"/>
+        <path fill="#05a58a" d="m18 1 15 8-15 9-8-4.5 8-4.5z"/>
+        <path fill="#087e70" d="m32 14-9 5 9 5v4L18 36l-8-4.5V22l8 4 4-2-10-5.5 6 3.2z"/>
+      </svg>
+      <span>Ko-wiki</span>
+    </div>
+    <nav aria-label="本体浏览器" id="navigation"></nav>
+    <div id="source-tools"></div>
+  </div>
+</header>
+<main class="frame" id="main"></main>
+<div id="live" class="sr" aria-live="polite"></div>
+<dialog id="drawer" aria-labelledby="drawer-heading"></dialog>
+<dialog id="picker" aria-labelledby="picker-heading"></dialog>
+<noscript>请启用浏览器的 JavaScript 以查看本地本体快照。</noscript>
+<script type="application/json" id="snapshot">__SNAPSHOT__</script>
+<script>/*__JS__*/</script>
+</body>
+</html>

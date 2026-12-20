@@ -49,6 +49,8 @@ class Book:
         self.replaces: dict[Key, Key] = {}
         self.retired: set[Key] = set()
         self.stale: set[Key] = set()
+        # These rows can be inspected for impact analysis, never used as current.
+        self.stale_only: set[Key] = set()
         self.pending: set[Key] = set()
         self.invalid: set[Key] = set()
         for path, data in [*read_records(folder), *extra]:
@@ -240,6 +242,8 @@ class Book:
             if deps & (self.retired | self.stale | self.invalid) or any(self.rows[k].get("status") == "revoked" for k in deps):
                 self.stale.add(key)
                 if key not in self.retired and row.get("status") != "revoked":
+                    if key not in self.invalid:
+                        self.stale_only.add(key)
                     self._issue(key, "stale", "前提已经撤销、被取代或需要复核")
 
     def affected(self, project: str, *, record=None, source=None) -> list[str]:

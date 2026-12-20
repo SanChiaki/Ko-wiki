@@ -3,18 +3,21 @@ module: solution
 imports: {infrastructure: 1.0.0}
 objects:
   CableResourceSummary:
+    label: 现网电源线
     identity: 项目、方案版本、场景、规格和统计范围
     properties:
-      existing_quantity: {type: integer, unit: 根}
-      verified_quantity: {type: integer, unit: 根}
-      reuse_permission: {type: string}
+      existing_quantity: {label: 现有数量, type: integer, unit: 根}
+      verified_quantity: {label: 核实可用量, type: integer, unit: 根}
+      reuse_permission: {label: 客户许可, type: string}
   SolutionItem:
+    label: 目标配置
+    description: 记录本次方案在指定场景下的资源需求。
     properties:
-      required_quantity: {type: integer, unit: 根}
-  MaterialEstimate: {}
-  SolutionDeck: {}
+      required_quantity: {label: 需求数量, type: integer, unit: 根}
+  MaterialEstimate: {label: 工程量估算, description: 按场景列出预计利旧和新增的工程量。}
+  SolutionDeck: {label: 站点改造方案, description: 汇总方案建议、工程量和待核事项。}
 links:
-  - {name: grouped_by, from: CableResourceSummary, to: infrastructure.CableSpecification}
-  - {name: appears_in, from: MaterialEstimate, to: SolutionDeck, role: output}
+  - {name: grouped_by, label: 按规格归类, from: CableResourceSummary, to: infrastructure.CableSpecification}
+  - {name: appears_in, label: 汇入, from: MaterialEstimate, to: SolutionDeck, role: output}
 functions: []
 actions: []
