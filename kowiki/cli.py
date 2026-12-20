@@ -15,6 +15,7 @@ from . import graph as graph_mod
 from . import home as home_mod
 from . import infer as infer_mod
 from . import lint as lint_mod
+from . import project_cli
 from .core import KB
 from .search import search
 from .validate import has_errors, validate
@@ -277,12 +278,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=10)
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_search)
+    project_cli.configure(sub)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.func not in (cmd_init, cmd_where, cmd_dora):  # dora works on the project's own folder, not the knowledge base
+    if args.func not in (cmd_init, cmd_where, cmd_dora, project_cli.run):  # dora works on the project's own folder, not the knowledge base
         root, _ = home_mod.resolve(args.root)
         if root is None:
             print(_NO_HOME, file=sys.stderr)

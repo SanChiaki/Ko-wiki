@@ -1,0 +1,18 @@
+module: detailed-design
+imports: {infrastructure: 1.0.0}
+objects:
+  InstalledCable:
+    identity: 物理站点及现场核实的线缆编号
+    properties:
+      actual_length: {type: number, unit: m}
+  CableDesign:
+    identity: 图纸版本和设计行号
+    properties:
+      design_length: {type: number, unit: m}
+      disposition: {type: string}
+links:
+  - {name: located_at, from: InstalledCable, to: infrastructure.Site}
+  - {name: conforms_to, from: InstalledCable, to: infrastructure.CableSpecification}
+  - {name: assesses, from: CableDesign, to: InstalledCable}
+functions: []
+actions: []
