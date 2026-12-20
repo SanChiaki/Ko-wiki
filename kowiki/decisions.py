@@ -8,18 +8,16 @@ from pathlib import Path
 import yaml
 
 from . import registry
-from .core import Problem
+from .common import Problem
 from .ontology import Catalog, qualify, require, text, values_match
 
-PENDING = ("draft", "assumed")
-APPROVED = ("confirmed", "settled")
+PENDING = ("draft",)
+APPROVED = ("confirmed",)
 Key = tuple[str, str]
 
 
 def scope_of(row: dict) -> tuple[str, str]:
     scope = row.get("scope")
-    if scope is None and text(row.get("site")):
-        return ("site", row["site"])
     if isinstance(scope, dict) and text(scope.get("kind")) and text(scope.get("id")):
         return (scope["kind"], scope["id"])
     return ("", "")
@@ -40,9 +38,8 @@ def read_records(folder: Path):
 class Book:
     """One row per revision. Identity and all edges are scoped to a project."""
 
-    def __init__(self, folder: Path, releases: Path | None = None, *, strict=True,
-                 legacy_options=None, project=None, extra=()):
-        self.folder, self.releases, self.strict = folder, releases, strict
+    def __init__(self, folder: Path, releases: Path, *, project=None, extra=()):
+        self.folder, self.releases = folder, releases
         self.problems: list[Problem] = []
         self.rows: dict[Key, dict] = {}
         self.paths: dict[Key, str] = {}
@@ -54,7 +51,6 @@ class Book:
         self.stale: set[Key] = set()
         self.pending: set[Key] = set()
         self.invalid: set[Key] = set()
-        self.legacy_options = legacy_options
         for path, data in [*read_records(folder), *extra]:
             where = f"records/{path.name}"
             if isinstance(data, Exception) or not isinstance(data, dict) or not isinstance(data.get("records"), list):
@@ -62,7 +58,7 @@ class Book:
                 continue
             pid = data.get("project")
             if not text(pid):
-                self.problems.append(Problem("error" if strict else "warning", "record-project", where, "缺少项目代号 project"))
+                self.problems.append(Problem("error", "record-project", where, "缺少项目代号 project"))
                 pid = "?" + path.name
             if project is not None and project != pid:
                 continue
@@ -85,7 +81,7 @@ class Book:
     def _issue(self, key, code, message, level=None):
         if level != "info":
             self.invalid.add(key)
-        self.problems.append(Problem(level or ("error" if self.strict else "warning"), "record-" + code,
+        self.problems.append(Problem(level or "error", "record-" + code,
                                      self.paths[key], f"{key[0]}/{key[1]} {message}"))
 
     def _validate(self, key, row):
@@ -93,31 +89,21 @@ class Book:
         scope = scope_of(row)
         if not scope[0] or (scope[0] == "project" and scope[1] != key[0]) or (
                 "site" in row and scope != ("site", row["site"])):
-            self._issue(key, "scope", "请写清一致的 scope.kind 和 scope.id，或旧格式 site")
+            self._issue(key, "scope", "请写清一致的 scope.kind 和 scope.id，删除冲突的 site 字段")
         if row.get("project", key[0]) != key[0]:
             self._issue(key, "project", "记录内项目代号与文件不一致", "error")
         if not text(dec):
             self._issue(key, "decision", "缺少决策对象")
             return
-        old = self.legacy_options is not None and not row.get("lock") and "." not in dec
-        if status not in (("settled", "assumed") if old else ("draft", "confirmed", "revoked")):
+        if status not in ("draft", "confirmed", "revoked"):
             self._issue(key, "status", f"无效状态 {status}", "error")
-        if status in APPROVED + ("revoked",) and not text(row.get("settled_by" if old else "reviewed_by")):
+        if status in APPROVED + ("revoked",) and not text(row.get("reviewed_by")):
             self._issue(key, "field", "缺少确认主体", "error")
         review = row.get("review") or {}
         if review and (not isinstance(review, dict) or review.get("verdict") not in ("accepted", "edited", "rejected")):
             self._issue(key, "review", "无效 review.verdict", "error")
         elif review.get("verdict") == "rejected" and status in APPROVED:
             self._issue(key, "review", "驳回的建议不能作为生效结论")
-        if old:
-            if not text(row.get("source")):
-                self._issue(key, "source", "缺少来源 source")
-            if dec not in self.legacy_options:
-                self._issue(key, "decision", f"没有已确认的决策 {dec}")
-            elif not text(chosen) or chosen not in self.legacy_options[dec]:
-                self._issue(key, "choice", f"缺少或未知的候选动作 {chosen}")
-            return
-
         if not text(row.get("rationale")):
             self._issue(key, "rationale", "请说明理由 rationale")
         evidence = evidence_of(row)
@@ -168,9 +154,8 @@ class Book:
                 self._issue(key, "revision", "撤销需要 supersedes，不能产生新的业务结果")
             return
         options = catalog.binding(dec, "actions")
-        if options or chosen:
-            if not text(chosen) or qualify(dec.split(".")[0], chosen) not in options:
-                self._issue(key, "choice", f"未在 {dec} 中声明的动作 {chosen}")
+        if (options or chosen) and (not text(chosen) or qualify(dec.split(".")[0], chosen) not in options):
+            self._issue(key, "choice", f"未在 {dec} 中声明的动作 {chosen}")
         result = row.get("result")
         if not isinstance(result, dict):
             self._issue(key, "result", "缺少 result 映射")
@@ -251,7 +236,7 @@ class Book:
                 if key not in self.retired:
                     assumed = "、".join(sorted(k[1] for k in deps & self.pending))
                     self._issue(key, "rests-on", f"以假定的 {assumed} 为前提",
-                                "error" if self.strict and row.get("status") in APPROVED else "info")
+                                "error" if row.get("status") in APPROVED else "info")
             if deps & (self.retired | self.stale | self.invalid) or any(self.rows[k].get("status") == "revoked" for k in deps):
                 self.stale.add(key)
                 if key not in self.retired and row.get("status") != "revoked":

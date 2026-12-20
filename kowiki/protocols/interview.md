@@ -35,7 +35,7 @@ DORA 只是获取知识的方法。对重要的取舍，先确认是否需要保
 | 项目限定的约束、原始访谈、改判和否决 | 保留在项目内的 `project-notes.md`、`review.yaml` 和原始卡片。通过脱敏与评审后才可提炼复用 |
 | 实际项目的结论、理由、证据、假设及未决事项 | 项目数据 `records/` 下的决策实例，带作用域、版本锁和依赖记录号 |
 
-这些业务定义与全局 Wiki 的 `schema/ontology.yaml` 分开管理。一个项目的结论不能改写其他项目的事实或已发布定义。新项目不用 `jobs.yaml`，也不从访谈推导固定执行顺序。
+这些业务定义与全局 Wiki 的 `schema/ontology.yaml` 分开管理。一个项目的结论不能改写其他项目的事实或已发布定义。访谈只负责知识获取。
 
 ## 从历史交付件发现决策
 
@@ -45,7 +45,7 @@ DORA 只是获取知识的方法。对重要的取舍，先确认是否需要保
 
 ## 文件位置
 
-默认项目目录是 `dora/`，可以用 `--dir` 指定。卡片放在 `cards/<id>.yaml`。项目可以提供 `ontology.yaml` 作为设计基线。模板见 `kowiki/dora/card-template.yaml`，可运行的合成项目见 `kowiki/dora/power-cable/`。已批准的具体版本由本地发布目录管理，项目通过 `locks/<名称>.yaml` 选择版本。
+以下示例使用项目内的 `dora/` 目录，通过 `--dir` 指定。卡片放在 `cards/<id>.yaml`。项目可以提供 `ontology.yaml` 作为设计基线。模板见 `kowiki/dora/card-template.yaml`，可运行的合成项目见 `kowiki/dora/power-cable/`。已批准的具体版本由本地发布目录管理，项目通过 `locks/<名称>.yaml` 选择版本。
 
 ## 步骤
 
@@ -62,15 +62,15 @@ DORA 只是获取知识的方法。对重要的取舍，先确认是否需要保
 ### 2. 准备依据，起草决策卡
 
 1. 复制 `kowiki/dora/card-template.yaml` 为 `dora/cards/<id>.yaml`，`status: draft`。
-2. 找依据：先按 `kowiki/protocols/query.md` 在知识库里查相关页面；再看项目里能找到的规范、指导书、产品文档；最后挑一个**专家亲手做过、最近交付**的项目作为案例。
-3. 读项目已有的本体、锁定的 Method 和相关业务记录。尽量复用已有类型与属性，跨模块引用用 `模块.名称`。把经验写进 `method`，把真实的上游依据写进 `depends_on`，把下游结果类型写进 `impacts`。旧项目另读 `jobs.yaml`，核对总原则与人工补充。
+2. 先读项目候选里已有的发现和反证，按需核对规范、产品文档与专家亲手处理的案例。
+3. 读项目已有的本体、锁定的 Method 和相关业务记录。尽量复用已有类型与属性，跨模块引用用 `模块.名称`。把经验写进 `method`，把真实的上游依据写进 `depends_on`，把下游结果类型写进 `impacts`。
 4. 把能写的 O、链接、R、A 都写成条目，给每个动作起一个名字（`id`，比如“加装热交换器”），历史方案里选过什么写进 `examples`。每一条都标出依据 `basis`：
    - `doc`：规范、指导书、产品文档里写着的，`ref` 写到条款或页面。
    - `case`：从历史方案里看出来的，`ref` 写案例代号。
    - `guess`：你推测的，没有直接依据。可以写，但要老实标出来，访谈时重点问。
 5. 关系要标 `level`（`product` 产品规则 / `company` 公司默认规则 / `project` 项目自己定的规则）和 `kind`（`hard` 硬约束 / `preference` 偏好 / `calculation` 要代入数值算的）。拿不准就先填你的猜测，标 `basis: guess`。
 6. 把想问的问题列在 `open_questions`。
-7. 运行 `python3 -m kowiki dora check`，确认卡片格式没错。
+7. 运行 `python3 -m kowiki dora check --dir dora`，确认卡片格式没错。
 
 草稿不追求对，追求**具体到专家能挑错**。“机柜要有足够空间”没法挑错，“新增设备 U 数之和 ≤ 剩余 U 数”可以。
 
@@ -135,7 +135,7 @@ DORA 只是获取知识的方法。对重要的取舍，先确认是否需要保
 
 - `status` 改为 `confirmed`，填 `confirmed_by`（专家的代号，不写真名）和 `confirmed_on`。
 - 还有 `verdict` 空着的条目，要么问清，要么移进 `open_questions`。
-- 运行 `python3 -m kowiki dora check`，它会拒绝有空 `verdict` 的已确认卡片，并打印双源校验的分类。
+- 运行 `python3 -m kowiki dora check --dir dora`，它会拒绝有空 `verdict` 的已确认卡片，并打印双源校验的分类。
 
 ### 5. 双源校验
 
@@ -152,17 +152,14 @@ DORA 只是获取知识的方法。对重要的取舍，先确认是否需要保
 
 ### 6. 生成提案并评审
 
-1. 运行 `python3 -m kowiki dora check --dir dora`。新项目用 `python3 -m kowiki dora merge --dir dora --module solution`。只处理已确认卡。演练卡须注明 `simulation_only: true`，模拟答复禁止冒充专家确认。
+1. 运行 `python3 -m kowiki dora check --dir dora`。用 `python3 -m kowiki dora merge --dir dora --module solution`。只处理已确认卡。演练卡须注明 `simulation_only: true`，模拟答复禁止冒充专家确认。
 2. 查看 `proposal/report.md`、`ontology.yaml`、`methods/`、`review.yaml` 和可能存在的 `project-notes.md`。旧版原则、来源、改判、被移除的说法和未决问题应可追溯。逐条核对范围、单位、别名、接口、权限与输出。相似对象不能自动合并。
 3. 冲突交给人。解决后在新的评审目录重新生成或整理，确认问题已经关闭才移除对应的 `review_required` 标记。任何实际项目数据、案例、卡片和来源摘要发布到共享区域前都要检查脱敏与适用范围。
 4. 经审查的模块和 Method 可以分别发布。保留旧版供回放，业务方显式建立新锁才采用。例子与命令见 [项目决策指南](../../docs/ontology-decisions.md)。访谈结束本身不授权发布。
-5. 旧项目先用 `python3 -m kowiki dora migrate --dir dora` 只读预览。指定 `--out` 才会生成独立评审目录。保留原件及旧记录，旧编号按原版本解读。旧双文件导出仍可使用 `dora merge --legacy`。
 
 ### 7. 回流
 
-- 访谈记录经授权脱敏后按 `kowiki/protocols/ingest.md` 录入。用资料摘要页支撑 `method`、`case`、`evidence` 等页面。单个专家的访谈可信度记 `medium`。模拟答复只是演练证据。
-- 保留提出时的原话、专家修正、理由、案例和适用条件。把未明确的条件放进下次访谈待办。修改全局 Wiki 后运行 `validate`、`infer` 和 `index`，在知识库日志中记下来源与变化。
-- 项目内评审文件可能含敏感上下文。只把审查通过的通用知识整理为可复用页面，保留项目内查证的稳定出处。
+将审核过的通用知识整理为新的学习候选。保留专家修正、理由、原始材料和适用条件。无法确认的分歧保留在项目中。模拟意见仅作演练。复算并对照新旧交付结果，按[应用指南](../../docs/workflow.md)进行下一次评审。
 
 ## 项目里怎样使用
 

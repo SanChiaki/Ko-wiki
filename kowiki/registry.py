@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from .core import FRONTMATTER, ID_PATTERN
+from .common import FRONTMATTER, ID_PATTERN
 from .ontology import Catalog, names, require, text
 
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -50,12 +50,12 @@ def version(value) -> str:
     return value
 
 
-def write_once(path: Path, content: str) -> None:
+def write_once(path: Path, content: str | bytes) -> None:
     """Link a complete file into place, including on a race with another publisher."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         try:
-            tmp.write(content.encode("utf-8"))
+            tmp.write(content.encode("utf-8") if isinstance(content, str) else content)
             tmp.flush()
             os.link(tmp.name, path)
         except FileExistsError:
@@ -104,21 +104,33 @@ def publish(registry: Path, source: Path, ver: str, approved_by: str, *, module=
     require(text(approved_by), "必须记录审批人代号")
     method = source.suffix == ".md"
     data, body = parse_document(source.read_text(encoding="utf-8"), method, module=module, applies_to=applies_to)
-    key = data["module"] + ("." + data["id"] if method else "")
-    target = release_path(registry, key, ver, method)
+    if not method:
+        return release_module(registry, data, ver, approved_by)
+    target = release_path(registry, data["module"] + "." + data["id"], ver, True)
     require(not data.get("simulation_only"), "模拟访谈不能发布")
     require(not data.get("review_required"), "先处理草稿中的 review_required 再发布")
     data.update(version=ver, approved_by=approved_by.strip())
-    if method:
-        content = f"---\n{dump(data)}---\n{body}"
-    else:
-        require(isinstance(data.get("imports", {}), dict), "imports 应为模块名到版本的映射")
-        catalog, lock = resolve(registry, data.get("imports", {}), {})
-        require(key not in catalog.modules, f"{key} 的 imports 存在自引用或循环")
-        data["dependencies"] = lock["modules"]
-        Catalog({**catalog.modules, key: data}, {})
-        content = dump(data)
-    write_once(target, content)
+    write_once(target, f"---\n{dump(data)}---\n{body}")
+    return target
+
+
+def release_module(registry, module, ver, approved_by, *, expected=None):
+    require(text(approved_by), "必须记录审批人代号")
+    key = identifier(module.get("module"))
+    target = release_path(registry, key, ver, False)
+    require(not module.get("simulation_only"), "模拟访谈不能发布")
+    require(not module.get("review_required"), "先处理草稿中的 review_required 再发布")
+    require(not module.keys() & {"findings", "questions", "evidence", "records", "study"},
+            "项目材料不可作为公共模块发布")
+    if "delivery" in module:
+        require(expected is not None, "含交付要求的应用请通过 learn publish 完成候选回放")
+    require(isinstance(module.get("imports", {}), dict), "imports 应为模块名到版本的映射")
+    catalog, lock = resolve(registry, module.get("imports", {}), {})
+    require(expected is None or lock == expected, "回放后依赖内容变化")
+    require(key not in catalog.modules, f"{key} 的 imports 存在自引用或循环")
+    data = dict(module, version=ver, approved_by=approved_by.strip(), dependencies=lock["modules"])
+    Catalog({**catalog.modules, key: data}, {})
+    write_once(target, dump(data))
     return target
 
 

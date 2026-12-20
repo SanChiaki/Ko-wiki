@@ -127,6 +127,7 @@ applies_to: [solution.Assessment]
             ("cross_section", "missing"), ("criteria: [capacity]", "criteria: [x]"),
             ("role: decision", "role: decision\n    is_a: Assessment"),
             ("kind: check", "kind: check, level: project"),
+            ("kind: check", "kind: calculation"),
             ("infrastructure.CableSpecification}", "other.Unknown}"),
             ("Assessment:", "infrastructure.Site:"), ("module: solution", "module: ../bad"),
             ("module: solution", "module: solution\nmodule: malicious"),
@@ -145,14 +146,16 @@ applies_to: [solution.Assessment]
         self.lock()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = main(["--root", "/does-not-exist", "ontology", "context", "--output", "summary",
+            code = main(["ontology", "context", "--output", "summary",
                          "--dir", str(self.folder), "--registry", str(self.repo), "--lock", "a"])
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out.getvalue())["decisions"][0]["object"], "solution.Assessment")
+        self.assertEqual(json.loads(out.getvalue())["contributors"][0]["object"], "solution.Assessment")
+        contributors = self.load().contributors("solution.Deck")
+        self.assertIn("solution.Demand", {c["object"] for c in contributors})
 
     def test_existing_wiki_method_can_be_pinned_without_modifying_source(self):
-        from kowiki.core import KB
-        from kowiki.validate import validate
+        from kowiki.wiki.core import KB
+        from kowiki.wiki.validate import validate
 
         source = Path(__file__).parent / "fixtures" / "mini"
         kb = self.folder / "kb"

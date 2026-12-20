@@ -1,11 +1,7 @@
 """Project commands never resolve or upgrade the user's global Wiki."""
 from __future__ import annotations
 
-import json
-import sys
 from pathlib import Path
-
-import yaml
 
 from . import decisions, registry
 from .ontology import require
@@ -32,9 +28,9 @@ def configure(sub):
     for parser in (publish, lock, context, compare):
         parser.add_argument("--registry", type=Path, required=True, help="已发布版本目录")
         if parser != publish:
-            parser.add_argument("--dir", type=Path, default=Path("dora"))
+            parser.add_argument("--dir", type=Path, default=Path("."))
             parser.add_argument("--lock", required=True, help="项目的版本锁名称")
-    ontology.set_defaults(func=run)
+    ontology.set_defaults(func=execute)
 
     decision = sub.add_parser("decision", help="检查、提出、追溯或导出项目决策")
     ops = decision.add_subparsers(dest="operation", required=True)
@@ -52,10 +48,10 @@ def configure(sub):
     propose = ops.add_parser("propose", help="追加一份草稿")
     propose.add_argument("source", type=Path)
     for parser in (check, show, impact, export, propose):
-        parser.add_argument("--dir", type=Path, default=Path("dora"))
+        parser.add_argument("--dir", type=Path, default=Path("."))
         parser.add_argument("--registry", type=Path, required=True)
         parser.add_argument("--project", required=parser != check)
-    decision.set_defaults(func=run)
+    decision.set_defaults(func=execute)
 
 
 def decision_data(args):
@@ -100,14 +96,4 @@ def execute(args):
         return {"candidates": catalog.candidates(data)}
     if args.object:
         return catalog.context(args.object)
-    return {"output": args.output, "decisions": catalog.discover(args.output)}
-
-
-def run(args):
-    try:
-        data = execute(args)
-        print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
-        return 1 if data.get("ok") is False else 0
-    except (ValueError, OSError, yaml.YAMLError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
+    return {"output": args.output, "contributors": catalog.contributors(args.output)}

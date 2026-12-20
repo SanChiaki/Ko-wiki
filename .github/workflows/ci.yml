@@ -15,9 +15,9 @@ jobs:
           python-version: "3.12"
       - run: pip install -r kowiki/requirements.txt
       - run: python3 -m unittest discover -s kowiki/tests -v
-      - run: python3 -m kowiki --root kowiki/template validate
-      - run: python3 -m kowiki --root kowiki/tests/fixtures/mini validate
-      - run: python3 -m kowiki --root kowiki/tests/fixtures/mini infer --check
-      - run: python3 -m kowiki --root kowiki/tests/fixtures/mini index --check
+      - run: python3 -m kowiki wiki --root kowiki/wiki/template validate
+      - run: python3 -m kowiki wiki --root kowiki/tests/fixtures/mini validate
+      - run: python3 -m kowiki wiki --root kowiki/tests/fixtures/mini infer --check
+      - run: python3 -m kowiki wiki --root kowiki/tests/fixtures/mini index --check
       - run: mkdir -p /tmp/dora/cards && cp kowiki/dora/example-cabinet-reuse.yaml /tmp/dora/cards/cabinet-reuse.yaml && python3 -m kowiki dora check --dir /tmp/dora
-      - run: python3 -m kowiki --root kowiki/tests/fixtures/mini dashboard --no-record -o /tmp/dashboard.html
+      - run: python3 -m kowiki wiki --root kowiki/tests/fixtures/mini dashboard --no-record -o /tmp/dashboard.html

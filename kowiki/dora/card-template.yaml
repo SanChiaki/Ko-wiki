@@ -20,7 +20,7 @@ simulation_only: false          # 模拟访谈必须改为 true
 element: ""                     # 属于哪个要素或模块，可选
 status: draft                   # draft 草稿 / interviewing 访谈中 / confirmed 专家已逐条确认
 done_when: 什么结果算做对了
-principle: ""                   # 旧项目可填已有原则标识，新项目在 Method 中描述
+principle: ""                   # 原则或偏好，按需写自然语言
 goal: ""                        # 这个决策自己的目标，一句话，比如“少花钱、少占工期”
 persuade: ""                    # 要说服谁：客户 / 一线；方案这边自己定就留空
 case: ""                        # 访谈围绕的真实案例代号
@@ -54,6 +54,8 @@ relations:
     statement: 写成能检查的一句话，比如“A 之和 <= B”
     objects: [对象名]           # 涉及哪些对象（写 objects 里的 name）
     properties: []              # 用到哪些属性，写成“对象名.属性名”
+    result_inputs: []           # 同时读取本次取舍中的哪些结果属性
+    # returns: quantity         # 计算可填写返回的结果属性，须在 result_properties 中声明
     kind: hard                  # hard 硬约束 / preference 偏好 / calculation 要代入数值算的
     level: product              # product 产品规则 / company 公司默认规则 / project 项目规则
     applies_when: {}            # 适用条件

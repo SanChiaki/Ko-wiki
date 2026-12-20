@@ -38,7 +38,8 @@ objects:
 relations:
   - id: quantity
     statement: 需求量和允许计入的利旧量均已核实，单位和范围一致，且数量无冲突
-    properties: [目标配置.required_quantity, 现有资源.verified_quantity, 现有资源.reuse_permission]
+    properties: [目标配置.required_quantity, 现有资源.existing_quantity, 现有资源.verified_quantity, 现有资源.reuse_permission]
+    result_inputs: [reuse_quantity, new_quantity]
     kind: hard
     level: company
     basis: expert
@@ -48,7 +49,9 @@ relations:
     kind: calculation
     level: company
     applies_when: {用途: 数量估算}
-    properties: [目标配置.required_quantity, 现有资源.verified_quantity]
+    properties: [目标配置.required_quantity]
+    result_inputs: [reuse_quantity]
+    returns: new_quantity
     exceptions: [来源或单位未核实则不能计算]
     basis: doc
     ref: 合成示例说明第 2 条

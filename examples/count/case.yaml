@@ -1,0 +1,8 @@
+project: sample
+inputs: {scan: scan@2}
+items:
+  first: {question: counted, scope: 'batch:A', mapping: total}
+  second: {question: counted, scope: 'batch:B', mapping: total}
+sections:
+  盘点概览: [first, second]
+  复核清单: [first]

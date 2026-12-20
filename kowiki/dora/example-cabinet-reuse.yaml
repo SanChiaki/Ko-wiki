@@ -1,27 +1,11 @@
-# 旧版兼容示例。新项目请使用 power-cable/ 下的卡片和 draft.yaml。
-# 例子：一张专家逐条确认过的决策卡（站点方案 LLD 里的“原站机柜能不能利旧”）。
-# 访谈前 agent 根据利旧指导书、产品文档和一个历史搬迁站起草；访谈时专家逐条标了对错，又补了几条。
-# 案例、专家都用代号。四类双源校验各有一条：
-#   两边一致   热耗、U 数两条关系（doc + ok）
-#   只有专家说 空开路数要逐路核对（expert + added），备电按运营商要求（guess + ok）
-#   只有文档写 锈蚀等级（doc + removed）
-#   两边冲突   电池年限（doc + fixed）
-# 卡片是给专家看的表单。dora merge 把它拆到两层（见 example-ontology.yaml 和 example-jobs.yaml）：
-#   本体（所有 Agent 共用）：对象指向的对象类型、links 指向的链接类型；
-#     硬约束和计算变成函数；每个动作变成一个动作类型（id 是它的名字）。
-#   作业层（这个决策自己）：五问，what 定什么、why 往哪偏、who 要说服谁、where 看哪些依据、how 怎么选。
-# 卡片只引用本体，不重新定义：对象的 class 指向对象类型，keys 用它的属性；关系的 properties 写“对象.属性”；
-#   动作写清楚它动了什么：edits 改了哪个属性，adds 新增了哪一类东西，只出结果的写 only_outputs；
-#   requires 写这个动作执行前必须满足的关系（原文照抄），合并后成为动作类型的提交条件。
-# 第三个动作新增了热交换器。热交换器是一种设备（本体里 is_a: 设备），要耗电，
-# 所以“电源容量够不够”（example-power-check.yaml）必须排在这张卡后面，把它算进去。这个先后是工具推出来的。
-# 它依赖上游的“产品配置”决策给出的新增设备清单。
+# 模拟访谈卡，用于检查改判和依赖。不得发布。
+simulation_only: true
 id: cabinet-reuse
 decision: 原站机柜能否利旧
 element: 机柜
 status: confirmed
 done_when: 给出“利旧 / 加小机柜 / 换柜”之一，并附空开分配表或风险说明
-principle: reuse-first          # 往哪偏：引用作业层的总原则“默认利旧”
+principle: 默认优先考虑可用资源
 goal: 少花钱、少占工期，能不换柜就不换
 persuade: 客户                  # 要说服谁：客户想换新柜时，要拿依据和类似站点去谈
 case: 搬迁站 S-01

@@ -32,6 +32,7 @@ def qualify(module: str, name: str) -> str:
 
 
 def property_ref(module: str, name: str) -> str:
+    require(text(name), "需要 对象.属性 引用")
     obj, _, field = name.rpartition(".")
     return qualify(module, obj) + "." + local(field)
 
@@ -65,7 +66,7 @@ class Catalog:
         dependencies = {}
         for module, data in modules.items():
             require(not ({"jobs", "principles", "decisions", "decision_order", "rules", "classes"} & data.keys()),
-                    f"{module} 仍有旧定义，请先运行 dora migrate")
+                    f"{module} 请将业务含义写入 objects、links、functions、actions，移除旧格式")
             imports = data.get("imports", {})
             require(isinstance(imports, dict), f"{module} 的 imports 应为映射")
             dependencies[module] = set(imports)
@@ -102,6 +103,7 @@ class Catalog:
                     require(isinstance(spec, dict), f"{oid}.{name} 需要属性定义")
                     require(spec.get("type") in (None, "string", "boolean", "integer", "number", "array", "object"),
                             f"{oid}.{name} 未知类型")
+                    require(spec.get("unit") is None or text(spec["unit"]), f"{oid}.{name} 单位需要文字")
                     require(type(spec.get("required", False)) is bool, f"{oid}.{name} 的 required 应是布尔值")
                     require(name not in merged or spec == merged[name], f"{oid} 不能覆盖继承的属性 {name}")
                     merged[name] = spec
@@ -137,6 +139,10 @@ class Catalog:
                 require(item.get("level") != "project", f"{key} 是项目约束，请保留在项目中")
                 if section == "functions":
                     require(item.get("kind") in ("check", "calculation"), f"{key} 缺少函数类型")
+                    if "returns" in item:
+                        obj, _, prop = property_ref(owner, item["returns"]).rpartition(".")
+                        require(item["kind"] == "calculation" and prop in self.fields.get(self._ref(owner, obj), {}),
+                                f"{key} 无效的计算返回属性")
                 else:
                     names(item.get("outputs", []), "outputs")
                     require(not (item.get("only_outputs") and (item.get("edits") or item.get("creates"))),
@@ -145,7 +151,9 @@ class Catalog:
                         for name in names(item.get(field, []), field):
                             require(self._ref(owner, name) in self.objects, f"{key} 未知对象 {name}")
                     for criterion in names(item.get("criteria", []), "criteria"):
-                        require(self._ref(owner, criterion) in self.functions, f"{key} 未知前提函数 {criterion}")
+                        check = self.functions.get(self._ref(owner, criterion))
+                        require(check is not None and check.get("kind") == "check",
+                                f"{key} 前提须引用校验函数 {criterion}")
                 field = "reads" if section == "functions" else "edits"
                 for value in names(item.get(field, []), field):
                     obj, _, prop = property_ref(owner, value).rpartition(".")
@@ -173,7 +181,7 @@ class Catalog:
             "methods": {k: v for k, v in self.methods.items() if oid in v["applies_to"]},
         }
 
-    def discover(self, output: str) -> list[dict]:
+    def contributors(self, output: str) -> list[dict]:
         """Walk declared output links backwards. This is discovery, never a schedule."""
         seen, todo = set(), [output]
         for target in todo:
@@ -186,8 +194,10 @@ class Catalog:
             for oid in self.objects:
                 if any(target in self.actions[a].get("outputs", []) for a in self.binding(oid, "actions")):
                     todo.append(oid)
-        return [self.context(oid) for oid in sorted(seen)
-                if self.objects.get(oid, {}).get("role") == "decision"]
+        return [self.context(oid) for oid in sorted(seen) if oid in self.objects]
+
+    def discover(self, output: str) -> list[dict]:
+        return [info for info in self.contributors(output) if info["definition"].get("role") == "decision"]
 
     def candidates(self, draft: dict) -> list[dict]:
         """Recall by names, aliases and fields. No automatic identity or mapping."""

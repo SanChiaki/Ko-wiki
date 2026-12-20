@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from .ontology import qualify, require, text
+from .ontology import property_ref, qualify, require, text, values_match
 
 
 class Host:
@@ -29,10 +29,35 @@ class Host:
 
     def calculate(self, catalog, name, facts):
         require(name in catalog.functions, f"当前版本没有函数 {name}")
-        return self._binding(self.functions, catalog, name)(deepcopy(facts))
+        spec = catalog.functions[name]
+        implementation = self._binding(self.functions, catalog, name)
+        if spec["kind"] == "check":
+            verdict = implementation(deepcopy(facts))
+            require(type(verdict) is bool, f"{name} 校验必须返回布尔值")
+            return verdict
+
+        def field(ref):
+            obj, _, key = property_ref(name.split(".")[0], ref).rpartition(".")
+            return catalog.fields[obj][key]
+
+        reads = spec.get("reads", [])
+        keys = [ref.rpartition(".")[2] for ref in reads]
+        # Repeated local names require full references to avoid losing one operand.
+        if len(set(keys)) < len(keys):
+            keys = reads
+        require(isinstance(facts, dict) and set(facts) == set(keys) and len(keys) == len(facts),
+                f"{name} 实际输入必须与声明一致 {keys}")
+        for ref, key in zip(reads, keys):
+            require(facts[key] is not None and values_match(facts[key], field(ref).get("type")),
+                    f"{name} 输入 {ref} 缺失或类型错误")
+        result = implementation(deepcopy(facts))
+        if "returns" in spec:
+            require(result is not None and values_match(result, field(spec["returns"]).get("type")),
+                    f"{name} 返回类型错误")
+        return result
 
     def validate(self, book, key, actor, operation):
-        require(book.strict and key in book.catalogs and key not in book.invalid, "需要严格检查过的决策记录")
+        require(key in book.catalogs and key not in book.invalid, "需要严格检查过的决策记录")
         row = book.rows[key]
         require(text(actor) and self.authorize(actor, operation, key[0], deepcopy(row)) is True, "宿主未授权")
         todo, seen = [key], set()

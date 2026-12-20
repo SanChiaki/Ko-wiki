@@ -8,7 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from examples import power_cable
-from kowiki import dora, registry
+from kowiki import registry
 from kowiki.cli import main
 from kowiki.decisions import Book, append
 from kowiki.runtime import Host
@@ -48,6 +48,28 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(result["before"]["new_quantity"], 3)
         self.assertEqual(result["after"]["new_quantity"], 2)
         self.assertEqual(result["action"]["estimate"], result["after"])
+
+    def test_calculation_binds_the_selected_quantity_not_all_eligible_resources(self):
+        catalog = registry.load_lock(self.dir, self.registry, "baseline")
+        name = "solution.cable-reuse-gap"
+        binding = name + "@1.0.0"
+        self.host.functions[binding] = power_cable.new_quantity
+        self.assertEqual(catalog.functions[name]["reads"],
+                         ["SolutionItem.required_quantity", "CableReuseAssessment.reuse_quantity"])
+        for chosen in (3, 4):
+            facts = {"required_quantity": 6, "reuse_quantity": chosen}
+            self.assertEqual(self.host.calculate(catalog, name, facts), 6 - chosen)
+            row = deepcopy(self.approved)
+            row["evidence"][2]["value"] = 4
+            row["result"].update(reuse_quantity=chosen, new_quantity=6 - chosen)
+            self.assertTrue(power_cable.check_quantity(row))
+        for extra in ({"verified_quantity": 4}, {"reuse_quantity": False},
+                      {"verified_quantity": 4, "reuse_quantity": 3}):
+            with self.assertRaises(ValueError):
+                self.host.calculate(catalog, name, {"required_quantity": 6, **extra})
+        self.host.functions[binding] = lambda _: "2"
+        with self.assertRaisesRegex(ValueError, "返回类型"):
+            self.host.calculate(catalog, name, facts)
 
     def test_records_need_no_cards_or_jobs_at_runtime(self):
         shutil.rmtree(self.dir / "cards")
@@ -207,39 +229,3 @@ class DecisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "未生效|有效"):
             self.host.dispatch(self.dir, self.registry, "P", self.draft["id"], "R")
         self.assertEqual(len(Book(self.dir, self.registry).rows), 1)
-
-
-class LegacyRecordTests(unittest.TestCase):
-    def setUp(self):
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root)
-        self.folder = root
-        (root / "records").mkdir()
-        (root / "cards").mkdir()
-        for part in ("ontology", "jobs"):
-            shutil.copy(power_cable.EXAMPLE.parent / f"example-{part}.yaml", root / f"{part}.yaml")
-        self.a = {"id": "one", "site": "S", "decision": "cabinet-reuse", "status": "settled",
-                  "chose": "利旧机柜", "source": "test", "settled_by": "actor"}
-
-    def check(self, rows, project="P", strict=True):
-        (self.folder / "records" / "p.yaml").write_text(registry.dump({"project": project, "records": rows}))
-        return {p.code: p.level for p in dora.check(self.folder, strict=strict)[0] if p.code.startswith("record")}
-
-    def test_strict_legacy_compatibility(self):
-        self.assertFalse(self.check([self.a]))
-        self.assertEqual(self.check([self.a], None)["record-project"], "error")
-        for field, code in (("site", "scope"), ("source", "source"), ("chose", "choice")):
-            row = {**self.a, field: ""}
-            self.assertEqual(self.check([row], strict=False)["record-" + code], "warning")
-            self.assertEqual(self.check([row])["record-" + code], "error")
-        self.assertIn("record-conflict", self.check([self.a, {**self.a, "id": "two"}]))
-
-    def test_card_alone_cannot_authorize_a_choice(self):
-        for part in ("ontology", "jobs"):
-            (self.folder / f"{part}.yaml").unlink()
-        card = self.folder / "cards/cabinet-reuse.yaml"
-        shutil.copy(power_cable.EXAMPLE.parent / "example-cabinet-reuse.yaml", card)
-        self.assertEqual(self.check([self.a])["record-decision"], "error")
-        self.assertFalse(self.check([self.a], strict=False))
-        card.write_text(card.read_text().replace("status: confirmed", "status: interviewing"))
-        self.assertEqual(self.check([self.a], strict=False)["record-decision"], "warning")
