@@ -18,7 +18,7 @@ kowiki/
   AGENTS.md        完整规则，所有 agent 的统一依据
   protocols/       每个操作一份短手册：ingest、query、lint、link、propose-type、interview
   skills/          四个 skill：kowiki-ingest、kowiki-query、kowiki-lint、kowiki-interview
-  dora/            DORA 决策卡和作业记录的模板，两张完整例子和它们合并出来的本体、作业层
+  dora/            访谈卡、项目决策示例与旧版兼容样例
   template/        新知识库的模板（含本体 schema/ontology.yaml）
   adapters/        可选的 MCP server
   *.py             不调用 LLM 的命令行工具：python3 -m kowiki
@@ -84,25 +84,23 @@ python3 -m kowiki where                       # 确认工具找到的是哪个�
 
 开发本仓库时运行测试：`python3 -m unittest discover -s kowiki/tests`。
 
-## DORA 专家访谈
+## 从专家经验到项目决策
 
-有些知识不在任何文档里，只在专家脑子里。`kowiki/protocols/interview.md`（skill `kowiki-interview`）教 agent 用 DORA 把它问出来：一次只谈一个决策点，问清 **D**ecision 决策（什么算做对）、**O**bject 对象（看哪些东西的哪些数）、**R**elation 关系（谁约束谁，是产品、公司还是项目的规定）、**A**ction 动作（满足或不满足时怎么做）。
+**DORA 用于获取知识。** Agent 从历史输入和交付结果找出值得向专家核对的判断，一次围绕一个真实案例访谈，保留原说法、例外与修正。见 [访谈手册](kowiki/protocols/interview.md)。
 
-做法是两种方式合用：agent 先根据规范和历史方案“猜”一张决策卡，专家逐条说对、错、要补什么；没有依据的部分由 agent 一问一答地问，每个问题都绑在一个真实案例上。最后专家逐条确认，卡片才算数。
+项目本体只包含对象、链接、函数和动作。需要被引用、确认或修订的决策是普通对象。专家的权衡写在 Markdown Method 中，项目的结论、依据和假设保留为独立实例。模型可以从目标反查相关对象，自主安排分析次序。
 
+在仓库根目录试跑一个完全离线的合成案例。它演示从已确认的专家卡片生成提案，分别发布共享本体、方案模块和 Method，锁定项目版本，查询交付目标，提出估算并修订。不会连接业务系统或读写全局 Wiki。
+
+```sh
+python3 -m examples.power_cable
 ```
-mkdir -p dora/cards && cp kowiki/dora/card-template.yaml dora/cards/my-decision.yaml
-python3 -m kowiki dora check   # 检查卡片和作业记录，列出双源校验的分类：两边一致 / 只有专家说 / 只有文档写 / 两边冲突
-python3 -m kowiki dora merge   # 把已确认的卡片合并成本体草稿和作业层草稿，列出可能重复、冲突和缺口给人判断
-```
 
-定义分两层，和 Palantir 的本体对齐。**本体**（`dora/ontology.yaml`）只有四样，所有 Agent 共用：**对象类型**回答“有什么”，比如机柜有散热能力和剩余 U 数；**链接类型**回答“怎么连”，比如设备装在机柜里；**动作类型**回答“能做什么”，写明它改哪个属性、新增哪一类东西、执行前必须通过哪些校核；**函数**是算得出唯一答案的校核和计算。**作业层**（`dora/jobs.yaml`）在本体上面，放要取舍、靠经验的决策，按五问写：定什么、往哪偏（引用“默认利旧”这类总原则）、要说服谁、看哪些依据、怎么选。决策只引用本体，不定义东西。分法很简单：换一个专家来做答案会不会变，不会就是函数，Agent 直接调；会才是决策。
+示例中需求为六根。首次核实可利旧三根，预计新增三根。复核后可利旧四根，预计新增两根。两次结论都可查，后续交付读取同一条生效记录。
 
-决策卡是给专家看和改的表单，合并时拆到两层：对象和链接指向本体里的类型，硬约束和计算变成函数，每个动作变成一个动作类型，其余（目标、要说服谁、偏好、什么情况选哪个、参考案例）成为作业层里的决策。卡片里出现本体没有的东西，会被列成缺口，提议补进去。决策之间的先后写在卡片里，或者由工具从“谁改了什么、加了什么，谁又读了它”推出来。比如机柜决策加装了热交换器，热交换器是一种设备，电源核算读设备功耗，工具就把机柜排在电源前面，并提醒电源要把热交换器算进去。
-
-每个站跑一次决策，结果记成一条作业记录（`dora/records/`）：选了什么、是假定还是已拍板、依赖了哪些别的记录。Agent 不替一线和客户拍板，等回话时按自己的建议先把下游做完；`dora check` 列出待确认的事和以假定为前提的结果，一线回话后只重做受影响的部分。
-
-本体不需要先建好：每张卡里的对象、属性、链接、关系、动作就是原料，合并几张卡就得到第一版，之后每多一张卡就长一点，每一版都要人批准。决策卡、本体、作业层和作业记录放在做决策的项目里，专家讲的理由和例外照常学进知识库。完整例子见 `kowiki/dora/` 下的 `example-cabinet-reuse.yaml`、`example-power-check.yaml`，合并出来的 `example-ontology.yaml`、`example-jobs.yaml`，以及 `example-records.yaml`。
+- [项目决策指南](docs/ontology-decisions.md) 包含完整命令、模块演进、审核边界与旧版迁移。
+- [合成项目](kowiki/dora/power-cable/) 和 [示例宿主](examples/power_cable.py) 展示如何接入自己的实现。
+- 新项目的 `dora merge` 输出评审目录。使用 `jobs.yaml` 的旧项目先运行 `dora migrate` 只读预览，原件保留。
 
 ## 观测页
 

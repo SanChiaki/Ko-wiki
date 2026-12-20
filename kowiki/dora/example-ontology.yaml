@@ -1,3 +1,4 @@
+# 旧版兼容示例。新项目请使用 power-cable/ 下的卡片和 draft.yaml。
 # 例子：一个项目的本体（项目里的 dora/ontology.yaml）。本体只有四样，和 Palantir 的本体对齐，所有 Agent 共用：
 #   objects    对象类型：有什么，每类有哪些属性。is_a 表示“是一种”（热交换器是一种设备），子类继承父类的属性，
 #              作用相当于 Palantir 的接口。wiki 可选，指向 Ko-wiki 知识库里讲它的页面 id。

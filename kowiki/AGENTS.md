@@ -47,7 +47,7 @@ Ko-wiki 分成两部分，放在两个地方：
 | 回答问题、辅助决策（人直接用自然语言问） | `kowiki/protocols/query.md` |
 | 体检和清理 | `kowiki/protocols/lint.md` |
 | 觉得现有类型不够用 | `kowiki/protocols/propose-type.md` |
-| 访谈专家，把某个决策点的经验整理成决策卡，并合并进项目的本体和作业层（DORA） | `kowiki/protocols/interview.md` |
+| 通过 DORA 获取专家知识，生成业务本体与自然语言 Method 提案 | `kowiki/protocols/interview.md` |
 
 ## 工具
 
@@ -62,9 +62,16 @@ python3 -m kowiki index               # 生成目录页 derived/index.md
 python3 -m kowiki lint                # 体检：孤立页面、缺出处、过期文件。加 --links 列出未标关系的正文链接
 python3 -m kowiki search 关键词        # 搜索，可加 --type --domain --json
 python3 -m kowiki graph --node ID     # 某篇笔记周围的图，可加 --depth --format json|mermaid|dot
-python3 -m kowiki dora check|merge     # DORA 决策卡：检查卡片和作业记录，做双源校验分类；合并成本体草稿（对象、链接、动作、函数）和作业层草稿（决策）。卡片在项目的 dora/cards/ 下，不需要知识库
+python3 -m kowiki dora check          # 检查访谈卡和记录，--strict 严格检查记录
+python3 -m kowiki dora merge          # 新项目生成本体与 Method 提案，旧项目可用 migrate 预览迁移
+python3 -m kowiki ontology --help     # 按模块发布版本、创建项目锁、查找可复用定义和决策上下文
+python3 -m kowiki decision --help     # 追加草稿、检查项目记录、查历史和影响、导出同一份结果
 python3 -m kowiki dashboard           # 生成观测页 derived/dashboard.html（index 会顺带更新它）。加 --from-git 从 git 历史补出过去的曲线
 ```
+
+### 项目业务本体
+
+DORA 只负责获取知识。项目业务本体保留 Object、Link、Function、Action。重要决策是带 `role: decision` 的普通对象。经验与权衡写成可独立发布的 Method，项目结论和证据放在项目里。由模型选择分析顺序。新项目无需 `jobs.yaml`。修改、发布、采用版本各自分开，不自动升级。项目命令不读写全局知识库。
 
 ## 四条铁律
 

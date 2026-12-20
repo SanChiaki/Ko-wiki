@@ -1,3 +1,4 @@
+# 旧版兼容示例。新项目请使用 power-cable/ 下的卡片和 draft.yaml。
 # 作业记录模板。复制到项目的 dora/records/<项目代号>.yaml 再填。做法见 kowiki/protocols/interview.md 的“作业记录”。
 # 决策的定义在作业层（jobs.yaml），每个项目、每个站跑一次决策，结果就记成这里的一条记录。
 # 记录属于项目的数据，不进本体，也不进作业层。dora check 会检查它，并列出：

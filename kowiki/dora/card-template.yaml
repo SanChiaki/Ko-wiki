@@ -5,21 +5,22 @@
 #   verdict  专家的结论：ok 对 / fixed 改过 / removed 不成立或不用 / added 新补。草稿阶段不填
 #   was      verdict 为 fixed 时，改之前的写法
 #   note     专家给的理由（fixed、removed 时必填）
-# 卡片是给专家看和改的表单。dora merge 把它拆到两层（例子见 kowiki/dora/example-ontology.yaml 和 example-jobs.yaml）：
-#   本体 dora/ontology.yaml（所有 Agent 共用的四样）：对象类型、链接类型、动作类型、函数。
-#     对象写 class 指向对象类型，keys 用它的属性；links 用本体里的链接类型；
-#     关系里的硬约束（hard）和计算（calculation）变成函数，偏好（preference）留在决策里；
-#     每个动作变成一个动作类型，id 是它的名字。动作要写清它动了什么，三样选其一（前两样可以同时写）：
-#       edits 改了哪个“对象.属性”；adds 新增了哪一类东西；什么都不动、只出结果的，写 only_outputs: true。
-#     requires 写这个动作执行前必须满足的关系（照抄 statement），合并后成为动作类型的提交条件。
-#   作业层 dora/jobs.yaml（这个决策自己）：五问，what 定什么、why 往哪偏、who 要说服谁、where 看哪些依据、how 怎么选。
-# 本体和作业层里没有的，dora check 会列成缺口，人点头后再补。
+# 只收集知识。新项目由 dora merge 生成 proposal/，发布和项目确认分别授权。
+# 可运行的示例在 power-cable/。偏好和权衡写 Method，项目限制只留在项目内。
+# 只输出结果写 only_outputs，修改属性写 edits，新增对象写 adds。
 id: example-decision            # 小写字母、数字、连字符，和文件名一致
 decision: 这里写要做的决定，一句话
+object_type: ExampleDecision    # 决策对象的模块内稳定名称
+result_properties:
+  conclusion: {type: string, required: true}
+impacts: []                     # 影响的输出对象类型
+method: |                       # 自然语言，说明经验、权衡、反例与例外
+  写明该怎样理解这些依据以及何时不适用。
+simulation_only: false          # 模拟访谈必须改为 true
 element: ""                     # 属于哪个要素或模块，可选
 status: draft                   # draft 草稿 / interviewing 访谈中 / confirmed 专家已逐条确认
 done_when: 什么结果算做对了
-principle: ""                   # 往哪偏：引用作业层的哪条总原则（jobs.yaml 的 principles），比如 reuse-first
+principle: ""                   # 旧项目可填已有原则标识，新项目在 Method 中描述
 goal: ""                        # 这个决策自己的目标，一句话，比如“少花钱、少占工期”
 persuade: ""                    # 要说服谁：客户 / 一线；方案这边自己定就留空
 case: ""                        # 访谈围绕的真实案例代号
@@ -49,7 +50,8 @@ links:                          # 对象之间怎么连，用本体里的链接�
     note: ""
 
 relations:
-  - statement: 写成能检查的一句话，比如“A 之和 <= B”
+  - id: capacity                # 持久条目标识，用于引用，避免随排序变化
+    statement: 写成能检查的一句话，比如“A 之和 <= B”
     objects: [对象名]           # 涉及哪些对象（写 objects 里的 name）
     properties: []              # 用到哪些属性，写成“对象名.属性名”
     kind: hard                  # hard 硬约束 / preference 偏好 / calculation 要代入数值算的
@@ -62,7 +64,7 @@ relations:
     note: ""
 
 actions:
-  - id: ""                      # 动作类型的名字，比如“加装热交换器”。不写时用“卡片 id-序号”
+  - id: submit                  # 稳定的模块内动作名
     when: 什么情况下
     do: 怎么做
     reads: [对象名]             # 读哪些对象
@@ -71,7 +73,7 @@ actions:
     adds: []                    # 这个动作给现场新增了哪一类东西（本体里的类），比如“热交换器”
     only_outputs: false         # 只出结果、不改也不加任何东西时写 true
     equipment: []               # 可选：只是用到、不留在现场的设备类，比如测试仪表
-    requires: []                # 可选：执行前必须满足的关系，照抄 relations 里的 statement
+    requires: []                # 优先引用本卡关系 id，旧卡也可写无歧义的原文
     basis: guess
     ref: ""
     verdict: ""
