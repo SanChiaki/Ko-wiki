@@ -277,6 +277,11 @@ def composition_rows(report):
     rc = c["receipt"]
     rows = [
         f"<h3>{h(rc['name'])}　/　{h(rc['style']['name'])}</h3>",
+        (
+            f"<p>参考字体　{h(rc['style'].get('sourceFont') or '未指定')}　　导出字体　{h(rc['style']['font'])}</p>"
+            if rc["style"].get("font")
+            else ""
+        ),
         f"<p>{h(rc['purpose'])}　必答项 {c['passed']} / {c['total']}。业务结果摘要 {h(rc['factsHash'][:16])}。</p>",
         "<p>按每页的章节顺序、交付项、原生内容与连线、版面与可读性四项等权核对，取各页平均。缺页和额外页为零。任一必答项缺失或原生检查失败会阻断交付。此项无法替代专家判读。</p>",
         table(

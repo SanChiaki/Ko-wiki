@@ -6,9 +6,14 @@ section IDs. Never resolve an external target, copy user text or retain media.
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
+import sys
 import unicodedata
 from collections import Counter
+from functools import lru_cache
 from io import BytesIO
 from pathlib import PurePosixPath
 from posixpath import dirname, join, normpath
@@ -38,6 +43,57 @@ FONTS = {
     "Source Han Sans SC": "Source Han Sans SC",
     "Arial Unicode MS": "Arial Unicode MS",
 }
+
+
+@lru_cache(maxsize=1)
+def _families():
+    """Read the local font catalog once. No text from an upload reaches the command."""
+    if sys.platform == "win32":
+        return {"Microsoft YaHei", "SimSun", "SimHei", "DengXian"}
+    fallback = {"Arial Unicode MS", "PingFang SC"} if sys.platform == "darwin" else {"Noto Sans CJK SC"}
+    path = shutil.which("fc-list")
+    if path:
+        try:
+            result = subprocess.run([path, ":lang=zh", "family"], capture_output=True, timeout=2, check=True)
+            families = set(re.split(r"[,\n]", result.stdout.decode("utf-8", errors="replace")))
+            if families & set(FONTS.values()):
+                return families & set(FONTS.values())
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return fallback
+
+
+def output_font(source=""):
+    """The deployment's explicit target has priority over local font detection."""
+    if fixed := os.getenv("KOWIKI_PPT_EA_FONT"):
+        return fixed
+    default = (
+        "Arial Unicode MS"
+        if sys.platform == "darwin"
+        else "Noto Sans CJK SC"
+        if sys.platform.startswith("linux")
+        else "Microsoft YaHei"
+    )
+    if not source:
+        return default
+    installed = _families()
+    for candidate in (
+        source,
+        default,
+        "Noto Sans CJK SC",
+        "Source Han Sans SC",
+        "PingFang SC",
+        "Microsoft YaHei",
+        "Arial Unicode MS",
+        "SimHei",
+        "DengXian",
+        "SimSun",
+    ):
+        if candidate in installed:
+            return candidate
+    return default
+
+
 THEMES = {
     "blue": {
         "name": "工程蓝",

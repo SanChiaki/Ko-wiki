@@ -79,6 +79,7 @@ export function layoutChecks(c, link = true) {
   <div class="dv-summary"><b>${e(r.name)}　${c.rows.length} 页</b>${pill('必答项 ' + c.passed + ' / ' + c.total, c.ok ? 'green' : 'amber')}</div>
   <p>${e(r.purpose)}</p>
   <div>${chips(r.style)} ${e(r.style.name)}　业务结果 ${e(r.factsHash.slice(0, 12))}</div>
+  ${r.style.font ? `<small>${r.style.sourceFont ? '参考字体 ' + e(r.style.sourceFont) + '　' : ''}导出字体 ${e(r.style.font)}</small>` : ''}
   <h4>逐页检查</h4>
   ${c.rows.map((pg) => `<div class="dv-test"><span class="dv-num">${String(pg.number).padStart(2, '0')}</span><div><b>${e(pg.title)}</b><small>${e(pg.why.join('。') || pg.checks.map((ch) => ch.label).join('、'))}</small></div>${pill(pg.passed ? '通过' : '待核', pg.passed ? 'green' : 'amber')}</div>`).join('')}
   <h4>交付必答项</h4>

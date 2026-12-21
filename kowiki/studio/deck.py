@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import math
-import os
 import re
-import sys
 import unicodedata
 from copy import deepcopy
 from io import BytesIO
@@ -374,13 +372,9 @@ def powerpoint(s, rendered=None):
     from pptx.oxml.xmlchemy import OxmlElement
     from pptx.util import Pt
 
-    ea_font = os.getenv("KOWIKI_PPT_EA_FONT") or (
-        "Arial Unicode MS"
-        if sys.platform == "darwin"
-        else "Noto Sans CJK SC"
-        if sys.platform.startswith("linux")
-        else "Microsoft YaHei"
-    )
+    from .design import output_font
+
+    ea_font = output_font()
     r = rendered or resolve(s)
     require(r["pages"], "请先生成一份方案")
     prs = Presentation()
@@ -415,6 +409,8 @@ def powerpoint(s, rendered=None):
             notes.append(
                 f"交付定义 {rcp['id']}@{rcp['version']}    {rcp['name']}    {spec.get('template', '自定义页')}"
             )
+            if rcp["style"].get("sourceFont"):
+                notes.append(f"参考字体 {rcp['style']['sourceFont']}    导出字体 {rcp['style']['font']}")
             notes.append(f"业务结果 {rcp['factsHash']}    主题 {rcp['style']['name']}")
         for item in spec["items"]:
             kind = item["kind"]
@@ -464,7 +460,8 @@ def powerpoint(s, rendered=None):
                     run.font.bold = item["bold"]
                     run.font.name = "Arial"
                     east = OxmlElement("a:ea")
-                    east.set("typeface", item.get("font") or ea_font)
+                    selected = rcp["style"].get("font") if rcp else None
+                    east.set("typeface", selected or item.get("font") or ea_font)
                     run._r.get_or_add_rPr().set("lang", "zh-CN")
                     run._r.get_or_add_rPr().append(east)
             obj.shadow.inherit = False

@@ -297,7 +297,8 @@ def style(s, target):
     return {
         "name": "本次参考" if name == "reference" else "已审模板",
         **info["palette"],
-        "font": info["font"],
+        "sourceFont": info["font"],
+        "font": design.output_font(info["font"]),
         "titlePt": info["titlePt"],
         "sha": info["sha"],
     }

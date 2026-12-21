@@ -87,6 +87,8 @@ def _check(number, spec, page, resolved, data, receipt, template):
                 edges.append(it["label"] + "原生接线端点不符")
             if mark["text"] and (_font_color(it, resolved) < 3 or it["fit"] < 14):
                 styles.append(it["label"] + "字号或对比度过低")
+            if mark["text"] and theme.get("font") and mark.get("eastAsianFonts") != [theme["font"]]:
+                styles.append(it["label"] + "中文字体与交付设置不同")
             if it["id"] == "head" and ("#" + mark["color"]).upper() != theme["ink"]:
                 styles.append("标题颜色偏离所选主题")
             if it["id"] == "head" and len(it["lines"]) > 1:

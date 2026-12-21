@@ -18,7 +18,9 @@ from pptx.util import Inches, Pt
 from kowiki.studio import (
     assistant,
     composition,
+    deck,
     design,
+    fidelity,
     model,
     narrative,
     publication,
@@ -310,6 +312,32 @@ class ProjectTests(unittest.TestCase):
             self.update("accept", turn=turn["id"])
         with self.assertRaises(ValueError):
             narrative.propose(self.s, {"variant": "brief", "script": "unknown"}, "甲")
+
+    def test_reference_font_is_resolved_recorded_and_checked_in_native_runs(self):
+        body = {"base64": base64.b64encode(sample()).decode(), "name": "参考.pptx"}
+        with (
+            patch.dict("os.environ", {"KOWIKI_PPT_EA_FONT": ""}),
+            patch.object(design, "_families", return_value={"Noto Sans CJK SC"}),
+        ):
+            self.update("style", **body)
+            turn = self.ask("沿用参考 PPT 的配色")
+            self.update("accept", turn=turn["id"])
+            data = model.resolve(self.s)
+            raw = deck.powerpoint(self.s, data)
+            pages = deepcopy(fidelity.extract(raw))
+            result = composition.inspect(self.s, data, raw, pages)
+            self.assertTrue(result["ok"], result["blockers"])
+            style = result["receipt"]["style"]
+            self.assertEqual(style["sourceFont"], "Microsoft YaHei")
+            self.assertEqual(style["font"], "Noto Sans CJK SC")
+            title = next(item for item in pages[0]["items"] if item["text"])
+            self.assertEqual(title["eastAsianFonts"], ["Noto Sans CJK SC"])
+            title["eastAsianFonts"] = ["DengXian"]
+            changed = composition.inspect(self.s, data, raw, pages)
+            self.assertFalse(changed["ok"])
+            self.assertIn("中文字体", str(changed["blockers"]))
+        with patch.dict("os.environ", {"KOWIKI_PPT_EA_FONT": "PingFang SC"}):
+            self.assertEqual(design.output_font("Microsoft YaHei"), "PingFang SC")
 
     def test_private_reference_is_not_input_or_independent_gold(self):
         raw = sample()

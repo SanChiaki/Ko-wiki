@@ -124,6 +124,15 @@ def extract(data):
                         "kind": kind,
                         "box": _position(shape, transform, size),
                         "color": _color(shape),
+                        **(
+                            {
+                                "eastAsianFonts": sorted(
+                                    {n.get("typeface", "") for n in shape._element.xpath(".//a:rPr/a:ea")}
+                                )
+                            }
+                            if title and name.startswith("kw:")
+                            else {}
+                        ),
                         "graphic": graphic,
                         "cells": cells,
                     }
@@ -265,10 +274,7 @@ def _correspondences(reference, actual, pairs, alignment):
         for j, right in enumerate(actual):
             name = left["id"]
             anchor = bool(
-                name
-                and name == right["id"]
-                and not name.isdigit()
-                and left_ids[name] == right_ids[name] == 1
+                name and name == right["id"] and not name.isdigit() and left_ids[name] == right_ids[name] == 1
             )
             if anchor:
                 anchors.add((i, j))
