@@ -62,6 +62,18 @@ def definition_views(s):
     questions = graph.pop("questions")
     for key, question in s["questions"].items():
         questions.setdefault(key, deepcopy(question))
+    # A proposal can make a judgement explicit without changing the object's role.
+    # Bind it through the exact question and object, never a look-alike label or a fact.
+    for row in s.get("records", {}).values():
+        if row.get("kind") not in ("proposal", "record", "decision"):
+            continue
+        key = row.get("question")
+        q = questions.get(key)
+        if not q:
+            continue
+        target = question_object(key.split(".")[0], q)
+        if target in graph["objects"] and row.get("object") == target:
+            q.setdefault("decision", q.get("question") or key)
     agent = {
         "goal": s.get("goal") or s["name"],
         "questions": questions,

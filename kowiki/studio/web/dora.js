@@ -29,6 +29,7 @@ import {
   toast,
 } from './ui.js';
 import { evidenceLink, sourceName } from './sources.js';
+import { isDecision } from './definitions.js';
 import { sliceTabs, interviewSlice } from './interview-map.js';
 const prompts = {
   D: ['决策', '这次究竟要做什么决定？', '请列出可能结论、适用范围和做对的标准。哪些情况必须暂缓决定？'],
@@ -57,7 +58,7 @@ const verdicts = { ok: '确认原文', fixed: '修正', removed: '排除原说�
 const nameOf = (id) => U.s.graph.objects[id]?.label || id;
 const options = () =>
   Object.entries(U.s.graph.objects)
-    .filter(([k, v]) => v.role === 'decision')
+    .filter(([k]) => isDecision(k))
     .map(([k, v]) => [k, v.label || k]);
 const current = () => U.s.conversations.find((c) => c.id === U.thread);
 const expert = () => U.s.role === 'expert',
@@ -86,8 +87,8 @@ function newThread(id, ev) {
   }
   if (!ledger.length) {
     modal(
-      '没有可访谈的决策对象',
-      `<p>此项目没有声明决策点。请在 Ko-wiki 候选中确认需要保留的决策对象后载入。资料观察仍可先在知识总览记录。</p>${btn('nav', '知识总览', 'book', 'primary', 'knowledge')}`
+      '没有可访谈的决策事项',
+      `<p>当前项目没有已绑定的决策事项。请先核对 Agent 定义中的业务问题与对象。资料观察仍可先在知识总览记录。</p>${btn('nav', '知识总览', 'book', 'primary', 'knowledge')}`
     );
     return;
   }

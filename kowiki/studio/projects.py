@@ -74,6 +74,12 @@ def _answer(s, key, item, app, result, index):
         "record": item.get("record"),
         "sections": [title for title, refs in result["sections"].items() if key in refs],
     }
+    if item.get("record"):
+        row = s["records"]["answer" + str(index)]
+        if item.get("methods"):
+            row["methodRefs"] = item["methods"]
+        if item.get("chose"):
+            row["selectedAction"] = item["chose"]
 
 
 def ingest(

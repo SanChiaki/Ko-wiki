@@ -9,6 +9,7 @@ import {
   description,
   distinct,
   implementation,
+  isDecision,
 } from './definitions.js';
 const iconTypes = { actions: 'bolt', functions: 'fn' };
 function descriptor(a) {
@@ -33,7 +34,7 @@ const swatch = {
   text: ['#ad6210', '#fff1da', '输出名称'],
 };
 const shade = (k, links = edges()) =>
-  obj(k)?.role === 'decision'
+  isDecision(k)
     ? 'decision'
     : links.some((e) => e.kind === 'write' && e.b === k)
       ? 'write'

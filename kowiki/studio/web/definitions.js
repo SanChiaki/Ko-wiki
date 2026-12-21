@@ -47,15 +47,33 @@ export function questionTarget(id) {
   if (q.object) return object(q.object) ? q.object : '';
   return objectForPath(q.query?.property, id);
 }
+// A question can require a business judgement even when its result is an ordinary object.
+// A mapped fact, a name match or an unbound question is not enough to create a card.
+let indexedQuestions, decisionsByTarget;
+export function isDecision(id, qid = '') {
+  if (!id || !object(id)) return false;
+  if (object(id).role === 'decision') return true;
+  if (indexedQuestions !== U.s) {
+    indexedQuestions = U.s;
+    decisionsByTarget = new Map();
+    for (const [k, q] of Object.entries(questions())) {
+      const anchor = questionTarget(k);
+      if (!anchor || !q.decision) continue;
+      if (!decisionsByTarget.has(anchor)) decisionsByTarget.set(anchor, new Set());
+      decisionsByTarget.get(anchor).add(k);
+    }
+  }
+  return qid ? !!decisionsByTarget.get(id)?.has(qid) : decisionsByTarget.has(id);
+}
 // Build a reachability index once per snapshot. A neutral link and a
 // sibling sharing the same input do not by themselves imply a decision path.
 let indexed, traced;
 export function canTrace(id) {
   const g = graphData();
-  if (indexed !== g) {
-    indexed = g;
+  if (indexed !== U.s) {
+    indexed = U.s;
     traced = new Set();
-    const decisions = Object.keys(g.objects).filter((k) => object(k).role === 'decision');
+    const decisions = Object.keys(g.objects).filter((k) => isDecision(k));
     for (const index of [0, 1]) {
       const adjacent = new Map();
       for (const l of Object.values(g.links).filter(isFlow)) {

@@ -1,6 +1,7 @@
 import { U, $, $$, act, btn, cut, empty, esc, ic, ico, navigate, pill, search, titlebar } from './ui.js';
 import {
   canTrace,
+  isDecision,
   concepts,
   graphData,
   label,
@@ -13,12 +14,11 @@ import {
 
 function question(id, q, index) {
   const target = questionTarget(id),
-    o = object(target),
     related = target && neighborhood(target);
   const flow = canTrace(target);
   const state = target
-    ? o.role === 'decision'
-      ? '决策对象'
+    ? isDecision(target, id)
+      ? '决策事项'
       : q.mapping
         ? '映射对象'
         : '关联对象'
@@ -27,6 +27,8 @@ function question(id, q, index) {
   const hit = [
     id,
     caption,
+    q.decision,
+    q.topic,
     q.acceptance,
     q.scope,
     target,

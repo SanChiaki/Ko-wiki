@@ -71,8 +71,13 @@ def _draft(s, oid, evidence):
 def start(store, s, body, actor):
     actor.check("expert")
     oid = short(body.get("object"), 140)
-    obj = model.catalog(s).objects.get(oid)
-    require(obj and obj.get("role") == "decision", "访谈须绑定一个决策对象")
+    graph, agent = model.definition_views(s)
+    obj = graph["objects"].get(oid)
+    decision = any(
+        q.get("decision") and model.question_object(key.split(".")[0], q) == oid
+        for key, q in agent["questions"].items()
+    )
+    require(obj and (obj.get("role") == "decision" or decision), "访谈须绑定已声明的决策事项或决策对象")
     title = short(body.get("title") or obj.get("label") or oid, 120)
     row = {
         "id": uid("interview"),

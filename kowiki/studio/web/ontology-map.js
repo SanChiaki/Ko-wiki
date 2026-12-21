@@ -1,427 +1,534 @@
-// The panorama follows declared link direction. Operations on a card are
-// bindings, never extra ontology links. A single operation can be explored
-// separately through its declared dependencies.
-import { empty, esc, ic } from './ui.js';
-import {
-  concepts,
-  distinct,
-  graphData,
-  label,
-  linkName,
-  neighborhood,
-  object,
-  objectForPath,
-  title,
-} from './definitions.js';
+// The diagram is a view. Only the gray catalog edges are formal ontology links.
+// Upper layers keep HTML text at its native size. The lower SVG can be panned independently.
+import { U, $, $$, esc, ic, cut } from './ui.js';
+import { graphData, isDecision, label, linkName, object, objectForPath, arc, title } from './definitions.js';
+import { capabilities, running, projection, evidence, focusOf, resource, statusLabel } from './projection.js';
 
-const operations = ['functions', 'actions'];
-const binding = (type, key) => ({ type, key, id: type + ':' + key });
-const bindings = (o) => operations.flatMap((type) => (o[type] || []).map((key) => binding(type, key)));
-const name = (n) => (n.type === 'objects' ? label(n.key) : title(graphData()[n.type][n.key], n.key));
+const names = { methods: '专家方法', functions: '函数', actions: '动作' };
+const icons = { methods: 'book', functions: 'fn', actions: 'bolt' };
+const relation = {
+  read: '读取',
+  effect: '影响',
+  scope: '方法适用范围',
+  binding: '决策关联',
+  returns: '函数返回',
+  write: '动作写入',
+};
+const colors = {
+  read: '#2567db',
+  effect: '#008973',
+  write: '#008973',
+  returns: '#088c79',
+  scope: '#d17a21',
+  binding: '#8056d6',
+  link: '#a6b6cc',
+};
+const short = (x, n) => cut(String(x || ''), n);
+export const activeKey = (a) => a.task || a.link || a.impl || a.select;
+export const currentFocus = (a) => (activeKey(a) ? focusOf(a.tab, activeKey(a)) : null);
+const badgeState = (kind, state) => {
+  if (!running()) return '';
+  const text =
+    state === 'used'
+      ? kind === 'functions'
+        ? '有结果'
+        : '有记录'
+      : state === 'linked'
+        ? '稿件引用'
+        : statusLabel[state];
+  return `<small class="lp-status is-${state}">${text}</small>`;
+};
 
-function operationMap(item) {
-  const center = binding(item.tab, item.key);
-  const nodes = new Map([[center.id, center]]),
-    edges = [];
-  function join(id, text, outgoing = false, type = 'objects') {
-    const node = type === 'objects' ? { id, key: id, type } : binding(type, id);
-    nodes.set(node.id, node);
-    const [a, b] = outgoing ? [center.id, node.id] : [node.id, center.id];
-    const old = edges.find((e) => e.a === a && e.b === b);
-    if (old) old.text += ' · ' + text;
-    else edges.push({ a, b, text, lit: true });
-  }
-  for (const k of item.owners) join(k, '绑定');
-  const direct = new Set([...(item.def.uses || []), ...(item.def.reads || [])].map((p) => objectForPath(p)));
-  for (const k of item.reads) join(k, direct.has(k) ? '读取' : '核验读取');
-  for (const k of item.writes) join(k, item.tab === 'functions' ? '返回' : '写入', true);
-  for (const k of item.criteria) join(k, '核验依据', false, 'functions');
-  if (item.tab === 'functions') {
-    for (const [k, v] of Object.entries(graphData().actions)) {
-      if (v.criteria?.includes(item.key)) join(k, '用于核验', true, 'actions');
-    }
-  }
-  return {
-    nodes: [...nodes.values()].map((n) => ({ ...n, lit: true, selected: n === center, rows: [] })),
-    edges,
-    center: center.id,
-  };
+function taskRow(t, a) {
+  const chosen = t.key === a.task;
+  const counts = [t.methods.length, t.functions.length, t.actions.length];
+  const description = counts.map((n, i) => ['方法', '函数', '动作'][i] + ' ' + n).join(' · ');
+  return `<button data-act="atTask" data-arg="${esc(t.key)}" class="lp-task at-node" data-type="decisions" data-id="${esc(t.key)}"
+ aria-pressed="${chosen}" aria-label="${esc(t.name + ' · ' + description)}" title="${esc(t.q?.question || t.name)}">
+   <b>${ic('target', 16)}<span>${esc(t.name)}</span>${badgeState('decisions', t.run.status)}</b>
+   <span class="lp-summary">${counts.map((n, i) => `<span title="${names[capabilities[i]]} ${n}">${ic(icons[capabilities[i]], 13)}<em>${['方法', '函数', '动作'][i]}</em> <strong>${n}</strong></span>`).join('')}</span>
+ </button>`;
 }
 
-function panorama(a, item) {
-  if (item && a.focus) return operationMap(item);
-  const g = graphData(),
-    link = g.links[a.link];
-  const related = a.select ? neighborhood(a.select) : null;
-  const active = item
-    ? [...item.owners, ...item.reads, ...item.writes]
-    : link
-      ? [link.from, link.to]
-      : related?.objects;
-  const wanted = new Set(active || []);
-  const used = new Set(),
-    nodes = [];
-  for (const [id, o] of Object.entries(g.objects)) {
-    const lit = !active || wanted.has(id);
-    if (a.focus && !lit) continue;
-    const selected = !link && !item && a.select === id;
-    const rows = a.focus && !selected ? [] : bindings(o);
-    for (const row of rows) {
-      used.add(row.id);
-      row.selected = item?.tab === row.type && item?.key === row.key;
-      row.lit = !active || selected || row.selected;
-    }
-    nodes.push({ id, key: id, type: 'objects', lit, selected, rows });
+function decisions(tasks, a) {
+  const groups = new Map();
+  for (const t of tasks) {
+    if (!groups.has(t.topic)) groups.set(t.topic, []);
+    groups.get(t.topic).push(t);
   }
-  if (!a.focus)
-    for (const type of operations)
-      for (const key of Object.keys(g[type])) {
-        const node = binding(type, key);
-        if (used.has(node.id)) continue;
-        const selected = item?.key === key && item?.tab === type;
-        nodes.push({ ...node, lit: !active || selected, selected, rows: [] });
-      }
-  const edges = [];
-  for (const [id, l] of Object.entries(g.links)) {
-    const lit = !active || (link ? id === a.link : !item && related?.links.includes(id));
-    if (a.focus && !lit) continue;
-    edges.push({ id, a: l.from, b: l.to, text: linkName(l), lit, selected: id === a.link, role: l.role });
-  }
-  if (a.focus) {
-    const byId = new Map(nodes.map((n) => [n.id, n]));
-    for (const e of edges) {
-      const n = byId.get(e.b);
-      if (!n) continue;
-      const declared = Object.keys(g.links[e.id].fields || {});
-      n.fields = distinct([...(n.fields || []), ...declared]);
-    }
-  }
-  return { nodes, edges, center: a.focus && !link ? a.select : '' };
-}
-
-function columns({ nodes, edges, center }) {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const adjacent = new Map(nodes.map((n) => [n.id, []]));
-  for (const e of edges) {
-    adjacent.get(e.a)?.push(e);
-    if (e.a !== e.b) adjacent.get(e.b)?.push(e);
-  }
-  const peers = (n) =>
-    adjacent
-      .get(n.id)
-      .map((e) => byId.get(e.a === n.id ? e.b : e.a))
-      .filter(Boolean);
-  // Keep bound objects together and place their related definitions on either side.
-  const cols = [[], [], []],
-    loose = [];
-  for (const node of nodes) {
-    const links = adjacent.get(node.id);
-    node.linkCount = links.length;
-    let col;
-    if (center) {
-      if (node.id === center) col = 1;
-      else if (links.some((e) => (e.role === 'input' ? e.b === node.id : e.b === center))) col = 0;
-      else col = 2;
-    } else if (
-      node.rows.length ||
-      (links.some((e) => e.a === node.id && e.role === 'input') &&
-        links.some((e) => e.a === node.id && e.role === 'output'))
+  if (!groups.size) return `<div class="lp-blank">${ic('target')}当前选版没有关联的决策事项</div>`;
+  return `<div class="lp-groups scroll" data-scroll="lp-tasks" aria-label="决策事项">${[...groups]
+    .map(
+      ([name, items]) => `<section class="lp-topic" style="--count:${items.length}">
+ <h3><span>${esc(name || '决策事项')}</span></h3><div class="lp-task-row">${items.map((t) => taskRow(t, a)).join('')}</div></section>`
     )
-      col = 1;
-    else if (links.some((e) => e.b === node.id && e.role === 'input')) col = 0;
-    else if (links.some((e) => e.role === 'output')) col = 2;
-    if (col === undefined) loose.push(node);
-    else {
-      node.col = col;
-      cols[col].push(node);
-    }
-  }
-  for (const node of loose) {
-    const peer = peers(node).find((n) => n.col !== undefined);
-    const min = Math.min(...cols.map((c) => c.length));
-    node.col =
-      peer && peer.col !== 1 && nodes.length > 3 ? peer.col : cols.findIndex((c) => c.length === min);
-    cols[node.col].push(node);
-  }
-  // Sort each column by its neighbors' relative height, preserving ties.
-  for (let pass = 0; pass < 5; pass++) {
-    for (const col of cols)
-      col.forEach((n, i) => {
-        n.order = (i + 0.5) / col.length;
-      });
-    for (const n of nodes) {
-      const others = peers(n);
-      n.orderNext = (n.order + others.reduce((sum, x) => sum + x.order, 0)) / (others.length + 1);
-    }
-    for (const col of cols) col.sort((a, b) => a.orderNext - b.orderNext);
-  }
-  return cols.filter((c) => c.length);
+    .join('')}</div>`;
 }
-const width = 184;
-const gap = 114;
-function arrange(map, mobile) {
-  const cols = columns(map);
-  const padding = map.edges.some((e) => e.a === e.b) ? 65 : 30;
-  for (const n of map.nodes) {
-    n.w = width;
-    const count = n.rows.length + (n.fields?.length || 0);
-    n.h = 58 + (count ? 7 + n.rows.length * 30 + (n.fields?.length || 0) * 24 : 0);
-  }
-  if (mobile) {
-    const dense = cols.some((col) => col.length > 2);
-    const w = 2 * width + (dense ? 114 : 56);
-    let y = padding;
-    for (const col of cols) {
-      for (let i = 0; i < col.length; i += 2) {
-        const row = col.slice(i, i + 2),
-          h = Math.max(...row.map((n) => n.h));
-        row.forEach((n, j) => {
-          n.x =
-            row.length === 1 && !dense
-              ? (w - width) / 2
-              : dense
-                ? 31 + j * (width + 52)
-                : 14 + j * (width + 28);
-          n.y = y + (h - n.h) / 2;
-          n.portable = dense;
-        });
-        y += h + 42;
-      }
-      y += 16;
-    }
-    return { width: w, height: y - 26 };
-  }
-  const heights = cols.map((col) => col.reduce((sum, n) => sum + n.h, 0));
-  const height = Math.max(320, ...cols.map((col, i) => heights[i] + (col.length - 1) * 56 + 2 * padding));
-  const idx = new Map(map.nodes.map((n) => [n.id, n.col]));
-  const row = new Map();
-  for (const col of cols) col.forEach((n, i) => row.set(n.id, i));
-  const detour = map.edges.some(
-    (e) => idx.get(e.a) === idx.get(e.b) && Math.abs(row.get(e.a) - row.get(e.b)) > 1
+function shelf(type, a, focus) {
+  const g = graphData(),
+    task = projection().tasks.get(a.task || U.questionId);
+  const rows = Object.entries(g[type]).filter(([k]) => !a.focus || !focus || focus[type].includes(k));
+  const entries = rows.map(([k, v]) => [
+    k,
+    v,
+    task && !task[type].includes(k) ? 'unrelated' : evidence(type, k, task).state,
+  ]);
+  const pool = entries.filter(([, , s]) => s !== 'unrelated');
+  const done = pool.filter(([, , s]) => !['absent', 'linked', 'missing', 'conflict'].includes(s)).length;
+  const summary = running()
+    ? done + ' / ' + pool.length
+    : task && !a.focus
+      ? '关联 ' + pool.length
+      : rows.length;
+  return `<section class="lp-shelf ont-${type}" data-shelf="${type}">
+ <h3>${ic(icons[type], 16)}${names[type]}<small title="${running() ? '有明确引用、结果或选择的条目 / 当前范围的定义' : '当前范围的定义'}">${summary}</small></h3>
+ <div class="lp-items scroll" data-scroll="lp-${type}">
+ ${
+   entries
+     .map(([k, v, state]) => {
+       const name = title(v, k);
+       const details = type === 'methods' ? ' · v' + v.version : '';
+       return `<button class="at-node lp-entry" data-type="${type}" data-id="${esc(k)}" data-act="atImpl" data-arg="${esc(type + ':' + k)}" title="${esc(name + details)}" aria-pressed="${a.tab === type && a.impl === k}">
+    <span>${esc(name)}</span>${running() ? badgeState(type, state) : type === 'methods' ? `<small>v${esc(v.version)}</small>` : ''}</button>`;
+     })
+     .join('') || '<span class="lp-empty">暂无关联</span>'
+ }</div></section>`;
+}
+
+export function ontologyMap(a) {
+  const focus = currentFocus(a);
+  const tasks = [...projection().tasks.values()].filter(
+    (t) => !a.focus || !focus || focus.decisions.includes(t.key)
   );
-  const left = detour ? 56 : 20;
-  cols.forEach((col, i) => {
-    const space =
-      col.length === 1 ? 0 : Math.min(154, (height - 2 * padding - heights[i]) / (col.length - 1));
-    let y = (height - heights[i] - space * (col.length - 1)) / 2;
-    col.forEach((n) => {
-      n.x = left + i * (width + gap);
-      n.y = y;
-      y += n.h + space;
-    });
-  });
-  return { width: 2 * left + cols.length * width + (cols.length - 1) * gap, height };
+  const goal = U.s.agent?.goal || U.s.name;
+  const rows = Math.min(
+    3,
+    Math.max(
+      ...capabilities.map((type) =>
+        a.focus && focus ? focus[type].length : Object.keys(graphData()[type]).length
+      )
+    )
+  );
+  return `<div class="lp-board ${running() ? 'in-run' : ''}" id="at-graph" style="--rows:${rows}">
+   <div class="lp-top"><button class="lp-goal" data-act="atGoal" title="${esc(goal)}" aria-pressed="${a.tab === 'goal'}">
+   ${ic('target', 17)}<span>交付目标</span><b>${esc(goal)}</b></button></div>
+   ${decisions(tasks, a)}
+   <div class="lp-shelves">${capabilities.map((t) => shelf(t, a, focus)).join('')}</div>
+   <div class="lp-network"><div class="lp-graph-head"><span>${ic('cube', 14)}业务对象<small class="lp-object-count"></small></span><span class="lp-hover" aria-live="polite"></span></div>
+   <svg class="at-svg" id="lp-svg" role="group" aria-label="业务对象及正式链接"></svg></div>
+   <svg class="lp-wires" aria-hidden="true"></svg>
+ </div>`;
 }
 
-// Route parallel (including opposite) links in separate lanes. A clickable
-// path and a keyboard-accessible tree entry survive even if a caption won't fit.
-function route(a, b, offset, nodes, mobile) {
-  const ax = a.x + a.w / 2,
-    bx = b.x + b.w / 2,
-    ay = a.y + a.h / 2,
-    by = b.y + b.h / 2;
-  const curve = (x1, y1, x2, y2, x3, y3, x4, y4) => ({
-    path: `M${x1} ${y1}C${x2} ${y2} ${x3} ${y3} ${x4} ${y4}`,
-    x: (x1 + 3 * x2 + 3 * x3 + x4) / 8,
-    y: (y1 + 3 * y2 + 3 * y3 + y4) / 8,
-  });
-  if (a === b)
-    return curve(ax - 27, a.y - 2, ax - 57, a.y - 60 - offset, ax + 57, a.y - 60 - offset, ax + 27, a.y - 4);
-  if (a.portable && Math.abs(ay - by) > Math.max(a.h, b.h) + 66) {
-    const sign = ax < 220 ? 1 : -1;
-    const step = bx !== ax ? sign : -sign;
-    const x1 = ax + step * (a.w / 2 + 2),
-      x2 = bx + (bx === ax ? step : -step) * (b.w / 2 + 4);
-    const mid = x1 + step * (17 + Math.min(6, Math.abs(offset) / 6));
-    return {
-      path: `M${x1} ${ay} Q${mid} ${ay} ${mid} ${ay + Math.sign(by - ay) * 13}V${by - Math.sign(by - ay) * 13}Q${mid} ${by} ${x2} ${by}`,
-      x: mid,
-      y: (ay + by) / 2,
-    };
-  }
-  if (ax === bx || (mobile && ay !== by)) {
-    const sign = Math.sign(by - ay);
-    const between = nodes.some(
-      (n) => n !== a && n !== b && n.x === a.x && n.y > Math.min(a.y, b.y) && n.y < Math.max(a.y, b.y)
-    );
-    if (between && ax === bx) {
-      const side = a.col === 0 ? -1 : 1;
-      const x = ax + side * (a.w / 2 + 2),
-        bend = x + side * 54 + offset;
-      return curve(x, ay, bend, ay, bend, by, x + side * 3, by);
+// Sort by declared relations, then by the barycenter of neighbors. Stable ties retain
+// catalog order, so changing between the contract and observed run never shuffles nodes.
+function arrange(ids, edges, w, h) {
+  const peers = new Map(ids.map((k) => [k, []]));
+  const sources = new Set(),
+    targets = new Set(),
+    reads = new Set(),
+    writes = new Set();
+  for (const [, l] of edges) {
+    peers.get(l.from).push(l.to);
+    peers.get(l.to).push(l.from);
+    if (l.role === 'input') reads.add(l.to);
+    if (l.role === 'output') writes.add(l.to);
+    if (l.role) {
+      const [a, b] = arc(l);
+      sources.add(a);
+      targets.add(b);
     }
-    const start = ay + sign * (a.h / 2 + 2),
-      end = by - sign * (b.h / 2 + 5);
-    return curve(
-      ax + offset * 0.6,
-      start,
-      ax + offset * 1.12,
-      (start + end) / 2,
-      bx + offset * 1.12,
-      (start + end) / 2,
-      bx + offset * 0.6,
-      end
+  }
+  const columns = Array.from({ length: 5 }, () => []);
+  const free = [];
+  for (const id of ids) {
+    if (isDecision(id)) columns[2].push(id);
+    else if (reads.has(id)) columns[1].push(id);
+    else if (writes.has(id) && !sources.has(id)) columns[4].push(id);
+    else if (targets.has(id)) columns[3].push(id);
+    else if (sources.has(id)) columns[1].push(id);
+    else free.push(id);
+  }
+  for (const k of free) {
+    const toRight = peers.get(k).some((other) => writes.has(other));
+    const col = toRight ? 4 : 0;
+    columns[col].push(k);
+  }
+  let cols = columns.filter((c) => c.length);
+  const portrait = w < 470;
+  const maxRows = Math.max(
+    3,
+    Math.ceil(ids.length / Math.max(1, Math.round(Math.sqrt((ids.length * w) / (2 * h)))))
+  );
+  if (
+    cols.length < Math.min(3, ids.length) ||
+    cols.some((c) => c.length > maxRows + 1) ||
+    portrait ||
+    cols.length * 100 > w
+  ) {
+    const count = Math.min(
+      ids.length,
+      portrait
+        ? ids.length <= 4
+          ? 2
+          : 3
+        : Math.min(Math.floor(w / 100), Math.max(3, Math.round(Math.sqrt((ids.length * w) / (1.9 * h)))))
+    );
+    const ordered = cols.flat();
+    cols = Array.from({ length: count }, (_, i) =>
+      ordered.slice(Math.round((i * ids.length) / count), Math.round(((i + 1) * ids.length) / count))
     );
   }
-  const dir = Math.sign(bx - ax),
-    start = ax + dir * (a.w / 2 + 2),
-    end = bx - dir * (b.w / 2 + 5);
-  const mid = (start + end) / 2;
-  const y1 = ay + Math.max(8 - a.h / 2, Math.min(a.h / 2 - 8, offset * 0.55 + (by - ay) * 0.07));
-  const y2 = by + Math.max(8 - b.h / 2, Math.min(b.h / 2 - 8, offset * 0.55 + (ay - by) * 0.07));
-  if (Math.abs(bx - ax) > width + gap + 2) {
-    const midCol = nodes.filter((n) => n.x > Math.min(a.x, b.x) && n.x < Math.max(a.x, b.x));
-    const candidates = midCol.flatMap((n) => [n.y - 20, n.y + n.h + 20]);
-    const y =
-      candidates.sort((x, y) => Math.abs((ay + by) / 2 - x) - Math.abs((ay + by) / 2 - y))[0] ||
-      (ay + by) / 2;
-    const p = start + dir * gap * 0.5,
-      q = end - dir * gap * 0.5;
-    return {
-      path: `M${start} ${y1} C${p} ${y1} ${p - dir * 20} ${y} ${p + dir * 20} ${y} H${q - dir * 20} C${q + dir * 20} ${y} ${q} ${y2} ${end} ${y2}`,
-      x: mid,
-      y,
-    };
+  const ranks = new Map();
+  for (let i = 0; i < 6; i++) {
+    for (const c of cols) c.forEach((k, j) => ranks.set(k, (j + 0.5) / c.length));
+    const value = (k) =>
+      (ranks.get(k) + peers.get(k).reduce((t, x) => t + ranks.get(x), 0)) / (peers.get(k).length + 1);
+    for (const c of cols) c.sort((a, b) => value(a) - value(b));
   }
-  return curve(start, y1, mid, y1 + offset, mid, y2 + offset, end, y2);
+  const width = Math.max(w, cols.length * 98 + 14);
+  const height = Math.max(h, Math.max(0, ...cols.map((c) => c.length)) * 56 + 16);
+  const positions = new Map();
+  const dx = (width - 14) / cols.length;
+  for (const [i, col] of cols.entries())
+    col.forEach((id, j) => {
+      const dy = (height - 17) / col.length;
+      const delta = col.length === 1 ? 0 : (i % 2 ? -1 : 1) * Math.min(7, (dy - 56) / 3);
+      positions.set(id, { x: Math.round(7 + dx * (i + 0.5)), y: Math.round((j + 0.5) * dy + delta), dx });
+    });
+  return { width, height, positions };
 }
 
-function trim(text, max) {
-  let s = '',
-    length = 0;
-  for (const ch of text) {
-    length += ch.charCodeAt(0) > 255 ? 1 : 0.57;
-    if (length > max) return s.slice(0, -1) + '…';
-    s += ch;
-  }
-  return s;
-}
-const icon = (type, x, y, size) => ic(concepts[type][1], size).replace('<svg ', `<svg x="${x}" y="${y}" `);
-function attributes(type, key, selected, caption) {
-  const act = type === 'objects' ? 'atPick' : type === 'links' ? 'atLink' : 'atImpl';
-  const arg = type === 'objects' || type === 'links' ? key : type + ':' + key;
-  return `data-act="${act}" data-arg="${esc(arg)}" data-type="${type}" role="button" tabindex="0" aria-label="${esc(concepts[type][0] + ' · ' + caption)}" aria-pressed="${selected}"`;
+function pathBetween(a, b, sweep) {
+  const dx = b.x - a.x,
+    dy = b.y - a.y;
+  if (!dx && !dy) return `M${a.x - 15},${a.y - 6} c-40,-48 70,-48 32,0`;
+  const unit = Math.hypot(dx, dy);
+  const bend = (dx === 0 ? 32 : Math.abs(dx) > a.dx * 1.3 ? 28 * Math.sign(dy || 1) : 0) + sweep;
+  const mid = { x: (a.x + b.x) / 2 - (bend * dy) / unit, y: (a.y + b.y) / 2 + (bend * dx) / unit };
+  const pt = (p, r) => {
+    const d = Math.hypot(mid.x - p.x, mid.y - p.y) || 1;
+    return [p.x + (r * (mid.x - p.x)) / d, p.y + (r * (mid.y - p.y)) / d].join(',');
+  };
+  return `M${pt(a, 17)} Q${mid.x},${mid.y} ${pt(b, 19)}`;
 }
 
-function node(n) {
-  const o = n.type === 'objects' && object(n.key),
-    caption = name(n);
-  const attrs = Object.keys(o?.properties || {}).length;
-  const badge = o
-    ? [
-        o.role === 'decision' && '决策点',
-        n.fields?.length
-          ? n.fields.length + ' 个关联属性'
-          : attrs
-            ? attrs + ' 个属性'
-            : n.linkCount + ' 条链接',
-      ]
-        .filter(Boolean)
-        .join('  ·  ')
-    : concepts[n.type][0];
-  const fields = (n.fields || [])
-    .map((key, i) => {
-      const v = o.properties?.[key] || {};
-      return `<g transform="translate(0 ${58 + i * 24})" class="at-prop"><title>${esc(v.label || key)}</title>
-      <path d="M12 0H${n.w - 12}" stroke="#ecf1f9"/><text x="14" y="17" font-size="13">${esc(trim(v.label || key, 9.6))}</text>
-      <text x="${n.w - 15}" y="17" text-anchor="end" font-size="12">${esc(trim(v.unit || '', 4))}</text></g>`;
+function markers(prefix) {
+  return `<defs>${Object.entries(colors)
+    .map(
+      ([k, c]) =>
+        `<marker id="${prefix}${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="${c}"/></marker>`
+    )
+    .join('')}</defs>`;
+}
+
+function renderNetwork(a, svg) {
+  const g = graphData(),
+    focus = currentFocus(a);
+  const ids = Object.keys(g.objects).filter((k) => !a.focus || !focus || focus.objects.includes(k));
+  const present = new Set(ids);
+  const edges = Object.entries(g.links).filter(
+    ([k, l]) => present.has(l.from) && present.has(l.to) && (!a.focus || !focus || focus.links.includes(k))
+  );
+  const box = svg.getBoundingClientRect();
+  const w = Math.max(260, Math.round(box.width)),
+    h = Math.max(150, Math.round(box.height));
+  const selected = projection().tasks.get(a.task || U.questionId);
+  const model = arrange(ids, edges, w, h);
+  const { width, height, positions } = model;
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  const counts = new Map(),
+    seen = new Map();
+  function pair(l) {
+    return [l.from, l.to].sort().join('/');
+  }
+  edges.forEach(([, l]) => counts.set(pair(l), (counts.get(pair(l)) || 0) + 1));
+  const lines = edges
+    .map(([k, l]) => {
+      const key = pair(l),
+        i = seen.get(key) || 0;
+      seen.set(key, i + 1);
+      const shift = (i - (counts.get(key) - 1) / 2) * 38 * (l.from > l.to ? -1 : 1);
+      const route = pathBetween(positions.get(l.from), positions.get(l.to), shift);
+      const txt = label(l.from) + ' → ' + linkName(l) + ' → ' + label(l.to);
+      return `<g data-type="links" data-id="${esc(k)}" data-act="atLink" data-arg="${esc(k)}" role="button" tabindex="0" class="at-connector at-node" aria-label="${esc('链接 · ' + txt)}" aria-pressed="${k === a.link}">
+     <title>${esc(txt)}</title><path d="${route}" class="at-hit"/><path class="at-line" d="${route}" marker-end="url(#lp-link)"/><path class="lp-motion" d="${route}"/></g>`;
     })
     .join('');
-  const rows = n.rows
-    .map((r, i) => {
-      const text = name(r);
-      return `<g transform="translate(8 ${58 + (n.fields?.length || 0) * 24 + i * 30})" class="at-node at-binding ont-${r.type} ${r.selected ? 'picked' : ''} ${r.lit ? '' : 'at-fade'}" ${attributes(r.type, r.key, r.selected, text)} data-owner="${esc(n.key)}">
-      <title>${esc(text)}</title><rect width="${n.w - 16}" height="27" rx="6" class="at-bind-bg"/>
-      ${icon(r.type, 8, 5.5, 16)}<text x="30" y="18.5" font-size="${text.length > 10 ? 12 : 13.5}" font-weight="570">${esc(trim(text, 11.2))}</text>
+  const nodes = ids
+    .map((k) => {
+      const p = positions.get(k),
+        name = label(k);
+      const n = Object.keys(object(k).properties || {}).length;
+      const state = evidence('objects', k, selected).state;
+      const pressed = a.tab === 'objects' && a.select === k;
+      const labelText = short(name, Math.floor(Math.min(p.dx - 8, 180) / 12.6));
+      const text = `对象 · ${name} · ${n} 个属性${running() ? ' · ' + statusLabel[state] : ''}`;
+      return `<g class="at-node lp-object" data-type="objects" data-id="${esc(k)}" data-act="atPick" data-arg="${esc(k)}" role="button" tabindex="0" transform="translate(${p.x} ${p.y})" aria-pressed="${pressed}" aria-label="${esc(text)}">
+      <title>${esc(text)}</title><circle class="halo" r="20"/><circle class="core" r="15"/>
+      ${ic('cube', 16).replace('<svg ', '<svg x="-8" y="-8" ')}
+      <text text-anchor="middle" y="33">${esc(labelText)}</text>
+      ${running() && ['manual', 'missing', 'conflict'].includes(state) ? `<circle cx="13" cy="-12" r="5" class="lp-dot is-${state}"/>` : ''}
     </g>`;
     })
     .join('');
-  return `<g transform="translate(${n.x} ${n.y})" class="at-card ont-${n.type} ${n.selected ? 'is-picked' : ''} ${n.lit ? '' : 'at-fade'}">
-    <g class="at-node ${n.selected ? 'picked' : ''}" ${attributes(n.type, n.key, n.selected, caption)}>
-    <title>${esc(caption)} · ${esc(badge)}</title>
-    <rect width="${n.w}" height="${n.h}" rx="12" class="at-shape"/>
-    <rect width="31" height="31" x="10" y="13" rx="9" class="at-icon-block"/>
-    ${icon(n.type, 16, 19, 19)}
-    <text x="50" y="25" font-size="15.5" font-weight="680" class="at-title">${esc(trim(caption, 8))}</text>
-    <text x="50" y="44" font-size="12.8" class="at-subtitle">${esc(badge)}</text>
-    ${fields}</g>${rows}
-  </g>`;
+  svg.innerHTML = markers('lp-') + `<g class="at-viewport">${lines}${nodes}</g>`;
+  if (!ids.length)
+    svg.innerHTML = `<text class="lp-no-objects" x="50%" y="50%" text-anchor="middle">没有直接关联的业务对象</text>`;
 }
 
-function connectors(map, box, mobile) {
-  const nodes = new Map(map.nodes.map((n) => [n.id, n]));
-  const lanes = new Map();
-  for (const e of map.edges) {
-    const key = [e.a, e.b].sort().join('/');
-    if (!lanes.has(key)) lanes.set(key, []);
-    lanes.get(key).push(e);
-  }
-  const paths = [],
-    tags = [],
-    occupied = [...map.nodes];
-  for (const group of lanes.values())
-    for (const [i, e] of group.entries()) {
-      const a = nodes.get(e.a),
-        b = nodes.get(e.b);
-      if (!a || !b) continue;
-      const { path, x, y } = route(
-        a,
-        b,
-        (i - (group.length - 1) / 2) * (a.x === b.x ? 108 : 34),
-        map.nodes,
-        mobile
-      );
-      const color = e.id ? 'links' : a.type !== 'objects' ? a.type : b.type;
-      const caption = name(a) + ' → ' + e.text + ' → ' + name(b);
-      const style = `ont-${color} ${e.lit ? '' : 'at-fade'} ${e.selected ? 'picked' : ''}`;
-      paths.push(`<g class="at-node at-connector ${style}" ${e.id ? attributes('links', e.id, !!e.selected, caption) : ''}>
-      <title>${esc(caption)}</title>
-      <path d="${path}" class="at-hit"/>
-      <path d="${path}" class="at-line ${e.id ? '' : 'dependency'}" marker-end="url(#head-${color})"/>
-    </g>`);
-      if (!e.lit) continue;
-      const txt = trim(e.text, 7);
-      const w = Math.max(
-        45,
-        Array.from(txt).reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 13 : 7.25), 14)
-      );
-      if (
-        x < w / 2 ||
-        x + w / 2 > box.width ||
-        y < 12 ||
-        y > box.height - 12 ||
-        occupied.some(
-          (r) =>
-            x + w / 2 > r.x - 3 && x - w / 2 < r.x + r.w + 3 && y + 12 > r.y - 2 && y - 12 < r.y + r.h + 2
-        )
-      )
-        continue;
-      occupied.push({ x: x - w / 2, y: y - 12, w, h: 24 });
-      tags.push(`<g transform="translate(${x} ${y})" class="at-link-label ${style}" ${e.id ? `data-act="atLink" data-arg="${esc(e.id)}"` : ''} aria-hidden="true">
-      <title>${esc(caption)}</title><rect x="${-w / 2}" y="-11" rx="6" height="22" width="${w}"/>
-      <text text-anchor="middle" y="4.6" font-size="12.7" font-weight="560">${esc(txt)}</text>
-    </g>`);
+function attributeHint(item) {
+  const name = (path) => {
+    const id = objectForPath(path, item.key),
+      key = path.split('.').at(-1);
+    return id === path ? label(id) : object(id)?.properties?.[key]?.label || key;
+  };
+  const parts = [];
+  if (item.fields.length) parts.push('读取 ' + item.fields.map(name).join('、'));
+  if (item.changed?.length)
+    parts.push((item.tab === 'functions' ? '返回 ' : '写入 ') + item.changed.map(name).join('、'));
+  return parts.join(' → ') || item.name;
+}
+
+function highlight(board, a, type, key) {
+  const focus = focusOf(type, key),
+    model = projection();
+  const task = model.tasks.get(type === 'decisions' ? key : U.questionId);
+  const selected = type === 'decisions' ? task : null;
+  const item = resource(type, key);
+  const reads = item?.reads || selected?.reads || [];
+  const writes = item?.writes || selected?.writes || [];
+  const bound = selected ? [selected.id] : item?.owners || [];
+  for (const el of $$('.at-node[data-type]', board)) {
+    const { type: t, id: k } = el.dataset;
+    const relevant = !focus || focus[t]?.includes(k);
+    const active = t === type && k === key;
+    let state;
+    if (running()) {
+      if (t === 'decisions') state = model.tasks.get(k)?.run.status;
+      else state = evidence(t, k, task).state;
     }
-  return paths.join('') + tags.join('');
+    el.classList.toggle('at-fade', !relevant);
+    el.classList.toggle('lp-idle', relevant && !active && (state === 'absent' || state === 'linked'));
+    el.classList.toggle('lp-related', !!focus && relevant);
+    el.classList.toggle('lp-picked', active);
+    if (t === 'objects') {
+      el.dataset.flow = bound.includes(k)
+        ? 'anchor'
+        : reads.includes(k)
+          ? 'read'
+          : writes.includes(k)
+            ? 'effect'
+            : '';
+    }
+    if (t === 'links') {
+      const l = graphData().links[k];
+      // Gray arrows follow catalog direction. Colored arrows and pulses both
+      // follow the information. Selecting a link restores its formal direction.
+      let flow =
+        focus && type !== 'links' && relevant && l.role ? (l.role === 'input' ? 'read' : 'effect') : 'link';
+      if (running() && state === 'absent') flow = 'link';
+      el.dataset.flow = flow;
+      el.style.setProperty('--tone', colors[flow]);
+      const line = $('.at-line', el);
+      line.setAttribute('marker-start', flow === 'read' ? 'url(#lp-read)' : 'none');
+      line.setAttribute('marker-end', flow === 'read' ? 'none' : 'url(#lp-' + flow + ')');
+    }
+  }
+  for (const group of $$('.lp-shelf', board)) {
+    const match =
+      !!focus &&
+      focus[group.dataset.shelf]?.some(
+        (k) => !running() || evidence(group.dataset.shelf, k, task).state !== 'absent'
+      );
+    group.classList.toggle('lp-active', match);
+  }
+  const count = $('.lp-object-count', board);
+  const listed = focus?.objects || Object.keys(graphData().objects);
+  const used = listed.filter((k) => evidence('objects', k, task).rows.length).length;
+  count.textContent = running() ? used + ' / ' + listed.length : listed.length;
+  count.title = running() ? '有实际记录的对象 / 当前范围内的对象' : '当前范围内的对象';
+  const hint = $('.lp-hover', board);
+  hint.textContent =
+    type === 'links' && key
+      ? linkName(graphData().links[key])
+      : type === 'objects'
+        ? label(key)
+        : item
+          ? attributeHint(item)
+          : selected?.name || (matchMedia('(pointer:fine)').matches ? '悬停预览 · 点击锁定' : '点选查看关联');
+  hint.title = hint.textContent;
+  const green = $('.lp-green', board.closest('.at-center'));
+  if (green) {
+    const returns = type === 'functions' && item?.writes?.length;
+    green.classList.toggle('returns', !!returns);
+    green.querySelector('b').textContent = returns
+      ? '返回'
+      : type === 'actions' && item?.writes?.length
+        ? '写入'
+        : '影响';
+  }
+  return { focus, task, selected, item, type, key };
 }
 
-export function ontologyMap(a, item, mobile) {
-  const map = panorama(a, item);
-  if (!map.nodes.length) return empty('还没有本体定义', '可导入一份候选或已发布的本体版本。', 'graph');
-  const box = arrange(map, mobile);
-  if (!mobile) {
-    // A single link should not grow to the size of the entire canvas.
-    const pad = Math.max(0, (608 - box.width) / 2);
-    box.width += pad * 2;
-    for (const n of map.nodes) n.x += pad;
+// Anchor a connector to a measured element so long labels, breakpoints, zoom,
+// scrolling and full-screen all use the same geometry.
+function wires(board, mode) {
+  const overlay = $('.lp-wires', board);
+  if (!overlay || !mode) return;
+  const { focus, task, selected, item, type, key } = mode;
+  const base = board.getBoundingClientRect();
+  const shapes = [];
+  const groups = $$('.lp-shelf', board),
+    tasks = $$('.lp-task', board);
+  const network = $('.lp-network', board).getBoundingClientRect();
+  const points = new Map();
+  const point = (el, side) => {
+    const r = el.getBoundingClientRect();
+    return {
+      x: r.left + r.width / 2 - base.left,
+      y: (side === 'top' ? r.top : side === 'bottom' ? r.bottom : r.top + r.height / 2) - base.top,
+    };
+  };
+  for (const o of $$('.lp-object', board)) {
+    const circle = $('.core', o);
+    const p = point(circle),
+      r = circle.getBoundingClientRect().width / 2;
+    if (p.y > network.top - base.top && p.y < network.bottom - base.top && p.x > 0 && p.x < base.width)
+      points.set(o.dataset.id, { x: p.x, y: p.y, r });
   }
-  const arrows = ['links', 'functions', 'actions']
-    .map(
-      (t) =>
-        `<marker id="head-${t}" class="ont-${t}" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--tone)"/></marker>`
-    )
-    .join('');
-  return `<svg id="at-graph" class="at-svg" viewBox="0 0 ${box.width} ${box.height}" role="group" aria-label="对象、链接、函数与动作">
-    <defs>${arrows}</defs><g class="at-viewport">${connectors(map, box, mobile)}${map.nodes.map(node).join('')}</g>
-    </svg>`;
+  function join(a, b, kind, arrow = false) {
+    if (!a || !b) return;
+    if (a.x < 0 || b.x < 0 || a.x > base.width || b.x > base.width) return;
+    const dy = b.y - a.y;
+    const bend = Math.abs(dy) > 50 ? 0.48 : 0.72;
+    const d = `M${a.x},${a.y} C${a.x},${a.y + dy * bend} ${b.x},${b.y - dy * bend} ${b.x},${b.y}`;
+    const directed = arrow ? `marker-end="url(#lp-over-${kind})"` : '';
+    shapes.push(
+      `<path d="${d}" data-relation="${kind}" aria-label="${relation[kind] || ''}" class="lp-wire ${kind} ${kind !== 'goal' ? 'at-line dependency' : ''}" stroke="${colors[kind] || '#bccee8'}" ${directed}/>`
+    );
+    if (arrow) shapes.push(`<path d="${d}" class="lp-pulse" stroke="${colors[kind]}"/>`);
+  }
+  const goal = point($('.lp-goal', board), 'bottom');
+  for (const el of tasks) {
+    const k = el.dataset.id,
+      t = projection().tasks.get(k),
+      relevant = !focus || focus.decisions.includes(k);
+    if (!relevant) continue;
+    join(goal, point(el, 'top'), 'goal');
+    if (!focus && tasks.length > 6) continue;
+    for (const group of groups) {
+      const which = group.dataset.shelf;
+      if (
+        t[which].some(
+          (k) =>
+            (!focus || focus[which].includes(k)) &&
+            (!running() || !['absent', 'linked'].includes(evidence(which, k, t).state))
+        )
+      ) {
+        const start = point(el, 'bottom'),
+          end = point(group, 'top');
+        const adjust = Math.max(-22, Math.min(22, (end.x - start.x) / 9));
+        start.x += adjust;
+        end.x -= adjust;
+        join(start, end, focus ? 'binding' : 'available');
+      }
+    }
+  }
+  if (focus) {
+    for (const group of groups) {
+      const which = group.dataset.shelf;
+      const paths = new Set();
+      const origin = point(group, 'bottom');
+      const connect = (id, kind) => {
+        const token = kind + ':' + id;
+        if (!points.has(id) || paths.has(token) || !focus.objects.includes(id)) return;
+        if (type === 'objects' && id !== key) return;
+        paths.add(token);
+        const p = points.get(id);
+        const peer = item?.reads.includes(id) && item?.writes.includes(id);
+        const side = peer ? (kind === 'read' ? -1 : 1) : Math.max(-1, Math.min(1, (p.x - origin.x) / 130));
+        const socket = { x: origin.x + side * Math.min(30, group.clientWidth * 0.18), y: origin.y };
+        const edge = peer ? side * 0.57 : Math.max(-0.64, Math.min(0.64, (socket.x - p.x) / 130));
+        const pointOnCircle = { x: p.x + (p.r + 2) * edge, y: p.y - (p.r + 2) * Math.sqrt(1 - edge * edge) };
+        if (kind === 'read') join(pointOnCircle, socket, 'read', true);
+        else join(socket, pointOnCircle, kind, kind !== 'scope');
+      };
+      for (const k of focus[which]) {
+        const r = resource(which, k);
+        if (!r || (item && item !== r)) continue;
+        const ev = evidence(which, k, task);
+        if (running() && ['absent', 'linked'].includes(ev.state)) continue;
+        if (which === 'methods') r.owners.forEach((id) => connect(id, 'scope'));
+        else {
+          // A result reference proves which actual parent values were involved.
+          // A textual action output is never converted into an object write.
+          if (running() && which === 'actions') continue;
+          const reads = running()
+            ? ev.rows.flatMap(([, v]) => (v.parents || []).map((p) => U.s.facts[p]?.object))
+            : r.reads;
+          for (const id of new Set(reads)) if (item || !r.owners.includes(id)) connect(id, 'read');
+          if ((!running() && which === 'actions') || (which === 'functions' && (item || !selected)))
+            for (const id of r.writes) {
+              if (running() && !ev.rows.some(([, f]) => f.object === id && !f.pending && f.value != null))
+                continue;
+              connect(id, which === 'functions' ? 'returns' : 'write');
+            }
+        }
+      }
+    }
+  }
+  overlay.innerHTML = markers('lp-over-') + shapes.join('');
+}
+
+let resize;
+export function mountMap(a, onReady) {
+  const board = $('#at-graph'),
+    svg = $('#lp-svg');
+  if (!board || !svg) return;
+  resize?.disconnect();
+  let mode;
+  const lock = () => {
+    mode = highlight(board, a, a.tab, activeKey(a));
+    wires(board, mode);
+  };
+  const redraw = () => {
+    if (!board.isConnected) return;
+    renderNetwork(a, svg);
+    onReady();
+    lock();
+  };
+  const pending = () => wires(board, mode);
+  board.addEventListener('positions', pending);
+  $('.lp-groups', board)?.addEventListener('scroll', pending, { passive: true });
+  function preview(e) {
+    if (activeKey(a) || e.pointerType === 'touch') return;
+    const node = e.target.closest('.at-node[data-type]');
+    if (!node || node.contains(e.relatedTarget)) return;
+    mode = highlight(board, a, node.dataset.type, node.dataset.id);
+    wires(board, mode);
+  }
+  function clear(e) {
+    if (activeKey(a)) return;
+    const node = e.target.closest('.at-node[data-type]');
+    if (node && !node.contains(e.relatedTarget)) lock();
+  }
+  board.addEventListener('pointerover', preview);
+  board.addEventListener('pointerout', clear);
+  board.addEventListener('focusin', preview);
+  board.addEventListener('focusout', clear);
+  redraw();
+  resize = new ResizeObserver(redraw);
+  resize.observe(svg);
+  // Reveal the current neighbourhood inside each lane without scrolling the page.
+  for (const lane of $$('.lp-groups, .lp-items', board)) {
+    const hit = $('.lp-picked', lane) || $('.lp-related:not(.lp-idle)', lane) || $('.lp-related', lane);
+    if (!hit) continue;
+    const box = lane.getBoundingClientRect(),
+      r = hit.getBoundingClientRect();
+    if (r.left < box.left || r.right > box.right)
+      lane.scrollLeft += (r.left + r.right - box.left - box.right) / 2;
+    if (r.top < box.top || r.bottom > box.bottom) lane.scrollTop += r.top - box.top - 4;
+  }
+  pending();
 }
