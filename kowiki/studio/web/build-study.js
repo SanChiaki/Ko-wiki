@@ -272,7 +272,7 @@ async function learn(key) {
   }
   toast('学习记录已保存，请核对候选和原文。');
 }
-async function source(key, start = 0, query = '') {
+export async function source(key, start = 0, query = '') {
   const doc = space().docs[key],
     r = await fetchData('source', { key, start, query });
   modal(

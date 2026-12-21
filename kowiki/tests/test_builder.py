@@ -97,6 +97,125 @@ class Builder(unittest.TestCase):
         self.save("proof", why="与三列输入一致")
         self.assertEqual(4, self.view()["gates"]["done"])
 
+    def test_graph_reads_exact_trial_revision_and_keeps_old_cases_distinct(self):
+        self.ready()
+        s = self.view()
+        ref = s["attempts"][0]["id"]
+        current = self.view("graph", rev=s["rev"], ref=ref)
+        self.assertEqual(current["kind"], "trial")
+        self.assertFalse(current["archived"])
+        self.assertTrue(current["facts"] and current["trace"] and current["pages"])
+        self.assertTrue(current["docs"])
+        self.assertFalse(self.view("graph")["facts"])
+        batch = s["items"]["object-inventory.Batch"]
+        self.save(
+            "change",
+            key=batch["id"],
+            body="新版含义",
+            title=batch["title"],
+            properties=batch["properties"],
+            why="核对含义",
+        )
+        self.save("review", self.b, key=next(iter(self.view()["changes"])), outcome="merge", why="复核")
+        with self.assertRaises(Conflict):
+            self.view("graph", rev=s["rev"])
+        prior = self.view("graph", ref=ref)
+        self.assertTrue(prior["archived"])
+        self.assertEqual(prior["graph"], current["graph"])
+        self.assertEqual(self.view("graph")["graph"]["objects"][batch["key"]]["description"], "新版含义")
+        for invalid in ("not-a-trial", "case-missing", s["groups"][0]["key"]):
+            with self.assertRaises(ValueError):
+                self.view("graph", ref=invalid)
+        with self.assertRaises(Forbidden):
+            self.view("graph", actor=self.u, ref=ref)
+
+    def test_historical_graph_contains_only_reviewed_citations(self):
+        self.save("contract", **PROFILE)
+        self.upload("pastIn", "a.csv", BATCH, case="H1", edition="定稿", authorized=True)
+        self.upload("pastOut", "交付.txt", "按批次 T01 清点", case="H1", edition="定稿", authorized=True)
+        self.study()
+        self.save("connect", kind="stock")
+        self.assertFalse(self.view("graph", ref="case-H1")["facts"])
+        for hint in study.pending(self.load()):
+            self.save(
+                "resolve", key=hint["id"], outcome="link", item="decision-inventory.Recount", why="复核"
+            )
+        view = self.view("graph", ref="case-H1")
+        self.assertEqual("H1", view["scope"])
+        self.assertTrue(any("按批次 T01" in f["value"] for f in view["facts"].values()))
+        self.assertTrue(all(f["kind"] == "excerpt" and not f["parents"] for f in view["facts"].values()))
+        self.assertFalse(view["trace"] or view["pages"])
+        self.assertEqual({"pastIn", "pastOut"}, {d["use"] for d in view["docs"].values()})
+
+    def test_graph_identity_duplicate_edges_and_independent_checks(self):
+        self.ready()
+        v = self.view("graph")
+        k = "decision-inventory.Recount"
+        self.assertEqual(v["itemIds"]["objects"]["inventory.Recount"], k)
+        rev = self.view()["rev"]
+        self.save("checkItem", key=k, checked=True)
+        self.save("checkItem", self.b, rev=rev, key=k, checked=True)
+        self.assertEqual({"甲", "乙"}, set(self.view()["itemChecks"][k]))
+        self.save("checkItem", self.b, key=k, checked=False)
+        self.assertEqual({"甲"}, set(self.view()["itemChecks"][k]))
+        with self.assertRaises(Forbidden):
+            self.save("checkItem", self.r, key=k, checked=True)
+        self.assertEqual(self.view()["gates"]["done"], 4)
+        edge = next(iter(v["graph"]["links"].values()))
+        self.save(
+            "change",
+            kind="relation",
+            title="相同端点的新关系",
+            start=edge["from"],
+            target=edge["to"],
+            body="同类范围",
+            role="context",
+            why="补充依据",
+        )
+        c = next(iter(self.view()["changes"].values()))
+        self.save("review", self.b, key=c["id"], outcome="merge", why="核对范围")
+        view = self.view("graph")
+        ids = view["itemIds"]["links"]
+        self.assertEqual(set(ids), set(view["graph"]["links"]))
+        self.assertEqual(len(ids), len(set(ids.values())))
+        self.assertIn(c["item"], ids.values())
+        self.assertNotIn(k, self.view()["itemChecks"])
+
+    def test_graph_marks_never_confirm_or_follow_a_changed_definition(self):
+        self.save("contract", **PROFILE)
+        self.guide()
+        self.study()
+        self.save("connect", kind="stock")
+        key = "decision-inventory.Recount"
+        self.save("checkItem", key=key, checked=True)
+        self.assertFalse(self.view()["gates"]["confirmable"])
+        with self.assertRaises(ValueError):
+            self.save("confirm", why="尚有候选", checked=True)
+        for h in study.pending(self.load()):
+            self.save("resolve", key=h["id"], outcome="link", item=key, why="核实来源")
+        self.assertNotIn(key, self.view()["itemChecks"])
+        self.assertTrue(self.view()["gates"]["confirmable"])
+        self.assertFalse(self.view()["gates"]["steps"][2]["done"])
+        self.save("checkItem", key=key, checked=True)
+        s = self.view()
+        row = s["items"][key]
+        self.save(
+            "change",
+            key=key,
+            body="按本批实盘记录复核",
+            title=row["title"],
+            properties=row["properties"],
+            why="补充核对范围",
+        )
+        with self.assertRaisesRegex(ValueError, "待定修改"):
+            self.save("checkItem", self.b, key=key, checked=True)
+        self.assertFalse(self.view()["gates"]["confirmable"])
+        self.save("review", self.b, key=next(iter(self.view()["changes"])), outcome="merge", why="同意")
+        with self.assertRaises(Conflict):
+            self.save("checkItem", self.b, rev=s["rev"], key=key, checked=True)
+        self.assertNotIn(key, self.view()["itemChecks"])
+        self.assertTrue(self.view()["gates"]["confirmable"])
+
     def test_blank_contract_permission_and_revision(self):
         s = self.view()
         self.assertFalse(s["items"])

@@ -40,6 +40,7 @@ import {
 import './build-criteria.js';
 import { artwork } from './drawing.js';
 import { docList } from './build-study.js';
+import { toGraph } from './build-graph.js';
 import { editItem, startInterview } from './build-knowledge.js';
 
 const verdicts = { pass: '通过', incomplete: '覆盖不足', blocked: '关键项阻断', failed: '未达标' };
@@ -168,7 +169,7 @@ export function trial() {
   return (
     intake +
     `<article class="card pad deck">
- ${title('试做稿 · ' + t.scope, '点击要素查看来源和处理过程。', small('file', '下载 PPT', 'deck|' + t.id, 'download') + small('file', '血缘', 'lineage|' + t.id, 'flow'))}
+ ${title('试做稿 · ' + t.scope, '点击要素查看来源和处理过程。', small('map-trial', '查看项目实例', t.id, 'graph') + small('file', '下载 PPT', 'deck|' + t.id, 'download') + small('file', '血缘', 'lineage|' + t.id, 'flow'))}
  <div class="headrow"><select name="attempt" aria-label="试做记录">${opts(
    [...s.attempts].reverse().map((r) => [r.id, 'r' + r.rev + ' · ' + date(r.time) + ' · ' + r.by]),
    t.id
@@ -229,13 +230,18 @@ function fix(id) {
   const cards = Object.values(space().items);
   const facts = B.trial?.data.facts || {};
   const involved = new Set((i.path || []).map((k) => facts[k]?.object).filter(Boolean));
-  const target =
-    cards.find((r) => r.kind === 'decision' && involved.has(r.key)) ||
-    cards.find((r) => r.kind === 'decision');
+  const target = cards.find((r) => r.kind === 'decision' && involved.has(r.key));
+  const focus = target || cards.find((r) => r.kind === 'object' && involved.has(r.key));
   const related = cards.filter((r) => r.kind === 'option' || involved.has(r.key) || involved.has(r.target));
   modal(
     '处理问题 · ' + i.label,
     notice(i.why, 'amber', 'alert') +
+      line(
+        'graph',
+        focus?.title || '本体图谱',
+        '带着这条问题检查本版定义，关联修改和访谈。',
+        primary('issue-map', '到图谱排查', id + '|' + (focus?.key || ''), 'graph')
+      ) +
       (target
         ? line(
             'interview',
@@ -303,6 +309,10 @@ handlers({
     B.token = i.token;
     await B.go(3);
     $('#art').scrollIntoView({ block: 'center' });
+  },
+  'issue-map': (value) => {
+    const [issue, key] = value.split('|');
+    return toGraph(key, 'atlas', '', issue);
   },
   'issue-dora': (a) => {
     const [id, key] = a.split('|');

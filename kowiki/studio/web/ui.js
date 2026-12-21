@@ -270,6 +270,7 @@ export async function op(data, notice = '', after) {
 }
 export function navigate(name) {
   close();
+  if (U.graphHost) return U.graphHost.navigate(name);
   if (location.hash === '#' + name) {
     U.view = name;
     U.render();

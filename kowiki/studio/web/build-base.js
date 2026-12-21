@@ -250,7 +250,6 @@ export async function run(fn, word = '正在处理，请稍候…') {
 handlers({
   close,
   file: (arg) => file(...arg.split('|')),
-  step: (v) => B.go(Number(v)),
   reload: () => refresh(),
   'draft-copy': async () => {
     await navigator.clipboard.writeText(B.localDraft.text);

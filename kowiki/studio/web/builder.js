@@ -37,7 +37,8 @@ import {
   progress,
 } from './build-base.js';
 import { contract, materials } from './build-study.js';
-import { knowledge } from './build-knowledge.js';
+import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
+import { knowledge, mountKnowledge } from './build-knowledge.js';
 import { trial, acceptance, release, hydrate } from './build-verification.js';
 
 const steps = [contract, materials, knowledge, trial, acceptance, release];
@@ -52,10 +53,77 @@ const roleWords = {
 const logo = `<a class="brand" href="/builder.html"><img src="/mark.svg" alt="">Ko-wiki <span>Studio</span></a>`;
 const avatar = (name, index = 0) =>
   `<span title="${e(name)}" class="avatar v${index % 4}">${e(name.slice(-1))}</span>`;
-const logoHead =
-  () => `<header>${logo}<span class="slash">/</span>${B.s ? `<button class="crumb" data-act="home">Agent 中心</button><span class="slash">/</span><b class="crumb name">${e(B.s.name)}</b>${pill('v' + B.s.version, 'blue')}` : '<b class="crumb">Agent 中心</b>'}
-  ${B.index.lab ? pill('合成演练', 'amber') : ''}<div class="push"></div>${B.s ? `<button class="online" data-act="team" id="presence">${ic('user')} 协作</button>` : ''}
-  <button class="person" data-act="login">${avatar(mine())}<span>${e(mine())}<small>${e(B.index.roles[role()])}</small></span>${ic('down', 15)}</button></header>`;
+function logoHead() {
+  const s = B.s;
+  const revision = s?.history[0];
+  return `<header class="${s ? 'build-head' : ''}">
+  ${logo}<span class="slash">/</span>
+  ${
+    s
+      ? `<button class="crumb" data-act="home">Agent 中心</button><span class="slash">/</span>
+    <div class="build-name"><b class="crumb name" title="${e(s.name)}">${e(s.name)}</b>
+      <small class="stamp" title="${e(revision.actor + ' 更新于 ' + date(revision.time))}">v${e(s.version)} · r${s.rev}${B.index.lab ? ' · 合成演练' : ''}</small></div>
+    ${stepPicker()}
+    <div class="push"></div>
+    <div class="quick-tools">
+      ${btn('how', '怎么做', 'guide', 'slim plain')}
+      ${who(taskKeys[B.step], '分工')}
+      <button class="ib" data-act="note" aria-label="给同事留言" title="给同事留言" ${expert() || reviewer() ? '' : 'hidden'}>${ic('chat', 17)}</button>
+      <button class="online" data-act="team" id="presence" title="团队与协作留言" aria-label="查看团队协作">${ic('user')} 协作</button>
+      <button class="status-trigger" data-act="gates" aria-label="${e(s.gates.label)}，查看发布条件、任务和动态" title="查看发布条件、任务和动态">${ic('history', 16)}<span>${e(s.gates.label)}</span>${todoBadge()}</button>
+    </div>`
+      : `<b class="crumb">Agent 中心</b>${B.index.lab ? pill('合成演练', 'amber') : ''}<div class="push"></div>`
+  }
+  <button class="person" data-act="login" aria-label="${e(mine())}，切换身份">${avatar(mine())}<span>${e(mine())}<small>${e(B.index.roles[role()])}</small></span>${ic('down', 15)}</button></header>`;
+}
+function stepPicker() {
+  const g = space().gates;
+  const title = g.steps[B.step].title;
+  return `<button class="step-trigger" data-current="${B.step}" data-act="steps" aria-haspopup="dialog" aria-label="构建步骤，当前${e(title)}，已完成 ${g.done} / 6 步">
+    <span class="step-caption"><small>0${B.step + 1}</small><b>${e(title)}</b>${ic('down', 15)}</span>
+    <span class="mini-steps" aria-hidden="true">${g.steps.map((r, i) => `<i class="${r.done ? 'done' : i === g.step ? 'now' : ''} ${i === B.step ? 'picked' : ''}"></i>`).join('')}</span></button>`;
+}
+function stepList() {
+  const s = space(),
+    g = s.gates;
+  const choices = g.steps
+    .map((r, i) => {
+      const current = i === B.step;
+      let word = r.done ? '已完成' : i === g.step ? '待处理' : '未开始';
+      if (!r.done && i === 4 && s.validation && !g.validation) word = '需重新验收';
+      if (!r.done && i === 3 && s.attempts.length && !g.trial) word = '需重新试做';
+      return `<button class="step ${r.done ? 'done' : ''}" data-act="step" data-arg="${i}" aria-current="${current ? 'step' : 'false'}">
+      <span class="step-no">${r.done ? ic('check', 15) : '0' + (i + 1)}</span><span><b>${e(r.title)}</b>
+        <small>${e((!r.done && i === g.step && r.missing[0]) || r.criterion)}</small></span>
+      ${pill(word, r.done ? 'green' : i === g.step ? 'blue' : 'gray')}</button>`;
+    })
+    .join('');
+  modal(
+    '构建步骤',
+    `<div class="step-progress"><strong>已完成 ${g.done} / 6 步</strong>${link('gates', '查看待办与发布条件')}</div>
+     <nav class="steps" aria-label="构建步骤">${choices}</nav>
+     <div class="actions footer">
+     ${small('how', '怎么做', '', 'guide')}${who(taskKeys[B.step], '分配这一步')}${small('team', '团队协作', '', 'user')}
+     ${expert() || reviewer() ? small('note', '留言', '', 'chat') : ''}${small('home', 'Agent 中心', '', 'back')}</div>`,
+    'step-drawer'
+  );
+}
+function todoBadge() {
+  const s = space();
+  const n =
+    Object.entries(s.tasks).filter(([k, v]) => v.name === mine() && taskOpen(k)).length +
+    Object.values(s.changes).filter(
+      (c) =>
+        (expert() || reviewer()) &&
+        c.status === 'pending' &&
+        c.by !== mine() &&
+        !c.interview?.contributors?.includes(mine())
+    ).length +
+    Object.values(s.issues).filter(
+      (i) => expert() && i.status === 'amending' && i.amendments.at(-1).by !== mine()
+    ).length;
+  return n ? `<i aria-label="${n} 项待办">${n}</i>` : '';
+}
 
 function loginPanel() {
   const auth = form(
@@ -74,6 +142,7 @@ function loginPanel() {
     : auth;
 }
 function login(message = '') {
+  resetGraph();
   B.s = null;
   B.index = null;
   $('#root').innerHTML = `<header>${logo}</header><main class="landing"><section class="intro">
@@ -114,6 +183,7 @@ function showHome() {
  </main>`;
 }
 async function home() {
+  resetGraph();
   close();
   B.s = null;
   B.trial = null;
@@ -125,8 +195,10 @@ async function home() {
   showHome();
 }
 async function open(id, n) {
+  resetGraph();
   B.s = await fetchData('detail', { id });
-  B.tab = B.s.gates.changes ? 'changes' : B.s.gates.pending ? 'hints' : 'definition';
+  B.tab = 'map';
+  B.selected = '';
   B.query = '';
   B.listFilter = 'all';
   B.trial = null;
@@ -151,25 +223,6 @@ async function boot() {
   const [id, p] = location.hash.slice(1).split('/');
   if (id && B.index.agents.some((a) => a.id === id)) await open(id, p ? Number(p) : undefined);
   else showHome();
-}
-function rail() {
-  const s = space(),
-    g = s.gates;
-  return `<nav class="rail" aria-label="构建步骤">
- <div class="guide-title"><b>构建向导</b><small>${g.done} / 6 完成</small></div>
- <div class="progress-bar"><span style="width:${(100 * g.done) / 6}%"></span></div>
- <div class="steps">${g.steps
-   .map((r, i) => {
-     let status = r.done ? '已完成' : i === g.step ? '进行中' : '未开始';
-     if (i === g.step && g.done < 6) status = ['草稿', '资料整理中'].includes(g.label) ? '进行中' : g.label;
-     if (i === 4 && !r.done && s.validation && !g.validation) status = '需重新验收';
-     if (i === 3 && !r.done && s.attempts.length && !g.trial) status = '需重新试做';
-     return `<button class="step ${r.done ? 'done' : i === g.step ? 'now' : ''}" data-act="step" data-arg="${i}" aria-current="${i === B.step ? 'step' : 'false'}"><span class="step-no">${r.done ? ic('check', 16) : '0' + (i + 1)}</span><span>${e(r.title)}<small>${e(status)}</small></span></button>`;
-   })
-   .join('')}</div>
- <button class="gate-btn" data-act="gates">${ic('lock', 16)}<span>发布检查清单</span>${ic('next', 14)}</button>
- <button class="gate-btn" data-act="team">${ic('user', 16)}<span>分工与动态</span>${ic('next', 14)}</button>
- <small class="rail-foot">${e(s.team)} · 修订 r${s.rev}</small></nav>`;
 }
 const taskText = (k) =>
   space().items[k]?.title ||
@@ -247,7 +300,7 @@ function right() {
  <div class="headrow"><b>发布进度</b>${pill(g.label, done ? 'green' : g.step === 3 && g.unresolved ? 'amber' : 'blue')}</div>
  <h3>${done ? '当前版本已开放' : e(needed)}</h3>
  <p>${done ? '新项目可选用这一版。历史项目继续使用各自选定的版本。' : `下一步由<b>${e(B.index.roles[g.owner])}</b>处理。${me ? '你可以在此完成。' : ''}`}</p>
- ${g.step !== B.step ? primary('step', '回到当前任务', g.step) : link('gates', '查看全部条件')}
+ ${g.step !== B.step ? primary('step', '回到当前任务', g.step) : link('steps', '切换步骤')}
  </section>
  ${
    tasks.length || changes.length || amendments.length
@@ -289,28 +342,32 @@ async function go(step, keep = false) {
   const r = g.steps[step];
   history.replaceState(null, '', `#${s.id}/${step}`);
   document.title = `${r.title} · ${s.name} · Ko-wiki`;
-  const pending = s.history[0];
   const draft = B.localDraft?.id === s.id;
   const redirect = step > g.step && !r.done && !(step === 3 && s.attempts.length) && step !== 5;
   const body = redirect
     ? `<div class="card pad">${notice('前一步还有事项要完成。' + g.steps[g.step].missing[0], 'amber', 'lock') + primary('step', '前往' + g.steps[g.step].title, g.step)}</div>`
     : steps[step]();
+  const pane = step === 2 && !redirect && s.connector;
+  const isGraph = pane && B.tab === 'map';
+  suspendGraph();
   $('#root').innerHTML =
     logoHead() +
-    `<div class="layout">${rail()}<main class="stage">
- <div id="changed"></div>
- ${draft ? `<div class="draft-note">已保留一份冲突草稿 ${link('draft', '查看草稿')}</div>` : ''}
- <div class="overline"><span>STEP 0${step + 1}</span><i></i>${e(s.name)} ${r.done ? pill('已完成', 'green') : ''}</div>
- <div class="top-title"><h1>${e(r.title)}</h1><div class="actions">${small('how', '怎么做', '', 'guide') + who(taskKeys[step], '分配这一步')}</div></div>
- <div class="criterion">${ic('target', 17)}<b>完成条件</b><span>${e(r.criterion)}</span></div>
- ${s.status !== 'draft' && step !== 5 ? notice('该版本已固定，可查看记录。若需修改，请到审核与发布查看后续操作。', 'blue', 'lock') : ''}
- ${body}
- ${r.done && step < 5 ? `<div class="end-row">${primary('step', '继续 · ' + g.steps[step + 1].title, step + 1)}</div>` : ''}
- <div class="mobile-tray">${link('gates', '检查发布条件') + link('team', '查看分工')}</div>
- <small class="stamp">修订 r${s.rev}　·　${e(pending.actor)} 更新于 ${date(pending.time)}</small>
- </main>${right()}</div>`;
+    `<main class="stage ${isGraph ? 'map-stage' : pane ? 'review-stage' : step === 0 ? 'brief-stage' : ''}">
+    <div id="changed"></div>
+    ${draft ? `<div class="draft-note">已保留一份冲突草稿 ${link('draft', '查看草稿')}</div>` : ''}
+    ${
+      pane
+        ? ''
+        : `<div class="top-title"><h1>${e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}<span>${e(r.criterion)}</span>
+       ${step !== g.step && !r.done ? link('step', '回到当前任务', g.step) : ''}</div>`
+    }
+    ${s.status !== 'draft' && step !== 5 && !isGraph ? notice('该版本已固定，可查看记录。若需修改，请到审核与发布查看后续操作。', 'blue', 'lock') : ''}
+    ${body}
+    ${r.done && step < 5 && !pane ? `<div class="end-row">${primary('step', '继续 · ' + g.steps[step + 1].title, step + 1)}</div>` : ''}
+    </main>`;
   showPresence();
-  if (!redirect) await hydrate();
+  if (isGraph) await mountKnowledge();
+  else if (!redirect) await hydrate();
   window.scrollTo(0, scroll);
 }
 B.go = go;
@@ -361,8 +418,8 @@ function how() {
         '已有的内容选“关联已有定义”，可复用的新知识选“提炼为新定义”。一次性特例选“仅留证据”。',
       ],
       [
-        '梳理决策关系',
-        '先看要回答的问题，再看依据、判断和影响。缺判断依据就发起 DORA 访谈，可分次保存并请同事续答。',
+        '在图谱上核对',
+        '选择对象核对属性，点击关系、函数或动作提出修改。在决策上发起 DORA 访谈，保存后可共同续答。用“项目实例”查历史摘录和试做取值。',
       ],
       [
         '写清楚，再验证',
@@ -427,8 +484,10 @@ function how() {
 function checklist() {
   const g = space().gates;
   modal(
-    '发布检查清单',
-    `<div class="headrow"><h2>已完成 ${g.done} / 6 步</h2>${pill(g.label, 'blue')}</div>${g.steps.map((v, i) => line(v.done ? 'check' : icons[i], v.title, v.done ? v.criterion : v.missing.join('。'), link('step', v.done ? '查看' : '去处理', i), v.done ? 'green' : i === g.step ? 'amber' : 'gray')).join('')}`
+    '进度与待办',
+    right() +
+      `<div class="checklist"><h3>发布检查清单</h3><div class="headrow"><h2>已完成 ${g.done} / 6 步</h2>${pill(g.label, 'blue')}</div>${g.steps.map((v, i) => line(v.done ? 'check' : icons[i], v.title, v.done ? v.criterion : v.missing.join('。'), link('step', v.done ? '查看' : '去处理', i), v.done ? 'green' : i === g.step ? 'amber' : 'gray')).join('')}</div>`,
+    'progress-drawer'
   );
 }
 function team() {
@@ -476,6 +535,7 @@ function newProject(key) {
   );
 }
 async function setSession(token) {
+  resetGraph();
   close();
   B.session = sessionStorage.koKey = token;
   B.s = null;
@@ -497,6 +557,8 @@ handlers({
   open,
   edition,
   how,
+  steps: stepList,
+  step: (value) => (Number(value) === 2 ? toGraph() : go(Number(value))),
   gates: checklist,
   team,
   use: newProject,
@@ -536,12 +598,10 @@ handlers({
       'small-dialog'
     ),
   'task-go': (key) => {
-    if (taskKeys.includes(key)) return go(taskKeys.indexOf(key));
+    if (B.s.items[key] && !['option', 'guidance'].includes(B.s.items[key].kind)) return toGraph(key);
+    if (taskKeys.includes(key)) return key === 'definition' ? toGraph() : go(taskKeys.indexOf(key));
     if (B.s.issues[key]) return go(3);
-    if (B.s.sessions?.[key]) {
-      B.tab = 'changes';
-      return go(2);
-    }
+    if (B.s.sessions?.[key]) return toGraph(B.s.sessions[key].target);
     B.tab = B.s.items[key] ? 'definition' : 'hints';
     B.focus = key;
     B.listFilter = 'all';

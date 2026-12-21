@@ -8,7 +8,7 @@ from ...ontology import require
 from ...registry import version
 from ...sources import fingerprint
 from ..store import Forbidden, now, short, uid
-from . import criteria, gates, runs, study
+from . import criteria, gates, graph, runs, study
 from . import definitions as defs
 from . import materials as docs
 from . import repository as repo
@@ -67,6 +67,8 @@ def _dependencies(s, b):
         ]
     if op == "editions":
         return [*common, next((c for c in study.conflicts(s) if c.get("key") == key), None)]
+    if op == "checkItem":
+        return [*common, graph.check_keys(s).get(key)]
     if op == "assign":
         return [*common, s["tasks"].get(key)]
     if op in ("saveInterview", "discardInterview"):
@@ -383,7 +385,7 @@ def _seal(db, s, b, actor):
         s["docs"] = {k: v for k, v in s["docs"].items() if v["use"] not in docs.SEALED}
         for key in ("ack", "proof", "validation", "witness", "approval", "submission", "published"):
             s.pop(key, None)
-        s.update(version=v, status="draft", tasks={})
+        s.update(version=v, status="draft", tasks={}, itemChecks={})
         return "从已发布版创建新草稿 · " + v
     reason = short(b["why"], 1100)
     if op == "submit":
@@ -490,8 +492,21 @@ def apply(db, s, b, actor, prepared):
     if op == "learn":
         s["studies"][prepared["source"]] = prepared
         return "学习资料 · 形成 " + str(len(prepared["suggestions"])) + " 条候选"
+    if op == "checkItem":
+        require(key in s["items"] and type(b.get("checked")) is bool, "请指定要核对的定义")
+        people = s.setdefault("itemChecks", {}).setdefault(key, {})
+        if not b["checked"]:
+            require(actor.name in people, "你尚未核对该项")
+            del people[actor.name]
+            return "取消个人核对标记 · " + s["items"][key]["title"]
+        require(
+            not any(c["item"] == key and c["status"] == "pending" for c in s["changes"].values()),
+            "请先复核这项待定修改",
+        )
+        people[actor.name] = {"basis": graph.check_keys(s)[key], "time": now()}
+        return "已核对定义 · " + s["items"][key]["title"]
     if op == "connect":
-        s.update(prepared)
+        s.update(prepared, itemChecks={})
         return "选择交付组件 · " + s["connector"]["label"]
     if op in ("saveInterview", "discardInterview"):
         return _session(s, b, actor)

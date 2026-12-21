@@ -31,7 +31,7 @@ import {
 } from './ui.js';
 import { editor, afterEditor, editorKey } from './editor.js';
 import { agent, afterAgent } from './agent.js';
-import { graph, afterGraph } from './graph.js';
+import { graph, afterGraph, graphKey } from './graph.js';
 import { trace, afterTrace } from './trace.js';
 import { report, afterReport } from './report.js';
 import { knowledge, dora, afterLibrary } from './knowledge.js';
@@ -365,16 +365,7 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (!U.s || e.defaultPrevented || $('#modal').open) return;
-  if (e.key === 'Escape' && U.view === 'graph' && U.gMode === 'atlas' && U.atlas?.big) {
-    e.preventDefault();
-    U.handlers.atWide();
-    return;
-  }
-  if (['Enter', ' '].includes(e.key) && e.target.closest('svg .at-node[data-act]')) {
-    e.preventDefault();
-    e.target.closest('svg .at-node[data-act]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    return;
-  }
+  if (graphKey(e)) return;
   extensionKey(e);
   if (U.view === 'work' && U.sub !== 'extension') editorKey(e);
 });

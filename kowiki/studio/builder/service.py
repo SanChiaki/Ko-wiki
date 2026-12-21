@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from ...ontology import require
-from .. import assistant, fidelity, model, reports, rubric
+from .. import assistant, fidelity, reports, rubric
 from ..store import Forbidden
-from . import criteria, gates, runs, study, workflow
+from . import criteria, gates, graph, runs, study, workflow
 from . import definitions as defs
 from . import materials as docs
 from . import repository as repo
@@ -21,7 +21,7 @@ def detail(db, s, actor):
     public = {
         k: v
         for k, v in s.items()
-        if k not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts")
+        if k not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks")
     }
     public["docs"] = {k: d for k, d in s["docs"].items() if assessor or d["use"] not in docs.SEALED}
     public["sealedCount"] = len(docs.pick(s, docs.SEALED))
@@ -42,6 +42,7 @@ def detail(db, s, actor):
         }
     public.update(
         selectable=defs.can_select(s),
+        itemChecks=graph.checks(s),
         history=repo.history(db, s),
         members=repo.members(db, s["team"]),
         gates=gates.statuses(s),
@@ -94,6 +95,8 @@ def get(store, b, actor, lab):
             return repo.published_record(db, actor, lab, b["id"], b["version"])
         if op == "detail":
             return detail(db, s, actor)
+        if op == "graph":
+            return graph.view(store, db, s, actor, b)
         if op == "activity":
             return {"rev": s["rev"], "presence": repo.presence(db, s, actor, b.get("step", -1))}
         if op == "library":
@@ -104,10 +107,6 @@ def get(store, b, actor, lab):
         return docs.inspect(store, s, doc, b.get("query", ""), b.get("start", 0))
     if op == "attempt":
         return runs.get_json(store, s, _attempt(s, b)["rendered"])
-    if op == "graph":
-        p = defs.assemble(store, s, s["id"], s["name"])
-        graph, agent = model.definition_views(p)
-        return {"graph": graph, "agent": agent}
     if op == "criteria" and assessor:
         return criteria.schema(store, s, b["use"])
     if op == "report" and assessor:

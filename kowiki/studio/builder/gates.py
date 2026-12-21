@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from ...ontology import require
 from ...sources import fingerprint
 from . import definitions as defs
 from . import materials as docs
@@ -88,6 +87,7 @@ def statuses(s):
     stale = sum(1 for r in s.get("impacts", {}).values() if not r.get("why"))
     if stale:
         misses[2].append(f"有 {stale} 条定义的原依据已撤下，请复核影响")
+    confirmable = not any(misses[:3])
     if not prepared(s):
         misses[2].append("请检查业务问题和本体，确认当前定义")
     if not trial:
@@ -146,6 +146,7 @@ def statuses(s):
         "groups": len(groups),
         "learned": len(studies),
         "pending": len(pending),
+        "confirmable": confirmable,
         "changes": len(waiting),
         "unresolved": len(open_issues),
         "trial": trial and trial["id"],
@@ -166,5 +167,5 @@ def previous(s, n):
 
 def can_ack(s):
     state = previous(s, 2)
-    missing = [r for r in state["steps"][2]["missing"] if r != "请检查业务问题和本体，确认当前定义"]
-    require(not missing, missing[0] if missing else "")
+    if not state["confirmable"]:
+        raise ValueError(state["steps"][2]["missing"][0])
