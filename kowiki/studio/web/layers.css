@@ -1,4 +1,4 @@
-/* Four reading levels on one canvas. No change to the four catalog primitives. */
+/* Object overview and scoped decision details share a single ontology. */
 .v-graph .titlebar {
   gap: 12px;
   min-height: 78px;
@@ -165,46 +165,6 @@
     box-shadow 0.18s,
     background 0.18s;
 }
-.lp-top {
-  display: flex;
-  justify-content: center;
-  padding: 14px var(--inset) 0;
-  flex: none;
-}
-.lp-goal {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  padding: 11px 19px;
-  border-radius: 10px;
-  background: linear-gradient(112deg, #285cda, #5048c5);
-  box-shadow: 0 4px 12px #2d50c225;
-  color: white;
-  max-width: 100%;
-  position: relative;
-  z-index: 2;
-}
-.lp-goal span {
-  font-size: 12px;
-  white-space: nowrap;
-  color: #f1f5ff;
-  font-weight: 500;
-}
-.lp-goal b {
-  font-size: 16px;
-  line-height: 1.4;
-  padding-left: 12px;
-  border-left: 1px solid #ffffff60;
-  font-weight: 630;
-  min-width: 0;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.lp-goal:hover {
-  box-shadow: 0 4px 16px #3052c245;
-}
 .lp-groups,
 .lp-shelves {
   display: flex;
@@ -219,6 +179,7 @@
   scrollbar-color: #d7def0 transparent;
   position: relative;
 }
+
 .lp-topic {
   min-width: calc(150px * var(--count));
   flex: var(--count) 1 0;
@@ -267,6 +228,7 @@
 }
 .lp-task b {
   display: flex;
+  justify-content: center;
   align-items: center;
   gap: 6px;
   font-size: 15px;
@@ -285,28 +247,7 @@
   flex: none;
 }
 .lp-task b small {
-  margin-left: auto;
-}
-.lp-task .lp-summary {
-  display: flex;
-  gap: 6px;
-  color: #586782;
-  font-size: 12px;
-  align-items: center;
-  white-space: nowrap;
-}
-.lp-summary span + span:before {
-  content: '';
-  display: inline-block;
-  background: #d7dbeb;
-  width: 1px;
-  height: 10px;
-  margin-right: 7px;
-  vertical-align: middle;
-}
-.lp-summary strong {
-  font-weight: 600;
-  color: #4a5573;
+  margin-left: 0;
 }
 .lp-task:hover,
 .lp-task:focus-visible,
@@ -323,10 +264,6 @@
   border-color: #8257d7;
   background: #f4efff;
 }
-.lp-task.lp-picked .lp-summary,
-.lp-task.lp-picked .lp-summary strong {
-  color: #624992;
-}
 .lp-groups:has(.lp-topic:only-child) .lp-topic:has(.lp-task:only-child) {
   max-width: 76%;
   margin: auto;
@@ -338,20 +275,11 @@
   justify-content: center;
   width: auto;
 }
-.lp-blank {
-  padding: 24px;
-  color: var(--muted);
-  font-size: 13px;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: center;
-}
 .lp-shelves {
   margin-top: calc(var(--bridge-gap) - 4px);
   align-items: stretch;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--lanes), minmax(0, 1fr));
   gap: 10px;
 }
 .lp-shelf {
@@ -447,12 +375,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.lp-empty {
-  display: block;
-  padding: 9px 8px;
-  color: #6a7890;
-  font-size: 12px;
-}
 .lp-board .at-node.at-fade:not(.lp-object):not(.at-connector) {
   opacity: 0.47;
 }
@@ -527,16 +449,6 @@
   fill: none;
   stroke-width: 1.7;
   stroke-linecap: round;
-}
-.lp-wires .goal {
-  stroke-width: 1.25;
-  opacity: 0.78;
-}
-.lp-wires .available {
-  stroke: #8056d6;
-  stroke-dasharray: 4 4;
-  opacity: 0.45;
-  stroke-width: 1.4;
 }
 .lp-green b {
   font-weight: inherit;
@@ -781,18 +693,6 @@
 .lp-task-link > .icon {
   color: #8291aa;
 }
-.at-inspector .lp-reading > div {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  font-size: 13px;
-  line-height: 2.15;
-  color: #445875;
-}
-.at-inspector .lp-reading p {
-  font-size: 12px;
-  color: var(--muted);
-}
 .lp-question {
   padding: 9px 11px;
   border-radius: 7px;
@@ -953,12 +853,6 @@
   .lp-task b {
     font-size: 14px;
   }
-  .lp-summary span + span:before {
-    margin-right: 5px;
-  }
-  .lp-task .lp-summary {
-    gap: 5px;
-  }
   .lp-groups,
   .lp-shelves {
     gap: 8px;
@@ -1036,19 +930,6 @@
   }
   .lp-shelf h3 small {
     font-size: 11px;
-  }
-  .lp-task .lp-summary {
-    font-size: 11px;
-  }
-  .lp-goal {
-    padding: 10px 12px;
-    gap: 7px;
-  }
-  .lp-goal b {
-    font-size: 14px;
-  }
-  .lp-goal span {
-    font-size: 12px;
   }
   .lp-shelves {
     gap: 6px;
@@ -1142,9 +1023,6 @@
     min-height: 615px;
     --bridge-gap: 22px;
   }
-  .lp-top {
-    padding-top: 10px;
-  }
   .lp-groups {
     padding-block: 9px 3px;
   }
@@ -1210,20 +1088,8 @@
     --bridge-gap: 19px;
     min-height: 453px;
   }
-  .lp-top {
-    padding-top: 9px;
-  }
-  .lp-goal {
-    padding: 7px 14px;
-  }
-  .lp-goal b {
-    font-size: 15px;
-  }
   .lp-groups {
     padding-block: 6px 3px;
-  }
-  .lp-topic h3 {
-    margin-bottom: 4px;
   }
   .lp-task {
     padding-block: 6px;
@@ -1266,9 +1132,6 @@
 .lp-graph-head .lp-hover {
   max-width: 76%;
 }
-.lp-entry > .is-unrelated {
-  background: #f1f4f7;
-}
 @container (max-width:540px) {
   .lp-shelf h3 small {
     font-size: 10px;
@@ -1278,12 +1141,6 @@
   }
 }
 
-.lp-summary em {
-  font-style: normal;
-}
-.lp-task .lp-summary .icon {
-  display: none;
-}
 @container (max-width:480px) {
   .lp-topic {
     min-width: calc(96px * var(--count));
@@ -1292,7 +1149,7 @@
     gap: 6px;
   }
   .lp-task {
-    min-height: 81px;
+    min-height: 34px;
     padding: 6px 3px;
     gap: 4px;
     align-content: space-evenly;
@@ -1308,29 +1165,8 @@
   .lp-task b > span {
     max-width: 100%;
   }
-  .lp-task b > .icon,
-  .lp-task .lp-summary em {
+  .lp-task b > .icon {
     display: none;
-  }
-  .lp-task b > .lp-status {
-    margin-left: 0;
-  }
-  .lp-task .lp-summary {
-    display: flex;
-    gap: 7px;
-  }
-  .lp-task .lp-summary span {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    font-size: 12px;
-  }
-  .lp-task .lp-summary span:before {
-    display: none;
-  }
-  .lp-task .lp-summary .icon {
-    display: inline;
-    color: #675694;
   }
   .lp-entry {
     min-height: 33px;
@@ -1349,5 +1185,167 @@
   .lp-task .lp-status,
   .lp-entry > .lp-status {
     font-size: 12px;
+  }
+}
+/* Keep direct capabilities on the object. Only a decision opens the lanes. */
+.lp-overview {
+  min-height: 390px;
+  background: white;
+}
+.lp-overview .lp-network {
+  margin-top: 0;
+  background-color: #fbfdff;
+}
+.lp-overview .lp-graph-head {
+  top: 10px;
+}
+.lp-overview .lp-graph-head span {
+  background: none;
+}
+.lp-task[aria-pressed='true'] {
+  color: #5729ac;
+  box-shadow: 0 0 0 1px #8460d9;
+  border-color: #8257d7;
+  background: #f4efff;
+}
+.lp-shelves:has(> .lp-shelf:only-child) {
+  width: min(420px, 100%);
+  margin-inline: auto;
+}
+.lp-shelves:has(> .lp-shelf:only-child) .lp-items {
+  height: auto;
+}
+.ob-back {
+  color: #305bd0;
+  background: #f1f5ff;
+  border-color: #d4e1fc;
+}
+.ob-hubs .at-branch small {
+  color: #5f708d;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.ob-card {
+  --node-stroke: #bccfe9;
+}
+.ob-card.ob-decision {
+  --node-stroke: #c0afeb;
+}
+.ob-card .core {
+  stroke-width: 1.2;
+  fill: white;
+  filter: drop-shadow(0px 2px 3px #2146760d);
+}
+.lp-overview .ob-card text {
+  font-size: 12px;
+  font-weight: 500;
+  fill: #546985;
+  stroke: none;
+}
+.lp-overview .ob-card .ob-name {
+  font-size: 13px;
+  font-weight: 650;
+  fill: #162d4e;
+}
+.ob-card .ob-functions,
+.ob-card .ob-actions,
+.ob-card .ob-open {
+  color: #087766;
+}
+.ob-card .ob-actions {
+  color: #305fbc;
+}
+.ob-card .ob-open {
+  color: #6634b8;
+}
+.ob-card .ob-open > path {
+  fill: #f3effe;
+}
+.ob-card g:is(.ob-functions, .ob-actions, .ob-open) text {
+  fill: currentColor;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.ob-card g:is(.ob-functions, .ob-actions, .ob-open) svg {
+  color: inherit;
+}
+.lp-board .ob-card:is(:hover, :focus-visible, .lp-picked) .core {
+  fill: #f3f7ff;
+  stroke: #3577e7;
+  stroke-width: 2;
+}
+.lp-board .ob-card.ob-decision:is(:hover, :focus-visible, .lp-picked) .core {
+  stroke: #805ad2;
+  fill: #faf8ff;
+}
+.lp-board .ob-card:is(.lp-picked, .lp-related[data-flow='anchor']) svg {
+  color: inherit;
+}
+.lp-board .ob-card.lp-related[data-flow='anchor'] .core {
+  fill: #fbf9ff;
+  stroke: #805ad2;
+}
+.lp-board
+  .ob-card.ob-decision:is(:hover, :focus-visible, .lp-picked, .lp-related[data-flow='anchor'])
+  .ob-open {
+  color: white;
+}
+.lp-board
+  .ob-card.ob-decision:is(:hover, :focus-visible, .lp-picked, .lp-related[data-flow='anchor'])
+  .ob-open
+  > path {
+  fill: #7043ce;
+}
+.lp-board .ob-card.lp-related:not(.lp-picked):not([data-flow='anchor']) .core {
+  stroke-width: 1.7;
+  stroke: #6898dc;
+}
+.lp-board .ob-card.lp-related[data-flow='effect'] .core {
+  stroke: #008973;
+}
+.lp-board .ob-card.at-fade {
+  opacity: 0.36;
+}
+@media (max-width: 760px) {
+  .lp-overview {
+    min-height: auto;
+  }
+  .lp-overview .lp-network {
+    min-height: calc(42px + var(--card-rows) * 130px);
+  }
+  .lp-expanded {
+    min-height: 536px;
+  }
+}
+
+.ob-caption rect {
+  fill: #f7faff;
+  stroke: #e1eaf5;
+  stroke-width: 0.8;
+}
+.ob-caption text {
+  fill: #546987;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.lp-overview .at-connector.lp-related .ob-caption rect {
+  stroke: #8eb4ed;
+  fill: white;
+}
+.lp-overview .at-connector.lp-related .ob-caption text {
+  fill: #265eab;
+}
+.lp-overview .at-connector.lp-related[data-flow='link'] .at-line {
+  stroke: #5078ad;
+}
+.lp-overview .ob-roomy .ob-name {
+  font-size: 14px;
+}
+.ob-card.ob-roomy g:is(.ob-functions, .ob-actions, .ob-open) text {
+  font-size: 12px;
+}
+@media (min-width: 761px) and (max-width: 885px) {
+  .v-graph .atlas:not(.is-wide) {
+    grid-template-columns: minmax(0, 1fr) 240px;
   }
 }

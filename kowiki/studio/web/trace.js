@@ -128,7 +128,7 @@ function factPath(k) {
  ${v.formula ? `<div class="lp-formula">${esc(v.formula)}</div>` : ''}
  <p class="prose">${esc(v.logic || '按选定定义读取项目记录。')}</p>
  <div class="outcome"><span>得到</span><strong>${esc(cut(fval(v), 500))}</strong>${btn('openFact', '反查影响', 'arrow', 'link slim', k)}</div>
- ${v.methods?.length ? `<small>适用方法</small><div class="actions">${v.methods.map((m) => btn('graphDefinition', cut(m.title, 25) + ' · ' + m.version, 'book', 'slim', 'method:' + m.id)).join('')}</div>` : ''}
+ ${v.methods?.length ? `<small>适用业务方法</small><div class="actions">${v.methods.map((m) => btn('graphDefinition', cut(m.title, 25) + ' · ' + m.version, 'book', 'slim', 'method:' + m.id)).join('')}</div>` : ''}
  ${v.evidence?.length ? v.evidence.map((e) => evidenceLink(e)).join('') : ''}</article>`;
 }
 function detail(t) {

@@ -385,8 +385,8 @@ def regenerate(s, *, reset=False):
             parts = list(_passages(row["value"]))
             for n, (start, end) in enumerate(parts, 1):
                 suffix = f"  {n} / {len(parts)}" if len(parts) > 1 else ""
-                p = deck.page(f"method-{k}-{n}", "评审经验 · " + row["label"][:32] + suffix)
-                deck.heading(p, "项目已选方法" + suffix, row["label"][:75], len(s["pages"]) + 1)
+                p = deck.page(f"method-{k}-{n}", "业务方法 · " + row["label"][:32] + suffix)
+                deck.heading(p, "项目已选业务方法" + suffix, row["label"][:75], len(s["pages"]) + 1)
                 deck.add(
                     p,
                     "guidance",
@@ -403,7 +403,7 @@ def regenerate(s, *, reset=False):
                 deck.add(
                     p,
                     "edition",
-                    "方法版本",
+                    "业务方法版本",
                     row["fromMethod"],
                     72,
                     638,

@@ -1,7 +1,7 @@
 // Replay only dependencies present in the chosen revision. Facts remain clickable
 // links to the original evidence, including manual revisions and pending values.
 import { U, act, esc, btn, ic, opts, pill, cut } from './ui.js';
-import { graphData, title } from './definitions.js';
+import { decisionItems, graphData, title } from './definitions.js';
 import {
   capabilities,
   evidence,
@@ -80,11 +80,10 @@ export function observedDetails(m) {
   if (!t) return `<p>当前对象没有匹配的决策记录。</p>${btn('gMode', '浏览本体', 'graph', 'slim', 'atlas')}`;
   const rows = capabilities
     .map((type) => {
-      const names = { methods: '方法', functions: '函数', actions: '动作' },
-        icons = { methods: 'book', functions: 'fn', actions: 'bolt' };
+      const [name, icon] = decisionItems[type];
       if (!t[type].length) return '';
       const list = t[type].map((k) => [k, evidence(type, k, t)]);
-      return `<section class="lp-run-list"><h3>${names[type]}</h3>
+      return `<section class="lp-run-list"><h3>${name}</h3>
    ${list
      .map(([k, ev]) => {
        const why =
@@ -93,7 +92,7 @@ export function observedDetails(m) {
            used: '有结果',
            linked: '稿件引用',
          }[ev.state] || statusLabel[ev.state];
-       return `<button data-act="runCapability" data-arg="${esc(type + ':' + k)}">${ic(icons[type], 15)}<span>${esc(cut(title(graphData()[type][k], k), 42))}</span><small class="lp-status is-${ev.state}">${esc(why)}</small></button>`;
+       return `<button data-act="runCapability" data-arg="${esc(type + ':' + k)}">${ic(icon, 15)}<span>${esc(cut(title(graphData()[type][k], k), 42))}</span><small class="lp-status is-${ev.state}">${esc(why)}</small></button>`;
      })
      .join('')}</section>`;
     })

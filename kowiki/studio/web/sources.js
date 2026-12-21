@@ -180,7 +180,7 @@ async function preview(ref, loc = null, extend = {}) {
  }
  <div class="pushrow source-tools"><small>${data.rows.length ? data.rows[0].row + ' – ' + n : '0'} / ${data.total} ${data.kind === 'slide' ? '页' : '行'}</small>
  <form class="inline" data-form="jumpSource">${ico('prevRow', 'left', '前一组', '', '', data.start === 1 ? 'disabled' : '')}<input type="number" name="target" min="1" max="${data.total}" placeholder="位置" aria-label="行或页" style="width:90px" required>${submit('跳转', 'slim')}${ico('nextRow', 'right', '后一组', '', '', n >= data.total || !data.rows.length ? 'disabled' : '')}</form></div>
- ${tip(canBind ? (table ? '点单元格绑定单项。点行号旁的链接，预览同名表头匹配的整行字段。' : '点击原文行选取依据并绑定字段。') : '点击内容查看具体位置。历史交付仅供学习与核查。')}
+ ${tip(canBind ? (table ? '点单元格绑定单项。点击行号旁的按钮，预览与表头同名的整行字段。' : '点击原文行选取依据并绑定字段。') : '点击内容查看具体位置。历史交付仅供学习与核查。')}
  <div class="actions end">${btn('docs', '全部资料', 'back')}${btn('close', '完成', '', 'primary')}</div></div>`,
     'wide'
   );

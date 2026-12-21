@@ -18,6 +18,7 @@ import {
   empty,
   tip,
   search,
+  words,
 } from './ui.js';
 import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
 import { atlas, afterAtlas, showAtlas, scopeSwitch } from './atlas.js';
@@ -49,7 +50,7 @@ const palette = {
   object: ['#2760d7', '#e9f1ff', 'cube', '业务对象'],
   result: ['#007e74', '#def7f0', 'stack', '工程结果'],
   deliver: ['#12716b', '#d9f4ee', 'ppt', '交付件'],
-  method: ['#965510', '#fff1d9', 'book', '经验'],
+  method: ['#965510', '#fff1d9', 'book', words.method],
   fn: ['#a15915', '#fff2da', 'fn', '函数'],
   action: ['#b44a65', '#ffeaf0', 'bolt', '动作'],
 };
@@ -376,7 +377,7 @@ function scene(m) {
           : '当前范围没有关联决策',
       project
         ? '可以选择其他有事实的对象，或在工作台补充数据。'
-        : '选择其他对象或模块，或在本体全景中查看对象的全部链接。',
+        : '选择其他对象或模块，或在本体全景中查看对象的全部关系。',
       project ? 'file' : 'flow'
     );
   }
@@ -432,7 +433,7 @@ function definitionList(id, o) {
  <small>${esc(id)} · ${esc(g.modules[id.split('.')[0]])}</small>
  ${o.identity ? `<p>识别范围　${esc(o.identity)}</p>` : ''}
  ${block('属性', props, ([k, v]) => `<div class="def-line"><div><b>${esc(v.label || k)}</b><small>${esc(k)}</small></div>${pill([types[v.type] || v.type, v.unit, v.required ? '必填' : ''].filter(Boolean).join(' · '))}</div>`)}
- ${block('链接', relationships, (l) => `<button class="def-line" data-act="gPick" data-arg="${esc(l.from === id ? l.to : l.from)}"><div><b>${esc(nameOf(l.from === id ? l.to : l.from))}</b><small>${esc(linkName(l))} · ${l.role === 'input' ? '输入' : l.role === 'output' ? '输出' : '关联'}</small></div>${ic('right', 14)}</button>`)}
+ ${block(words.link, relationships, (l) => `<button class="def-line" data-act="gPick" data-arg="${esc(l.from === id ? l.to : l.from)}"><div><b>${esc(nameOf(l.from === id ? l.to : l.from))}</b><small>${esc(linkName(l))} · ${l.role === 'input' ? '输入' : l.role === 'output' ? '输出' : '关联'}</small></div>${ic('right', 14)}</button>`)}
  ${block('函数', functions, (k) => defButton('fn', k, g.functions[k]?.label || k))}
  ${block('动作', actions, (k) => defButton('action', k, g.actions[k]?.does || k))}
  </div>`;
@@ -487,7 +488,7 @@ function detail() {
  ${stage(
    '1',
    project ? '项目依据' : '输入',
-   `<div class="actions">${inList || (project ? '<small>当前记录没有原件引用</small>' : '<small>未声明输入链接</small>')}</div>${
+   `<div class="actions">${inList || (project ? '<small>当前记录没有原件引用</small>' : '<small>未声明输入关系</small>')}</div>${
      project
        ? Array.from(parents)
            .filter((k) => U.s.facts[k])
@@ -499,12 +500,12 @@ function detail() {
  ${stage(
    '2',
    '判断依据',
-   `${project && why.length ? why.map((w) => (w.length > 108 ? `<details class="instance-logic"><summary>${esc(cut(w, 60))}</summary><p>${esc(w)}</p></details>` : `<p>${esc(w)}</p>`)).join('') : !methods.length && !o.functions?.length ? '<p>尚未声明函数或业务经验。</p>' : ''}
+   `${project && why.length ? why.map((w) => (w.length > 108 ? `<details class="instance-logic"><summary>${esc(cut(w, 60))}</summary><p>${esc(w)}</p></details>` : `<p>${esc(w)}</p>`)).join('') : !methods.length && !o.functions?.length ? '<p>尚未声明函数或业务方法。</p>' : ''}
  ${methods.map(([k, v]) => `<button class="method-link" data-act="graphDefinition" data-arg="${esc('method:' + k)}">${ic('book', 15)}<span>${esc(cut(v.title, 34))} · v${esc(v.version)}</span>${ic('right', 14)}</button>`).join('')}
  ${(o.functions || []).map((k) => defButton('fn', k, ag().functions[k]?.label || k)).join('')}`,
    'logic'
  )}
- ${stage('3', '输出与影响', project ? outputs.map(factrow).join('') + children.map(factrow).join('') : `<div class="actions">${outList || '<small>未声明输出链接</small>'}</div>${(o.actions || []).map((k) => defButton('action', k, title(ag().actions[k], k))).join('')}`, 'out')}
+ ${stage('3', '输出与影响', project ? outputs.map(factrow).join('') + children.map(factrow).join('') : `<div class="actions">${outList || '<small>未声明输出关系</small>'}</div>${(o.actions || []).map((k) => defButton('action', k, title(ag().actions[k], k))).join('')}`, 'out')}
  ${!project ? btn('gScope', '查看本次判断与计算', 'play', 'slim primary', 'run') : ''}
  </div>`
      : `<div class="g-values"><h3>${project ? '项目实例' : '关联定义'}</h3>${project ? related.map(factrow).join('') : ''}
@@ -553,7 +554,7 @@ function edgeDetail(ix) {
     a = nameOf(e.a),
     b = nameOf(e.b);
   modal(
-    '链接定义',
+    '关系定义',
     `<h2>${esc(a)} → ${esc(b)}</h2>${e.links
       .map(
         (
@@ -575,7 +576,7 @@ export function graph() {
   const g = ag(),
     project = U.gMode === 'project',
     m = (U.gMap = U.gMode === 'atlas' ? null : layout(build()));
-  return `<div class="titlebar"><div><h1>本体图谱</h1><p>${names().length} 个对象　${sources().length} 条链接　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
+  return `<div class="titlebar"><div><h1>本体图谱</h1><p>${names().length} 个对象　${sources().length} 条关系　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
  <div class="actions">${tabbar(
    'gMode',
    [
@@ -597,7 +598,7 @@ export function graph() {
      ? projectTools()
      : m.observed
        ? observedTools(m)
-       : `<div class="g-search-wrap">${search('graph-query', '查找对象、属性或方法')}<div class="matches" hidden></div></div>
+       : `<div class="g-search-wrap">${search('graph-query', '查找对象、属性或业务方法')}<div class="matches" hidden></div></div>
  <select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, k + ' · ' + v])], U.gLayer)}</select>
  ${btn('gFocus', U.gFocus ? '显示全部' : '只看关联', 'filter', 'slim ' + (U.gFocus ? 'active' : ''), '', m.nodes.length ? '' : 'disabled')}`
  }</div>
@@ -749,7 +750,7 @@ act({
   gModules: () =>
     modal(
       '项目选版',
-      `<p>本项目固定使用以下定义与经验。后续评审不会自动替换当前选版。</p><div class="vstack">${Object.entries(
+      `<p>本项目固定使用以下定义与业务方法。后续评审不会自动替换当前选版。</p><div class="vstack">${Object.entries(
         ag().modules
       )
         .map(([k, v]) => `<div class="pushrow"><b>${esc(k)}</b>${pill(v, 'blue')}</div>`)

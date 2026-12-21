@@ -415,7 +415,7 @@ def download(store, s, actor, params):
         row = interviews.find(s, params["id"])
         require(
             not s["demo"] and not row.get("simulation_only") and row["status"] in ("approved", "active"),
-            "仅可导出真实审核通过的方法",
+            "仅可导出真实审核通过的业务方法",
         )
         from .. import registry
 

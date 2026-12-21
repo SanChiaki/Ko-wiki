@@ -1,15 +1,24 @@
 // The diagram is a view. Only the gray catalog edges are formal ontology links.
-// Upper layers keep HTML text at its native size. The lower SVG can be panned independently.
+// A decision opens a scoped set of definitions. The object network can be panned independently.
+import { cardColumns, relationshipLabels, objectLayout, objectCard, cardPath } from './object-cards.js';
 import { U, $, $$, esc, ic, cut } from './ui.js';
-import { graphData, isDecision, label, linkName, object, objectForPath, arc, title } from './definitions.js';
+import {
+  decisionItems,
+  graphData,
+  isDecision,
+  label,
+  linkName,
+  object,
+  objectForPath,
+  arc,
+  title,
+} from './definitions.js';
 import { capabilities, running, projection, evidence, focusOf, resource, statusLabel } from './projection.js';
 
-const names = { methods: '专家方法', functions: '函数', actions: '动作' };
-const icons = { methods: 'book', functions: 'fn', actions: 'bolt' };
 const relation = {
   read: '读取',
   effect: '影响',
-  scope: '方法适用范围',
+  scope: '业务方法适用范围',
   binding: '决策关联',
   returns: '函数返回',
   write: '动作写入',
@@ -26,6 +35,7 @@ const colors = {
 const short = (x, n) => cut(String(x || ''), n);
 export const activeKey = (a) => a.task || a.link || a.impl || a.select;
 export const currentFocus = (a) => (activeKey(a) ? focusOf(a.tab, activeKey(a)) : null);
+export const openTask = (a) => projection().tasks.get(a.context);
 const badgeState = (kind, state) => {
   if (!running()) return '';
   const text =
@@ -40,13 +50,10 @@ const badgeState = (kind, state) => {
 };
 
 function taskRow(t, a) {
-  const chosen = t.key === a.task;
-  const counts = [t.methods.length, t.functions.length, t.actions.length];
-  const description = counts.map((n, i) => ['方法', '函数', '动作'][i] + ' ' + n).join(' · ');
+  const chosen = t.key === a.context;
   return `<button data-act="atTask" data-arg="${esc(t.key)}" class="lp-task at-node" data-type="decisions" data-id="${esc(t.key)}"
- aria-pressed="${chosen}" aria-label="${esc(t.name + ' · ' + description)}" title="${esc(t.q?.question || t.name)}">
+ aria-pressed="${chosen}" aria-label="${esc('查看决策 · ' + t.name)}" title="${esc(t.q?.question || t.name)}">
    <b>${ic('target', 16)}<span>${esc(t.name)}</span>${badgeState('decisions', t.run.status)}</b>
-   <span class="lp-summary">${counts.map((n, i) => `<span title="${names[capabilities[i]]} ${n}">${ic(icons[capabilities[i]], 13)}<em>${['方法', '函数', '动作'][i]}</em> <strong>${n}</strong></span>`).join('')}</span>
  </button>`;
 }
 
@@ -56,7 +63,7 @@ function decisions(tasks, a) {
     if (!groups.has(t.topic)) groups.set(t.topic, []);
     groups.get(t.topic).push(t);
   }
-  if (!groups.size) return `<div class="lp-blank">${ic('target')}当前选版没有关联的决策事项</div>`;
+  if (!groups.size) return '';
   return `<div class="lp-groups scroll" data-scroll="lp-tasks" aria-label="决策事项">${[...groups]
     .map(
       ([name, items]) => `<section class="lp-topic" style="--count:${items.length}">
@@ -64,65 +71,54 @@ function decisions(tasks, a) {
     )
     .join('')}</div>`;
 }
-function shelf(type, a, focus) {
-  const g = graphData(),
-    task = projection().tasks.get(a.task || U.questionId);
-  const rows = Object.entries(g[type]).filter(([k]) => !a.focus || !focus || focus[type].includes(k));
-  const entries = rows.map(([k, v]) => [
-    k,
-    v,
-    task && !task[type].includes(k) ? 'unrelated' : evidence(type, k, task).state,
-  ]);
-  const pool = entries.filter(([, , s]) => s !== 'unrelated');
-  const done = pool.filter(([, , s]) => !['absent', 'linked', 'missing', 'conflict'].includes(s)).length;
-  const summary = running()
-    ? done + ' / ' + pool.length
-    : task && !a.focus
-      ? '关联 ' + pool.length
-      : rows.length;
+function shelf(type, keys, task, a) {
+  const entries = keys.map((k) => [k, graphData()[type][k], evidence(type, k, task).state]);
+  const done = entries.filter(([, , s]) => !['absent', 'linked', 'missing', 'conflict'].includes(s)).length;
+  const summary = running() ? done + ' / ' + entries.length : entries.length;
   return `<section class="lp-shelf ont-${type}" data-shelf="${type}">
- <h3>${ic(icons[type], 16)}${names[type]}<small title="${running() ? '有明确引用、结果或选择的条目 / 当前范围的定义' : '当前范围的定义'}">${summary}</small></h3>
+ <h3>${ic(decisionItems[type][1], 16)}${decisionItems[type][0]}<small title="${running() ? '有明确引用、结果或选择的条目 / 当前范围的定义' : '当前范围的定义'}">${summary}</small></h3>
  <div class="lp-items scroll" data-scroll="lp-${type}">
- ${
-   entries
-     .map(([k, v, state]) => {
-       const name = title(v, k);
-       const details = type === 'methods' ? ' · v' + v.version : '';
-       return `<button class="at-node lp-entry" data-type="${type}" data-id="${esc(k)}" data-act="atImpl" data-arg="${esc(type + ':' + k)}" title="${esc(name + details)}" aria-pressed="${a.tab === type && a.impl === k}">
+ ${entries
+   .map(([k, v, state]) => {
+     const name = title(v, k);
+     const details = type === 'methods' ? ' · v' + v.version : '';
+     return `<button class="at-node lp-entry" data-type="${type}" data-id="${esc(k)}" data-act="atImpl" data-arg="${esc(type + ':' + k)}" title="${esc(name + details)}" aria-pressed="${a.tab === type && a.impl === k}">
     <span>${esc(name)}</span>${running() ? badgeState(type, state) : type === 'methods' ? `<small>v${esc(v.version)}</small>` : ''}</button>`;
-     })
-     .join('') || '<span class="lp-empty">暂无关联</span>'
- }</div></section>`;
+   })
+   .join('')}</div></section>`;
 }
 
 export function ontologyMap(a) {
   const focus = currentFocus(a);
-  const tasks = [...projection().tasks.values()].filter(
-    (t) => !a.focus || !focus || focus.decisions.includes(t.key)
-  );
-  const goal = U.s.agent?.goal || U.s.name;
-  const rows = Math.min(
-    3,
-    Math.max(
-      ...capabilities.map((type) =>
-        a.focus && focus ? focus[type].length : Object.keys(graphData()[type]).length
-      )
-    )
-  );
-  return `<div class="lp-board ${running() ? 'in-run' : ''}" id="at-graph" style="--rows:${rows}">
-   <div class="lp-top"><button class="lp-goal" data-act="atGoal" title="${esc(goal)}" aria-pressed="${a.tab === 'goal'}">
-   ${ic('target', 17)}<span>交付目标</span><b>${esc(goal)}</b></button></div>
-   ${decisions(tasks, a)}
-   <div class="lp-shelves">${capabilities.map((t) => shelf(t, a, focus)).join('')}</div>
-   <div class="lp-network"><div class="lp-graph-head"><span>${ic('cube', 14)}业务对象<small class="lp-object-count"></small></span><span class="lp-hover" aria-live="polite"></span></div>
-   <svg class="at-svg" id="lp-svg" role="group" aria-label="业务对象及正式链接"></svg></div>
-   <svg class="lp-wires" aria-hidden="true"></svg>
+  const scoped = a.focus && focus;
+  const task = openTask(a);
+  const tasks = [...projection().tasks.values()].filter((t) => !scoped || focus.decisions.includes(t.key));
+  const sections = [];
+  let rows = 0;
+  if (task) {
+    for (const t of capabilities) {
+      const keys = task[t].filter((k) => graphData()[t][k] && (!scoped || focus[t].includes(k)));
+      if (!keys.length) continue;
+      rows = Math.max(rows, Math.min(3, keys.length));
+      sections.push(shelf(t, keys, task, a));
+    }
+  }
+  const n = scoped ? focus.objects.length : Object.keys(graphData().objects).length;
+  const network = `<div class="lp-network"><div class="lp-graph-head"><span>${ic('cube', 14)}业务对象<small class="lp-object-count"></small></span><span class="lp-hover" aria-live="polite"></span></div>
+   <svg class="at-svg" id="lp-svg" role="group" aria-label="业务对象及其关系"></svg></div>`;
+  const chooser = task ? decisions(tasks, a) : '';
+  const layers = sections.length
+    ? `<div class="lp-shelves" style="--lanes:${sections.length}">${sections.join('')}</div>`
+    : '';
+  return `<div class="lp-board ${task ? 'lp-expanded' : 'lp-overview'} ${running() ? 'in-run' : ''}" id="at-graph" style="--rows:${rows};--card-rows:${Math.min(8, Math.ceil(n / 2))}">
+   ${chooser + layers + network}
+   ${sections.length ? '<svg class="lp-wires" aria-hidden="true"></svg>' : ''}
  </div>`;
 }
 
 // Sort by declared relations, then by the barycenter of neighbors. Stable ties retain
 // catalog order, so changing between the contract and observed run never shuffles nodes.
-function arrange(ids, edges, w, h) {
+function arrange(ids, edges, w, h, cards) {
   const peers = new Map(ids.map((k) => [k, []]));
   const sources = new Set(),
     targets = new Set(),
@@ -160,7 +156,8 @@ function arrange(ids, edges, w, h) {
     3,
     Math.ceil(ids.length / Math.max(1, Math.round(Math.sqrt((ids.length * w) / (2 * h)))))
   );
-  if (
+  if (cards) cols = cardColumns(cols, ids.length, w, h);
+  else if (
     cols.length < Math.min(3, ids.length) ||
     cols.some((c) => c.length > maxRows + 1) ||
     portrait ||
@@ -186,6 +183,7 @@ function arrange(ids, edges, w, h) {
       (ranks.get(k) + peers.get(k).reduce((t, x) => t + ranks.get(x), 0)) / (peers.get(k).length + 1);
     for (const c of cols) c.sort((a, b) => value(a) - value(b));
   }
+  if (cards) return objectLayout(cols, w, h, peers);
   const width = Math.max(w, cols.length * 98 + 14);
   const height = Math.max(h, Math.max(0, ...cols.map((c) => c.length)) * 56 + 16);
   const positions = new Map();
@@ -233,8 +231,8 @@ function renderNetwork(a, svg) {
   const box = svg.getBoundingClientRect();
   const w = Math.max(260, Math.round(box.width)),
     h = Math.max(150, Math.round(box.height));
-  const selected = projection().tasks.get(a.task || U.questionId);
-  const model = arrange(ids, edges, w, h);
+  const selected = openTask(a);
+  const model = arrange(ids, edges, w, h, !selected);
   const { width, height, positions } = model;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   const counts = new Map(),
@@ -249,9 +247,9 @@ function renderNetwork(a, svg) {
         i = seen.get(key) || 0;
       seen.set(key, i + 1);
       const shift = (i - (counts.get(key) - 1) / 2) * 38 * (l.from > l.to ? -1 : 1);
-      const route = pathBetween(positions.get(l.from), positions.get(l.to), shift);
+      const route = (selected ? pathBetween : cardPath)(positions.get(l.from), positions.get(l.to), shift);
       const txt = label(l.from) + ' → ' + linkName(l) + ' → ' + label(l.to);
-      return `<g data-type="links" data-id="${esc(k)}" data-act="atLink" data-arg="${esc(k)}" role="button" tabindex="0" class="at-connector at-node" aria-label="${esc('链接 · ' + txt)}" aria-pressed="${k === a.link}">
+      return `<g data-type="links" data-id="${esc(k)}" data-act="atLink" data-arg="${esc(k)}" role="button" tabindex="0" class="at-connector at-node" aria-label="${esc('关系 · ' + txt)}" aria-pressed="${k === a.link}">
      <title>${esc(txt)}</title><path d="${route}" class="at-hit"/><path class="at-line" d="${route}" marker-end="url(#lp-link)"/><path class="lp-motion" d="${route}"/></g>`;
     })
     .join('');
@@ -262,6 +260,7 @@ function renderNetwork(a, svg) {
       const n = Object.keys(object(k).properties || {}).length;
       const state = evidence('objects', k, selected).state;
       const pressed = a.tab === 'objects' && a.select === k;
+      if (!selected) return objectCard(k, p, state, pressed);
       const labelText = short(name, Math.floor(Math.min(p.dx - 8, 180) / 12.6));
       const text = `对象 · ${name} · ${n} 个属性${running() ? ' · ' + statusLabel[state] : ''}`;
       return `<g class="at-node lp-object" data-type="objects" data-id="${esc(k)}" data-act="atPick" data-arg="${esc(k)}" role="button" tabindex="0" transform="translate(${p.x} ${p.y})" aria-pressed="${pressed}" aria-label="${esc(text)}">
@@ -273,6 +272,7 @@ function renderNetwork(a, svg) {
     })
     .join('');
   svg.innerHTML = markers('lp-') + `<g class="at-viewport">${lines}${nodes}</g>`;
+  if (!selected && ids.length) relationshipLabels(svg, model);
   if (!ids.length)
     svg.innerHTML = `<text class="lp-no-objects" x="50%" y="50%" text-anchor="middle">没有直接关联的业务对象</text>`;
 }
@@ -293,7 +293,7 @@ function attributeHint(item) {
 function highlight(board, a, type, key) {
   const focus = focusOf(type, key),
     model = projection();
-  const task = model.tasks.get(type === 'decisions' ? key : U.questionId);
+  const task = type === 'decisions' ? model.tasks.get(key) : openTask(a);
   const selected = type === 'decisions' ? task : null;
   const item = resource(type, key);
   const reads = item?.reads || selected?.reads || [];
@@ -326,7 +326,11 @@ function highlight(board, a, type, key) {
       // Gray arrows follow catalog direction. Colored arrows and pulses both
       // follow the information. Selecting a link restores its formal direction.
       let flow =
-        focus && type !== 'links' && relevant && l.role ? (l.role === 'input' ? 'read' : 'effect') : 'link';
+        focus && (task || item) && type !== 'links' && relevant && l.role
+          ? l.role === 'input'
+            ? 'read'
+            : 'effect'
+          : 'link';
       if (running() && state === 'absent') flow = 'link';
       el.dataset.flow = flow;
       el.style.setProperty('--tone', colors[flow]);
@@ -351,9 +355,13 @@ function highlight(board, a, type, key) {
   const hint = $('.lp-hover', board);
   hint.textContent =
     type === 'links' && key
-      ? linkName(graphData().links[key])
+      ? [
+          label(graphData().links[key].from),
+          linkName(graphData().links[key]),
+          label(graphData().links[key].to),
+        ].join(' → ')
       : type === 'objects'
-        ? label(key)
+        ? label(key) + ' · ' + focus.links.length + ' 条关系'
         : item
           ? attributeHint(item)
           : selected?.name || (matchMedia('(pointer:fine)').matches ? '悬停预览 · 点击锁定' : '点选查看关联');
@@ -405,33 +413,33 @@ function wires(board, mode) {
     const d = `M${a.x},${a.y} C${a.x},${a.y + dy * bend} ${b.x},${b.y - dy * bend} ${b.x},${b.y}`;
     const directed = arrow ? `marker-end="url(#lp-over-${kind})"` : '';
     shapes.push(
-      `<path d="${d}" data-relation="${kind}" aria-label="${relation[kind] || ''}" class="lp-wire ${kind} ${kind !== 'goal' ? 'at-line dependency' : ''}" stroke="${colors[kind] || '#bccee8'}" ${directed}/>`
+      `<path d="${d}" data-relation="${kind}" aria-label="${relation[kind] || ''}" class="lp-wire ${kind} at-line dependency" stroke="${colors[kind] || '#bccee8'}" ${directed}/>`
     );
     if (arrow) shapes.push(`<path d="${d}" class="lp-pulse" stroke="${colors[kind]}"/>`);
   }
-  const goal = point($('.lp-goal', board), 'bottom');
   for (const el of tasks) {
     const k = el.dataset.id,
       t = projection().tasks.get(k),
       relevant = !focus || focus.decisions.includes(k);
     if (!relevant) continue;
-    join(goal, point(el, 'top'), 'goal');
-    if (!focus && tasks.length > 6) continue;
+    if (t !== task) continue;
     for (const group of groups) {
       const which = group.dataset.shelf;
       if (
-        t[which].some(
-          (k) =>
-            (!focus || focus[which].includes(k)) &&
-            (!running() || !['absent', 'linked'].includes(evidence(which, k, t).state))
-        )
+        [...group.querySelectorAll('.lp-entry')]
+          .map((el) => el.dataset.id)
+          .some(
+            (k) =>
+              (!focus || focus[which].includes(k)) &&
+              (!running() || !['absent', 'linked'].includes(evidence(which, k, t).state))
+          )
       ) {
         const start = point(el, 'bottom'),
           end = point(group, 'top');
         const adjust = Math.max(-22, Math.min(22, (end.x - start.x) / 9));
         start.x += adjust;
         end.x -= adjust;
-        join(start, end, focus ? 'binding' : 'available');
+        join(start, end, 'binding');
       }
     }
   }
@@ -492,31 +500,45 @@ export function mountMap(a, onReady) {
     mode = highlight(board, a, a.tab, activeKey(a));
     wires(board, mode);
   };
+  let size;
   const redraw = () => {
     if (!board.isConnected) return;
+    // An observer also fires on initial layout. Avoid replacing a focused
+    // SVG node between keydown and activation when nothing has resized.
+    const shape = svg.clientWidth + '/' + svg.clientHeight;
+    if (shape === size) return;
+    size = shape;
+    const active = svg.contains(document.activeElement) ? document.activeElement.dataset : null;
     renderNetwork(a, svg);
     onReady();
     lock();
+    if (active)
+      $$('.at-node', svg)
+        .find((n) => n.dataset.type === active.type && n.dataset.id === active.id)
+        ?.focus({ preventScroll: true });
   };
   const pending = () => wires(board, mode);
   board.addEventListener('positions', pending);
   $('.lp-groups', board)?.addEventListener('scroll', pending, { passive: true });
+  const previewNode = (e) => e.target.closest('.at-node[data-type], .lp-task-link');
   function preview(e) {
     if (activeKey(a) || e.pointerType === 'touch') return;
-    const node = e.target.closest('.at-node[data-type]');
+    const node = previewNode(e);
     if (!node || node.contains(e.relatedTarget)) return;
     mode = highlight(board, a, node.dataset.type, node.dataset.id);
     wires(board, mode);
   }
   function clear(e) {
     if (activeKey(a)) return;
-    const node = e.target.closest('.at-node[data-type]');
+    const node = previewNode(e);
     if (node && !node.contains(e.relatedTarget)) lock();
   }
-  board.addEventListener('pointerover', preview);
-  board.addEventListener('pointerout', clear);
-  board.addEventListener('focusin', preview);
-  board.addEventListener('focusout', clear);
+  for (const area of [board, $('.at-inspector')]) {
+    area.addEventListener('pointerover', preview);
+    area.addEventListener('pointerout', clear);
+    area.addEventListener('focusin', preview);
+    area.addEventListener('focusout', clear);
+  }
   redraw();
   resize = new ResizeObserver(redraw);
   resize.observe(svg);

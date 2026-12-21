@@ -4,6 +4,7 @@ import { U, display } from './ui.js';
 import {
   arc,
   distinct,
+  decisionItems,
   graphData,
   implementation,
   isFlow,
@@ -17,7 +18,7 @@ import {
   isDecision,
 } from './definitions.js';
 
-export const capabilities = ['methods', 'functions', 'actions'];
+export const capabilities = Object.keys(decisionItems);
 export const running = () => U.gScope === 'run';
 export const factText = (f) =>
   display(f.value) + (f.value == null ? '' : f.unit === 'm' ? '米' : f.unit || '');
