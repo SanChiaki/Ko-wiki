@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Ko-wiki · 从空白项目到站点方案 LLD</title>
+<style>@@STYLE@@</style></head>
+<body>
+<a href="#start" class="skip">直接阅读</a>
+<header id="bar"><div class="inner barline">
+<a class="logo" href="#start"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path d="M20 1 38 11 20 21 2 11Z" fill="#4A76FF"/><path d="m20 7 7 4-7 4-7-4Z" fill="white"/><path d="M2 16.5 20 26l18-9.5V23L20 33 2 23Z" fill="#2658D8"/><path d="m2 27.5 18 9.6 18-9.6V31L20 40 2 31Z" fill="#1835A2"/></svg>
+<span>Ko-wiki</span></a><span class="caption">内网实施手册</span>
+<a class="version" href="https://github.com/SanChiaki/Ko-wiki/commit/@@REVISION@@" target="_blank" rel="noreferrer">@@SHORT@@</a>
+<div class="spacer"></div>
+<button class="ghost" id="print" title="打印完整手册">打印</button><a class="primary" href="#files">下载与校验 <b aria-hidden="true">↘</b></a>
+<button class="ghost menu" id="openmenu" aria-expanded="false" aria-controls="nav">目录</button>
+</div></header>
+<div class="inner layout">
+<aside id="nav">
+<div class="toc">
+<div class="eyebrow">阅读路线</div>
+<nav aria-label="章节目录">
+<a data-nav="start" href="#start"><em>◎</em>工具演示</a>
+<a href="#s1" data-nav="s1"><em>01</em>先看交付边界</a><a href="#s2" data-nav="s2"><em>02</em>工具接入位置</a><a href="#s3" data-nav="s3"><em>03</em>离线安装与自检</a><a href="#s4" data-nav="s4"><em>04</em>多项目批量学习</a><a href="#s5" data-nav="s5"><em>05</em>访谈与版本发布</a><a href="#s6" data-nav="s6"><em>06</em>新项目出稿</a><a href="#s7" data-nav="s7"><em>07</em>双轨验收</a><a href="#s8" data-nav="s8"><em>08</em>部署与运维</a><a href="#s9" data-nav="s9"><em>09</em>试点清单</a>
+<a data-nav="files" href="#files"><em>↓</em>文件与自检</a>
+</nav>
+<div class="local">离线阅读</div><p>示例使用合成数据。页面不连接模型，也不执行外部工具。</p></div>
+</aside>
+<main>
+<section class="hero" id="start">
+<div class="eyebrow"><i></i>站点方案 Agent <span> / </span> 内网试点</div>
+<h1>从空白项目<wbr><span>到站点方案 LLD</span></h1>
+<p class="lead">模型按业务需要选择工具，<strong>运行时宿主负责执行</strong>。本体记录输入、输出及关联，专家确认如何取舍。图纸和数值经核对后才进入项目稿。</p>
+<div class="hero-actions">
+<a href="#s3">从零安装 <span>↗</span></a>
+<a href="#s4">批量学习 <span>↗</span></a>
+<a href="#s2">查看接入代码 <span>↗</span></a>
+<a href="#s7">验收典型场景 <span>↗</span></a>
+</div>
+<div class="console" id="example">
+<div class="ctrl">
+<div class="tools" role="group" aria-label="选择工程工具">
+<button type="button" aria-pressed="true" data-t="0">拉远距离</button>
+<button type="button" aria-pressed="false" data-t="1">站点抱杆图</button>
+<button type="button" aria-pressed="false" data-t="2">天线连接图</button>
+</div>
+<label class="slabel" for="mode">切换输入 <select id="mode" aria-label="切换示例输入">
+<option value="normal">T01 · 资料齐全</option>
+<option value="short">T04 · 缺少末段</option>
+<option value="revision">模拟设计变更</option>
+</select></label>
+</div>
+<div class="chain" aria-label="从业务事实到项目稿">
+<div><b>01</b>当前输入</div><i>→</i>
+<div><b>02</b>模型选用</div><i>→</i>
+<div class="active"><b>03</b>宿主调用</div><i>→</i>
+<div><b>04</b>校验结果</div><i>→</i>
+<div id="adopt"><b>05</b>复核采用</div>
+</div>
+<div class="stage" aria-live="polite">
+<div class="drawing">
+<div class="drawtop"><span id="scope"></span><span id="tag"></span></div>
+<div id="art"></div>
+<div class="drawfoot"><span id="artlabel"></span><span class="mock">合成示例</span></div>
+</div>
+<div class="spec">
+<small class="eyebrow" id="op"></small>
+<h2 id="result"></h2>
+<p id="reason"></p>
+<dl>
+<div><dt>来源</dt><dd id="where"></dd></div>
+<div><dt>验证</dt><dd id="check"></dd></div>
+<div><dt>去向</dt><dd id="outcome"></dd></div>
+</dl>
+</div>
+</div>
+<div class="cfooter"><button id="receipt" aria-expanded="false" aria-controls="proof">查看调用回执 <b>＋</b></button><a href="#proofslide">看对应的 PPT 页 <span>↓</span></a></div>
+<div id="proof" hidden></div>
+</div>
+<div class="decision"><b>Function</b><span>只计算、校验或生成预览。</span><i></i><b>Action</b><span>采用结果、正式归档或触发外部写入。</span></div>
+<div class="figure" id="proofslide"><div class="figtext"><div class="eyebrow">同一份工程结果</div><h2>一页看清输入、图纸和处置</h2>
+<p>页面按工作稿中的图元绘制，字体以本机为准。第 2 页记录 T01、T02 共同的示意关系。第 4 页的 T04 缺少路径末段，接线图仍可复核。打开逐要素血缘，可沿图元回到具体单元格。</p>
+<p>本次只回放合成数据。@@CRITERIA@@ 条要素检查全部命中，缺独立原稿，整稿验收仍未完成。删除一根端口线后，评测转为阻断。</p>
+<div class="figlinks">
+<a href="合成演练/project/delivery.pptx">可编辑 PPT ↗</a><a href="合成演练/project/lineage.html">逐要素血缘 ↗</a>
+<a href="合成演练/project/missing-connection.html">删线反例 ↗</a></div>
+</div>
+<div class="preview"><button id="zoom" aria-label="放大示例页"><img id="examplepage"  width="1080" height="608" alt="示例典型场景，含抱杆、天线连接和处置结果"></button><div class="figctrl"><button data-page="0" aria-pressed="true">02　场景 A</button><button data-page="1" aria-pressed="false">04　待核组</button><button data-page="2" aria-pressed="false">05　长度复核</button></div></div>
+</div>
+</section>
+@@BODY@@
+<section class="chapter files" id="files">
+<div class="eyebrow">交付目录</div><h2>文件与自检</h2>
+<p>运行包和演练包相互独立。单独拷贝本 HTML 仍可阅读正文和切换示例。下载和原始证据链接要求同目录保留相应文件。内网材料请走组织批准的转移流程。</p>
+@@LINKS@@
+<p><a href="SHA256SUMS.txt">查看所有交付文件的 SHA-256 ↗</a>　·　<a href="REVISION">查看提交号 ↗</a></p>
+<h3>本次随包自检</h3>
+<p>每次构建会在全新虚拟环境中回放两组合成盘点项目、工具权限与版本检查，再用三份合成表格生成站点稿、访谈演练和删线反例。任一环节失败就停止打包。</p>
+<p>@@REPORT@@</p>
+<p class="ending">本页仅用于说明试点接入与部署。企业模型、真实专家、工程接口、正式环境安全与跨项目盲测，须按企业要求另行验收。</p>
+</section>
+</main></div>
+<dialog id="dialog"><button class="close" id="close" aria-label="关闭大图">关闭 ×</button><img id="big" alt="放大示例页"></dialog>
+<script>const pages=@@PAGES@@,data=@@DATA@@;
+@@SCRIPT@@
+</script>
+</body></html>

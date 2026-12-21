@@ -17,6 +17,18 @@ python3 -m unittest discover -s kowiki/tests
 
 [盘点示例](examples/delivery.py) 在临时目录使用手写的[合成候选](examples/count/draft.yaml)，演示两次扫描清单的列顺序改变后，怎样按列名重新统计。应看到两个批次分别为 1 件、3 件，第一项在两处引用。它还演示了第二个项目只拿发布版本和新输入出稿。[电源线示例](examples/power_cable.py) 展示了取舍、改判和受控动作。两者都不连接线上服务。
 
+## 批量学习与内网交付
+
+为每个训练项目单独建立 `input/`，可补充 `reference/` 和 `history/`。留出项目由评测方另存。`batch prepare` 从空定义起步，`learn` 在项目内查证，`freeze` 固定候选，`index`、`propose` 和 `combine` 汇总共性与分歧。只有 `learn`、`propose` 会请求明确指定的模型。汇总后先访谈、评审、回放，再选择要发布的版本。
+
+```sh
+python3 -m kowiki batch --help
+python3 -I -B examples/check_batch.py
+python3.12 -I -B deploy/build_offline.py --ref HEAD --out dist
+```
+
+[内网指南](docs/intranet.md) 从训练与验收隔离讲到站点交付和评测。[发行说明](deploy/README.md) 介绍如何从指定提交生成离线包。运行时用 `Host.tools` 提供按权限筛选的计算和绘图服务，审批后的写入仍走 `Host.dispatch`。[站点 LLD 示例](examples/station_lld/README.md) 独立演示三张表、工程工具、典型场景 PPT、血缘和删线反例。示例与企业训练资料分开存放。
+
 ## 在网页中生成和验收方案
 
 ```sh

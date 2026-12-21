@@ -6,52 +6,15 @@ import re
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
 
 from ..ontology import require
-from ..sources import _decode, column, locate, versioned
+from ..sources import LIMIT as LIMIT
+from ..sources import _decode, column, inspect_package, locate, versioned
 from .store import short
 
-LIMIT = 24 * 1024 * 1024
 KINDS = {"input", "reference", "history", "rubric", "gold", "submission", "probes"}
 PRIVATE = {"history", "rubric", "gold", "submission", "probes"}
 DATA = {".csv", ".xlsx", ".pptx", ".txt", ".md"}
-
-
-def inspect_package(raw, ext):
-    require(0 < len(raw) <= LIMIT, "文件须在 24 MB 以内")
-    if ext not in (".xlsx", ".pptx"):
-        return
-    try:
-        with ZipFile(BytesIO(raw)) as z:
-            members = z.infolist()
-            require(
-                len(members) <= 5000 and sum(i.file_size for i in members) <= 130 * 1024**2,
-                "解压后的文件太大或条目过多",
-            )
-            require(len(set(z.namelist())) == len(members), "文件包含重名内容")
-            key = "ppt/presentation.xml" if ext == ".pptx" else "xl/workbook.xml"
-            require(key in z.namelist(), "文档类型与扩展名不符")
-            for item in members:
-                require(
-                    not item.flag_bits & 1 and "vbaproject" not in item.filename.lower(),
-                    "不支持加密文件或宏",
-                )
-                if item.filename.endswith((".xml", ".rels")):
-                    xml = z.read(item)
-                    require(b"<!DOCTYPE" not in xml and b"<!ENTITY" not in xml, "不支持自定义实体")
-                if re.match(r"xl/worksheets/sheet\d+\.xml$", item.filename):
-                    bounds = re.search(rb'<dimension [^>]*ref="(?:\w+:)?([A-Z]+)(\d+)"', xml)
-                    if bounds:
-                        col = 0
-                        for b in bounds[1]:
-                            col = col * 26 + b - 64
-                        require(
-                            col <= 1600 and int(bounds[2]) <= 200000 and col * int(bounds[2]) <= 3000000,
-                            "表格使用范围过大，请删除空白行列或按站点分包",
-                        )
-    except (BadZipFile, RuntimeError, KeyError) as e:
-        raise ValueError("请提供可读取的 Office 文件") from e
 
 
 @lru_cache(maxsize=5)

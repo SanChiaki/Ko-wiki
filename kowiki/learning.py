@@ -115,11 +115,8 @@ def _probe(sources, mappings, blockers):
     return checks
 
 
-def inspect_draft(folder, releases=None, *, source=None):
-    """The study may remain incomplete. Invalid evidence can never become a snapshot."""
-    draft = read_mapping(source or folder / "draft.yaml")
-    require(not draft.keys() - {"ontology", "questions", "mappings", "guidance", "findings",
-                                "simulation_only", "review_required"}, "draft.yaml 含未知顶层字段")
+def preview_definition(draft, releases=None):
+    """Validate the reusable definition without loading project answers or accepting evidence."""
     ontology = draft.get("ontology")
     require(isinstance(ontology, dict), "需要 ontology")
     require(not ontology.keys() - {"module", "objects", "imports", "links", "functions", "actions",
@@ -127,6 +124,15 @@ def inspect_draft(folder, releases=None, *, source=None):
     delivery = {"questions": draft.get("questions", {}), "mappings": draft.get("mappings", {}),
                 "guidance": draft.get("guidance", "")}
     _, dependencies = _preview(ontology, delivery, releases)
+    return ontology, delivery, dependencies
+
+
+def inspect_draft(folder, releases=None, *, source=None):
+    """The study may remain incomplete. Invalid evidence can never become a snapshot."""
+    draft = read_mapping(source or folder / "draft.yaml")
+    require(not draft.keys() - {"ontology", "questions", "mappings", "guidance", "findings",
+                                "simulation_only", "review_required"}, "draft.yaml 含未知顶层字段")
+    ontology, delivery, dependencies = preview_definition(draft, releases)
     questions = delivery["questions"]
     sources = Sources(folder)
     findings = draft.get("findings", [])
