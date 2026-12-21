@@ -10,7 +10,7 @@ from io import BytesIO
 
 from ..ontology import require
 from ..sources import same
-from .model import catalog, facts, ontology, validate_value
+from .model import catalog, definition_views, facts, validate_value
 from .store import short
 
 COLUMNS = [
@@ -694,7 +694,8 @@ class HeldOut:
 
 
 def run_probes(s, cases):
-    cat, view = catalog(s), ontology(s)
+    cat = catalog(s)
+    _, agent = definition_views(s)
     results = []
     for r in cases:
         t, obj = r["kind"], r.get("object")
@@ -726,7 +727,7 @@ def run_probes(s, cases):
             elif t in ("question", "mapping"):
                 field = "object" if t == "question" else "mapping"
                 want = r[field]
-                actual = view["questions"].get(r["question"], {}).get(field)
+                actual = agent["questions"].get(r["question"], {}).get(field)
                 passed = actual == want
             elif t == "record_case":
                 from ..ontology import values_match
@@ -750,7 +751,7 @@ def run_probes(s, cases):
                 from ..sources import query
 
                 supplied = r["input"]
-                spec = view["questions"].get(r["question"], {}).get("query")
+                spec = agent["questions"].get(r["question"], {}).get("query")
                 require(spec, "未声明可回放的交付映射")
                 result = query(
                     HeldOut(supplied), {supplied["input"]: "fixture@1"}, spec, supplied.get("scope")

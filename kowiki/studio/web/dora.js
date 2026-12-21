@@ -29,7 +29,7 @@ import {
   toast,
 } from './ui.js';
 import { evidenceLink, sourceName } from './sources.js';
-import { sliceTabs, interviewSlice } from './atlas.js';
+import { sliceTabs, interviewSlice } from './interview-map.js';
 const prompts = {
   D: ['决策', '这次究竟要做什么决定？', '请列出可能结论、适用范围和做对的标准。哪些情况必须暂缓决定？'],
   O: [

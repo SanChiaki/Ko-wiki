@@ -23,10 +23,14 @@ def find(s, key):
 
 def _draft(s, oid, evidence):
     """Suggest what to verify. A schema prompt is a guess, never a second expert."""
-    g = model.ontology(s)
+    g, agent = model.definition_views(s)
     obj = g["objects"][oid]
     labels = {k: v.get("label", k) for k, v in g["objects"].items()}
-    qs = [q["question"] for q in g["questions"].values() if q.get("object") == oid]
+    qs = [
+        q["question"]
+        for key, q in agent["questions"].items()
+        if model.question_object(key.split(".")[0], q) == oid
+    ]
     incoming, outgoing = [], []
     for l in g["links"].values():
         if l.get("role") not in ("input", "output"):
@@ -51,6 +55,8 @@ def _draft(s, oid, evidence):
         k: {"text": (v or "")[:1200], "basis": "guess", "source": "当前本体定义，待专家验证"}
         for k, v in prompts.items()
     }
+    if qs:
+        result["D"]["source"] = "Agent 定义中的业务问题，待专家验证"
     if evidence and evidence.get("value") not in (None, ""):
         e = evidence
         result["R"] = {

@@ -7,7 +7,7 @@ import re
 from copy import deepcopy
 
 from .. import viewer
-from ..ontology import Catalog, require
+from ..ontology import Catalog, qualify, require
 from ..sources import fingerprint
 from . import files
 from .store import short
@@ -49,12 +49,29 @@ def catalog(s):
     return Catalog(deepcopy(s["modules"]), deepcopy(s["methods"]))
 
 
+def question_object(module, question, query=None):
+    """Only an explicit object or the owner of a mapped property can anchor a question."""
+    spec = query or question.get("query") or {}
+    ref = question.get("object") or spec.get("property", "").rpartition(".")[0]
+    return qualify(module, ref) if ref else ""
+
+
+def definition_views(s):
+    """Derive the two Studio views from one version, without editing the release."""
+    graph = viewer._definitions(catalog(s), s["selection"])
+    questions = graph.pop("questions")
+    for key, question in s["questions"].items():
+        questions.setdefault(key, deepcopy(question))
+    agent = {
+        "goal": s.get("goal") or s["name"],
+        "questions": questions,
+        "guidance": graph.pop("guidance"),
+    }
+    return graph, agent
+
+
 def ontology(s):
-    cat = catalog(s)
-    result = viewer._definitions(cat, s["selection"])
-    for k, q in s["questions"].items():
-        result["questions"].setdefault(k, q)
-    return result
+    return definition_views(s)[0]
 
 
 def validate_value(f, value):

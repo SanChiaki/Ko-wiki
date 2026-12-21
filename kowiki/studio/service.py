@@ -72,9 +72,11 @@ def state(store, s, actor):
             "last_generation",
         )
     }
+    graph, agent = model.definition_views(s)
     public.update(
         **model.resolve(s),
-        graph=model.ontology(s),
+        graph=graph,
+        agent=agent,
         docs={},
         role=actor.role,
         user=actor.name,
