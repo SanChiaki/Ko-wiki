@@ -71,6 +71,8 @@ class Store:
                 CREATE TABLE IF NOT EXISTS reports(
                   project TEXT, id TEXT, rev INTEGER, time TEXT, actor TEXT, data TEXT,
                   PRIMARY KEY(project,id));
+                CREATE TABLE IF NOT EXISTS tool_receipts(
+                  project TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(project,id));
                 CREATE TABLE IF NOT EXISTS users(
                   name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, role TEXT, projects TEXT);
             """)
@@ -92,7 +94,7 @@ class Store:
             conn.close()
 
     def grant(self, name, role, projects):
-        require(role in ("author", "expert", "reviewer", "viewer"), "未知角色")
+        require(role in ("author", "expert", "reviewer", "viewer", "publisher"), "未知角色")
         require(projects and all(x == "*" or identifier(x) for x in projects), "需要明确授权项目")
         token = secrets.token_urlsafe(38)
         with self.connection(write=True) as db:
@@ -133,7 +135,8 @@ class Store:
     def projects(self):
         with self.connection() as db:
             rows = db.execute("""SELECT v.project, v.rev, json_extract(v.data,'$.name') AS name,
-                json_extract(v.data,'$.demo') AS demo, json_extract(v.data,'$.kind') AS kind
+                json_extract(v.data,'$.demo') AS demo, json_extract(v.data,'$.kind') AS kind,
+                json_extract(v.data,'$.application') AS app, json_extract(v.data,'$.selection.template') AS template
                 FROM versions v JOIN (SELECT project,max(rev) r FROM versions GROUP BY project) x
                 ON v.project=x.project AND v.rev=x.r ORDER BY v.project""")
             return [dict(row) for row in rows]

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import socket
 import sys
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,10 +15,12 @@ from . import (
     applications,
     assistant,
     bindings,
+    builder,
     files,
     projects,
     scenarios,
     service,
+    tooling,
     visual,
 )
 from .cli import DEMO_USERS
@@ -33,7 +34,10 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, store, port=0, *, demo=False, origin=None, render_local=False):
+    def __init__(self, store, port=0, *, demo=False, origin=None, render_local=False, builder_lab=False):
+        require(not builder_lab or (not demo and not origin), "构建演练只能在独立的本机服务上运行")
+        self.lab_keys = builder.laboratory(store, builder_lab)
+        self.registry = applications.current()
         self.store = store
         self.demo = demo
         self.origin = origin
@@ -92,6 +96,10 @@ class Handler(BaseHTTPRequestHandler):
             raise Forbidden("Host 不在服务允许范围内")
         if not url.path.startswith("/api/"):
             require(self.command == "GET", "只读资源")
+            # Only host-declared bytes are addressable, never a directory or path from the project.
+            if url.path in self.server.registry.assets:
+                mime = "text/javascript" if url.path.endswith(".js") else "text/css"
+                return self._send(200, mime + "; charset=utf-8", self.server.registry.assets[url.path])
             file = WEB / ("index.html" if url.path == "/" else url.path.lstrip("/"))
             if (
                 file.parent != WEB
@@ -131,12 +139,45 @@ class Handler(BaseHTTPRequestHandler):
         else:
             body = dict(parse_qsl(url.query, max_num_fields=20))
         store = self.server.store
+        if url.path == "/api/studio/laboratory":
+            if not write:
+                return self._json({"users": builder.LAB_USERS if self.server.lab_keys else {}})
+            if body.get("name") not in self.server.lab_keys:
+                raise Forbidden("当前服务未开放演练身份")
+            return self._json({"key": self.server.lab_keys[body["name"]]})
         listing = store.projects()
         actor = self._actor(listing)
+        if url.path in ("/api/studio/builder", "/api/studio/build-file"):
+            from .builder import service as building
+
+            if self.server.demo or not self.headers.get("Authorization", "").startswith("Bearer "):
+                raise Forbidden("请使用有团队权限的个人凭证或独立的构建演练工作区")
+            lab = bool(self.server.lab_keys)
+            if url.path.endswith("/build-file"):
+                require(not write, "下载请使用只读请求")
+                filename, data = building.download(store, body, actor, lab)
+                return self._send(200, "application/octet-stream", data, filename)
+            if write:
+                return self._json(building.write(store, body, actor, lab, lambda: self._actor([])))
+            return self._json(building.get(store, body, actor, lab))
         if not write and url.path == "/api/info":
+            visible = []
+            unavailable = 0
+            for row in listing:
+                if not actor.allows(row["project"]):
+                    continue
+                pin, template = row.pop("app"), row.pop("template")
+                if applications.is_compatible(row["kind"], json.loads(pin) if pin else None, template):
+                    visible.append(row)
+                else:
+                    unavailable += 1
             return self._json(
                 {
-                    "projects": [p for p in listing if actor.allows(p["project"])],
+                    "projects": visible,
+                    "builder": not self.server.demo
+                    and any(k.startswith("team-") for k in actor.projects)
+                    and actor.role != "viewer",
+                    "unavailable": unavailable,
                     "name": actor.name,
                     "role": actor.role,
                     "applications": applications.choices(),
@@ -160,8 +201,21 @@ class Handler(BaseHTTPRequestHandler):
         if write and op == "op":
             return self._json(service.modify(store, pid, body, actor))
         s = store.get(pid, int(body["rev"]) if not write and body.get("rev") else None)
+        applications.for_state(s)
+        if write and op == "tool":
+            return self._json(
+                tooling.preview(store, s, body, actor, reauthorize=lambda: self._actor(store.projects()))
+            )
+        if not write and op == "receipt":
+            return self._json(tooling.receipt(store, pid, body["id"], actor))
         if write and op == "trial":
             return self._json(scenarios.trial(s, body))
+        if write and op == "previewDelivery":
+            from . import narrative
+
+            actor.check("author", "reviewer")
+            require(body.get("rev") == s["rev"], "项目版本已更新，请刷新")
+            return self._json(narrative.preview(s, body["turn"], actor.name))
         if write and op == "previewBindings":
             require(body.get("rev") == s["rev"], "版本已更新，请刷新后再预览")
             return self._json(bindings.preview(store, s, body["profile"], actor))
@@ -175,6 +229,10 @@ class Handler(BaseHTTPRequestHandler):
                 visual.render_generated(store, s)
             return self._json(service.assess(store, s, body, actor))
         if not write:
+            if op == "deliveryCheck":
+                from . import composition
+
+                return self._json(composition.inspect(s))
             if op == "state":
                 return self._json(service.state(store, s, actor))
             if op == "file":
@@ -205,15 +263,14 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 )
             if op == "suggest":
-                return self._json(
-                    service.suggestions(store, s, body["ref"], body["sheet"], int(body["row"]))
-                )
+                return self._json(service.suggestions(store, s, body["ref"], body["sheet"], int(body["row"])))
         self._json({"error": "没有这个操作"}, 404)
 
     def do_GET(self):
         try:
-            self._route()
-        except (BrokenPipeError, ConnectionResetError, socket.timeout):
+            with self.server.registry.activate():
+                self._route()
+        except (TimeoutError, BrokenPipeError, ConnectionResetError):
             pass
         except Forbidden as e:
             self._json({"error": str(e)}, 403)

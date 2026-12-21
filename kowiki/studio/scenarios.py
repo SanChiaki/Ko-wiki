@@ -10,6 +10,10 @@ from . import model
 
 
 def controls(s, facts):
+    from .applications import for_state
+
+    app = for_state(s)
+    scope_key = app.scope if app else ""
     groups = {}
     for key, obj in model.catalog(s).objects.items():
         if obj.get("role") != "decision":
@@ -18,7 +22,7 @@ def controls(s, facts):
             k for k, f in facts.items() if f.get("object") == key and f.get("kind") in ("decision", "calc")
         ]
         if roots:
-            inputs = [k for k in model.ancestors(facts, roots) if k in s["fields"] and k != "site"]
+            inputs = [k for k in model.ancestors(facts, roots) if k in s["fields"] and k != scope_key]
             if inputs:
                 groups[key] = inputs
     return groups

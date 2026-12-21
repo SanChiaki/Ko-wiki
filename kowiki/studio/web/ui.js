@@ -64,6 +64,7 @@ export const words = {
   viewer: '访客',
 };
 const shapes = {
+  guide: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 2.84c-.7.24-1 .72-1 1.66M12 17v.1',
   project: 'M3 7h18v12H3z M3 7V4h7l2 3M8 12h8',
   home: 'M2 10 12 2l10 8M5 9v12h14V9M10 21v-8h4v8',
   edit: 'M15 5 19 9M4 20l4-1 13-13-4-4L4 15Z M13 20h8',
@@ -162,11 +163,11 @@ export const submit = (txt, cls = '') =>
 export const code = (x) => `<code>${esc(x)}</code>`;
 export const search = (id, label, v = '') =>
   `<label class="search">${ic('search', 17)}<input type="search" id="${id}" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(v)}"></label>`;
-export const roleNames = { author: '设计人', expert: '专家', reviewer: '审核人', viewer: '访客' };
+export const roleNames = { author: '设计人', expert: '专家', reviewer: '审核人', publisher: '发布人', viewer: '访客' };
 export const U = {
   info: null,
   s: null,
-  pid: localStorage.koProject || 'station',
+  pid: localStorage.koProject || '',
   role: sessionStorage.koDemo || 'author',
   key: sessionStorage.koKey || '',
   view: 'work',
@@ -269,6 +270,7 @@ export async function op(data, notice = '', after) {
 }
 export function navigate(name) {
   close();
+  if (U.graphHost) return U.graphHost.navigate(name);
   if (location.hash === '#' + name) {
     U.view = name;
     U.render();

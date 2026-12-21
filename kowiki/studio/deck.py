@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import math
-import os
 import re
-import sys
 import unicodedata
 from copy import deepcopy
 from io import BytesIO
@@ -210,7 +208,7 @@ def wrap(value, v):
     return lines, size, True
 
 
-def _validate_item(row, fact_map):
+def validate_item(row, fact_map):
     require(row["kind"] in ("text", "box", "ellipse", "line"), "不支持该形状")
     for prop in ("x", "y", "w", "h", "size"):
         v = row[prop]
@@ -253,7 +251,9 @@ def edit(s, data, actor, *, model=False):
     if op == "page":
         require(len(s["pages"]) < 120, "最多 120 页")
         page_type = data.get("pageType", "slide")
-        require(page_type in ("site", "slide", "wiring"), "请选择文稿、站点图或接线图")
+        from .applications import ui_for
+
+        require(page_type in {"slide", *(k for k, _, _ in ui_for(s).diagrams)}, "未知画布类型")
         p = page(uid("page"), short(data.get("title"), 100), page_type)
         add(p, "head", "标题", p["title"], 64, 54, 1150, 83, size=41, bold=True, origin=origin)
         s["pages"].append(p)
@@ -285,7 +285,7 @@ def edit(s, data, actor, *, model=False):
             data.get("color", BLUE),
             origin=origin,
         )
-        _validate_item(row, facts(s))
+        validate_item(row, facts(s))
         return "绘制连线"
     if op == "add":
         kind = data.get("shape", data.get("kind"))
@@ -334,7 +334,7 @@ def edit(s, data, actor, *, model=False):
         require(not set(props) - {"label", "stroke", "deps"}, "连线端点会随设备位置更新")
     before = deepcopy(row)
     row.update(props)
-    _validate_item(row, facts(s))
+    validate_item(row, facts(s))
     keys = {k for k in props if row.get(k) != before.get(k)}
     if "text" in keys:
         for flag in ("excerpt", "ifMissing", "compactMissing"):
@@ -372,13 +372,9 @@ def powerpoint(s, rendered=None):
     from pptx.oxml.xmlchemy import OxmlElement
     from pptx.util import Pt
 
-    ea_font = os.getenv("KOWIKI_PPT_EA_FONT") or (
-        "Arial Unicode MS"
-        if sys.platform == "darwin"
-        else "Noto Sans CJK SC"
-        if sys.platform.startswith("linux")
-        else "Microsoft YaHei"
-    )
+    from .design import output_font
+
+    ea_font = output_font()
     r = rendered or resolve(s)
     require(r["pages"], "请先生成一份方案")
     prs = Presentation()
@@ -391,6 +387,11 @@ def powerpoint(s, rendered=None):
     prs.core_properties.author = "Ko-wiki"
     prs.core_properties.subject = f"{s['id']} / r{s['rev']}"
     prs.core_properties.keywords = "ko-lineage/1"
+    rcp = None
+    if s.get("presentation"):
+        from .publication import receipt
+
+        rcp = receipt(s, r["facts"])
     for spec in r["pages"]:
         slide = prs.slides.add_slide(prs.slide_layouts[6])
         bg = slide.background.fill
@@ -404,6 +405,13 @@ def powerpoint(s, rendered=None):
                 f"项目 {s['id']}   修订 {s['rev']}   每一项可按要素代号核对血缘。",
             ],
         )
+        if rcp:
+            notes.append(
+                f"交付定义 {rcp['id']}@{rcp['version']}    {rcp['name']}    {spec.get('template', '自定义页')}"
+            )
+            if rcp["style"].get("sourceFont"):
+                notes.append(f"参考字体 {rcp['style']['sourceFont']}    导出字体 {rcp['style']['font']}")
+            notes.append(f"业务结果 {rcp['factsHash']}    主题 {rcp['style']['name']}")
         for item in spec["items"]:
             kind = item["kind"]
             if kind == "line":
@@ -445,12 +453,15 @@ def powerpoint(s, rendered=None):
                     par.line_spacing = scale(item["fit"] * 1.25)
                     run = par.add_run()
                     run.text = line
-                    run.font.size = scale(item["fit"])
+                    run.font.size = (
+                        Pt(round(item["fit"] * 1.5) / 2) if s.get("presentation") else scale(item["fit"])
+                    )
                     run.font.color.rgb = _ppt_color(item["color"])
                     run.font.bold = item["bold"]
                     run.font.name = "Arial"
                     east = OxmlElement("a:ea")
-                    east.set("typeface", ea_font)
+                    selected = rcp["style"].get("font") if rcp else None
+                    east.set("typeface", selected or item.get("font") or ea_font)
                     run._r.get_or_add_rPr().set("lang", "zh-CN")
                     run._r.get_or_add_rPr().append(east)
             obj.shadow.inherit = False

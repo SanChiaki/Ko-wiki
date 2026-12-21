@@ -1,7 +1,6 @@
 import {
   U,
   $,
-  $$,
   esc,
   cut,
   display,
@@ -20,7 +19,6 @@ import {
   navigate,
   byId,
   empty,
-  canWrite,
 } from './ui.js';
 import { evidenceLink } from './sources.js';
 import { artwork, tokenItem } from './drawing.js';
@@ -178,6 +176,7 @@ function detail(t) {
  ${derived.length ? `<div class="calc-list">${derived.map(factPath).join('')}</div>` : `<p>${inputs.length ? '直接使用上游输入，未经过中间计算。' : t.endpoints.length ? '根据两个端点生成连线。' : '此要素没有运行计算或业务判断。'}</p>`}
  </section>
  <section class="card tr-block"><h3><span>03</span>呈现与修订</h3>
+ ${t.delivery && U.s.publication ? `<p>${esc(U.s.publication.catalog.variants[t.delivery.variant].name)}　·　P${t.page}　·　${esc(byId(t.pageId)?.title)}。业务值来自上述依据，参考样式只参与呈现。</p>` : ''}
  ${t.endpoints.length ? `<div class="inline">${t.endpoints.map((k) => btn('openTrace', U.s.trace[k]?.label || k, 'link', 'slim', k)).join(ic('arrow'))}</div>` : ''}
  ${t.expression ? `<div class="formula">${esc(t.expression)}</div><div class="prose">${esc(t.value)}</div>` : `<p>${i.kind === 'line' ? '按端点位置绘制连线。' : '图形的属性和尺寸保存在工作稿中。'}</p>`}
  <hr><div class="muteline">${ic(edited ? 'edit' : 'layout', 15)}<span>${edited ? esc((o.type === 'model' ? '模型提案，经确认' : '手工编辑') + ' · ' + o.by + ' · r' + o.rev + ' · ' + o.reason) : esc('模板 · ' + o.ref)}</span></div>
@@ -187,7 +186,7 @@ function detail(t) {
 }
 function ensure() {
   if (!Object.hasOwn(U.s.trace, U.trace)) {
-    const t = U.s.trace['materials/meters'] || traces().find((t) => t.direct.length) || traces()[0];
+    const t = U.s.trace[U.s.extension.trace] || traces().find((t) => t.direct.length) || traces()[0];
     U.trace = t?.id || '';
   }
 }

@@ -13,7 +13,7 @@ from copy import deepcopy
 from urllib.parse import urlsplit
 
 from ..ontology import require
-from . import deck, dsh, model, projects
+from . import deck, dsh, model, narrative, projects
 from .store import encode, now, short, uid
 
 
@@ -52,9 +52,7 @@ def context(s, page=None):
         "agent": agent,
         "selectedPage": page,
         "facts": {
-            k: {
-                p: v[p] for p in ("label", "value", "unit", "object", "logic", "scope", "pending") if p in v
-            }
+            k: {p: v[p] for p in ("label", "value", "unit", "object", "logic", "scope", "pending") if p in v}
             for k, v in facts.items()
         },
         "editableFields": {
@@ -85,17 +83,34 @@ SYSTEM = """你是业务 Agent，处理当前项目的方案、表单和图纸�
 要重新生成默认方案时才可用 {"kind":"generate"}。不要给出脚本、外部请求、发布或审批操作。"""
 
 
-def complete(s, message, page):
+def complete(s, message, page, cards=(), *, actor=None):
+    system = SYSTEM
+    project = context(s, page)
+    if presentation := narrative.prompt(s, actor):
+        project["presentation"] = presentation
+        system += (
+            '\n对交付版本、配色、页面编排和图文位置的请求，仅用 {"kind":"presentation","options":{}}。'
+            "options 可含 variant（已发布代号）、theme（主题代号或 reference 代表用户参考稿）、"
+            "layout（left 左图或 right 右图）、order（含封面在内完整页面代号数组）。"
+            "未要求改变的选项请省略。禁止把业务值写进交付设置，不得删除必答项或声称已应用。"
+        )
+    if cards:
+        system += (
+            "\n只读工具列在 tools 中。需要工具时可返回提案 "
+            '{"kind":"tool","capability":"卡片中的完整代号","target":"卡片中的对象引用"}。'
+            "禁止补充参数或声称已执行。用户确认后才生成预览。"
+        )
+        project["tools"] = cards
     if dsh.configured():
         require(available(s), "未对本项目启用 dsh Flash")
-        prompt = (
-            SYSTEM
-            + "\n以下是项目数据和用户请求。\n"
-            + encode({"project": context(s, page), "request": message})
-        )
+        prompt = system + "\n以下是项目数据和用户请求。\n" + encode({"project": project, "request": message})
         require(len(prompt.encode()) <= 512000, "项目上下文过大，请精简工作稿")
         reply, _ = dsh.run(prompt)
         return _answer(reply)
+    return _answer(http_text(system, project, message))
+
+
+def http_text(system, project, message):
     url = urlsplit(os.environ["KOWIKI_MODEL_URL"])
     require(
         url.hostname
@@ -111,8 +126,8 @@ def complete(s, message, page):
         {
             "model": os.environ["KOWIKI_MODEL"],
             "messages": [
-                {"role": "system", "content": SYSTEM},
-                {"role": "user", "content": encode({"project": context(s, page), "request": message})},
+                {"role": "system", "content": system},
+                {"role": "user", "content": encode({"project": project, "request": message})},
             ],
             "stream": False,
         }
@@ -130,7 +145,7 @@ def complete(s, message, page):
         body = resp.read(512002)
         require(len(body) < 512002, "模型响应过长")
         text = json.loads(body)["choices"][0]["message"]["content"].strip()
-        return _answer(text)
+        return text
     except (
         KeyError,
         TypeError,
@@ -171,7 +186,6 @@ def explanation(s, key):
 
 def local(s, message, page):
     f = model.facts(s)
-    site = s["kind"] == "station"
     m = message.strip()
     if m.startswith("解释 ") and m[3:].strip() in f:
         return explanation(s, m[3:].strip()), None
@@ -189,13 +203,13 @@ def local(s, message, page):
             if field.get("unit") and v.endswith(field["unit"]):
                 v = v[: -len(field["unit"])].strip()
             return delta(s, k, None if v in ("未知", "清空") else v)
-    if site and re.search(r"预留|备用", m):
-        hit = re.search(r"(\d+|[一二三四五六七八九零])\s*根", m)
-        if hit:
-            x = hit[1]
-            return delta(s, "reserve", int(x) if x.isdigit() else "零一二三四五六七八九".index(x))
-    if site and re.search(r"禁止利旧|许可未知|不允许利旧", m):
-        return delta(s, "permission", "待核" if "未知" in m else "禁止")
+    from .applications import for_state
+
+    app = for_state(s)
+    if app and app.reply:
+        reply = app.reply(s, m, page)
+        if reply is not None:
+            return reply
     if "生成" in m or "出稿" in m or "制作" in m:
         return "我会按当前输入更新交付稿，并带入已采用的业务方法。保留手工编排和既有图形。", {
             "kind": "generate"
@@ -210,16 +224,6 @@ def local(s, message, page):
             if pending
             else "当前结构化输入没有显式待核项，仍需复核项目适用条件。"
         ), None
-    if site:
-        for words, k in [
-            (r"告警|端点", "alarm"),
-            (r"机柜|换柜|供电", "cabinet"),
-            (r"新增长度|米数", "meters"),
-            (r"利旧|补线|电源线|新增", "new"),
-            (r"射频|RRU", "total"),
-        ]:
-            if re.search(words, m, re.IGNORECASE):
-                return ((explanation(s, "reuse") + "\n\n" if k == "new" else "") + explanation(s, k)), None
     matched = [k for k, row in f.items() if row["label"] in m or m in row["label"]]
     if matched:
         return "\n\n".join(explanation(s, k) for k in matched[:3])[:4800], None
@@ -256,6 +260,8 @@ def delta(s, k, v):
 def apply_proposal(s, p, actor):
     require(isinstance(p, dict), "提案缺少类型")
     t = p.get("kind")
+    if t == "presentation":
+        return narrative.apply(s, p)
     if t == "generate":
         projects.regenerate(s)
         return "生成评审稿"
@@ -275,9 +281,7 @@ def apply_proposal(s, p, actor):
             actor,
             model=True,
         )
-    require(
-        t == "slides" and type(p.get("pages")) is list and 1 <= len(p["pages"]) <= 12, "不支持该模型提案"
-    )
+    require(t == "slides" and type(p.get("pages")) is list and 1 <= len(p["pages"]) <= 12, "不支持该模型提案")
     f = model.facts(s)
     require(len(s["pages"]) + len(p["pages"]) <= 120, "超过项目页数上限")
     for new in p["pages"]:
@@ -308,7 +312,7 @@ def apply_proposal(s, p, actor):
                 deps=point["keys"],
                 origin=origin,
             )
-            deck._validate_item(row, f)
+            deck.validate_item(row, f)
             require(model.shape_keys(row), "每个模型建议都需要绑定至少一项当前依据")
         s["pages"].append(pg)
     return f"追加 {len(p['pages'])} 页模型建议"
@@ -319,7 +323,22 @@ def prepare(s, body, actor):
     external = body.get("model") is True
     if external:
         require(available(s), "未对本项目启用模型接口")
-    answer, proposal = (complete if external else local)(s, text, body.get("page"))
+    from .tooling import cards
+
+    available_tools = cards(s, actor)
+    request = body.get("delivery")
+    if request is None and not external:
+        request = narrative.interpret(s, text, actor.name)
+    if request is not None:
+        answer, proposal = narrative.propose(s, request, actor.name, continuing="delivery" not in body)
+        external = False
+    elif external:
+        answer, proposal = complete(s, text, body.get("page"), available_tools, actor=actor.name)
+        if isinstance(proposal, dict) and proposal.get("kind") == "presentation":
+            require(set(proposal) == {"kind", "options"}, "交付提案含未授权的选项")
+            answer, proposal = narrative.propose(s, proposal["options"], actor.name)
+    else:
+        answer, proposal = local(s, text, body.get("page"))
     if external and model.TOKEN.search(answer):
         # Resolve the message once at the current revision. Keep the proposal
         # templated so a later edit still follows the live project fields.
@@ -333,7 +352,15 @@ def prepare(s, body, actor):
             return value if len(value) <= 500 else "内容较长，请查看项目依据"
 
         answer = short(model.TOKEN.sub(render_reference, answer), 5000)
-    if proposal:
+    if isinstance(proposal, dict) and proposal.get("kind") == "tool":
+        require(
+            any(
+                proposal == {"kind": "tool", "target": c["target"], "capability": c["capability"]}
+                for c in available_tools
+            ),
+            "模型选择了未授权的工具或参数",
+        )
+    elif proposal and not (isinstance(proposal, dict) and proposal.get("kind") == "presentation"):
         try:
             apply_proposal(deepcopy(s), proposal, actor.name)
         except (TypeError, AttributeError, IndexError, KeyError, ValueError) as exc:
@@ -358,6 +385,12 @@ def accept(s, body, actor):
         row and row.get("proposal") and not row.get("accepted") and row["rev"] == s["rev"] - 1,
         "提案已失效，请按当前条件重新推演",
     )
+    if row["proposal"]["kind"] == "presentation":
+        require(row["proposal"]["by"] == actor.name, "请由发起人确认交付提案")
+        require(
+            not row["proposal"]["replacesEdits"] or body.get("replace") is True,
+            "当前稿包含手工编辑，请确认重新编排并保留历史修订",
+        )
     action = apply_proposal(s, row["proposal"], actor.name)
     row["accepted"] = s["rev"]
     return action

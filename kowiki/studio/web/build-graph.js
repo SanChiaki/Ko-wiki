@@ -1,0 +1,589 @@
+// Bind the workbench graph to a team revision. No project write handler is exposed here.
+import {
+  B,
+  $,
+  $$,
+  e,
+  btn,
+  ic,
+  pill,
+  cut,
+  small,
+  link,
+  opts,
+  primary,
+  modal,
+  close,
+  toast,
+  space,
+  mine,
+  expert,
+  reviewer,
+  hints,
+  who,
+  line,
+  notice,
+  empty,
+  fetchData,
+  handlers,
+  run,
+  update,
+  current,
+} from './build-base.js';
+import { U, display } from './ui.js';
+import { graph, afterGraph, graphKey } from './graph.js';
+import { canTrace, label, questionTarget, questions } from './definitions.js';
+import { availableCases, caseFacts } from './instances.js';
+import { evidenceLink } from './sources.js';
+import { source } from './build-study.js';
+
+const historical = () => U.s.kind === 'history';
+const idFor = (kind, key) => U.s.itemIds[kind]?.[key];
+const card = (kind, key) => space().items[idFor(kind, key)];
+const pending = () => Object.values(space().changes).filter((c) => c.status === 'pending');
+const openDrafts = () => Object.values(space().sessions || {}).filter((r) => r.status === 'open');
+const nameList = (obj) => Object.keys(obj || {});
+const checked = (item) => space().itemChecks?.[item] || {};
+const options = () => Object.values(space().items).filter((r) => r.kind === 'option');
+const live = () => !!(U.graphHost && $('#builder-graph') && U.s);
+const activeTrial = () => space().gates.trial || '';
+const caseOptions = () => [
+  ...[...space().attempts].reverse().flatMap((t) => {
+    const label = (t.id === activeTrial() ? '本版试做' : '旧版试做') + ' · ' + t.scope + ' · r' + t.rev;
+    if (!t.variant) return [[t.id, label]];
+    const variants = [...t.presentations].sort(
+      (a, b) => Number(b.id === t.variant) - Number(a.id === t.variant)
+    );
+    return variants.map((v) => [v.id === t.variant ? t.id : t.id + '|' + v.id, label + ' · ' + v.name]);
+  }),
+  ...space()
+    .groups.filter((g) => g.key.startsWith('case-'))
+    .map((g) => [g.key, '历史项目 · ' + g.key.slice(5)]),
+];
+
+export function resetGraph() {
+  Object.assign(U, {
+    s: null,
+    view: 'work',
+    graphHost: null,
+    atlas: null,
+    gMode: 'atlas',
+    gScope: 'definition',
+    gLayer: '',
+    gFocus: false,
+    gSelected: '',
+    gTransform: null,
+    gMap: null,
+    questionId: '',
+    render() {},
+  });
+  B.graphRef = B.mapTarget = B.mapIssue = '';
+  B.graphRev = 0;
+}
+export function suspendGraph() {
+  U.view = 'work';
+  U.graphHost = null;
+  U.render = () => {};
+}
+
+export function toGraph(key = '', mode = 'atlas', ref = '', issue = '') {
+  B.tab = 'map';
+  B.mapTarget = key;
+  B.mapIssue = issue;
+  B.graphRef = ref;
+  U.gMode = mode;
+  U.gScope = mode === 'project' ? 'run' : 'definition';
+  U.questionId = '';
+  U.gFocus = false;
+  U.gLayer = '';
+  U.gTransform = null;
+  U.atlas = null;
+  U.gSelected = '';
+  return B.go(2);
+}
+
+function marker(type, key) {
+  if (U.s.archived) return '';
+  const id = idFor(type, key);
+  if (!id) return '';
+  if (pending().some((c) => c.item === id))
+    return `<i class="map-status waiting" title="修改待复核">${ic('history', 13)}</i>`;
+  const done = nameList(checked(id));
+  return done.length
+    ? `<i class="map-status" title="${e(done.join('、'))} 已核对">${ic('check', 14)}</i>`
+    : '';
+}
+
+function tools(type, key) {
+  if (U.s.archived) return '';
+  const s = space(),
+    row = card(type, key);
+  if (!row && type !== 'goal') return '';
+  const any = type === 'goal';
+  const decision = row?.kind === 'decision';
+  const checks = any ? [] : nameList(checked(row.id));
+  const mineDone = checks.includes(mine());
+  const review = pending().filter(
+    (c) => any || c.item === row.id || (!c.before && (c.after.target === key || c.after.start === key))
+  );
+  const direct = review.find((c) => c.item === row?.id);
+  const drafts = openDrafts().filter((t) => any || (decision && t.target === key));
+  const citations = hints().filter((h) => row && h.resolution?.item === row.id);
+  const issue = s.issues[B.mapIssue];
+  const readOnly = !expert();
+  const marks = nameList(s.itemChecks).length;
+  let buttons = '';
+  if (any) {
+    buttons += `<div class="map-count"><b>${marks}</b> 项已核对</div>
+    <small>${s.gates.steps[2].done ? '本版已确认。' : '选中对象、关系、函数或动作，核对依据或提交修改。单项标记用于分工，整版确认在上方完成。'}</small>`;
+    if (!readOnly) buttons += small('map-add', '新增定义', '', 'add');
+    buttons += small('gModules', '组件与版本', '', 'stack');
+  } else {
+    if (!readOnly) {
+      if (!direct) buttons += btn('k-edit', '提出修改', 'edit', 'slim primary', row.id);
+      if (decision) buttons += btn('dora', 'DORA 访谈', 'interview', 'slim', key);
+      if (!direct || mineDone)
+        buttons += btn(
+          'map-check',
+          mineDone ? '已核对' : '标记已核对',
+          'check',
+          'slim' + (mineDone ? ' checked' : ''),
+          row.id,
+          `aria-pressed="${mineDone}" title="${mineDone ? '撤销自己的标记' : '记录本项核对，不替代修改复核或整版确认'}"`
+        );
+    }
+    if (!readOnly || reviewer()) buttons += who(row.id, '分工');
+    if (citations.length) buttons += small('map-proof', '证据 ' + citations.length, row.id, 'book');
+    if (checks.length) buttons += `<small class="checked-by">${e(checks.join('、'))} 已核对</small>`;
+    if (!readOnly && s.impacts?.[row.id] && !s.impacts[row.id].why)
+      buttons += small('k-impact', '复核已撤下的依据', row.id, 'alert');
+  }
+  if ((any || decision) && options().length) buttons += small('map-options', '组件选项', '', 'swap');
+  if (!readOnly && issue && issue.status !== 'closed')
+    buttons += `<small class="map-issue">关联问题 · ${e(issue.label)} ${link('map-unlink', '取消关联')}</small>`;
+  if (review.length || drafts.length) {
+    const entries = [
+      ...drafts.map((r) =>
+        link(
+          readOnly ? 'reviews' : 'resume-dora',
+          (readOnly ? '访谈中' : '继续访谈') + ' · ' + cut(r.responses.title?.text || r.subject, 21),
+          r.id,
+          'interview'
+        )
+      ),
+      ...review.map((c) =>
+        link(
+          'k-review',
+          (c.by === mine() ? '待复核' : '查看修改') + ' · ' + cut(c.after.title, 22),
+          c.id,
+          'eye'
+        )
+      ),
+    ];
+    buttons += `<div class="map-awaiting">${entries.slice(0, 4).join('')}${entries.length > 4 ? link('reviews', '全部 ' + entries.length + ' 项') : ''}</div>`;
+  }
+  return buttons ? `<section class="map-editor">${buttons}</section>` : '';
+}
+
+function casePicker() {
+  const list = caseOptions();
+  if (!list.length) return '';
+  return `<select aria-label="选择历史项目或试做" name="graphCase" id="graphCase">${opts(list, U.s.ref)}</select>`;
+}
+function emptyCase() {
+  const past = historical();
+  const msg = past
+    ? '先把此项目的学习候选关联到对象，图谱会按原始位置显示对应摘录。'
+    : caseOptions().length
+      ? '请选择有取值的对象，或切换其他项目。'
+      : '学习历史输入和交付稿，或完成第一次试做后，可在这里核对原表和结果。';
+  return empty(
+    past ? '这个项目还没有关联到对象的证据' : '暂无匹配的项目实例',
+    msg,
+    'file',
+    past ? link('k-tab', '查看学习候选', 'hints') : link('gMode', '返回本体全景', 'atlas')
+  );
+}
+function historyDetail() {
+  const id = U.gSelected,
+    facts = caseFacts(id, '');
+  return `<div class="detail-heading">${pill('历史原文')}<h2>${e(id ? label(id) : U.s.scope)}</h2>
+   <p>${e(U.s.scope)} · 仅展示已关联的原文。摘录不能证明当时采用了哪种计算。</p></div>
+   <div class="g-body history-quotes">${facts.map(([k, v]) => `<button data-act="openFact" data-arg="${e(k)}"><small>${e(v.evidence[0].name)} · ${e(v.label)}</small><b>${e(cut(v.value, 140))}</b></button>`).join('')}
+    ${id ? small('map-current', '回到本版定义', id, 'graph') : link('k-tab', '处理学习建议', 'hints')}</div>`;
+}
+
+function showOptions() {
+  if (U.s.archived) return;
+  modal(
+    '组件选项',
+    notice('这些选项作用于整个交付组件。修改需要独立复核，并重新验证受影响的结果。') +
+      options()
+        .map((row) => {
+          const c = pending().find((x) => x.item === row.id);
+          return line(
+            'swap',
+            row.title,
+            '当前 · ' + row.options.find((o) => o[0] === row.value)?.[1],
+            c
+              ? small('k-review', '查看修改', c.id, 'eye')
+              : expert()
+                ? small('k-edit', '提出修改', row.id, 'edit')
+                : ''
+          );
+        })
+        .join('')
+  );
+}
+function versionInfo() {
+  const s = U.s,
+    g = s.graph;
+  modal(
+    '组件与版本',
+    notice(s.name + ' · v' + s.version + ' · 修订 r' + s.rev) +
+      Object.entries(g.modules)
+        .map(([k, v]) => line('stack', k, '版本 ' + v))
+        .join('') +
+      Object.entries(g.methods)
+        .map(([k, m]) =>
+          line('book', m.title, '版本 ' + m.version, small('graphDefinition', '查看', 'method:' + k))
+        )
+        .join('') +
+      (s.guidance ? `<p class="prose">${e(s.guidance)}</p>` : '')
+  );
+}
+function showQuestions() {
+  const s = U.s;
+  modal(
+    'Agent 定义',
+    notice(s.agent.goal) +
+      Object.entries(questions())
+        .map(([k, q]) => {
+          const id = questionTarget(k);
+          return line(
+            'chat',
+            q.question,
+            q.acceptance,
+            (id ? small('agentQuestion', '图谱', k, 'graph') : '') +
+              (id && canTrace(id) ? small('agentDecision', '决策流', k, 'flow') : '') +
+              (!s.archived && expert() && idFor('questions', k)
+                ? small('k-edit', '修改', idFor('questions', k), 'edit')
+                : '')
+          );
+        })
+        .join('') +
+      (s.guidance ? `<h3>适用范围</h3><p class="prose">${e(s.guidance)}</p>` : '')
+  );
+}
+function showCitations(id) {
+  const row = space().items[id];
+  const sources = hints().filter((h) => h.resolution?.item === id);
+  modal(
+    row.title + ' · 采用的证据',
+    sources
+      .map(
+        (h) => `<article class="card pad"><h3>${e(h.title)}</h3>
+    <p class="prose">${e(h.resolution.why)}</p>${h.evidence
+      .map(
+        (
+          ev
+        ) => `<div class="quote"><small>${e(space().docs[ev.doc].name + ' · ' + ev.where)}</small><p>${e(ev.quote)}</p>
+    ${link('map-source', '看原文', JSON.stringify([ev.doc, ev.where]), 'file')}</div>`
+      )
+      .join('')}</article>`
+      )
+      .join('')
+  );
+}
+
+function showFact(key) {
+  const f = U.s.facts[key];
+  if (!f) return;
+  const traces = Object.values(U.s.trace).filter((v) => v.path.includes(key));
+  modal(
+    f.label,
+    `<div class="fact-detail"><h2>${e(display(f.value))}${e(f.unit)}</h2>
+    ${f.logic ? `<p>${e(f.logic)}</p>` : ''}
+    ${(f.parents || [])
+      .map((k) => {
+        const p = U.s.facts[k];
+        return p
+          ? line('cube', p.label, display(p.value) + (p.unit || ''), link('openFact', '上游依据', k))
+          : '';
+      })
+      .join('')}
+    ${(f.evidence || []).map(evidenceLink).join('')}
+    ${f.hint ? small('k-hint', '查看学习候选', f.hint, 'book') : ''}
+    ${traces.length ? `<h3>引用页面</h3>${traces.map((t) => line('ppt', '第 ' + t.page + ' 页 · ' + t.label, cut(display(t.value), 120), link('openTrace', '看试做稿', t.id))).join('')}` : ''}</div>`
+  );
+}
+function traceObject(id) {
+  const rows = Object.values(U.s.trace).filter((t) => t.path.some((k) => U.s.facts[k]?.object === id));
+  modal(
+    label(id) + ' · 试做引用',
+    rows
+      .map((t) =>
+        line(
+          'ppt',
+          '第 ' + t.page + ' 页 · ' + t.label,
+          cut(display(t.value), 120),
+          link('openTrace', '定位要素', t.id)
+        )
+      )
+      .join('')
+  );
+}
+async function openTrace(token) {
+  const t = U.s.trace[token];
+  if (!t || U.s.kind !== 'trial') return;
+  B.selected = U.s.ref.split('|')[0];
+  B.trialEdition = U.s.variant || '';
+  B.page = t.page - 1;
+  B.token = token;
+  await B.go(3);
+  $('#art')?.scrollIntoView({ block: 'start' });
+}
+function locate(arg) {
+  const [ref, where] = JSON.parse(arg);
+  const d = U.s.docs[ref];
+  if (d && space().docs[d.id]) return source(d.id, 0, String(where || '').slice(0, 120));
+  toast('原文件已撤下，仅保留当时的取值依据。');
+}
+
+function setRef(mode) {
+  const options = caseOptions();
+  const current = activeTrial();
+  let ref = current;
+  if (mode === 'project') {
+    if (options.some(([k]) => k === B.graphRef)) ref = B.graphRef;
+    else ref = current || options[0]?.[0] || '';
+    B.graphRef = ref;
+  }
+  return ref;
+}
+
+function draw() {
+  if (!live()) return;
+  const root = $('#builder-graph');
+  const old = new Map($$('[data-scroll]', root).map((n) => [n.dataset.scroll, n.scrollTop]));
+  root.innerHTML = graph();
+  for (const el of $$('[data-scroll]', root))
+    if (old.has(el.dataset.scroll)) el.scrollTop = old.get(el.dataset.scroll);
+  afterGraph();
+  const bar = $('#graphCase');
+  if (bar)
+    bar.addEventListener('change', () =>
+      run(async () => {
+        B.graphRef = bar.value;
+        U.gSelected = U.questionId = '';
+        U.gTransform = null;
+        await snapshot();
+      })
+    );
+}
+
+async function switchMode(mode) {
+  if (!['atlas', 'flow', 'project'].includes(mode)) return;
+  close();
+  if (U.gMode === mode) return;
+  const object = U.gSelected;
+  const wasProject = U.gMode === 'project';
+  U.gMode = mode;
+  U.gTransform = null;
+  U.gFocus = false;
+  U.gLayer = '';
+  if (mode === 'project') {
+    U.gScope = 'run';
+    U.questionId = '';
+  } else if (wasProject) U.gScope = 'definition';
+  if (mode === 'atlas' && (!U.atlas || U.atlas.select !== object)) {
+    U.atlas = null;
+    B.mapTarget = object;
+  }
+  if (U.atlas) U.atlas.big = false;
+  await snapshot();
+}
+
+function focus(key) {
+  if (!key) return draw();
+  const item = space().items[key];
+  if (U.gMode === 'atlas' && item && !U.s.archived) {
+    if (item.kind === 'relation') {
+      const k = Object.entries(U.s.itemIds.links).find(([, id]) => id === item.id)?.[0];
+      if (k) return U.handlers.atLink(k);
+    }
+    if (['method', 'function', 'action'].includes(item.kind)) {
+      return U.handlers.atImpl(item.kind + 's:' + item.key);
+    }
+    if (item.kind === 'question' && questionTarget(item.key)) return U.handlers.agentQuestion(item.key);
+  }
+  const id = item?.key || key;
+  if (!U.s.graph.objects[id]) return draw();
+  U.gSelected = id;
+  if (U.gMode !== 'atlas') return draw();
+  return U.handlers.atExplore(id);
+}
+async function snapshot() {
+  const root = $('#builder-graph'),
+    s = space();
+  if (!root || !U.graphHost) return;
+  const ref = setRef(U.gMode);
+  if (B.graphRev !== s.rev || U.s?.ref !== ref || U.s?.id !== s.id) {
+    let model;
+    try {
+      model = await fetchData('graph', { rev: s.rev, ref });
+    } catch (err) {
+      // A colleague can save between the detail and graph requests. Read them
+      // again as a pair. Never silently resubmit a write or discard an open form.
+      if (
+        err.status !== 409 ||
+        B.retryingGraph ||
+        $('#modal').open ||
+        s !== space() ||
+        root !== $('#builder-graph')
+      )
+        throw err;
+      B.retryingGraph = true;
+      try {
+        await current();
+        if (root === $('#builder-graph') && space()?.id === s.id) await B.go(2, true);
+        return;
+      } finally {
+        B.retryingGraph = false;
+      }
+    }
+    if (s !== space() || root !== $('#builder-graph')) return;
+    // An edge number is only meaningful within the exact ordinal table that produced it.
+    if (U.atlas?.link) {
+      const id = U.s?.itemIds.links[U.atlas.link];
+      const k = Object.keys(model.itemIds.links).find((x) => model.itemIds.links[x] === id);
+      if (k) U.atlas.link = k;
+      else U.atlas = null;
+    }
+    U.s = model;
+    B.graphRev = s.rev;
+  }
+  U.graphHost.noRun = U.s.kind !== 'trial';
+  U.graphHost.historical = historical();
+  if (U.gMode === 'project') {
+    U.gScope = 'run';
+    const rows = availableCases();
+    if (!rows.some(([id]) => id === U.gSelected)) U.gSelected = rows[0]?.[0] || '';
+  } else if (U.graphHost.noRun) U.gScope = 'definition';
+  if (U.gMode === 'flow' && !canTrace(U.gSelected)) U.gSelected = '';
+  const target = B.mapTarget;
+  B.mapTarget = '';
+  if (target) U.atlas = null;
+  focus(target);
+}
+
+export async function mountGraph(toolbar) {
+  if (!$('#builder-graph')) return;
+  U.graphHost = {
+    toolbar,
+    tools,
+    marker,
+    casePicker,
+    historyDetail,
+    emptyCase,
+    mode: switchMode,
+    navigate(name) {
+      if (name === 'agent') return showQuestions();
+      if (name !== 'graph') return;
+      if (U.gMode !== 'project' && (U.s.archived || historical())) {
+        U.gScope = 'definition';
+        return refreshGraph();
+      }
+      draw();
+    },
+  };
+  U.view = 'graph';
+  U.render = draw;
+  return refreshGraph();
+}
+
+async function refreshGraph() {
+  try {
+    await snapshot();
+  } catch (err) {
+    const root = $('#builder-graph');
+    if (root)
+      root.innerHTML = `<div class="card pad map-error">${notice(err.message, 'amber', 'alert')}
+      <div class="actions">${primary('reload', '读取新版', '', 'refresh')}${btn('k-tab', '检查业务定义', 'stack', '', 'definition')}</div></div>`;
+  }
+}
+
+// Route only common graph gestures. The builder supplies its own review, source and document actions.
+const shared = [
+  'atPick',
+  'atTask',
+  'atExplore',
+  'atImpl',
+  'atLink',
+  'atGoal',
+  'atRun',
+  'atZoom',
+  'atFit',
+  'atDetails',
+  'atBrowse',
+  'atWide',
+  'atFocus',
+  'atReset',
+  'locateQuestion',
+  'exitQuestion',
+  'agentQuestion',
+  'agentDecision',
+  'gScope',
+  'gMode',
+  'gPick',
+  'openObject',
+  'openFlow',
+  'gEdge',
+  'graphDefinition',
+  'gFocus',
+  'gZoom',
+  'gReset',
+  'gEvidence',
+  'gPage',
+  'runCapability',
+];
+handlers(Object.fromEntries(shared.map((k) => [k, (arg, el) => live() && U.handlers[k](arg, el)])));
+handlers({
+  'map-show': (id) => toGraph(id),
+  'map-flow': (id) => toGraph(id, 'flow'),
+  'map-trial': (ref) => toGraph('', 'project', ref),
+  'map-current': (id) => toGraph(id),
+  'map-unlink': () => {
+    B.mapIssue = '';
+    draw();
+  },
+  'map-proof': showCitations,
+  'map-options': showOptions,
+  'map-source': (arg) => {
+    const [id, q] = JSON.parse(arg);
+    return source(id, 0, q);
+  },
+  'map-check': (key) => update('checkItem', { key, checked: !Object.hasOwn(checked(key), mine()) }),
+  'map-version': versionInfo,
+  gModules: versionInfo,
+  nav: showQuestions,
+  returnAgent: showQuestions,
+  openFact: showFact,
+  traceObject,
+  openTrace,
+  openSlide: openTrace,
+  locate,
+  showRows: (i) => {
+    const ev = Object.values(U.s.facts).flatMap((f) => f.evidence || [])[Number(i)];
+    if (ev) return locate(JSON.stringify([ev.ref, ev.query?.sheet || '']));
+  },
+});
+document.addEventListener('input', (ev) => {
+  if (live() && ['at-search', 'at-finder', 'graph-query'].includes(ev.target.id))
+    U.inputs[ev.target.id]?.(ev.target.value, ev.target);
+});
+document.addEventListener('change', (ev) => {
+  if (live() && ['gModule', 'gCase', 'run-task'].includes(ev.target.id))
+    U.changes[ev.target.id]?.(ev.target.value, ev.target);
+});
+document.addEventListener('keydown', graphKey);

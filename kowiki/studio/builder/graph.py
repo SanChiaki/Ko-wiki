@@ -1,0 +1,164 @@
+"""One Studio graph per definition revision. Only approved links expose historical excerpts."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+
+from ...ontology import require
+from ...sources import fingerprint
+from .. import model
+from . import definitions, materials, repository, runs, study
+
+
+def _item_ids(s, graph):
+    """The viewer numbers edges across modules. Cards index originals within a module.
+
+    Added edges carry their allocated name. Never resolve by human labels or
+    endpoint pairs — multiple relations can share both.
+    """
+    items = s["items"]
+    result = {k: {} for k in ("objects", "links", "functions", "actions", "methods", "questions")}
+    for row in items.values():
+        tab = "objects" if row["kind"] == "decision" else row["kind"] + "s"
+        if tab in result:
+            result[tab][row["key"]] = row["id"]
+    position = defaultdict(int)
+    for key, edge in graph["links"].items():
+        owner = edge["module"]
+        original = f"relation-{owner}.{position[owner]}"
+        position[owner] += 1
+        added = f"relation-{owner}.{edge['name']}"
+        item = items.get(original) or items.get(added)
+        require(
+            item and (item["start"], item["target"]) == (edge["from"], edge["to"]),
+            "关系与当前定义不一致，请重新载入组件",
+        )
+        result["links"][key] = item["id"]
+    return result
+
+
+def check_keys(s):
+    """Bind voluntary peer reading marks to the content and its immediate context."""
+    neighbors = defaultdict(list)
+    evidence = defaultdict(list)
+    for row in s["items"].values():
+        for ref in (row.get("start"), row.get("target")):
+            if ref:
+                neighbors[ref].append(row)
+    for hint in study.suggestions(s).values():
+        resolution = hint.get("resolution", {})
+        if resolution.get("item"):
+            evidence[resolution["item"]].append([hint["id"], resolution])
+    return {
+        k: fingerprint(
+            [
+                s["version"],
+                s["contractRev"],
+                s.get("componentHash"),
+                row,
+                neighbors[row["key"]] if row["kind"] in ("object", "decision") else [],
+                evidence[k],
+                s.get("impacts", {}).get(k),
+            ]
+        )
+        for k, row in s["items"].items()
+    }
+
+
+def checks(s):
+    if not s.get("itemChecks"):
+        return {}
+    keys = check_keys(s)
+    return {
+        k: {name: mark["time"] for name, mark in people.items() if mark["basis"] == keys.get(k)}
+        for k, people in s["itemChecks"].items()
+        if any(mark["basis"] == keys.get(k) for mark in people.values())
+    }
+
+
+def _history(s, key):
+    group = materials.groups(s).get(key)
+    require(group and all(d["use"] in materials.HISTORY for d in group), "请选择已登记的历史项目")
+    docs = {d["id"]: d for d in group}
+    facts = {}
+    source = s["studies"].get(study.source_key(s, group), {})
+    for h in source.get("suggestions", []):
+        ref = h.get("resolution", {})
+        card = s["items"].get(ref.get("item"))
+        if ref.get("type") not in ("adopt", "link") or not card:
+            continue
+        obj = (
+            card["key"] if card["kind"] in ("object", "decision") else card.get("start") or card.get("target")
+        )
+        if not obj:
+            continue
+        for i, ev in enumerate(h["evidence"]):
+            d = docs[ev["doc"]]
+            facts[f"{h['id']}-{i}"] = {
+                "label": (ev["label"] or materials.HISTORY[d["use"]]) + " · " + ev["where"],
+                "object": obj,
+                "kind": "excerpt",
+                "value": ev["quote"],
+                "hint": h["id"],
+                "item": card["id"],
+                "parents": [],
+                "evidence": [
+                    {
+                        "name": d["name"],
+                        "ref": d["id"],
+                        "location": ev["where"],
+                        "header": ev["label"],
+                        "quote": ev["quote"],
+                    }
+                ],
+            }
+    return {"kind": "history", "scope": group[0]["case"], "docs": docs, "facts": facts}
+
+
+def view(store, db, s, actor, params):
+    """Select only a study on this build or the exact snapshot of one of its trials."""
+    if str(params.get("rev", s["rev"])) != str(s["rev"]):
+        repository.changed()
+    require(s.get("connector"), "请先选择交付组件")
+    ref = params.get("ref", "")
+    record = s
+    case = {"kind": "definition", "docs": {}, "facts": {}, "trace": {}, "pages": []}
+    if ref.startswith("case-"):
+        case.update(_history(s, ref))
+    elif ref:
+        trial_id, _, variant = ref.partition("|")
+        t = next((v for v in s["attempts"] if v["id"] == trial_id), None)
+        require(t, "请选择本 Agent 的试做记录")
+        record = repository.load(db, s["id"], actor, s["lab"], t["rev"])
+        require(runs.definition(record) == t["definition"], "试做定义不一致，请核查该次试做")
+        data = runs.get_json(store, s, runs.output(t, variant)["rendered"])
+        docs = {}
+        inputs = {doc["sha"]: doc for doc in t["inputs"]}
+        for row in data["facts"].values():
+            for ev in row.get("evidence", []):
+                if ev.get("sha") in inputs and ev.get("ref"):
+                    docs[ev["ref"]] = inputs[ev["sha"]]
+        case.update(
+            kind="trial",
+            variant=variant or t.get("variant", ""),
+            scope=t["scope"],
+            archived=t["id"] != (runs.trial_now(s) or {}).get("id"),
+            docs=docs,
+            facts=data["facts"],
+            trace=data["trace"],
+            pages=[{"id": p["id"], "title": p["title"]} for p in data["pages"]],
+        )
+    p = definitions.assemble(store, record, record["id"], record["name"])
+    graph, agent = model.definition_views(p)
+    return {
+        **case,
+        "ref": ref,
+        "id": s["id"],
+        "rev": record["rev"],
+        "version": record["version"],
+        "name": record["name"],
+        "guidance": p["guidance"],
+        "graph": graph,
+        "agent": agent,
+        "itemIds": _item_ids(record, graph),
+    }

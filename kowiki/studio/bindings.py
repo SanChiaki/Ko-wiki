@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from ..ontology import require
 from ..sources import query, validate_mapping, versioned
-from . import files, model
+from . import applications, files, model
 from .store import short
 
 FORMAT = "ko-bindings/1"
@@ -66,8 +66,13 @@ def apply(store, s, profile, actor):
         )
     previous = s.get("bindingProfile", {})
     require(not previous or previous["scope"] == scope, "同一项目不能混合不同范围的映射结果，请另建项目")
-    if s["kind"] == "station":
-        require(s["fields"]["site"].get("value") in (None, scope), "映射范围与当前站点不一致，请另建项目")
+    app = applications.for_state(s)
+    identity = app.scope if app else ""
+    if identity:
+        field = s["fields"][identity]
+        require(
+            field.get("value") in (None, scope), "映射范围与当前" + field["label"] + "不一致，请另建项目"
+        )
     sources = Inputs(store, s)
     existing = model.facts(s)
     objects = model.catalog(s).objects
@@ -145,13 +150,14 @@ def apply(store, s, profile, actor):
                 "pending": value is None,
             }
         )
-    if s["kind"] == "station":
+    if identity:
         require(
-            changes.get("site", s["fields"]["site"]["value"]) == scope,
-            "请先绑定站点代号，或在本方案为 site 指定一条取值规则",
+            changes.get(identity, field["value"]) == scope,
+            f"请先绑定{field['label']}，或在本方案为 {identity} 指定一条取值规则",
         )
     model.set_fields(s, changes, actor, "按范围跨表取数", evidence=proofs)
     s["bindingProfile"] = deepcopy(profile)
+    applications.validate(store, s)
     return details
 
 
@@ -165,54 +171,21 @@ def template(s):
     if s.get("bindingProfile"):
         return s["bindingProfile"]
     result = {"format": FORMAT, "scope": "", "inputs": {}, "rules": []}
-    if s["kind"] == "station":
-        from .station import SHEETS
-
-        for alias, sheet, fields in SHEETS:
-            result["inputs"][alias] = alias + "@1"
-            for k, label, unit, *_ in fields:
-                spec = {
-                    "input": alias,
-                    "sheet": sheet,
-                    "op": "single",
-                    "field": label,
-                    "where": {"站点代号": "$scope"},
-                }
-                if unit:
-                    spec["unit"] = unit
-                result["rules"].append({"key": k, "mapping": spec})
-        result["scope"] = s["fields"]["site"]["value"] or ""
-    elif s["kind"] == "stock":
-        from .stock import FIELDS
-
-        result["inputs"]["inventory"] = "inventory@1"
-        result["rules"] = [
-            {
-                "key": k,
-                "mapping": {
-                    "input": "inventory",
-                    "sheet": "data",
-                    "op": "single",
-                    "field": label,
-                    "where": {"批次": "$scope"},
-                    "unit": "件",
-                },
-            }
-            for k, label in FIELDS.items()
-        ]
-    else:
-        result["inputs"]["inventory"] = "doc-1@1"
-        result["rules"] = [
-            {
-                "key": "itemCount",
-                "label": "明细行数",
-                "mapping": {
-                    "input": "inventory",
-                    "sheet": "data",
-                    "op": "count",
-                    "where": {"编号": "$scope"},
-                    "unit": "行",
-                },
-            }
-        ]
+    app = applications.for_state(s)
+    if app and app.profile:
+        return app.profile(s, result)
+    result["inputs"]["inventory"] = "doc-1@1"
+    result["rules"] = [
+        {
+            "key": "itemCount",
+            "label": "明细行数",
+            "mapping": {
+                "input": "inventory",
+                "sheet": "data",
+                "op": "count",
+                "where": {"编号": "$scope"},
+                "unit": "行",
+            },
+        }
+    ]
     return result

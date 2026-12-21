@@ -29,7 +29,7 @@ export function projectTools() {
   const all = availableCases();
   if (U.gSelected && !all.some(([k]) => k === U.gSelected))
     all.unshift([U.gSelected, names(U.gSelected) + ' · 暂无实例']);
-  return `${all.length ? `<select id="gCase" aria-label="选择项目实例">${opts(all, U.gSelected)}</select>` : ''}<small>修订 r${U.s.rev} · 依据和页面引用</small>`;
+  return `${all.length ? `<select id="gCase" aria-label="选择项目实例">${opts(all, U.gSelected)}</select>` : ''}${U.graphHost ? '' : `<small>修订 r${U.s.rev} · 依据和页面引用</small>`}`;
 }
 export function instance(showValues = true) {
   if (!U.gSelected) U.gSelected = availableCases()[0]?.[0] || '';
@@ -37,6 +37,7 @@ export function instance(showValues = true) {
   const visible = caseFacts(id);
   if (!id || !visible.length) return { nodes: [], edges: [], seen: new Set(), routes: new Set() };
   const decision = isDecision(id);
+  const historical = U.graphHost?.historical;
   const map = new Map(),
     connected = new Map();
   const connect = (a, b) => connected.set(a + '→' + b, { a, b, links: [] });
@@ -66,10 +67,12 @@ export function instance(showValues = true) {
   add({
     id,
     type: decision ? 'decision' : 'object',
-    lane: showValues ? (decision ? '当前决策' : '当前对象') : '实例类型',
+    lane: historical ? '关联对象' : showValues ? (decision ? '当前决策' : '当前对象') : '实例类型',
     label: names(id),
     sub: showValues
-      ? visible.length + ' 项结果 · r' + U.s.rev
+      ? historical
+        ? visible.length + ' 处摘录'
+        : visible.length + ' 项结果 · r' + U.s.rev
       : Object.keys(U.s.graph.objects[id]?.properties || {}).length + ' 个属性',
   });
   const metrics = Array.from(incoming).filter((k) => facts()[k].kind === 'input');
@@ -106,7 +109,7 @@ export function instance(showValues = true) {
     add({
       id: result,
       type: 'result',
-      lane: showValues ? '结果与状态' : '结果定义',
+      lane: historical ? '已关联摘录' : showValues ? '结果与状态' : '结果定义',
       label: v.label,
       sub: !showValues
         ? names(v.object || id)

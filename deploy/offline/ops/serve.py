@@ -30,7 +30,7 @@ def check_url(raw):
     return q
 
 
-def main():
+def main(registry=None):
     os.umask(0o077)
     origin = os.getenv("KO_STUDIO_ORIGIN", "")
     ensure(not check_url(origin).path, "KO_STUDIO_ORIGIN 请填完整来源，省略路径与尾部斜线。")
@@ -52,9 +52,12 @@ def main():
             ensure(secret and all(32 < ord(c) < 127 for c in secret), "凭据格式错误。")
             os.environ["KOWIKI_MODEL_KEY"] = secret
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "source"))
-    from kowiki.cli import main as cli
+    from kowiki.studio import sdk
 
-    return cli(["studio", "serve", "--dir", "/var/lib/ko-studio", "--port", "8766", "--origin", origin])
+    return sdk.run(
+        registry or sdk.Registry(),
+        ["studio", "serve", "--dir", "/var/lib/ko-studio", "--port", "8766", "--origin", origin],
+    )
 
 
 if __name__ == "__main__":

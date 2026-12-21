@@ -219,11 +219,18 @@ def generic(s):
     return pages
 
 
-def new(store, pid, name, *, kind="station", demo=False):
+def new(store, pid, name, *, kind="generic", demo=False):
     if kind != "generic":
-        s = applications.select(kind).init(store, pid, name, demo=demo)
-        if demo and kind == "station":
-            assessment.seed(store, s)
+        app = applications.select(kind)
+        s = app.init(store, pid, name, demo=demo)
+        require(s["id"] == pid and s["kind"] == kind and s["demo"] is demo, "应用初始化返回的项目不匹配")
+        s["application"] = app.pin()
+        if not s["pages"]:
+            s["pages"] = app.delivery.build(s)
+        applications.validate(store, s)
+        model.resolve(s)
+        if demo and app.delivery.samples:
+            assessment.seed(store, s, app.delivery.samples())
     else:
         s = model.empty(pid, name, kind, demo)
         s["selection"] = {"draft": "local"}
@@ -344,7 +351,9 @@ def bundle_findings(s):
 def generate(s):
     if s["kind"] == "generic":
         return generic(s)
-    return applications.select(s["kind"]).build(s)
+    from . import publication
+
+    return publication.build(s)
 
 
 def _passages(text):
@@ -368,6 +377,7 @@ def regenerate(s, *, reset=False):
     new_pages = generate(s)
     if reset or not s["pages"]:
         s["pages"] = new_pages
+        s.pop("layoutEdited", None)
     elif s["kind"] == "generic":
         known = {k for p in s["pages"] for x in p["items"] for k in model.shape_keys(x)}
         ids = {p["id"] for p in s["pages"]}

@@ -9,7 +9,7 @@ from copy import deepcopy
 from .. import viewer
 from ..ontology import Catalog, qualify, require
 from ..sources import fingerprint
-from . import files
+from . import applications, files
 from .store import short
 
 TOKEN = re.compile(r"\{\{([a-z][a-zA-Z0-9_-]{0,80})\}\}")
@@ -21,6 +21,7 @@ def empty(pid, name, kind="generic", demo=False):
         "id": pid,
         "name": short(name, 96),
         "kind": kind,
+        **({"application": applications.select(kind).pin()} if kind != "generic" else {}),
         "demo": demo,
         "rev": 1,
         "docs": {},
@@ -79,6 +80,8 @@ def definition_views(s):
         "questions": questions,
         "guidance": graph.pop("guidance"),
     }
+    if s.get("selection", {}).get("agent") and s.get("guidance"):
+        agent["guidance"]["agent"] = s["guidance"]
     return graph, agent
 
 
@@ -166,7 +169,9 @@ def display(v):
 
 def facts(s):
     result = {}
-    scope = s["fields"].get("site", {}).get("value") or s.get("bindingProfile", {}).get("scope") or s["id"]
+    app = applications.for_state(s)
+    scope = s["fields"].get(app.scope, {}).get("value") if app and app.scope else None
+    scope = scope or s.get("bindingProfile", {}).get("scope") or s["id"]
     for key, f in s["fields"].items():
         src = f.get("source", {})
         result[key] = {
@@ -181,10 +186,8 @@ def facts(s):
         }
     for key, row in s["records"].items():
         result[key] = deepcopy(row)
-    if s["kind"] != "generic":
-        from .applications import select
-
-        select(s["kind"]).derive(result)
+    if app:
+        app.derive(result)
     # Imported records can explicitly declare a null unit. Keep original project snapshots intact.
     for row in result.values():
         row["unit"] = row.get("unit") or ""
@@ -329,6 +332,12 @@ def resolve(s):
                 "geometryChange": item.get("geometryChange"),
                 "scope": list(dict.fromkeys(str(f[k].get("scope", "")) for k in direct)),
             }
+            if s.get("presentation"):
+                tr["delivery"] = {
+                    "variant": s["presentation"]["variant"],
+                    "section": p["id"],
+                    "template": p.get("template"),
+                }
             trace[token] = tr
             slide["items"].append(
                 {
@@ -346,7 +355,10 @@ def resolve(s):
 
 
 def lineage(s, rendered):
+    from .publication import receipt
+
     return {
+        **({"presentation": receipt(s, rendered["facts"])} if s.get("presentation") else {}),
         "format": "ko-lineage/1",
         "project": s["id"],
         "revision": s["rev"],

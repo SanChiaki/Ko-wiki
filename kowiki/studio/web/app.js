@@ -31,11 +31,11 @@ import {
 } from './ui.js';
 import { editor, afterEditor, editorKey } from './editor.js';
 import { agent, afterAgent } from './agent.js';
-import { graph, afterGraph } from './graph.js';
+import { graph, afterGraph, graphKey } from './graph.js';
 import { trace, afterTrace } from './trace.js';
 import { report, afterReport } from './report.js';
 import { knowledge, dora, afterLibrary } from './knowledge.js';
-import { tour } from './tour.js';
+import { install, unload, extensionTour, extensionKey } from './extensions.js';
 import './sources.js';
 import './scenarios.js';
 
@@ -47,22 +47,27 @@ const routes = {
   report: ['评测', 'score', report, afterReport],
   knowledge: ['知识', 'book', knowledge, afterLibrary],
   dora: ['访谈', 'interview', dora, afterLibrary],
-  tour: ['讲解', 'play', tour],
 };
 const logo = `<img src="/mark.svg" class="logo" alt=""><b>Ko-wiki</b>`;
 function shell() {
   const s = U.s;
   const link = ([k, [n, i]]) =>
-    `<a class="rail-link" href="#${k}" aria-current="${U.view === k ? 'page' : 'false'}" title="${n}">${ic(i, 21)}<span>${k === 'agent' ? 'Agent<em> 定义</em>' : n}</span></a>`;
+    `<a class="rail-link" href="#${k}" aria-current="${U.view === k ? 'page' : 'false'}" title="${esc(n)}">${ic(i, 21)}<span>${k === 'agent' ? 'Agent<em> 定义</em>' : esc(n)}</span></a>`;
   return `<header class="mast"><a class="brand" href="#work">${logo}<span>Studio</span></a>
  <i class="slash"></i><button class="proj" data-act="projects"><span>${esc(s.name)}</span>${ic('down', 15)}</button>
  ${s.demo ? pill('合成示例', 'warm') : ''}
  <div class="push"></div>
+ ${U.info.builder ? `<a href="/builder.html" class="revision" title="进入 Agent 中心">${ic('cube', 16)}${U.info.role==='author'?'使用 Agent':'构建向导'}</a>` : ''}
  <button class="revision" data-act="history" title="查看修订历史">${ic('time', 16)}<span>修订 </span>r${s.rev}</button>
- <div class="mast-actions">${btn('docs', '资料', 'project', 'plain')}${btn('exports', '导出', 'download', 'primary')}</div>
+ <div class="mast-actions">${ico('journey', 'guide', '使用指南')}${btn('docs', '资料', 'project', 'plain')}${btn('exports', '导出', 'download', 'primary')}</div>
  <button class="profile" data-act="account" title="${esc(s.user)} · ${roleNames[s.role]}" aria-label="账户与身份">${esc(roleNames[s.role].slice(0, 1))}</button>
  </header>
- <div class="layout"><nav aria-label="工作区" class="rail">${Object.entries(routes).slice(0, -1).map(link).join('')}<div class="push"></div>${link(['tour', routes.tour])}</nav><main id="main" class="v-${U.view}"></main></div>`;
+ <div class="layout"><nav aria-label="工作区" class="rail">${Object.entries(routes)
+   .filter(([key]) => key !== 'tour')
+   .map(link)
+   .join(
+     ''
+   )}<div class="push"></div>${routes.tour ? link(['tour', routes.tour]) : ''}</nav><main id="main" class="v-${U.view}"></main></div>`;
 }
 function render() {
   if (!U.s) return;
@@ -84,6 +89,7 @@ function render() {
 }
 U.render = render;
 function lock(message) {
+  unload();
   close();
   U.s = null;
   $('#root').innerHTML = `<section class="entrance"><article class="card">
@@ -161,10 +167,15 @@ async function boot(reset = false) {
   try {
     U.info = await call('/api/info');
     if (!U.info.projects.length) {
+      if (U.info.builder) {
+        location.replace('/builder.html');
+        return;
+      }
+      unload();
       U.s = null;
       close();
       $('#root').innerHTML =
-        `<section class="entrance"><article class="card"><div class="brand">${logo}</div>${empty('当前身份没有可用项目', '请创建项目，或联系管理员分配权限。', 'project')}<div class="actions">${U.info.canCreate ? btn('create', '新建项目', 'add', 'primary') : ''}${btn('logout', '切换账户')}</div></article></section>`;
+        `<section class="entrance"><article class="card"><div class="brand">${logo}</div>${empty('当前身份没有可用项目', U.info.unavailable ? '项目需要其他应用或版本。请使用对应的企业仓和版本锁启动。' : '请创建项目，或联系管理员分配权限。', 'project')}<div class="actions">${U.info.canCreate ? btn('create', '新建项目', 'add', 'primary') : ''}${btn('logout', '切换账户')}</div></article></section>`;
       return;
     }
     if (!U.info.projects.some((p) => p.project === U.pid)) {
@@ -175,7 +186,15 @@ async function boot(reset = false) {
     const old = U.s;
     U.s = await call('state');
     if (reset || old?.id !== U.pid) resetView();
-    if (!byId(U.page)) U.page = (U.s.pages.find((p) => p.kind === 'site') || U.s.pages[0]).id;
+    try {
+      await install();
+    } catch (e) {
+      lock('界面扩展加载失败，请检查宿主版本。' + e.message);
+      return;
+    }
+    if (U.s.extension.tour) routes.tour = [U.s.extension.tour, 'play', extensionTour];
+    else delete routes.tour;
+    if (!byId(U.page)) U.page = (U.s.pages.find((p) => p.kind === U.s.extension.landing) || U.s.pages[0]).id;
     if (!U.s.reports.some((r) => r.id === U.report?.id)) {
       U.report = null;
       U.previous = null;
@@ -209,6 +228,7 @@ function account() {
    U.info.demoUser
      ? `<p>演示身份用于体验不同职责。所有操作都记在示例项目中。请勿上传内部资料。</p>
  <div class="grid2 roles">${Object.entries(roleNames)
+   .filter(([r]) => r !== 'publisher')
    .map(([r, n]) => btn('switch', n, r === U.s.role ? 'check' : 'user', r === U.s.role ? 'active' : '', r))
    .join('')}</div>`
      : btn('logout', '退出此账户', 'lock')
@@ -232,12 +252,14 @@ function exportsMenu() {
     ['traceHtml', 'book', '血缘阅读版', '按页面查看原文与判断依据，点击字段反查影响。'],
     ['lineage', 'flow', '血缘数据', '逐项导出原文位置、依赖、版本和修改记录。'],
   ];
+  for (const item of s.extension.exports.filter((x) => x.area === 'export'))
+    items.push([item.key, 'download', item.label, item.description]);
   const risks = Object.values(s.trace).filter((t) =>
     ['pending', 'unbound', 'edited'].includes(t.status)
   ).length;
   modal(
     '导出当前修订 · r' + s.rev,
-    `${risks ? tip('有 ' + risks + ' 个要素待核、手工改写或缺依据。导出用于复核，不代表验收通过。', 'warn') : ''}<div class="action-list">${items.map(([k, i, t, d]) => `<button data-act="file" data-arg="${k}">${ic(i, 22)}<div><b>${t}</b><small>${d}</small></div>${ic('download')}</button>`).join('')}</div>`,
+    `${risks ? tip('有 ' + risks + ' 个要素待核、手工改写或缺依据。导出用于复核，不代表验收通过。', 'warn') : ''}<div class="action-list">${items.map(([k, i, t, d]) => `<button data-act="file" data-arg="${k}">${ic(i, 22)}<div><b>${esc(t)}</b><small>${esc(d)}</small></div>${ic('download')}</button>`).join('')}</div>`,
     'small'
   );
 }
@@ -343,17 +365,9 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (!U.s || e.defaultPrevented || $('#modal').open) return;
-  if (e.key === 'Escape' && U.view === 'graph' && U.gMode === 'atlas' && U.atlas?.big) {
-    e.preventDefault();
-    U.handlers.atWide();
-    return;
-  }
-  if (['Enter', ' '].includes(e.key) && e.target.closest('svg .at-node[data-act]')) {
-    e.preventDefault();
-    e.target.closest('svg .at-node[data-act]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    return;
-  }
-  if (U.view === 'work') editorKey(e);
+  if (graphKey(e)) return;
+  extensionKey(e);
+  if (U.view === 'work' && U.sub !== 'extension') editorKey(e);
 });
 window.addEventListener('hashchange', () => {
   U.view = location.hash.slice(1) || 'work';

@@ -369,6 +369,7 @@ function shortLabel(label, w) {
 function scene(m) {
   if (!m.nodes.length) {
     const project = U.gMode === 'project';
+    if (project && U.graphHost) return U.graphHost.emptyCase();
     return empty(
       project
         ? '当前修订没有匹配的项目实例'
@@ -442,6 +443,7 @@ const defButton = (type, key, label) =>
   `<button class="def-line" data-act="graphDefinition" data-arg="${esc(type + ':' + key)}">${esc(label)}${ic('right', 14)}</button>`;
 function detail() {
   if (U.gMap.observed) return observedDetails(U.gMap);
+  if (U.gMode === 'project' && U.graphHost?.historical) return U.graphHost.historyDetail();
   const id = U.gSelected,
     o = ag().objects[id];
   if (!o || !U.gMap.nodes.length)
@@ -449,8 +451,8 @@ function detail() {
   const n = U.gMap.nodes.find((n) => n.id === id);
   if (U.gMode === 'project' && !running()) {
     return `<div class="detail-heading">${pill('实例对应的定义', 'blue')}<h2>${esc(nameOf(id))}</h2><p>${esc(o.description || o.identity || '查看此实例引用的属性与关系。')}</p>
-    ${btn('gScope', '核对本次取值', 'play', 'slim primary', 'run')}</div>
-    <div class="g-body">${definitionList(id, o)}<div class="actions">${neighbors(id, 'in')}${neighbors(id, 'out')}</div></div>`;
+    ${btn('gScope', U.graphHost ? '核对试做取值' : '核对本次取值', 'play', 'slim primary', 'run')}</div>
+    ${U.graphHost?.tools('objects', id) || ''}<div class="g-body">${definitionList(id, o)}<div class="actions">${neighbors(id, 'in')}${neighbors(id, 'out')}</div></div>`;
   }
   const isDecision = decisionObject(id);
   const related = U.gMode === 'project' ? caseFacts(id) : [],
@@ -480,8 +482,20 @@ function detail() {
  <div class="pushrow">${pill(palette[n?.type || 'object'][3], isDecision ? 'violet' : 'blue')}${btn('gMode', '本体全景', 'graph', 'link slim', 'atlas')}</div>
  <div class="pushrow"><h2>${esc(nameOf(id))}</h2>${U.s.controls?.[id] ? btn('trial', '试改条件', 'swap', 'slim', id) : ''}</div>
  ${o.description ? `<p>${esc(o.description)}</p>` : ''}
- ${U.gMode === 'project' ? '<p class="instance-note">当前修订的证据与引用。切到「定义」可查看对象和关系。</p>' : ''}
- </div><div class="g-body">
+ ${
+   U.gMode === 'project'
+     ? `<p class="instance-note">${
+         U.graphHost
+           ? (U.s.archived ? '旧版试做 · 只读。' : '本版试做。') +
+             esc(U.s.scope) +
+             ' · r' +
+             U.s.rev +
+             '，可追溯到原表和试做稿。'
+           : '当前修订的证据与引用。切到「定义」可查看对象和关系。'
+       }</p>`
+     : ''
+ }
+ </div>${U.graphHost?.tools('objects', id) || ''}<div class="g-body">
  ${
    isDecision
      ? `<div class="io-flow">
@@ -506,14 +520,14 @@ function detail() {
    'logic'
  )}
  ${stage('3', '输出与影响', project ? outputs.map(factrow).join('') + children.map(factrow).join('') : `<div class="actions">${outList || '<small>未声明输出关系</small>'}</div>${(o.actions || []).map((k) => defButton('action', k, title(ag().actions[k], k))).join('')}`, 'out')}
- ${!project ? btn('gScope', '查看本次判断与计算', 'play', 'slim primary', 'run') : ''}
+ ${!project && !U.graphHost?.noRun ? btn('gScope', '查看本次判断与计算', 'play', 'slim primary', 'run') : ''}
  </div>`
      : `<div class="g-values"><h3>${project ? '项目实例' : '关联定义'}</h3>${project ? related.map(factrow).join('') : ''}
  <div class="actions">${inList}${outList}</div>${methods.map(([k, v]) => defButton('method', k, v.title)).join('')}</div>`
  }
  ${affected.length ? `<button class="affected" data-act="traceObject" data-arg="${esc(id)}"><span>${ic('flow', 16)} 影响 ${pages.size} 页 · ${affected.length} 个要素</span>${ic('arrow', 16)}</button>` : ''}
  ${project ? '' : definitionList(id, o)}
- <div class="actions">${isDecision ? btn('askObject', '访谈此决策', 'interview', 'slim', id) : ''}${btn('libraryObject', '相关知识', 'book', 'slim', id)}</div>
+ ${U.graphHost ? '' : `<div class="actions">${isDecision ? btn('askObject', '访谈此决策', 'interview', 'slim', id) : ''}${btn('libraryObject', '相关知识', 'book', 'slim', id)}</div>`}
  </div>`;
 }
 function graphDef(arg) {
@@ -546,7 +560,7 @@ function graphDef(arg) {
     .join('');
   modal(
     palette[t][3],
-    `<h2>${esc(v.title || v.label || v.does || key)}</h2><small>${esc(key)}</small>${lines}${v.body ? `<article class="method-note">${esc(v.body.trim()).replace(/^#+ (.+)$/gm, '<b>$1</b>')}</article>` : ''}`
+    `<h2>${esc(v.title || v.label || v.does || key)}</h2><small>${esc(key)}</small>${U.graphHost?.tools({ fn: 'functions', action: 'actions', method: 'methods' }[t], key) || ''}${lines}${v.body ? `<article class="method-note">${esc(v.body.trim()).replace(/^#+ (.+)$/gm, '<b>$1</b>')}</article>` : ''}`
   );
 }
 function edgeDetail(ix) {
@@ -560,6 +574,12 @@ function edgeDetail(ix) {
         (
           l
         ) => `<div class="def-info"><b>${esc(linkName(l))}</b><p>${esc(l.name)} · ${l.role === 'input' ? '输入关系，图中按信息流方向展示' : l.role === 'output' ? '输出关系' : '对象关联'}</p><small>定义方向　${esc(nameOf(l.from) + ' → ' + nameOf(l.to))}</small>
+ ${
+   U.graphHost?.tools(
+     'links',
+     Object.keys(ag().links).find((k) => ag().links[k] === l)
+   ) || ''
+ }
  ${Object.entries(l.fields || {})
    .map(
      ([k, unit]) => `<p>${esc(ag().objects[l.to]?.properties?.[k]?.label || k)} ${unit ? pill(unit) : ''}</p>`
@@ -570,29 +590,50 @@ function edgeDetail(ix) {
  <div class="actions end">${btn('gPick', a, 'cube', '', e.a)}${btn('gPick', b, 'arrow', 'primary', e.b)}</div>`
   );
 }
+// The same SVG controls are interactive in the workbench and the builder.
+export function graphKey(e) {
+  if (e.defaultPrevented || U.view !== 'graph' || $('#modal').open) return false;
+  if (e.key === 'Escape' && U.gMode === 'atlas' && U.atlas?.big) {
+    e.preventDefault();
+    U.handlers.atWide();
+    return true;
+  }
+  const node = e.target.closest('svg .at-node[data-act]');
+  if (node && ['Enter', ' '].includes(e.key)) {
+    e.preventDefault();
+    node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  }
+  return false;
+}
+
 export function graph() {
   if (!U.gMode) U.gMode = 'atlas';
   if (U.questionId && !questionTarget(U.questionId)) U.questionId = '';
   const g = ag(),
     project = U.gMode === 'project',
     m = (U.gMap = U.gMode === 'atlas' ? null : layout(build()));
-  return `<div class="titlebar"><div><h1>本体图谱</h1><p>${names().length} 个对象　${sources().length} 条关系　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
- <div class="actions">${tabbar(
-   'gMode',
-   [
-     ['atlas', '本体全景', 'graph'],
-     ['flow', '决策流', 'flow'],
-     ['project', '项目实例', 'file'],
-   ],
-   U.gMode
- )}
- ${scopeSwitch()}${btn('gModules', '项目选版', 'stack')}</div></div>
+  const modes = tabbar(
+    'gMode',
+    [
+      ['atlas', '本体全景', 'graph'],
+      ['flow', '决策流', 'flow'],
+      ['project', '项目实例', 'file'],
+    ],
+    U.gMode
+  );
+  const heading = U.graphHost
+    ? U.graphHost.toolbar(modes)
+    : `<div class="titlebar"><div><h1>本体图谱</h1><p>${names().length} 个对象　${sources().length} 条关系　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
+ <div class="actions">${modes} ${scopeSwitch()}${btn('gModules', '项目选版', 'stack')}</div></div>`;
+  return `${heading}
  ${questionContext()}
  ${
    !m
      ? atlas()
      : `<section class="graph-grid ${m.portrait ? 'portrait' : ''}">
  <div class="g-canvas card"><div class="g-tools">
+ ${U.graphHost ? (project ? U.graphHost.casePicker() : scopeSwitch()) : ''}
  ${
    project
      ? projectTools()
@@ -601,10 +642,10 @@ export function graph() {
        : `<div class="g-search-wrap">${search('graph-query', '查找对象、属性或业务方法')}<div class="matches" hidden></div></div>
  <select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, k + ' · ' + v])], U.gLayer)}</select>
  ${btn('gFocus', U.gFocus ? '显示全部' : '只看关联', 'filter', 'slim ' + (U.gFocus ? 'active' : ''), '', m.nodes.length ? '' : 'disabled')}`
- }</div>
+ }${project && U.graphHost ? scopeSwitch() : ''}</div>
  <div class="graph-stage">${scene(m)}
  ${m.nodes.length ? `<div class="zoom-group">${ico('gZoom', 'minus', '缩小', '0.84')}<button data-act="gReset" aria-label="恢复适应大小" id="zoom-state">100%</button>${ico('gZoom', 'add', '放大', '1.2')}${ico('gReset', 'zoom', '适应窗口')}</div>` : ''}</div>
- <div class="g-caption">${project ? '<span class="enter">项目依据</span><span class="leave">结果与引用</span>' : m.observed ? '<span class="enter">项目事实</span><span class="leave">关联结果</span>' : '<span class="enter">上游输入</span><span class="dec">决策事项</span><span class="leave">下游影响</span>'}<div class="push"></div><small>${m.nodes.length} 个节点 · 滚轮缩放，拖动平移</small></div></div>
+ <div class="g-caption">${project ? (U.graphHost?.historical ? '<span class="enter">原始文件</span><span class="leave">已关联摘录</span>' : '<span class="enter">项目依据</span><span class="leave">结果与引用</span>') : m.observed ? '<span class="enter">项目事实</span><span class="leave">关联结果</span>' : '<span class="enter">上游输入</span><span class="dec">决策事项</span><span class="leave">下游影响</span>'}<div class="push"></div><small>${m.nodes.length} 个节点 · 滚轮缩放，拖动平移</small></div></div>
  <aside class="g-detail card scroll" data-scroll="g-${U.gMode}-${esc(U.gSelected)}">${detail()}</aside></section>`
  }`;
 }
@@ -712,7 +753,7 @@ act({
   locateQuestion: (id, mode) => (id ? locateQuestion(id, mode) : locateQuestion(U.questionId, U.gMode)),
   exitQuestion: () => show(U.gMode, U.gSelected),
   gScope: (scope) => {
-    if (!['definition', 'run'].includes(scope)) return;
+    if (!['definition', 'run'].includes(scope) || (scope === 'run' && U.graphHost?.noRun)) return;
     if (U.gScope === scope) return;
     U.gScope = scope;
     U.gTransform = null;
@@ -720,6 +761,7 @@ act({
     U.render();
   },
   gMode: (mode) => {
+    if (U.graphHost) return U.graphHost.mode(mode);
     const target = questionTarget(U.questionId);
     show(mode, target || U.gSelected, target ? U.questionId : '');
   },

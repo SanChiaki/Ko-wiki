@@ -27,21 +27,25 @@ python3 -I -B examples/check_batch.py
 python3.12 -I -B deploy/build_offline.py --ref HEAD --out dist
 ```
 
-[内网指南](docs/intranet.md) 从训练与验收隔离讲到站点交付和评测。[发行说明](deploy/README.md) 介绍如何从指定提交生成离线包。运行时用 `Host.tools` 提供按权限筛选的计算和绘图服务，审批后的写入仍走 `Host.dispatch`。[站点 LLD 示例](examples/station_lld/README.md) 独立演示三张表、工程工具、典型场景 PPT、血缘和删线反例。示例与企业训练资料分开存放。
+[内网指南](docs/intranet.md) 介绍安装、学习隔离、项目选版和回滚。[发行说明](deploy/README.md) 介绍如何从指定提交生成离线包。
 
-## 在网页中生成和验收方案
+## 在网页中生成和验收交付件
 
 ```sh
 python3 -m kowiki studio serve --dir "$HOME/ko-studio-demo" --demo
 ```
 
-打开 [Ko-wiki Studio](http://127.0.0.1:8765/)。在 [本体全景](http://127.0.0.1:8765/#graph) 点「现网电源线」看属性与关系，再点「电源线利旧评估」卡片上的「展开决策」，查看关联的业务方法、函数和动作。也可以从 [Agent 定义](http://127.0.0.1:8765/#agent) 点击电源线问题直接定位。点「计算新增量」，在「定义 / 本次运行」间切换。沿「决策流」核对 6 根需求、4 根利旧和 2 根新增，再到「项目实例」从合成表格追到工程量清单。在「试改条件」把预留量从 0 改为 1 根，检查新增量和工作稿。再到「评测」查看接地证据缺失时的扣分与阻断。「讲解」提供七段现场演示和可离线打开的讲稿。
+打开 [Ko-wiki Studio](http://127.0.0.1:8765/)，选择盘点复核。点顶部的「使用指南」切换使用者、开发者和审核人路径。从 [Agent 定义](http://127.0.0.1:8765/#agent) 选择业务问题，检查[对象关系](http://127.0.0.1:8765/#graph)、决策和项目实例。调整实盘数量后再看工作稿和血缘。示例只放合成数据，真实项目使用独立工作区与个人凭证。
 
-[![站点方案的原件、输入值、决策、结果和引用页](docs/studio-flow.png)](docs/studio.md)
+## 业务专家协作构建
+
+用独立空目录运行 `python3 -m kowiki studio serve --dir "$HOME/ko-builder-lab" --builder-lab --port 0`，打开终端显示的本机演练地址。多位专家可以共同整理通用资料和历史项目，在决策关系中核对本体、续答 DORA 访谈、从试做稿标记问题、复验并按版本发布。演练只使用合成数据。正式团队使用个人凭证和单独的工作区。详见[构建向导与放行条件](docs/builder.md)。支持多版本 PPT 的应用还可以[确认交付定义、学习模板和在工作台通过对话调整版式](docs/delivery.md)。
+
+## 在独立仓库开发 Agent
+
+使用 [Studio SDK v1](docs/extensions.md) 注册应用、工具、界面和交付评测。企业仓持有入口、版本锁与业务回归。Ko-wiki 独立提供通用工作台和盘点示例。站点方案 LLD 由企业应用入口装入，旧项目需使用登记了原模板版本的宿主。`Host.tools` 提供计算和绘图预览，经审批的业务写入使用 `Host.dispatch`。
 
 [使用和部署](docs/studio.md) · [评测设计](docs/studio-assessment.md) · [盘点复核实例](examples/studio-stock/)
-
-演示项目允许在本机切换身份，只使用合成资料。内部项目应使用独立的受控目录及各自凭证。
 
 ## 看懂一次决策
 

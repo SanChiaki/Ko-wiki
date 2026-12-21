@@ -23,7 +23,6 @@ import {
   download,
   op,
   close,
-  navigate,
   modal,
   toast,
   tip,
@@ -44,7 +43,7 @@ const spec = {
   history: ['.xlsx,.csv,.md,.txt,.pptx', '用于知识梳理和访谈，工作稿与出稿模型不能直接使用历史答案。'],
   gold: ['.pptx', '按页对比的参考原稿。文件只进入评测区。'],
   submission: ['.pptx', '外部交付件。可按页比对并按可解析的锚点评分，不推断外部文件的原始证据。'],
-  probes: ['.json', '独立于本体定义的能力用例，支持存在性、关系、边界和行为检查。'],
+  probes: ['.json,.xlsx', '独立于本体定义的能力用例，支持存在性、关系、边界和行为检查。'],
   rubric: ['.xlsx,.csv', '上传符合导入模板的专家要素表，按列名读取权重、目标、期望和判定方式。'],
 };
 export const sourceName = (r) => U.s.docs[r]?.name || r;
@@ -74,7 +73,10 @@ function docs() {
   modal(
     '项目资料',
     `<div class="vstack">${U.s.demo ? tip('合成示例可在本机切换身份查看。请勿在演示空间导入内部资料。', 'warn') : ''}
- <div class="actions">${roles().length ? btn('upload', '导入文件', 'upload', 'primary', roles()[0]) : ''}${U.s.kind === 'station' ? btn('file', '站点输入模板', 'download', '', 'inputs') : ''}
+ <div class="actions">${roles().length ? btn('upload', '导入文件', 'upload', 'primary', roles()[0]) : ''}${U.s.extension.exports
+   .filter((x) => x.area === 'inputs')
+   .map((x) => btn('file', x.label, 'download', '', x.key))
+   .join('')}
  ${canWrite() ? btn('mapping', '跨表取数', 'link') : ''}
  ${btn('nav', '知识总览', 'book', '', 'knowledge')}</div>
  ${
@@ -124,7 +126,7 @@ function upload(role) {
     'small'
   );
 }
-const toBase64 = (file) =>
+export const toBase64 = (file) =>
   new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(r.result.split(',')[1]);
@@ -218,7 +220,7 @@ async function bulk(row) {
   const matches = (U.matches = await call('suggest?' + query({ ref, sheet, row })));
   modal(
     '按表头匹配 · 第 ' + row + ' 行',
-    `<form data-form="bulk" class="vform">${tip('仅匹配同名且唯一的表头。请确认站点、范围、单位和版本后勾选。')}
+    `<form data-form="bulk" class="vform">${tip('仅匹配同名且唯一的表头。请确认对象、范围、单位和版本后勾选。')}
  ${
    matches.length
      ? `<div class="data-grid scroll"><table><thead><tr><th><input type="checkbox" id="match-all" aria-label="全选"></th><th>字段</th><th>当前值</th><th>原文值</th><th>位置</th></tr></thead>
@@ -348,7 +350,7 @@ function mapSources() {
   modal(
     '选择输入与范围',
     `<form class="vform" data-form="mapSources">
- ${label('范围标识 · 对应 $scope', `<input required name="scope" maxlength="150" value="${esc(p.scope)}" placeholder="例如站点代号或订单号">`)}
+ ${label('范围标识 · 对应 $scope', `<input required name="scope" maxlength="150" value="${esc(p.scope)}" placeholder="例如批次号或订单号">`)}
  ${Object.entries(p.inputs)
    .map(([alias, ref], i) =>
      label(

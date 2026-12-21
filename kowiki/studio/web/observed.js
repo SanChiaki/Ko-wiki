@@ -99,7 +99,8 @@ export function observedDetails(m) {
     .join('');
   return `<div class="detail-heading"><div class="pushrow">${pill('本次运行', 'green')}${btn('gMode', '核对项目实例', 'file', 'slim', 'project')}</div>
  <h2>${esc(t.name)}</h2>${t.q ? `<p>${esc(t.q.question)}</p>` : ''}
- <div class="actions">${U.s.controls?.[t.id] ? btn('trial', '试改条件', 'swap', 'slim primary', t.id) : ''}${btn('askObject', '发起访谈', 'interview', 'slim', t.id)}</div></div>
+ <div class="actions">${U.s.controls?.[t.id] ? btn('trial', '试改条件', 'swap', 'slim primary', t.id) : ''}${U.graphHost ? '' : btn('askObject', '发起访谈', 'interview', 'slim', t.id)}</div></div>
+ ${U.graphHost?.tools('objects', t.id) || ''}
  <div class="g-body lp-run-info">${runFacts(t)}${rows}
  ${t.run.pages.size ? btn('traceObject', '核对页面血缘', 'flow', 'slim', t.id) : ''}</div>`;
 }

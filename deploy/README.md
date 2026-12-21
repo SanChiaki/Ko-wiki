@@ -30,12 +30,10 @@ cmp dist/*.zip dist-rebuilt/*.zip
 | --- | --- | --- |
 | `Ko-wiki-运行包.zip` | `kowiki/`、协议、教学资料、技能、测试、`deploy/offline/` 中的运行脚本与校验后的 wheel | 解压成 `ko-runtime/`。原生入口 `python -m kowiki batch` 与离线快捷入口 `batch.py` 使用相同实现 |
 | `空白业务项目.zip` | 本版 `kowiki init` 实际生成的两份 YAML | 只有项目目标和空草稿。批量训练自动为每个项目分别初始化 |
-| `站点LLD-工具与出稿示例.zip` | `examples/station_lld/` 和 `examples/check_batch.py` | 单独解压成 `ko-example/`。工程接口、样例契约和临时审批只用于演练 |
-| `内网落地指南.html`、`内网落地指南.md` | [同一份指南](../docs/intranet.md)、前端代码和本次演练的可视化数据 | 支持离线阅读、切换工具、查回执和查看示例页 |
-| `合成演练/` | 构建时按白名单复制本次生成的三份表格、PPT、血缘、评测和回执 | 无 Studio 数据库、访问令牌、模拟注册表、外部数据或用户文件 |
+| `内网落地指南.md`、`应用扩展接口.md` | [部署指南](../docs/intranet.md) 和 [SDK 手册](../docs/extensions.md) | 安装、接入、升级和回滚 |
 | `REVISION`、`SHA256SUMS.txt` | 完整 Git 提交号和文件摘要 | 先核对独立来源的外层摘要，解压后再运行 `sha256sum -c SHA256SUMS.txt`，macOS 使用 `shasum -a 256 -c SHA256SUMS.txt` |
 
-正式部署请依照[内网落地指南](../docs/intranet.md)的第 03、04 节安装并从训练项目起步。运行目录保留只读副本。接入企业绘图和计算服务时，在受控的业务宿主中实现 `Host.tools` 的授权、取值、核对和回执接口，参考第 02 节和[站点示例](../examples/station_lld/README.md)。原始项目、专家经验、企业工具实现、凭据和项目锁由内网自行管理。
+底座发行时独立回放两个合成批次，创建并导出通用和盘点工作稿。企业应用由单独代码仓进行二次验收。站点方案、工程工具示例、专用报告、原始项目和企业凭据不会被打入通用发行包。协议教学用例和底座回归材料会保留在 `source/` 中。服务、应用与业务知识分别选版。
 
 ## 维护与升级
 

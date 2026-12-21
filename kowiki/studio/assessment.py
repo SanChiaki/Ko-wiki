@@ -7,10 +7,10 @@ from copy import deepcopy
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import deck, fidelity, files, model, rubric, visual
-from .store import encode
+from . import applications, composition, deck, fidelity, files, model, rubric, visual
+from .store import encode, short
 
-VERSION = "studio-1.5"
+VERSION = "studio-1.7"
 WEIGHTS = {"elements": 65, "fidelity": 25, "evidence": 10}
 
 
@@ -20,7 +20,14 @@ def install(store, s, doc):
     if role == "rubric":
         spec["rows"] = rubric.parse_rows(files.read(store, s, doc["ref"]))
     elif role == "probes":
-        spec["rows"] = rubric.parse_probes(store.blob(s["id"], doc["sha"]))
+        if doc["ext"] == ".xlsx":
+            from .builder.runs import probe_from_sheet
+
+            spec["rows"] = rubric.parse_probes(
+                encode(probe_from_sheet(s, files.read(store, s, doc["ref"]))).encode()
+            )
+        else:
+            spec["rows"] = rubric.parse_probes(store.blob(s["id"], doc["sha"]))
     elif role in ("gold", "submission"):
         spec["pages"] = len(fidelity.extract(store.blob(s["id"], doc["sha"])))
     else:
@@ -28,12 +35,12 @@ def install(store, s, doc):
     s["checks"][role] = spec
 
 
-def seed(store, s):
+def seed(store, s, samples):
     """Explicitly labeled self-regression reference, never an independent customer oracle."""
-    rows = rubric.example_rows()
+    rows = samples["rubric"]
     for name, role, raw in [
         ("合成要素表.xlsx", "rubric", rubric.workbook(rows)),
-        ("独立能力用例.json", "probes", encode(rubric.example_probes()).encode()),
+        ("独立能力用例.json", "probes", encode(samples["probes"]).encode()),
         ("初始版式基线.pptx", "gold", deck.powerpoint(s)),
     ]:
         install(store, s, files.register(store, s, name, raw, role))
@@ -120,13 +127,30 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         if item["op"] == "anchor":
             group["anchors"].append(item["expected"])
     elements["scenes"] = list(scenes.values())
-    gold = checks.get("gold")
+    require(alignment in ("content", "index", "definition"), "请选择核对方式")
+    by_definition = alignment == "definition"
+    require(
+        not by_definition or (trusted and s.get("presentation")),
+        "按交付定义评测需要与当前项目和版式绑定的工作稿",
+    )
+    gold = None if by_definition else checks.get("gold")
     comparison = (
-        fidelity.compare(fidelity.extract(store.blob(s["id"], gold["sha"])), pages, alignment)
-        if gold
-        else []
+        fidelity.compare(fidelity.extract(store.blob(s["id"], gold["sha"])), pages, alignment) if gold else []
     )
     rendering = visual.enrich(store, s["id"], comparison, gold and gold["sha"], digest(raw))
+    layout = composition.inspect(s, data, raw, pages) if trusted and s.get("presentation") else None
+    if by_definition:
+        comparison = [
+            {
+                "gold": {"id": r["id"], "number": r["number"], "title": r["title"]} if r["id"] else None,
+                "actual": fidelity._summary(pages[i]) if i < len(pages) else None,
+                "score": r["score"],
+                "match": "definition",
+                "why": r["why"],
+                "checks": r["checks"],
+            }
+            for i, r in enumerate(layout["rows"])
+        ]
     fidelity_score = round(sum(r["score"] for r in comparison) / len(comparison), 2) if comparison else None
     # Denominator counts business content, not blank shapes or section labels.
     business = [r for r in traces.values() if r["status"] != "template"]
@@ -160,6 +184,8 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         round(sum(WEIGHTS[k] * v for k, v in factors.items() if v is not None) / used, 2) if used else None
     )
     blockers = list(elements["critical"])
+    if layout:
+        blockers.extend(layout["blockers"])
     if trusted:
         for hit in elements["rows"]:
             trace = traces.get(hit.get("token"), {})
@@ -187,17 +213,39 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
             for d in s["docs"].values()
         )
     )
+    if gold and gold["sha"] in s.get("styleSources", []):
+        overlap = True
+    if layout and gold:
+        rc = layout["receipt"]
+        overlap = overlap or gold["sha"] in (
+            rc["style"].get("sha"),
+            rc.get("orderSource"),
+            rc.get("templateSource"),
+        )
     state = (
         "blocked"
         if blockers
         else ("incomplete" if used < 100 or overlap else "failed" if substandard else "pass")
     )
     probes = checks.get("probes", {}).get("rows", [])
-    onto = ontology_report(s, probes, threshold)
+    graph = model.ontology(s)
+    onto = ontology_report(s, probes, threshold, graph=graph)
+    # Labels are presentation metadata. Never mix them with raw comparative scores.
+    readings = {str(i): label for i, row in enumerate(onto["rows"]) if (label := _describe_probe(graph, row))}
     diagnosis = differential(s, data, elements["rows"], onto, trusted)
     contract = {k: v["sha"] for k, v in checks.items() if k in ("rubric", "probes", "gold")}
-    basis = fingerprint([VERSION, contract, WEIGHTS, alignment, threshold, rendering])
-    return {
+    app = applications.for_state(s)
+    pin = app.pin() if app else None
+    if by_definition:
+        contract.pop("gold", None)
+    if layout:
+        rc = layout["receipt"]
+        contract["delivery"] = fingerprint(
+            [rc["definitionHash"], rc["variant"], rc["order"], rc["layout"], rc["style"]]
+        )
+    basis = fingerprint([VERSION, contract, WEIGHTS, alignment, threshold, rendering, pin])
+    report = {
+        "application": pin,
         "engine": VERSION,
         "basis": basis,
         "target": target,
@@ -209,8 +257,10 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         "sources": contract,
         "demo": s["demo"],
         "ontology": onto,
+        **({"probeReadings": readings} if readings else {}),
         "diagnosis": diagnosis,
         "delivery": {
+            **({"composition": layout} if layout else {}),
             "score": total,
             "coverage": used,
             "factors": factors,
@@ -228,6 +278,42 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
             "regression": bool(gold and gold["sha"] == s["baseline"].get("synthetic")),
         },
     }
+
+    if app and app.delivery.evaluate:
+        # No files, credentials, history, reference answers or mutable base scores cross this boundary.
+        graph, agent = model.definition_views(s)
+        context = {
+            "pages": pages,
+            "trusted": trusted,
+            "trace": traces,
+            "graph": graph,
+            "agent": agent,
+            "facts": data["facts"] if trusted else {},
+        }
+        _extra_checks(report, app.delivery.evaluate(deepcopy(context)))
+    return report
+
+
+def _extra_checks(report, checks):
+    """Additional restrictions never turn a failed or incomplete built-in verdict into a pass."""
+    require(isinstance(checks, (list, tuple)) and len(checks) <= 200, "应用评测须返回检查项列表")
+    results = []
+    for item in checks:
+        require(
+            isinstance(item, applications.Check)
+            and item.track in ("delivery", "ontology")
+            and (item.passed is None or type(item.passed) is bool),
+            "应用评测判定无效",
+        )
+        name, reason = short(item.label, 140), short(item.reason, 1500)
+        results.append({"label": name, "track": item.track, "pass": item.passed, "reason": reason})
+        track = report[item.track]
+        if item.passed is False:
+            track["blockers" if item.track == "delivery" else "critical"].append(name + " · " + reason)
+            track["state"] = "blocked"
+        elif item.passed is None and track["state"] == "pass":
+            track["state"] = "incomplete"
+    report["applicationChecks"] = results
 
 
 # Fixed family weights keep a long list of type checks from swamping decision behaviour.
@@ -269,8 +355,54 @@ def contrast_pairs(tests):
     return pairs
 
 
-def ontology_report(s, probes, threshold):
-    graph = model.ontology(s)
+def _describe_probe(graph, row):
+    """Freeze human-readable labels with the result. Machine IDs stay in the raw report."""
+    objects = graph["objects"]
+
+    def label(key):
+        return (objects.get(key) or {}).get("label") or key
+
+    kind = row["kind"]
+    if kind == "field":
+        actual = row["actual"] or {}
+        if not isinstance(actual, dict) or not isinstance(row["expected"], dict):
+            return
+        name = actual.get("label") or row["field"]
+        title = str(label(row.get("object"))) + " · " + name
+
+        def describe(spec):
+            parts = []
+            if typ := spec.get("type"):
+                parts.append(
+                    {"integer": "整数", "string": "文本", "boolean": "是或否", "number": "数值"}.get(typ, typ)
+                )
+            if spec.get("unit"):
+                parts.append("单位为" + str(spec["unit"]))
+            if "required" in spec:
+                parts.append("必填" if spec.get("required") else "选填")
+            return "、".join(parts)
+
+        return {
+            "expected": title
+            + "（"
+            + (describe(row["expected"].get(row["field"], {})) or "存在该属性")
+            + "）",
+            "actual": (name + " · " + (describe(actual) or "存在该属性")) if actual else "未找到属性",
+        }
+    elif kind == "link":
+        role = {"input": "输入", "output": "输出", "dependsOn": "依赖"}.get(row["role"], row["role"])
+        expected = f"{label(row['start'])} → {label(row['end'])}（{role}）"
+        return {"expected": expected, "actual": expected if row["pass"] else row["actual"]}
+    elif kind == "question":
+        return {
+            "expected": label(row["expected"]),
+            "actual": label(row["actual"]) if isinstance(row["actual"], str) else "缺少关联对象",
+        }
+
+
+def ontology_report(s, probes, threshold, *, graph=None):
+    if graph is None:
+        graph = model.ontology(s)
     rows = rubric.run_probes(s, probes)
     report = summary(rows)
     coverage = []
