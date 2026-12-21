@@ -47,7 +47,14 @@ def _decision(book, app, sources, inputs, question, scope, rid):
                       "evidence": _citations(sources, inputs, refs),
                       "assumptions": row.get("assumptions", []), "uncertainties": row.get("uncertainties", [])})
         todo.extend(sorted(book.premises[current]))
-    return {"value": record["result"], "record": rid, "chain": chain}
+    # Keep explicit references on the verified head. Its premises may have made
+    # different choices. A selected action is not an execution receipt.
+    result = {"value": record["result"], "record": rid, "chain": chain}
+    if record.get("methods"):
+        result["methods"] = list(record["methods"])
+    if record.get("chose"):
+        result["chose"] = qualify(record["decision"].split(".")[0], record["chose"])
+    return result
 
 
 def _resolve(app, sources, inputs, question, scope, row, book):

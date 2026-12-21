@@ -1,6 +1,7 @@
 import { U, $, $$, act, btn, cut, empty, esc, ic, ico, navigate, pill, search, titlebar } from './ui.js';
 import {
   canTrace,
+  isDecision,
   concepts,
   graphData,
   label,
@@ -13,12 +14,11 @@ import {
 
 function question(id, q, index) {
   const target = questionTarget(id),
-    o = object(target),
     related = target && neighborhood(target);
   const flow = canTrace(target);
   const state = target
-    ? o.role === 'decision'
-      ? '决策对象'
+    ? isDecision(target, id)
+      ? '决策事项'
       : q.mapping
         ? '映射对象'
         : '关联对象'
@@ -27,6 +27,8 @@ function question(id, q, index) {
   const hit = [
     id,
     caption,
+    q.decision,
+    q.topic,
     q.acceptance,
     q.scope,
     target,
@@ -77,7 +79,7 @@ function dependencies() {
     ${modules.map(([k, v]) => `<div class="ag-version"><span>${esc(k)}</span>${pill(v, 'blue')}</div>`).join('') || '<p>项目尚未选择本体版本。</p>'}
     ${sel.candidate || sel.lock || sel.template ? `<small>${esc(sel.candidate ? '候选 · ' + sel.candidate : sel.lock ? '版本锁 · ' + sel.lock : '模板 · ' + sel.template)}</small>` : ''}
     </section>
-    <section class="card"><h2>${ic('book', 18)}业务经验</h2>
+    <section class="card"><h2>${ic('book', 18)}业务方法</h2>
     ${guidance.map((text) => `<p class="prose">${esc(text)}</p>`).join('')}
     ${
       methods
@@ -85,7 +87,7 @@ function dependencies() {
           ([id, m]) => `<button class="ag-method" data-act="graphDefinition" data-arg="method:${esc(id)}">
     ${ic('file', 16)}<span>${esc(m.title || id)}<small>${esc([m.version, ...(m.applies_to || []).map(label)].filter(Boolean).join(' · '))}</small></span>${ic('right', 15)}</button>`
         )
-        .join('') || (!guidance.length ? '<p>当前版本没有附加经验。</p>' : '')
+        .join('') || (!guidance.length ? '<p>当前版本没有业务方法。</p>' : '')
     }
     </section>
     <section class="card"><h2>${ic('swap', 18)}工具与试算</h2>

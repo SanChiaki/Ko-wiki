@@ -126,6 +126,7 @@ function resetView() {
     sliceImpl: '',
     gSelected: '',
     gMode: '',
+    gScope: 'definition',
     gTransform: null,
     gLayer: '',
     report: null,
@@ -347,9 +348,9 @@ document.addEventListener('keydown', (e) => {
     U.handlers.atWide();
     return;
   }
-  if (['Enter', ' '].includes(e.key) && e.target.closest('.at-node[data-act]')) {
+  if (['Enter', ' '].includes(e.key) && e.target.closest('svg .at-node[data-act]')) {
     e.preventDefault();
-    e.target.closest('.at-node[data-act]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    e.target.closest('svg .at-node[data-act]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     return;
   }
   if (U.view === 'work') editorKey(e);

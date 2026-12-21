@@ -1,6 +1,7 @@
 // A projection over a specific work revision. These edges must never alter ontology definitions.
 import { U, act, esc, btn, pill, modal, opts, cut, display, words, tip } from './ui.js';
 import { evidenceLink } from './sources.js';
+import { isDecision } from './definitions.js';
 
 const facts = () => U.s.facts;
 const value = (f) => display(f.value) + (f.value == null ? '' : f.unit || '');
@@ -8,7 +9,7 @@ const names = (id) => U.s.graph.objects[id]?.label || id.split('.').at(-1);
 // Preserve an explicit question when several answers share one object. Older
 // templates record object-level evidence and have no per-question record ids.
 export function caseFacts(id, question = U.questionId) {
-  const decision = U.s.graph.objects[id]?.role === 'decision';
+  const decision = isDecision(id);
   const rows = Object.entries(facts()).filter(
     ([, v]) =>
       v.object === id &&
@@ -30,12 +31,12 @@ export function projectTools() {
     all.unshift([U.gSelected, names(U.gSelected) + ' · 暂无实例']);
   return `${all.length ? `<select id="gCase" aria-label="选择项目实例">${opts(all, U.gSelected)}</select>` : ''}<small>修订 r${U.s.rev} · 依据和页面引用</small>`;
 }
-export function instance() {
+export function instance(showValues = true) {
   if (!U.gSelected) U.gSelected = availableCases()[0]?.[0] || '';
   const id = U.gSelected;
   const visible = caseFacts(id);
   if (!id || !visible.length) return { nodes: [], edges: [], seen: new Set(), routes: new Set() };
-  const decision = U.s.graph.objects[id].role === 'decision';
+  const decision = isDecision(id);
   const map = new Map(),
     connected = new Map();
   const connect = (a, b) => connected.set(a + '→' + b, { a, b, links: [] });
@@ -65,9 +66,11 @@ export function instance() {
   add({
     id,
     type: decision ? 'decision' : 'object',
-    lane: decision ? '当前决策' : '当前对象',
+    lane: showValues ? (decision ? '当前决策' : '当前对象') : '实例类型',
     label: names(id),
-    sub: visible.length + ' 项结果 · r' + U.s.rev,
+    sub: showValues
+      ? visible.length + ' 项结果 · r' + U.s.rev
+      : Object.keys(U.s.graph.objects[id]?.properties || {}).length + ' 个属性',
   });
   const metrics = Array.from(incoming).filter((k) => facts()[k].kind === 'input');
   for (const k of metrics) {
@@ -76,9 +79,9 @@ export function instance() {
     add({
       id: nodeId,
       type: 'object',
-      lane: '输入值',
+      lane: showValues ? '输入值' : '输入属性',
       label: f.label,
-      sub: value(f),
+      sub: showValues ? value(f) : names(f.object || id),
       open: 'openFact',
       arg: k,
     });
@@ -103,9 +106,11 @@ export function instance() {
     add({
       id: result,
       type: 'result',
-      lane: '结果与状态',
+      lane: showValues ? '结果与状态' : '结果定义',
       label: v.label,
-      sub: (v.pending ? '待核 · ' : words[v.kind] ? words[v.kind] + ' · ' : '') + value(v),
+      sub: !showValues
+        ? names(v.object || id)
+        : (v.pending ? '待核 · ' : words[v.kind] ? words[v.kind] + ' · ' : '') + value(v),
       open: 'openFact',
       arg: k,
     });

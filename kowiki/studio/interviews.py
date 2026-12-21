@@ -71,8 +71,13 @@ def _draft(s, oid, evidence):
 def start(store, s, body, actor):
     actor.check("expert")
     oid = short(body.get("object"), 140)
-    obj = model.catalog(s).objects.get(oid)
-    require(obj and obj.get("role") == "decision", "访谈须绑定一个决策对象")
+    graph, agent = model.definition_views(s)
+    obj = graph["objects"].get(oid)
+    decision = any(
+        q.get("decision") and model.question_object(key.split(".")[0], q) == oid
+        for key, q in agent["questions"].items()
+    )
+    require(obj and (obj.get("role") == "decision" or decision), "访谈须绑定已声明的决策事项或决策对象")
     title = short(body.get("title") or obj.get("label") or oid, 120)
     row = {
         "id": uid("interview"),
@@ -193,7 +198,7 @@ def update(store, s, body, actor):
         if row.get("simulation_only"):
             row["status"] = "rehearsed"
             return "保存访谈演练，仅供项目试用"
-        return "提交方法提案"
+        return "提交业务方法提案"
     actor.check("reviewer")
     require(not row.get("simulation_only"), "演练结果不允许正式评审、发布或采用")
     if row["author"] == actor.name:
@@ -216,10 +221,10 @@ def update(store, s, body, actor):
         md = row["proposal"]
         meta, content = registry.parse_document(md, True)
         key = meta["module"] + "." + meta["id"]
-        require(row["object"] in meta["applies_to"], "方法与对象不符")
+        require(row["object"] in meta["applies_to"], "业务方法与对象不符")
         obj = {**meta, "body": content, "version": version, "approved_by": actor.name}
         _, again = _proposal(row)
-        require(again == md, "访谈与待评方法不一致")
+        require(again == md, "访谈与待评业务方法不一致")
         # Registry is isolated per workspace project. Demonstration approvals never reach a real registry.
         with TemporaryDirectory() as td:
             path = Path(td) / "method.md"
@@ -246,11 +251,11 @@ def update(store, s, body, actor):
         s["releases"].append(release)
         row.update(status="approved", release=key, version=version)
         return "审核通过 · 等待项目选版"
-    require(op == "activate" and row["status"] == "approved", "只可采用已审核、尚未生效的方法")
+    require(op == "activate" and row["status"] == "approved", "只可采用已审核、尚未生效的业务方法")
     require(row["base"] == fingerprint(s["modules"]), "适用定义已变，请重新评审")
     rel = next(r for r in s["releases"] if r["id"] == row["id"])
     key, m = rel["key"], rel["method"]
-    require(fingerprint(m) == rel["sha"], "方法版本校验失败")
+    require(fingerprint(m) == rel["sha"], "业务方法版本校验失败")
     if not s["demo"]:
         file = registry.release_path(store.folder(s["id"]) / "registry", key, m["version"], True)
         meta, content = registry.parse_document(file.read_text(encoding="utf-8"), True)
@@ -282,7 +287,7 @@ def update(store, s, body, actor):
                 ]
             )
         ),
-        "logic": "项目明确采用审核后的方法。自然语言指导不修改数值函数。",
+        "logic": "项目明确采用审核后的业务方法。自然语言指导不修改数值函数。",
         "evidence": [
             {
                 "type": "method",
@@ -297,4 +302,4 @@ def update(store, s, body, actor):
     row["status"] = "active"
     row["activated"] = now()
     row["log"].append({"step": op, "actor": actor.name, "time": row["activated"]})
-    return "项目采用方法 " + key + "@" + m["version"]
+    return "项目采用业务方法 " + key + "@" + m["version"]

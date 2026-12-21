@@ -1,6 +1,6 @@
 // A question can name a decision, a regular object, a mapped property, or nothing.
 // Use the declared reference throughout Studio. Display labels are never join keys.
-import { U, cut } from './ui.js';
+import { U, cut, words } from './ui.js';
 
 export const graphData = () => U.s.graph;
 export const questions = () => (U.s.agent || graphData()).questions || {};
@@ -8,10 +8,16 @@ export const object = (k) => graphData().objects[k];
 export const label = (k) => object(k)?.label || k?.split('.').at(-1) || '未命名';
 export const distinct = (items) => [...new Set(items.filter(Boolean))];
 export const concepts = {
-  objects: ['对象', 'cube'],
-  links: ['链接', 'link'],
-  functions: ['函数', 'fn'],
-  actions: ['动作', 'bolt'],
+  objects: [words.object, 'cube'],
+  links: [words.link, 'link'],
+  functions: [words.function, 'fn'],
+  actions: [words.action, 'bolt'],
+};
+// Methods are versioned knowledge, not an additional ontology primitive.
+export const decisionItems = {
+  methods: [words.method, 'book'],
+  functions: concepts.functions,
+  actions: concepts.actions,
 };
 // The acquisition adapter emits these two verbs for unnamed links.
 export const linkName = (l) =>
@@ -47,15 +53,33 @@ export function questionTarget(id) {
   if (q.object) return object(q.object) ? q.object : '';
   return objectForPath(q.query?.property, id);
 }
+// A question can require a business judgement even when its result is an ordinary object.
+// A mapped fact, a name match or an unbound question is not enough to create a card.
+let indexedQuestions, decisionsByTarget;
+export function isDecision(id, qid = '') {
+  if (!id || !object(id)) return false;
+  if (object(id).role === 'decision') return true;
+  if (indexedQuestions !== U.s) {
+    indexedQuestions = U.s;
+    decisionsByTarget = new Map();
+    for (const [k, q] of Object.entries(questions())) {
+      const anchor = questionTarget(k);
+      if (!anchor || !q.decision) continue;
+      if (!decisionsByTarget.has(anchor)) decisionsByTarget.set(anchor, new Set());
+      decisionsByTarget.get(anchor).add(k);
+    }
+  }
+  return qid ? !!decisionsByTarget.get(id)?.has(qid) : decisionsByTarget.has(id);
+}
 // Build a reachability index once per snapshot. A neutral link and a
 // sibling sharing the same input do not by themselves imply a decision path.
 let indexed, traced;
 export function canTrace(id) {
   const g = graphData();
-  if (indexed !== g) {
-    indexed = g;
+  if (indexed !== U.s) {
+    indexed = U.s;
     traced = new Set();
-    const decisions = Object.keys(g.objects).filter((k) => object(k).role === 'decision');
+    const decisions = Object.keys(g.objects).filter((k) => isDecision(k));
     for (const index of [0, 1]) {
       const adjacent = new Map();
       for (const l of Object.values(g.links).filter(isFlow)) {

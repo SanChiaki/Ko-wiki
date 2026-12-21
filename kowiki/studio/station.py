@@ -219,16 +219,22 @@ def init(store, pid, name, demo=True):
     s["selection"] = {"template": "station@1.0.1", "methods": {"solution.cable-reuse": "1.0.0"}}
     s["questions"] = {
         "solution.cable": {
+            "topic": "电源配套",
+            "decision": "电源线利旧",
             "question": "本场景利旧和新增电源线各多少？",
             "object": CABLE,
             "acceptance": "列明需求、许可、核实量、预留和新增缺口，未知显式保留。",
         },
         "solution.cabinet": {
+            "topic": "电源配套",
+            "decision": "机柜处置",
             "question": "原柜能否复用？",
             "object": CAB,
             "acceptance": "分别核对空间与供电余量。",
         },
         "solution.alarm": {
+            "topic": "信号接入",
+            "decision": "告警端点选择",
             "question": "告警线接到哪里？",
             "object": ALARM,
             "acceptance": "终点与本场景采用的机柜一致。",
@@ -352,6 +358,7 @@ def derive(f):
     parents = ["demand", "permission", "existing", "verified", "reserve"]
     reason = "客户许可未明确，保留待核。"
     reuse = None
+    conflict = False
     if value("permission") == "禁止":
         reuse, reason = 0, "客户明确禁止利旧，技术可用的线也不计入。"
         parents = ["permission"]
@@ -359,11 +366,14 @@ def derive(f):
         if not complete(*parents):
             reason = "需求、现网数量、核实量或预留量缺失，不能按零计算。"
         elif value("verified") > value("existing") or value("reserve") > value("verified"):
+            conflict = True
             reason = "核实量超过现有量，或预留量超过核实量。请核对范围。"
         else:
             reuse = min(value("demand"), value("verified") - value("reserve"))
             reason = f"已获许可。核实 {value('verified')} 根，预留 {value('reserve')} 根，计入量不超过需求 {value('demand')} 根。"
     emit("reuse", "计入利旧", reuse, parents, CABLE, reason, "根", fn="solution.cable-reuse-quantity")
+    if conflict:
+        f["reuse"]["conflict"] = True
     emit("reuseReason", "利旧说明", reason, ["reuse"], CABLE, "复用本场景利旧判断的条件说明。", kind="note")
     gap = max(0, value("demand") - reuse) if complete("demand", "reuse") else None
     emit(
@@ -377,6 +387,8 @@ def derive(f):
         "calc",
         "solution.cable-reuse-gap",
     )
+    if gap is not None:
+        f["new"]["formula"] = f"max({value('demand')} − {reuse}, 0) = {gap} 根"
     meters = value("length") * gap if complete("new", "length") else None
     emit(
         "meters",
@@ -388,6 +400,8 @@ def derive(f):
         "m",
         "calc",
     )
+    if meters is not None:
+        f["meters"]["formula"] = f"{gap} × {value('length')} = {meters} 米"
     args = ["spare", "spaceNeed", "power", "powerNeed"]
     choice, why = None, "空间或供电数据未齐，无法判定原柜是否适用。"
     if complete(*args):

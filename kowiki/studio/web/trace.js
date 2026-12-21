@@ -125,9 +125,10 @@ function factPath(k) {
   return `<article class="calc-step">
  <div class="pushrow"><div class="inline">${badge(v.kind)}<b>${esc(cut(v.label, 80))}</b></div>${v.object && U.s.graph.objects[v.object] ? btn('openObject', cut(objLabel(v.object), 18), 'graph', 'link slim', v.object) : ''}</div>
  ${parents.length ? `<div class="operand">${parents.map((p) => `<span>${esc(p.label)} <b>${esc(cut(fval(p), 35))}</b></span>`).join('')}</div>` : ''}
+ ${v.formula ? `<div class="lp-formula">${esc(v.formula)}</div>` : ''}
  <p class="prose">${esc(v.logic || '按选定定义读取项目记录。')}</p>
  <div class="outcome"><span>得到</span><strong>${esc(cut(fval(v), 500))}</strong>${btn('openFact', '反查影响', 'arrow', 'link slim', k)}</div>
- ${v.methods?.length ? `<div class="actions">${v.methods.map((m) => btn('graphDefinition', cut(m.title, 25) + ' · ' + m.version, 'book', 'slim', 'method:' + m.id)).join('')}</div>` : ''}
+ ${v.methods?.length ? `<small>适用业务方法</small><div class="actions">${v.methods.map((m) => btn('graphDefinition', cut(m.title, 25) + ' · ' + m.version, 'book', 'slim', 'method:' + m.id)).join('')}</div>` : ''}
  ${v.evidence?.length ? v.evidence.map((e) => evidenceLink(e)).join('') : ''}</article>`;
 }
 function detail(t) {

@@ -649,7 +649,7 @@ def example_probes():
         },
         {"kind": "function", "label": "缺口函数已绑定", "object": CABLE, "key": "solution.cable-reuse-gap"},
         {"kind": "action", "label": "估算提交入口已声明", "object": CABLE, "key": "solution.estimate"},
-        {"kind": "method", "label": "经验适用于该决策", "object": CABLE, "key": "solution.cable-reuse"},
+        {"kind": "method", "label": "业务方法适用于该决策", "object": CABLE, "key": "solution.cable-reuse"},
         {
             "kind": "question",
             "label": "交付问题绑定评估对象",
@@ -711,7 +711,7 @@ def run_probes(s, cases):
                     l["from"] == r["start"] and l["to"] == r["end"] and l.get("role") == r["role"]
                     for l in cat.links
                 )
-                actual = want if passed else "没有匹配方向和角色的链接"
+                actual = want if passed else "没有匹配方向和角色的关系"
             elif t == "field":
                 value = cat.fields.get(obj, {}).get(r["field"])
                 specs = {k: r[k] for k in ("type", "unit", "required") if k in r}
@@ -819,13 +819,13 @@ def diagnostics(s):
     for obj_id, obj in cat.objects.items():
         match = cat.context(obj_id)
         if not match["links"]:
-            out.append({"key": obj_id, "detail": "对象没有链接，请核对独立存在的必要性。"})
+            out.append({"key": obj_id, "detail": "对象没有关系，请核对独立存在的必要性。"})
         if obj.get("role") == "decision":
             for role, label in [("input", "输入"), ("output", "影响对象")]:
                 if not any(l.get("role") == role and l.get("from") == obj_id for l in match["links"]):
-                    out.append({"key": obj_id, "detail": f"决策缺少明确的{label}链接。"})
+                    out.append({"key": obj_id, "detail": f"决策缺少明确的{label}关系。"})
             if not match["methods"] and not s.get("guidance"):
-                out.append({"key": obj_id, "detail": "未附判断经验，请确认是否需要补充取舍依据。"})
+                out.append({"key": obj_id, "detail": "未关联业务方法，请确认是否需要补充取舍依据。"})
     for section in ("functions", "actions"):
         bound = {key for obj_id in cat.objects for key in cat.context(obj_id)[section]}
         for key in getattr(cat, section):

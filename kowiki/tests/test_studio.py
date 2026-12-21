@@ -13,6 +13,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -20,8 +21,10 @@ from openpyxl import load_workbook
 from PIL import Image
 from pptx import Presentation
 
+from examples import power_cable
 from examples.delivery import FIXTURE, run
-from kowiki import learning
+from kowiki import delivery, learning, registry
+from kowiki.decisions import Book
 from kowiki.sources import Sources
 from kowiki.studio import (
     assessment,
@@ -103,6 +106,81 @@ class TestProject(Workspace):
         self.assertEqual(view["graph"]["objects"][station.CABLE]["role"], "decision")
         self.assertEqual(view["graph"]["selection"], view["selection"])
         self.assertEqual(s, before)
+
+    def test_graph_scope_distinguishes_results_missing_data_and_violations(self):
+        s = self.make()
+        g, agent = model.definition_views(s)
+        self.assertEqual(agent["questions"]["solution.cable"]["decision"], "电源线利旧")
+        self.assertNotIn("decisions", g)
+        facts = model.facts(s)
+        self.assertEqual(facts["new"]["formula"], "max(6 − 4, 0) = 2 根")
+        self.assertEqual(facts["meters"]["formula"], "2 × 38 = 76 米")
+        self.assertTrue(facts["reuse"]["methods"])
+        self.assertNotIn("methodRefs", facts["reuse"])
+        self.assertNotIn("selectedAction", facts["reuse"])
+        s["fields"]["verified"]["value"] = 6
+        conflict = model.facts(s)
+        self.assertTrue(conflict["reuse"]["conflict"])
+        self.assertTrue(conflict["new"]["pending"])
+        self.assertNotIn("formula", conflict["new"])
+        self.assertNotIn("formula", conflict["meters"])
+        s["fields"]["verified"]["value"] = None
+        unknown = model.facts(s)
+        self.assertTrue(unknown["reuse"]["pending"])
+        self.assertNotIn("conflict", unknown["reuse"])
+        s["fields"]["permission"]["value"] = "禁止"
+        blocked = model.facts(s)
+        self.assertEqual(blocked["reuse"]["parents"], ["permission"])
+        self.assertEqual(blocked["reuse"]["value"], 0)
+        self.assertEqual(model.definition_views(s), (g, agent))
+
+    def test_interview_can_follow_a_proposal_without_retyping_its_object(self):
+        s = self.make("generic", False)
+        oid = "business.Delivery"
+        s["questions"]["business.choice"] = {"object": oid, "question": "如何交付？"}
+        s["records"]["answer1"] = {"object": oid, "kind": "fact", "question": "business.choice"}
+        before = deepcopy(s["modules"])
+        from kowiki.studio import interviews
+
+        with self.assertRaisesRegex(ValueError, "决策事项"):
+            interviews.start(self.db, s, {"object": oid}, self.expert)
+        s["records"]["answer1"]["kind"] = "proposal"
+        graph, agent = model.definition_views(s)
+        self.assertEqual(agent["questions"]["business.choice"]["decision"], "如何交付？")
+        self.assertNotIn("decision", s["questions"]["business.choice"])
+        self.assertNotEqual(graph["objects"][oid].get("role"), "decision")
+        interviews.start(self.db, s, {"object": oid}, self.expert)
+        self.assertEqual(s["conversations"][0]["object"], oid)
+        self.assertEqual(s["modules"], before)
+
+    def test_only_verified_record_carries_method_and_choice_to_studio(self):
+        sample = self.root / "records-demo"
+        repo = power_cable.prepare(sample)
+        row = registry.read_yaml((power_cable.EXAMPLE / "draft.yaml").read_text(encoding="utf-8"))
+        row.update(status="confirmed", reviewed_by="reviewer")
+        path = sample / "records" / "sample.yaml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(registry.dump({"project": "sample", "records": [row]}), encoding="utf-8")
+        book = Book(sample, repo, project="sample")
+        question = {"object": "CableReuseAssessment", "question": "利旧多少？"}
+        app = SimpleNamespace(
+            module="solution",
+            selection={"lock": "baseline"},
+            delivery={"questions": {"cable": question}, "mappings": {}},
+        )
+        inputs = {e["source"]: e["source"] + "@" + e["version"] for e in row["evidence"]}
+        sources = SimpleNamespace(project="sample", verify=lambda ref, runtime: ref)
+        record = delivery._decision(book, app, sources, inputs, question, ("scenario", "T1"), row["id"])
+        item = dict(record, question="cable", scope="scenario:T1", kind="record")
+        s = model.empty("sample", "复核")
+        projects._answer(s, "power", item, app, {"sections": {"方案": ["power"]}}, 1)
+        f = model.facts(s)["answer1"]
+        self.assertEqual(f["methodRefs"], ["solution.cable-reuse@1.0.0"])
+        self.assertEqual(f["selectedAction"], "solution.estimate")
+        self.assertNotIn("executed", f)
+        sources.project = "other"
+        with self.assertRaises(ValueError):
+            delivery._decision(book, app, sources, inputs, question, ("scenario", "T1"), row["id"])
 
     def test_question_binding_uses_only_declared_references(self):
         self.assertEqual(model.question_object("stock", {"question": "Batch.total"}), "")

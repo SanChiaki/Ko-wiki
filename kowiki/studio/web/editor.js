@@ -97,7 +97,7 @@ function chat() {
   const prompts =
     s.kind === 'station'
       ? ['为什么要补电源线？', '预留一根备用，会怎样？', '列出待核项']
-      : ['解释本页', '列出待核项', '本次采用哪些经验？'];
+      : ['解释本页', '列出待核项', '本次采用哪些业务方法？'];
   return `<aside class="chat-side ${U.mobileChat ? 'mobile-on' : ''}">
  <div class="chat-head"><div class="minirow">${ic('chat', 18)}<b>对话</b></div><div class="actions">${ico('generate', 'refresh', '更新交付稿', '', '', write ? '' : 'disabled')}${ico('togglePanel', 'close', '返回画布', '', 'chat-fold')}</div></div>
  <div class="chat-stream scroll" data-scroll="chat">${intro()}${messages()}
@@ -454,8 +454,8 @@ function step(n, full = false) {
 function generate() {
   modal(
     '生成方案',
-    `<p>将根据当前输入和项目采用的经验生成 ${U.s.pages.length} 页工作稿。已绑定要素会自动同步数值。</p><div class="action-list">
- <button data-act="updateDeck">${ic('refresh', 22)}<div><b>更新工作稿</b><small>保留手工编排，补入适用的新字段或已采用经验。</small></div>${ic('right')}</button>
+    `<p>将根据当前输入和项目采用的业务方法生成 ${U.s.pages.length} 页工作稿。已绑定要素会自动同步数值。</p><div class="action-list">
+ <button data-act="updateDeck">${ic('refresh', 22)}<div><b>更新工作稿</b><small>保留手工编排，补入适用的新字段或已采用的业务方法。</small></div>${ic('right')}</button>
  <button data-act="resetDeck">${ic('layout', 22)}<div><b>从模板重建</b><small>替换当前页面，旧稿保留在修订历史。</small></div>${ic('right')}</button></div>`,
     'small'
   );

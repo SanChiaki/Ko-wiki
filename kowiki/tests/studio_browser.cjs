@@ -153,6 +153,7 @@ async function main() {
     resource = 'solution.CableResourceSummary';
   const types = ['objects', 'links', 'functions', 'actions'];
   const atNode = (key) => page.locator('#at-graph .at-node[data-arg="' + key + '"]');
+  const taskLink = (key) => page.locator('.at-inspector .lp-task-link[data-arg="' + key + '"]');
   const countTypes = () =>
     page
       .locator('#at-graph .at-node[data-type]')
@@ -166,19 +167,111 @@ async function main() {
   await nav('graph');
   await page.locator('#at-graph').waitFor();
   assert.deepEqual(await tabs(), ['本体全景', '决策流', '项目实例']);
-  assert.deepEqual(await countTypes(), [12, 16, 3, 3]);
-  assert.deepEqual(await page.locator('.at-legend [data-type]').allTextContents(), [
-    '对象',
-    '链接',
-    '函数',
-    '动作',
-  ]);
+  const shelves = () => page.locator('.lp-shelf').evaluateAll((ns) => ns.map((n) => n.dataset.shelf));
+  const overview = async () => {
+    assert.deepEqual(await countTypes(), [12, 16, 0, 0]);
+    assert.deepEqual(await shelves(), []);
+    assert.equal(await page.locator('.lp-wires,.lp-entry,.lp-shelves').count(), 0);
+    assert.equal(await page.locator('.ob-card').count(), 12);
+    assert.equal(await page.locator('.ob-open').count(), 3);
+    assert.deepEqual(await page.locator('.lp-lines span').allTextContents(), [
+      '对象',
+      '关系',
+      '函数',
+      '动作',
+    ]);
+    assert.equal(await page.locator('.at-inspector [data-act=atImpl]').count(), 0);
+  };
+  const scope = (arg) => page.locator('.titlebar [data-act=gScope][data-arg="' + arg + '"]').click();
+  await overview();
+  assert.deepEqual(await page.locator('.titlebar [data-act=gScope]').allTextContents(), ['定义', '本次运行']);
+  assert.doesNotMatch(await page.locator('.v-graph').innerText(), /专家经验|专家方法|业务经验|链接/);
+  assert.match(await page.locator('.v-graph .titlebar').innerText(), /16 条关系/);
   assert.deepEqual(
     await page.locator('.at-tree-section').evaluateAll((ns) => ns.map((n) => n.dataset.type)),
-    types
+    [...types, 'methods', 'decisions', 'goal']
   );
-  assert.doesNotMatch(await page.locator('.atlas').innerText(), /业务问题|交付目标|本场景利旧/);
-  await atNode('solution.CabinetAssessment').press('Enter');
+  assert.deepEqual(
+    await page.locator('.at-tree-section[open]').evaluateAll((ns) => ns.map((n) => n.dataset.type)),
+    ['objects']
+  );
+  assert.equal(await page.locator('.lp-task,.lp-groups').count(), 0);
+  assert.equal(await page.locator('.lp-task-link').count(), 3);
+  assert.match(await atNode(cable).locator('.ob-functions').textContent(), /函数 2/);
+  assert.match(await atNode(cable).locator('.ob-actions').textContent(), /动作 2/);
+  assert.match(await atNode(resource).locator('.ob-props').textContent(), /现有数量/);
+  assert.doesNotMatch(await page.locator('.at-tree').innerText(), /业务问题|本场景利旧/);
+  await taskLink('solution.cable').hover();
+  await overview();
+  assert.ok(await page.locator('.lp-object.at-fade').count());
+  assert.equal(await atNode(cable).getAttribute('aria-pressed'), 'false');
+  for (const width of [768, 1180, 1440]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 900 : 725 });
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    );
+    assert.ok(
+      await page.locator('.ob-card').evaluateAll(
+        (cards) =>
+          cards.length === 12 &&
+          cards.every((card) => {
+            const box = card.querySelector('.core').getBoundingClientRect();
+            const node = card.querySelector('.ob-name').getBoundingClientRect();
+            return node.height >= 11 && node.left > box.left && node.right <= box.right;
+          })
+      ),
+      'object card titles at ' + width
+    );
+  }
+  await atNode(resource).press('Enter');
+  assert.match(await detail(), /属性[\s\S]*核实可用量[\s\S]*关联决策/);
+  assert.equal(
+    await page.locator('.lp-shelves,.at-inspector .lp-detail-cap,.at-inspector [data-act=atImpl]').count(),
+    0
+  );
+  assert.equal(await page.locator('.lp-overview .at-connector[data-flow=read]').count(), 0);
+  await page.locator('.at-bar [data-act=atReset]').click();
+  await atNode(cable).click();
+  assert.deepEqual(await page.locator('.lp-topic h3').allTextContents(), ['电源配套', '信号接入']);
+  assert.equal(await page.locator('.lp-task').count(), 3);
+  assert.deepEqual(await countTypes(), [12, 16, 2, 2]);
+  assert.deepEqual(await shelves(), ['methods', 'functions', 'actions']);
+  assert.deepEqual(await page.locator('.lp-lines span').allTextContents(), [
+    '读取',
+    '影响',
+    '适用',
+    '关联',
+    '关系',
+  ]);
+  assert.equal(await page.locator('.lp-shelf.lp-active').count(), 3);
+  assert.match(await page.locator('.lp-shelf.ont-methods h3').textContent(), /业务方法/);
+  await atNode('methods:solution.cable-reuse').press('Enter');
+  assert.match(await detail(), /业务方法[\s\S]*判断思路[\s\S]*约束[\s\S]*出处/);
+  assert.deepEqual(await shelves(), ['methods', 'functions', 'actions']);
+  await atNode('solution.SolutionItem').click();
+  assert.match(await detail(), /计算新增量/);
+  assert.doesNotMatch(await detail(), /核对空间与供电/);
+  await taskLink('solution.cabinet').click();
+  assert.deepEqual(await shelves(), ['functions']);
+  await atNode('solution.SolutionItem').click();
+  assert.match(await detail(), /核对空间与供电/);
+  assert.doesNotMatch(await detail(), /计算新增量|关联决策的业务方法/);
+  await page.locator('.ob-back').click();
+  await overview();
+  assert.equal(await page.locator('.at-tree-body').evaluate((n) => n.scrollTop), 0);
+  await scope('run');
+  await overview();
+  await scope('definition');
+  await taskLink('solution.alarm').click();
+  assert.deepEqual(await shelves(), ['actions']);
+  assert.deepEqual(await countTypes(), [12, 16, 0, 1]);
+  assert.match(await page.locator('.lp-entry').innerText(), /复核告警端点/);
+  await atNode('solution.alarm').click();
+  await overview();
+  await taskLink('solution.cabinet').press('Enter');
+  assert.deepEqual(await shelves(), ['functions']);
+  assert.deepEqual(await countTypes(), [12, 16, 1, 0]);
+  assert.match(await page.locator('.lp-entry').innerText(), /核对空间与供电/);
   assert.match(await detail(), /机柜处置/);
   assert.equal(await page.locator('.at-connector:not(.at-fade)').count(), 4);
   await click('atFocus');
@@ -192,12 +285,20 @@ async function main() {
   assert.ok(await page.locator('.at-tree [data-act=atPick][data-arg="' + resource + '"]').isVisible());
   await nav('agent');
   assert.equal(await page.locator('.agent-question').count(), 3);
+  assert.match(await page.locator('.agent-assets').innerText(), /业务方法/);
+  assert.match(await page.locator('.aq-counts').first().innerText(), /关系/);
   await page.locator('#agent-search').fill('缺口');
   assert.equal(await page.locator('.agent-question:visible').count(), 1);
   await page.locator('.agent-question h3 [data-arg="solution.cable"]').click();
   await page.locator('#at-graph').waitFor();
   assert.match(await page.locator('.question-context').innerText(), /利旧和新增/);
-  assert.equal(await atNode(cable).getAttribute('aria-pressed'), 'true');
+  assert.equal(await atNode('solution.cable').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.lp-wires .binding').count(), 3);
+  assert.ok(await page.locator('.lp-wires .read').count());
+  assert.ok(await page.locator('.lp-wires .scope').count());
+  await atNode('solution.cabinet').hover();
+  assert.match(await detail(), /利旧和新增/);
+  await click('atFocus');
   assert.equal(await page.locator('#at-search').inputValue(), '');
   assert.deepEqual(await countTypes(), [5, 4, 2, 2]);
   assert.match(await detail(), /电源线利旧评估/);
@@ -211,12 +312,55 @@ async function main() {
   await atNode('functions:solution.cable-reuse-gap').click();
   assert.match(await detail(), /计算逻辑[\s\S]*预.*新增/);
   assert.ok((await page.locator('.at-line.dependency').count()) >= 2);
+  assert.ok(await page.locator('.lp-wires .returns').count());
+  assert.match(await page.locator('.lp-hover').textContent(), /读取 需求数量、计入利旧 → 返回 预计新增/);
+  assert.equal(await page.locator('.lp-property').count(), 3);
+  assert.match(await detail(), /读取属性[\s\S]*需求数量[\s\S]*返回属性/);
+  const positions = () =>
+    page.locator('.lp-object').evaluateAll((ns) => ns.map((n) => n.getAttribute('transform')));
+  const beforeRun = await positions();
+  await scope('run');
+  assert.deepEqual(await positions(), beforeRun);
+  assert.match(await detail(), /实际依赖[\s\S]*用线需求[\s\S]*计入利旧[\s\S]*新增电源线/);
+  assert.match(await page.locator('.lp-formula').innerText(), /max\(6 − 3, 0\) = 3 根/);
+  await click('locateQuestion');
+  assert.match(await detail(), /人工修订/);
+  assert.match(await detail(), /114米/);
+  assert.match(await detail(), /未记录采用/);
+  assert.match(await detail(), /未记录执行/);
+  assert.ok(await page.locator('.lp-pages [data-act=openTrace]').count());
+  assert.equal(await page.locator('.lp-object-count').innerText(), '4 / 5');
+  assert.equal(await page.locator('.lp-object .lp-dot.is-manual').count(), 1);
+  assert.equal(await page.locator('.lp-shelf.ont-functions h3 small').innerText(), '2 / 2');
+  await page.locator('.lp-pages [data-act=openTrace]').filter({ hasText: 'P4' }).click();
+  await page.locator('.tr-output').waitFor();
+  await nav('graph');
+  assert.equal(await page.locator('.lp-wires .scope').count(), 0);
+  assert.equal(await page.locator('.lp-wires .binding').count(), 1);
+  await click('gMode', 'flow');
+  await page.locator('#run-task').waitFor();
+  assert.equal(await page.locator('#run-task').inputValue(), 'solution.cable');
+  assert.match(await page.locator('.graph-stage').innerText(), /114米/);
+  await click('runCapability', 'functions:solution.cable-reuse-gap');
+  assert.match(await detail(), /实际依赖/);
+  await scope('definition');
+  await atNode(resource).press('Enter');
+  assert.match(await detail(), /关联决策的业务方法/);
+  assert.equal(await page.locator('.lp-wires .scope').count(), 0);
+  assert.match(await detail(), /关联决策[\s\S]*电源线利旧[\s\S]*哪些能力用到它/);
   await click('locateQuestion');
   await atNode('actions:solution.estimate').click();
   assert.match(await detail(), /核验函数[\s\S]*数量与许可核验[\s\S]*电源线工程量估算/);
-  assert.equal(await page.locator('.at-node[data-type=objects][aria-label*="工程量估算"]').count(), 0);
-  await click('atFocus');
+  assert.equal(await page.locator('.lp-wires .write').count(), 0);
   assert.ok((await page.locator('.at-fade').count()) > 0);
+  await click('atFocus');
+  assert.equal(await page.locator('.at-node[data-type=objects][aria-label*="工程量估算"]').count(), 0);
+  const svgState = () => page.locator('#lp-svg .at-viewport').getAttribute('transform');
+  const resetView = await svgState();
+  await click('atZoom', '1.2');
+  assert.notEqual(await svgState(), resetView);
+  await click('atFit');
+  assert.equal(await svgState(), resetView);
   await click('atWide');
   await page.locator('.atlas.is-wide').waitFor();
   await page.keyboard.press('Escape');
@@ -225,15 +369,19 @@ async function main() {
   assert.ok(await page.locator('.g-node[data-arg="' + resource + '"]').isVisible());
   assert.equal(await page.locator('.g-node[data-arg="solution.CabinetAssessment"]').count(), 0);
   await click('gMode', 'project');
+  assert.match(await page.locator('.g-detail').innerText(), /实例对应的定义/);
+  await scope('run');
   await page.locator('.g-node[data-act=gPage]').first().waitFor();
   assert.equal(await page.locator('#gCase').inputValue(), cable);
   await click('returnAgent');
   await page.locator('.agent-question.last[data-question="solution.cable"]').waitFor();
   await page.locator('#agent-search').fill('');
   await click('agentDecision', 'solution.cabinet');
+  assert.equal(await page.locator('#run-task').inputValue(), 'solution.cabinet');
+  await scope('definition');
   await page.locator('.g-node.sel[data-arg="solution.CabinetAssessment"]').waitFor();
   await click('gMode', 'atlas');
-  assert.equal(await atNode('solution.CabinetAssessment').getAttribute('aria-pressed'), 'true');
+  assert.equal(await atNode('solution.cabinet').getAttribute('aria-pressed'), 'true');
   await click('exitQuestion');
   assert.equal(await page.locator('.question-context').count(), 0);
   await click('atReset');
@@ -241,7 +389,10 @@ async function main() {
   await page.locator('.g-node.sel').waitFor();
   await click('gPick', 'solution.CabinetAssessment');
   assert.ok((await page.locator('.liquid').count()) >= 4);
-  assert.match(await page.locator('.io-flow').innerText(), /复用机柜/);
+  assert.doesNotMatch(await page.locator('.io-flow').innerText(), /复用机柜/);
+  await scope('run');
+  assert.match(await page.locator('.lp-results').innerText(), /复用机柜/);
+  await scope('definition');
   await click('trial', 'solution.CabinetAssessment');
   await page.locator('#trial-key').selectOption('power');
   await page.locator('form[data-form="tryInput"] [name=value]').fill('1');
@@ -253,6 +404,7 @@ async function main() {
   await click('trialMode', 'after');
   await click('close');
   await click('gMode', 'project');
+  await scope('run');
   await page.locator('#gCase').selectOption('solution.CableReuseAssessment');
   await page.locator('.g-node[data-act=gEvidence]').first().click();
   await page.locator('dialog .ev-link').first().waitFor();
@@ -386,6 +538,11 @@ async function main() {
     for (const route of ['work', 'agent', 'graph', 'trace', 'report', 'knowledge', 'dora', 'tour']) {
       await nav(route);
       if (route === 'graph' && width === 390) {
+        await page.locator('.at-bar [data-act=atReset]').click();
+        await atNode(cable).click();
+        assert.deepEqual(await shelves(), ['methods', 'functions', 'actions']);
+        assert.ok(await page.locator('.lp-groups').evaluate((n) => n.scrollWidth <= n.clientWidth + 2));
+        await page.locator('.ob-back').click();
         await click('atBrowse');
         await page.locator('#at-finder').fill('CabinetAssessment');
         await page
@@ -416,12 +573,22 @@ async function main() {
   await page.locator('button.proj').filter({ hasText: '盘点复核' }).waitFor();
   await nav('agent');
   assert.equal(await page.locator('.agent-question').count(), 1);
+  await nav('graph');
+  await page.locator('.at-bar [data-act=atReset]').click();
+  assert.deepEqual(await countTypes(), [3, 2, 0, 0]);
+  await atNode('inventory.Recount').press('Enter');
+  assert.deepEqual(await shelves(), ['functions', 'actions']);
+  assert.equal(await page.locator('.lp-entry[data-type=methods]').count(), 0);
+  await nav('agent');
   await click('agentQuestion', 'inventory.review');
   await page.locator('#at-graph').waitFor();
   assert.deepEqual(await countTypes(), [3, 2, 1, 1]);
   await click('gMode', 'flow');
   await page.locator('.g-node.sel').waitFor();
-  assert.match(await page.locator('.io-flow').innerText(), /建议复盘/);
+  assert.doesNotMatch(await page.locator('.io-flow').innerText(), /建议复盘/);
+  await scope('run');
+  assert.match(await page.locator('.lp-results').innerText(), /建议复盘/);
+  await scope('definition');
   await nav('report');
   await page.locator('.score-hero').waitFor();
   assert.match(await page.locator('.score-hero').innerText(), /覆盖不完整/);
@@ -516,10 +683,14 @@ db.create(s)
   assert.equal(await act('agentDecision').count(), 0);
   await click('agentQuestion', 'stock.counted');
   await atNode('stock.Batch').waitFor();
+  assert.equal(await page.locator('.lp-task').count(), 0);
+  assert.deepEqual(await shelves(), []);
+  await click('atFocus');
   assert.deepEqual(await countTypes(), [2, 1, 0, 0]);
   await click('gMode', 'flow');
   assert.match(await page.locator('.graph-stage').innerText(), /没有关联决策/);
   await click('gMode', 'project');
+  await scope('run');
   assert.match(await page.locator('.graph-stage').innerText(), /甲/);
   assert.doesNotMatch(await page.locator('.graph-stage').innerText(), /乙/);
   await click('returnAgent');
@@ -528,6 +699,116 @@ db.create(s)
   await click('gMode', 'project');
   assert.match(await page.locator('.graph-stage').innerText(), /乙/);
   assert.doesNotMatch(await page.locator('.graph-stage').innerText(), /甲/);
+  // Stress the read-only projection in this tab. A judgement on a plain
+  // object needs no new type. Independent populated objects are not a trace.
+  await nav('graph');
+  await click('gMode', 'atlas');
+  await page.locator('.at-bar [data-act=atReset]').click();
+  await page.evaluate(async () => {
+    const { U } = await import('/ui.js');
+    const s = structuredClone(U.s);
+    s.agent.questions = {};
+    s.graph = { ...s.graph, objects: {}, actions: {}, methods: {}, functions: {}, links: {} };
+    s.trace = {};
+    s.facts = {};
+    s.controls = {};
+    for (let i = 0; i < 24; i++) {
+      const id = 'test.A' + i,
+        source = 'test.B' + i,
+        fn = 'test.f' + i,
+        q = 'test.q' + i;
+      s.agent.questions[q] = {
+        topic: '分组 ' + Math.floor(i / 5),
+        question: '如何交付 ' + i,
+        decision: '交付选择 ' + i,
+        object: id,
+      };
+      s.graph.objects[id] = {
+        label: '方案 ' + i,
+        functions: [fn],
+        properties: { result: { label: '选择' } },
+      };
+      s.graph.objects[source] = { label: '输入 ' + i, properties: { source: { label: '条件' } } };
+      s.graph.functions[fn] = { label: '核对 ' + i, reads: [source + '.source'], returns: id + '.result' };
+      s.graph.links['link' + i] = { from: id, to: source, role: 'input', name: '读取 ' + i };
+      s.facts['in' + i] = { kind: 'input', object: source, parents: [], label: '条件', value: i };
+      s.facts['out' + i] = {
+        kind: 'proposal',
+        object: id,
+        question: q,
+        parents: [],
+        label: '交付建议',
+        value: '建议 ' + i,
+      };
+    }
+    U.s = s;
+    U.render();
+  });
+  await page.locator('#at-search').fill('test.q23');
+  await page.locator('#at-search').press('Enter');
+  assert.equal(await page.locator('.lp-task').count(), 24);
+  assert.equal(await page.locator('.lp-object').count(), 48);
+  assert.equal(await page.locator('.lp-entry').count(), 1);
+  assert.deepEqual(await shelves(), ['functions']);
+  for (const selector of ['.lp-task.lp-picked', '.lp-entry.lp-related']) {
+    assert.ok(
+      await page.locator(selector).evaluate((el) => {
+        const b = el.getBoundingClientRect(),
+          r = el.closest('.scroll').getBoundingClientRect();
+        return (
+          b.left >= r.left - 1 && b.right <= r.right + 1 && b.top >= r.top - 1 && b.bottom <= r.bottom + 1
+        );
+      })
+    );
+  }
+  await scope('run');
+  assert.match(await detail(), /待评审/);
+  assert.match(await detail(), /工作稿未引用/);
+  assert.equal(await page.locator('.at-connector[data-flow=read]').count(), 0);
+  await click('atFocus');
+  assert.deepEqual(await countTypes(), [2, 1, 1, 0]);
+  // Sharing an object must not silently select the first question. A
+  // decision without a question also keeps its scope when opening a function.
+  await page.locator('.ob-back').click();
+  await scope('definition');
+  await page.evaluate(async () => {
+    const { U } = await import('/ui.js');
+    const s = structuredClone(U.s);
+    s.agent.questions['test.copy'] = { ...s.agent.questions['test.q1'], decision: '备选处置' };
+    delete s.agent.questions['test.q2'];
+    s.graph.objects['test.A2'].role = 'decision';
+    for (const i of [1, 2]) {
+      const k = 'test.m' + i;
+      s.graph.methods[k] = {
+        title: '复核规则 ' + i,
+        applies_to: ['test.A' + i],
+        version: '1.0.0',
+        body: '核实条件',
+      };
+    }
+    U.s = s;
+    U.render();
+  });
+  assert.deepEqual(await shelves(), []);
+  await atNode('test.A1').press('Enter');
+  assert.deepEqual(await shelves(), []);
+  assert.equal(await page.locator('.at-inspector .lp-task-link').count(), 2);
+  await taskLink('test.copy').click();
+  assert.match(await detail(), /备选处置/);
+  assert.deepEqual(
+    await page
+      .locator('.lp-entry[data-type=methods]')
+      .evaluateAll((rows) => rows.map((row) => row.dataset.id)),
+    ['test.m1']
+  );
+  await page.locator('.ob-back').click();
+  await atNode('test.A2').press('Enter');
+  await atNode('functions:test.f2').click();
+  assert.equal(await page.locator('.question-context').count(), 0);
+  assert.deepEqual(await shelves(), ['methods', 'functions']);
+  assert.equal(await page.locator('.lp-entry[data-type=methods]').getAttribute('data-id'), 'test.m2');
+  await page.locator('.ob-back').click();
+  assert.deepEqual(await shelves(), []);
   assert.deepEqual(errors, []);
   console.log(
     'PASS · slides, chat, impact, diagrams, lineage, Agent questions, ontology, flow, instances, library, DORA, reports, tour, 3 widths, authenticated generic project'

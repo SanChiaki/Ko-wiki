@@ -229,7 +229,7 @@ def readable(r):
                 "本次评测": r.get("id", "离线"),
                 **({"判读前报告": r["reviewParent"]} if r.get("reviewParent") else {}),
                 "受测文件": r["fileDigest"],
-                "本体与方法": r["ontologyDigest"],
+                "本体与业务方法": r["ontologyDigest"],
                 "口径": r["basis"],
             }.items()
         ],

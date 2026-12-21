@@ -76,6 +76,8 @@ def init(store, pid, name, demo=False):
     s["selection"] = {"template": "stock@1.0.0"}
     s["questions"] = {
         "inventory.review": {
+            "topic": "库存核对",
+            "decision": "是否复盘",
             "object": DECISION,
             "question": "同一批次是否需要重新盘点？",
             "acceptance": "给出账面数、实盘数、差额、允许范围及建议。",
