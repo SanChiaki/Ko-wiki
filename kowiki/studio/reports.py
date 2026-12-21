@@ -221,6 +221,25 @@ def readable(r):
             ["未通过的要素", "复查方向", "关联用例失败数"],
             [(v["label"], v["why"], len(v["failed"])) for v in r["diagnosis"]],
         ),
+        *(
+            [
+                "<h2>应用补充验收</h2>",
+                table(
+                    ["范围", "检查项", "判定", "说明"],
+                    [
+                        (
+                            "交付物" if x["track"] == "delivery" else "本体",
+                            x["label"],
+                            "待核" if x["pass"] is None else "通过" if x["pass"] else "阻断",
+                            x["reason"],
+                        )
+                        for x in r["applicationChecks"]
+                    ],
+                ),
+            ]
+            if r.get("applicationChecks")
+            else []
+        ),
         "<h2>04　验收依据</h2>",
         *[
             f"<code>{h(key)}　{h(value)}</code>"

@@ -29,9 +29,12 @@ import {
   active,
   byId,
 } from './ui.js';
+import { extensionPanel, toolButtons } from './extensions.js';
 import { artwork, tokenItem } from './drawing.js';
 
 function previewProposal(p) {
+  if (p.kind === 'tool')
+    return `<b>${esc(U.s.tools.find((t) => t.capability === p.capability)?.label || '只读工具')}</b><p>只预览结果，不修改项目。</p>`;
   if (p.kind === 'fields')
     return Object.entries(p.values)
       .map(
@@ -60,7 +63,7 @@ function messages() {
         expired = m.rev !== s.rev;
       let change = m.proposal
         ? `<div class="proposal">${!accepted && !expired ? previewProposal(m.proposal) : ''}
-   ${accepted ? pill('已应用 · r' + (accepted.rev || accepted), 'green') : expired ? pill('项目已更新，请重新推演') : canWrite() ? btn('accept', '确认应用', 'check', 'primary', m.id) : ''}</div>`
+   ${accepted ? pill('已应用 · r' + (accepted.rev || accepted), 'green') : expired ? pill('项目已更新，请重新推演') : canWrite() ? (m.proposal.kind === 'tool' ? btn('previewTool', '运行预览', 'fn', 'primary', m.proposal.capability) : btn('accept', '确认应用', 'check', 'primary', m.id)) : ''}</div>`
         : '';
       return `<div class="msg agent-msg"><small>${ic('spark', 15)} ${esc(m.model === 'local' ? '本地助手' : m.model)}</small><div class="prose">${esc(m.text)}</div>${change}</div>`;
     })
@@ -70,20 +73,19 @@ function intro() {
   const s = U.s,
     f = s.facts,
     inputs = Object.values(s.docs).filter((d) => d.role === 'input'),
-    station = s.kind === 'station';
+    spec = s.extension;
   const pending = Object.values(f).filter((v) => v.pending || v.value === '待核');
-  const kpis = station ? ['reuse', 'new', 'meters'] : [];
+  const kpis = spec.metrics.filter(([key]) => Object.hasOwn(f, key));
   const inputNames = inputs.map((d) => d.name.replace(/\.xlsx$/i, '')).slice(0, 3);
-  const facts = Object.keys(s.fields);
   const first = `<div class="intro">
- <div class="assistant-label"><span>${ic('spark', 16)}</span>${station ? '站点方案助手' : '项目助手'}</div>
+ <div class="assistant-label"><span>${ic('spark', 16)}</span>${esc(spec.assistant)}</div>
  <p>${inputs.length ? `已载入 <strong>${inputs.length}</strong> 份业务输入，当前工作稿共 <strong>${s.pages.length}</strong> 页。` : '先导入业务资料，再把原文位置绑定到项目字段。也可以直接填写参数表。'}</p>
  ${
-   station && inputs.length
+   kpis.length && inputs.length
      ? `<div class="summary-card">
- <div class="pushrow"><h4>电源线利旧</h4>${btn('openFact', '看依据', 'flow', 'link slim', 'reuse')}</div>
- <div class="kpi-row">${kpis.map((k, i) => `<button data-act="openFact" data-arg="${k}" title="${esc(f[k].label)}"><span>${['计入利旧', '需要新增', '新增长度'][i]}</span><strong>${esc(display(f[k].value))}</strong><small>${f[k].value == null ? '' : esc(f[k].unit)}</small></button>`).join('')}</div>
- ${pending.length ? `<button class="attention" data-act="openFact" data-arg="${esc(Object.keys(f).find((k) => f[k].pending) || 'ground')}">${ic('alert', 14)} ${esc(cut([...new Set(pending.map((v) => v.label.replace(/结果$/, '')))].join('、'), 21))}待确认 ${ic('right', 14)}</button>` : `<div class="attention done">${ic('check', 14)} 未发现显式待核项</div>`}
+ <div class="pushrow"><h4>${esc(spec.heading)}</h4>${btn('openFact', '看依据', 'flow', 'link slim', kpis[0][0])}</div>
+ <div class="kpi-row">${kpis.map(([k, caption]) => `<button data-act="openFact" data-arg="${esc(k)}" title="${esc(f[k].label)}"><span>${esc(caption)}</span><strong>${esc(display(f[k].value))}</strong><small>${f[k].value == null ? '' : esc(f[k].unit)}</small></button>`).join('')}</div>
+ ${pending.length ? `<button class="attention" data-act="openFact" data-arg="${esc(Object.keys(f).find((k) => f[k].pending || f[k].value === '待核'))}">${ic('alert', 14)} ${esc(cut([...new Set(pending.map((v) => v.label.replace(/结果$/, '')))].join('、'), 21))}待确认 ${ic('right', 14)}</button>` : `<div class="attention done">${ic('check', 14)} 未发现显式待核项</div>`}
  </div>`
      : `<p class="subnote">${esc(s.announcement || s.guidance || '选择出稿范围并检查依据。')}</p>`
  }
@@ -94,10 +96,7 @@ function intro() {
 function chat() {
   const s = U.s,
     write = canWrite();
-  const prompts =
-    s.kind === 'station'
-      ? ['为什么要补电源线？', '预留一根备用，会怎样？', '列出待核项']
-      : ['解释本页', '列出待核项', '本次采用哪些业务方法？'];
+  const prompts = s.extension.prompts;
   return `<aside class="chat-side ${U.mobileChat ? 'mobile-on' : ''}">
  <div class="chat-head"><div class="minirow">${ic('chat', 18)}<b>对话</b></div><div class="actions">${ico('generate', 'refresh', '更新交付稿', '', '', write ? '' : 'disabled')}${ico('togglePanel', 'close', '返回画布', '', 'chat-fold')}</div></div>
  <div class="chat-stream scroll" data-scroll="chat">${intro()}${messages()}
@@ -132,11 +131,12 @@ function formEditor() {
   }
   return `<form data-form="fields" class="field-form"><div class="field-head pushrow"><h3>项目参数</h3><div class="actions">${btn('docs', '从原文绑定', 'link')}${canWrite() ? submit('应用修改') : ''}</div></div>
  <div data-scroll="fields" class="scroll">${Array.from(groups, ([title, items]) => `<section class="card"><div class="pushrow"><h3>${esc(title)}</h3>${pill(items.length + ' 个字段')}</div><div class="field-grid">${items.map(([k, v]) => fieldInput(k, v)).join('')}</div></section>`).join('') || empty('请先从业务输入绑定字段', '可从表格单元格、文稿页面或文本行开始。', 'form')}
+ ${U.s.tools.length ? `<section class="card"><h3>工具预览</h3><p class="muteline">工具读取当前已保存的项目输入。修改表单后，请先应用修改。</p><div class="actions wrap">${toolButtons()}</div></section>` : ''}
  ${groups.size && canWrite() ? `<section class="card">${label('本次修改依据', `<input name="_reason" id="field-reason" placeholder="例如现场复测记录，手工修订会保留原值与操作人" maxlength="500" value="${esc(U.fieldReason)}">`)}</section>` : ''}
  </div></form>`;
 }
 function controls(p, i) {
-  const drawing = U.sub === 'site' || U.sub === 'wiring';
+  const drawing = U.s.extension.diagrams.some(([key]) => key === U.sub);
   const locked = !canWrite(),
     disable = locked ? 'disabled' : '';
   return `<div class="tool-strip">
@@ -169,14 +169,15 @@ export function editor() {
     ['ppt', '方案 PPT', 'ppt'],
     ['form', '参数表', 'form'],
   ];
-  if (U.s.pages.some((p) => p.kind === 'site')) tabs.push(['site', '站点图', 'site']);
-  if (U.s.pages.some((p) => p.kind === 'wiring')) tabs.push(['wiring', '接线图', 'wire']);
+  for (const diagram of U.s.extension.diagrams)
+    if (U.s.pages.some((p) => p.kind === diagram[0])) tabs.push(diagram);
+  if (U.s.extension.panel) tabs.push(['extension', U.s.extension.panel, 'fn']);
   if (!tabs.some((t) => t[0] === U.sub)) U.sub = 'ppt';
   return `<div class="editor ${U.fold ? 'folded' : ''}">${chat()}<section class="workpane"><div class="editor-top">
  ${ico('openChat', 'panel', '展开对话', '', 'chat-open')}
  ${tabbar('viewEdit', tabs, U.sub)}
  <div class="actions end no-mobile"><span class="autosave">${ic('check', 14)} 已保存</span>${canWrite() ? btn('generate', '生成方案', 'spark', 'tint') : ''}</div></div>
- ${U.sub === 'form' ? formEditor() : slides()}</section></div>`;
+ ${U.sub === 'form' ? formEditor() : U.sub === 'extension' ? extensionPanel() : slides()}</section></div>`;
 }
 
 function goPage(id, stay = false, item = '') {
@@ -185,7 +186,7 @@ function goPage(id, stay = false, item = '') {
   U.page = id;
   U.item = item;
   U.connect = null;
-  U.sub = stay && ['site', 'wiring'].includes(p.kind) ? p.kind : 'ppt';
+  U.sub = stay && U.s.extension.diagrams.some(([key]) => key === p.kind) ? p.kind : 'ppt';
   U.mobileChat = false;
   if (U.view !== 'work') navigate('work');
   else {
@@ -465,7 +466,8 @@ act({
     U.item = '';
     U.connect = null;
     U.sub = target;
-    if (['site', 'wiring'].includes(target)) U.page = U.s.pages.find((p) => p.kind === target).id;
+    if (U.s.extension.diagrams.some(([key]) => key === target))
+      U.page = U.s.pages.find((p) => p.kind === target).id;
     U.render();
   },
   page: (id) => goPage(id),
@@ -483,11 +485,7 @@ act({
       '添加空白页',
       `<form data-form="pageNew" class="vform">${label('页面标题', '<input name="title" required maxlength="100">')}${label(
         '页面类型',
-        `<select name="pageType">${opts([
-          ['slide', 'PPT 页面'],
-          ['site', '站点图'],
-          ['wiring', '接线图'],
-        ])}</select>`
+        `<select name="pageType">${opts([['slide', 'PPT 页面'], ...U.s.extension.diagrams])}</select>`
       )}${submit('添加')}</form>`,
       'small'
     ),

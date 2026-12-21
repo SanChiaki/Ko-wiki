@@ -210,7 +210,7 @@ def wrap(value, v):
     return lines, size, True
 
 
-def _validate_item(row, fact_map):
+def validate_item(row, fact_map):
     require(row["kind"] in ("text", "box", "ellipse", "line"), "不支持该形状")
     for prop in ("x", "y", "w", "h", "size"):
         v = row[prop]
@@ -253,7 +253,9 @@ def edit(s, data, actor, *, model=False):
     if op == "page":
         require(len(s["pages"]) < 120, "最多 120 页")
         page_type = data.get("pageType", "slide")
-        require(page_type in ("site", "slide", "wiring"), "请选择文稿、站点图或接线图")
+        from .applications import ui_for
+
+        require(page_type in {"slide", *(k for k, _, _ in ui_for(s).diagrams)}, "未知画布类型")
         p = page(uid("page"), short(data.get("title"), 100), page_type)
         add(p, "head", "标题", p["title"], 64, 54, 1150, 83, size=41, bold=True, origin=origin)
         s["pages"].append(p)
@@ -285,7 +287,7 @@ def edit(s, data, actor, *, model=False):
             data.get("color", BLUE),
             origin=origin,
         )
-        _validate_item(row, facts(s))
+        validate_item(row, facts(s))
         return "绘制连线"
     if op == "add":
         kind = data.get("shape", data.get("kind"))
@@ -334,7 +336,7 @@ def edit(s, data, actor, *, model=False):
         require(not set(props) - {"label", "stroke", "deps"}, "连线端点会随设备位置更新")
     before = deepcopy(row)
     row.update(props)
-    _validate_item(row, facts(s))
+    validate_item(row, facts(s))
     keys = {k for k in props if row.get(k) != before.get(k)}
     if "text" in keys:
         for flag in ("excerpt", "ifMissing", "compactMissing"):

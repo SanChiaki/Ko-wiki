@@ -74,7 +74,10 @@ function docs() {
   modal(
     '项目资料',
     `<div class="vstack">${U.s.demo ? tip('合成示例可在本机切换身份查看。请勿在演示空间导入内部资料。', 'warn') : ''}
- <div class="actions">${roles().length ? btn('upload', '导入文件', 'upload', 'primary', roles()[0]) : ''}${U.s.kind === 'station' ? btn('file', '站点输入模板', 'download', '', 'inputs') : ''}
+ <div class="actions">${roles().length ? btn('upload', '导入文件', 'upload', 'primary', roles()[0]) : ''}${U.s.extension.exports
+   .filter((x) => x.area === 'inputs')
+   .map((x) => btn('file', x.label, 'download', '', x.key))
+   .join('')}
  ${canWrite() ? btn('mapping', '跨表取数', 'link') : ''}
  ${btn('nav', '知识总览', 'book', '', 'knowledge')}</div>
  ${
@@ -218,7 +221,7 @@ async function bulk(row) {
   const matches = (U.matches = await call('suggest?' + query({ ref, sheet, row })));
   modal(
     '按表头匹配 · 第 ' + row + ' 行',
-    `<form data-form="bulk" class="vform">${tip('仅匹配同名且唯一的表头。请确认站点、范围、单位和版本后勾选。')}
+    `<form data-form="bulk" class="vform">${tip('仅匹配同名且唯一的表头。请确认对象、范围、单位和版本后勾选。')}
  ${
    matches.length
      ? `<div class="data-grid scroll"><table><thead><tr><th><input type="checkbox" id="match-all" aria-label="全选"></th><th>字段</th><th>当前值</th><th>原文值</th><th>位置</th></tr></thead>
@@ -348,7 +351,7 @@ function mapSources() {
   modal(
     '选择输入与范围',
     `<form class="vform" data-form="mapSources">
- ${label('范围标识 · 对应 $scope', `<input required name="scope" maxlength="150" value="${esc(p.scope)}" placeholder="例如站点代号或订单号">`)}
+ ${label('范围标识 · 对应 $scope', `<input required name="scope" maxlength="150" value="${esc(p.scope)}" placeholder="例如批次号或订单号">`)}
  ${Object.entries(p.inputs)
    .map(([alias, ref], i) =>
      label(

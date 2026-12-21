@@ -5,15 +5,15 @@ from __future__ import annotations
 import base64
 import json
 from copy import deepcopy
-from io import BytesIO
-from zipfile import ZIP_DEFLATED, ZipFile
 
 from ..ontology import require
 from ..sources import column
 from . import (
+    applications,
     assessment,
     assistant,
     bindings,
+    confirmation,
     deck,
     files,
     interviews,
@@ -21,7 +21,7 @@ from . import (
     projects,
     rubric,
     scenarios,
-    station,
+    tooling,
 )
 from .store import Conflict, Forbidden, encode, now, short, uid
 
@@ -39,6 +39,7 @@ def assessor(s, actor):
 def authorize(s, actor):
     if not actor.allows(s["id"]):
         raise Forbidden("未获授权访问该项目")
+    applications.for_state(s)
 
 
 def doc_allowed(s, actor, ref):
@@ -75,6 +76,9 @@ def state(store, s, actor):
     graph, agent = model.definition_views(s)
     public.update(
         **model.resolve(s),
+        extension=applications.describe(s),
+        tools=tooling.cards(s, actor),
+        definitionReview=confirmation.status(s, actor),
         graph=graph,
         agent=agent,
         docs={},
@@ -149,34 +153,10 @@ def suggestions(store, s, ref, sheet, row):
     return result
 
 
-def _same_site(store, s):
-    if s["kind"] != "station":
-        return
-    site = s["fields"]["site"]["value"]
-    for f in s["fields"].values():
-        src = f.get("source", {})
-        if src.get("query"):
-            require(src.get("scope") == site, "已取数的范围与站点代号不一致，请另建项目")
-            continue
-        if not src.get("ref") or "!" not in src.get("location", ""):
-            continue
-        sheet = src["location"].rsplit("!", 1)[0]
-        data = files.read(store, s, src["ref"], runtime=True)
-        grid = data["tables"][sheet]
-        if not grid or grid[0].count("站点代号") != 1:
-            continue
-        import re
-
-        i = grid[0].index("站点代号")
-        n = int(re.search(r"\d+$", src["location"])[0])
-        require(
-            n >= 2 and len(grid[n - 1]) > i and model.display(grid[n - 1][i]) == model.display(site),
-            "绑定中存在不同站点代号，请先核对范围。切换站点建议新建项目。",
-        )
-
-
 def _transition(store, s, body, actor, db, chat):
     kind = body["kind"]
+    if kind == "definitionReview":
+        return confirmation.review(s, body, actor)
     if kind == "interview":
         return interviews.update(store, s, body, actor)
     if kind == "upload":
@@ -269,9 +249,10 @@ def modify(store, pid, body, actor):
         chat = assistant.prepare(s, body, actor)
 
     def update(data, db):
+        applications.pin_for_write(data)
         action = _transition(store, data, body, actor, db, chat)
-        if body["kind"] in ("fields", "bind", "bulk", "profile", "accept", "restore"):
-            _same_site(store, data)
+        if body["kind"] in ("fields", "bind", "bulk", "accept", "restore"):
+            applications.validate(store, data)
         model.resolve(data)
         return action
 
@@ -370,25 +351,37 @@ def download(store, s, actor, params):
                 for x in pg["items"]:
                     x["label"] = tags.get(x["id"], {}).get("label")
         return title + "-targets.xlsx", rubric.workbook([], targets=pages)
-    if what == "scenes":
-        return "scene-elements.xlsx", rubric.workbook(rubric.example_scenes(judge=True))
-    if what == "rubric":
-        return "elements-example.xlsx", rubric.workbook(rubric.example_rows())
-    if what == "probes":
-        return "probes-example.json", json.dumps(
-            rubric.example_probes(), ensure_ascii=False, indent=2
-        ).encode()
+    if what in ("scenes", "rubric", "probes"):
+        app = applications.for_state(s)
+        if app and app.delivery.samples:
+            samples = app.delivery.samples()
+            if what == "probes":
+                return "probes-example.json", json.dumps(
+                    samples[what], ensure_ascii=False, indent=2
+                ).encode()
+            return what + "-example.xlsx", rubric.workbook(samples[what])
+        if what == "rubric":
+            return "elements-template.xlsx", rubric.workbook([])
+        raise ValueError("该应用没有登记此样例")
+    # Older clients used the single, unqualified input-template route.
+    if what == "inputs":
+        app = applications.for_state(s)
+        templates = [e for e in app.delivery.exports if e.area == "inputs"] if app else []
+        require(len(templates) == 1, "请明确选择输入模板")
+        what = "ext." + templates[0].key
+    if what.startswith("ext."):
+        app = applications.for_state(s)
+        item = next((e for e in app.delivery.exports if "ext." + e.key == what), None) if app else None
+        require(item is not None, "当前应用没有此导出格式")
+        # Exporters never receive the holdout, credentials, interview queue or review records.
+        data = {"id": s["id"], "rev": s["rev"], "demo": s["demo"], **model.resolve(s)}
+        raw = item.render(deepcopy(data))
+        require(isinstance(raw, bytes) and 0 < len(raw) <= 64 * 1024 * 1024, "扩展交付内容无效")
+        return item.filename, raw
     if what == "profile":
         return title + "-bindings.json", json.dumps(
             bindings.template(s), ensure_ascii=False, indent=2
         ).encode()
-    if what == "inputs":
-        buf = BytesIO()
-        with ZipFile(buf, "w", ZIP_DEFLATED) as z:
-            for alias, name, specs in station.SHEETS:
-                sheet = specs if alias == "plan" else [station.SHEETS[0][2][0], *specs]
-                z.writestr(name + ".xlsx", station.sheet_bytes(name, sheet, blank=not s["demo"]))
-        return "station-inputs.zip", buf.getvalue()
     if what in ("report", "reportHtml"):
         require(assessor(s, actor), "需要评测权限")
         r = store.report(s["id"], params.get("id"))

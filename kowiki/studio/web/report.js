@@ -96,7 +96,7 @@ function setup() {
        [k, t, sub],
        i
      ) => `<article class="check-slot"><div class="pushrow"><div class="topic-letter">0${i + 1}</div>${s.checks[k] ? pill('已准备', 'green') : pill('缺少基准', 'amber')}</div><h3>${t}</h3><p>${sub}</p>
- <div class="actions">${review() ? btn('upload', '导入', 'upload', 'slim', k) : ''}${k !== 'gold' ? btn('file', '下载样表', 'download', 'slim', k) : ''}</div></article>`
+ <div class="actions">${review() ? btn('upload', '导入', 'upload', 'slim', k) : ''}${k === 'rubric' || (k === 'probes' && U.s.extension.samples) ? btn('file', '下载样表', 'download', 'slim', k) : ''}</div></article>`
    )
    .join('')}</div>
  <div class="actions">${review() ? btn('assessStart', '开始评测', 'play', 'primary') : U.info.demoUser ? btn('switch', '切换为演示审核人', 'swap', 'primary', 'reviewer') : ''}</div>
@@ -446,6 +446,18 @@ function comparison() {
    )
    .join('')}</article>`;
 }
+function appChecks(rep) {
+  if (!rep.applicationChecks?.length) return '';
+  const track = U.reportTab;
+  const rows = rep.applicationChecks.filter((x) => x.track === track);
+  if (!rows.length) return '';
+  return `<section class="card boxed app-checks"><h3>应用补充验收</h3>${rows
+    .map(
+      (x) =>
+        `<div class="history-row">${x.pass === null ? pill('待核', 'amber') : x.pass ? pill('通过', 'green') : pill('阻断', 'red')}<div><b>${esc(x.label)}</b><small>${esc(x.reason)}</small></div></div>`
+    )
+    .join('')}<small>单独判定，不重复计分。</small></section>`;
+}
 export function report() {
   if (!access())
     return `${titlebar('双轨评测', '对照与报告由独立审核人保管。')}<div class="blocked">${empty('需要审核权限', '提交当前工作稿后，请由审核人对照独立验收资料。', 'lock')}${btn('account', '账户与凭证', 'user')}</div>`;
@@ -454,7 +466,9 @@ export function report() {
     ? U.s.reports.length
       ? empty('正在读取评测记录…')
       : setup()
-    : context() + { delivery, ontology, diagnose: diagnosis, history: comparison }[U.reportTab]();
+    : context() +
+      { delivery, ontology, diagnose: diagnosis, history: comparison }[U.reportTab]() +
+      appChecks(rep);
   return (
     header() +
     `<div class="report-body scroll" data-scroll="report-${U.reportTab}-${rep?.id || 'start'}"><div class="report-limit">${body}</div></div>`
@@ -494,10 +508,10 @@ function setupRun() {
    .map((k) => {
      const v = selected[k];
      return `<div class="history-row"><div><b>${words[k]}</b><small>${v ? esc(v.name + ' · ' + (v.pages ? v.pages + ' 页' : v.count + ' 项')) : '未导入，本项会标为缺少覆盖'}</small></div>
-  ${k !== 'gold' ? btn('sample', '样表', 'download', 'link slim', k) : ''}${v ? ico('downloadDoc', 'file', '下载当前对照', v.ref) : ''}${btn('upload', v ? '换一版' : '导入', 'upload', 'slim', k)}</div>`;
+  ${k === 'rubric' || (k === 'probes' && U.s.extension.samples) ? btn('sample', '样表', 'download', 'link slim', k) : ''}${v ? ico('downloadDoc', 'file', '下载当前对照', v.ref) : ''}${btn('upload', v ? '换一版' : '导入', 'upload', 'slim', k)}</div>`;
    })
    .join('')}</div>
- <div class="pushrow"><small>要在同一页交代条件、动作和结果，可用同页组定位。</small>${btn('sample', '同页组样表', 'download', 'slim', 'scenes')}</div>
+ <div class="pushrow"><small>要在同一页交代条件、动作和结果，可用同页组定位。</small>${U.s.extension.samples ? btn('sample', '同页组样表', 'download', 'slim', 'scenes') : ''}</div>
  <div class="pushrow"><h3>受测文稿</h3>${btn('upload', '导入外部 PPTX', 'upload', 'slim', 'submission')}</div>
  <select name="submission" id="run-target" aria-label="受测文稿">${opts([['', '当前工作稿 · r' + U.s.rev], ...external.map((d) => [d.ref, d.name + ' · ' + d.ref])], U.submission || '')}</select>
  <div class="pushrow"><small>目录列出标题、代号、表格单元格和实际值，不预填标准答案。</small>${btn('targetCatalog', '要素定位表', 'download', 'slim')}</div>

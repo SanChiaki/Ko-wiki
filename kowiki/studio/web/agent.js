@@ -1,3 +1,5 @@
+import { reviewCard } from './journey.js';
+import { toolButtons } from './extensions.js';
 import { U, $, $$, act, btn, cut, empty, esc, ic, ico, navigate, pill, search, titlebar } from './ui.js';
 import {
   canTrace,
@@ -79,6 +81,7 @@ function dependencies() {
     ${modules.map(([k, v]) => `<div class="ag-version"><span>${esc(k)}</span>${pill(v, 'blue')}</div>`).join('') || '<p>项目尚未选择本体版本。</p>'}
     ${sel.candidate || sel.lock || sel.template ? `<small>${esc(sel.candidate ? '候选 · ' + sel.candidate : sel.lock ? '版本锁 · ' + sel.lock : '模板 · ' + sel.template)}</small>` : ''}
     </section>
+    ${reviewCard()}
     <section class="card"><h2>${ic('book', 18)}业务方法</h2>
     ${guidance.map((text) => `<p class="prose">${esc(text)}</p>`).join('')}
     ${
@@ -92,7 +95,7 @@ function dependencies() {
     </section>
     <section class="card"><h2>${ic('swap', 18)}工具与试算</h2>
       ${controls.length ? `<p>以下对象支持在当前项目中改变输入、预览影响。</p><div class="actions">${controls.map((k) => btn('trial', label(k), 'swap', 'slim', k)).join('')}</div>` : '<p>当前项目没有可用的试算入口。</p>'}
-      <small>本体中的函数和动作是能力定义。外部工具的接入状态由运行环境提供。</small>
+      ${s.tools.length ? `<small>已连接的只读工具</small><div class="actions">${toolButtons()}</div>` : '<small>当前身份和选版没有额外的工具预览。</small>'}
     </section>
   </aside>`;
 }

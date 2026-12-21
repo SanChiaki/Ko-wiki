@@ -1,0 +1,129 @@
+# 四个扩展接口 · Studio SDK v1
+
+底座提供注册、身份与项目隔离、版本检查、证据和评测引擎。业务团队在单独的代码仓中实现 Agent，通过 `kowiki.studio.sdk` 注册。一个进程可装入多个应用。每台 Studio 服务使用启动时的注册表，各项目只选择其中一个应用版本。
+
+| 业务团队要做的事 | 接口 | 底座负责什么 |
+| --- | --- | --- |
+| 定义 Agent、业务问题与本体、字段、推导和解释 | `Application` | 建项目，锁定应用版本，按范围绑定资料，呈现定义、本体和运行结果 |
+| 提供计算与绘图 | `Tool` | 匹配当前模块的计算函数，限制项目和身份，校验版本并留回执 |
+| 改造工作台 | `UI` | 装入受信任的界面模块和样式，切换应用时注销按钮与样式 |
+| 定义输出和验收要求 | `Delivery`、`Export`、`Check` | 生成可编辑稿和血缘，提供额外下载入口，对两条评测结论分别施加约束 |
+
+## 最小可运行的企业入口
+
+复制下面程序到企业仓的 `run.py`。示例取一个批次的份数，估算一式两份的印量。目标是把四处扩展都跑一次。程序从明确指定的底座源码目录加载 SDK。正式启动另需在执行前核验受信的提交、发行包摘要和文件清单。
+
+```python
+import sys
+from pathlib import Path
+
+source = Path(sys.argv[1]).resolve(strict=True)
+sys.path.insert(0, str(source))
+from kowiki.studio import sdk
+
+
+def init(store, pid, name, demo):
+    s = sdk.empty(pid, name, "orders", demo)
+    s["selection"] = {"template": "orders@1.0.0"}
+    s["modules"]["order"] = {
+        "module": "order", "version": "1.0.0",
+        "objects": {"Lot": {"properties": {
+            "count": {"type": "integer"}, "total": {"type": "integer"}
+        }}},
+        "functions": [{"id": "copies", "kind": "calculation",
+                       "reads": ["Lot.count"], "returns": "Lot.total"}]
+    }
+    s["fields"]["count"] = {
+        "label": "份数", "value": 7 if demo else None, "type": "integer",
+        "unit": "份", "min": 0, "object": "order.Lot"
+    }
+    return s
+
+
+def copies(values):
+    sdk.require(type(values["count"]) is int, "请先核实份数")
+    return values["count"] * 2
+
+
+def derive(facts):
+    count = facts["count"]
+    value = count["value"]
+    facts["total"] = {
+        "label": "印量", "value": copies({"count": value}) if value is not None else None,
+        "object": "order.Lot", "parents": ["count"], "unit": "张",
+        "scope": count["scope"], "kind": "calculation", "logic": "每份打印两张",
+        "verified": count["verified"], "pending": value is None, "evidence": []
+    }
+
+
+def build(s):
+    page = sdk.page("order", "印量核对")
+    sdk.add(page, "total", "印量", "{{total}} 张", 64, 96, 560, 80)
+    return [page]
+
+
+def review(context):
+    facts = context["facts"]
+    if not context["trusted"] or facts["total"]["pending"]:
+        return [sdk.Check("核对印量", None, "需要已绑定的工作稿和输入。")]
+    ok = facts["total"]["value"] == 2 * facts["count"]["value"]
+    return [sdk.Check("核对印量", ok, "按每份两张核对。")]
+
+
+app = sdk.Application(
+    "orders", "印量核对", "1.0.0", init, derive,
+    sdk.Delivery(build, evaluate=review, exports=(
+        sdk.Export("print", "印量文本", "当前输入的计算结果", "copies.txt",
+                   lambda work: sdk.display(work["facts"]["total"]["value"]).encode()),
+    )),
+    demo="印量核对 · 合成",
+    tools=(sdk.Tool("order.copies@1.0.0", "复算印量",
+                    lambda f: {"count": f["count"]["value"]}, copies),),
+    ui=sdk.UI(assistant="印量助手", panel="核对", diagrams=(),
+              module=b"""export function mount(api) {
+                return {panel: () => '<article class="card">Total ' +
+                  api.esc(api.display(api.state().facts.total.value)) + '</article>'};
+              }"""),
+)
+raise SystemExit(sdk.run(sdk.Registry(app, examples=False), sys.argv[2:]))
+```
+
+```sh
+# 用已装好底座依赖的解释器。CORE 指向含 kowiki 的目录。
+W="$(mktemp -d)"
+"$PY" -I -B run.py "$CORE" studio serve --dir "$W" --demo
+```
+
+在「工作台 → 核对」看印量，在参数表里点「复算印量」，在「导出」取文本。`--demo` 只用于隔离演练。正式项目执行 `studio create --dir "$W" --id batch --name 批次 --type orders` 并逐人签发访问凭证。在生产项目中还应为印量单位、来源、反例及交付物单独建立验收用例。
+
+## 接口约定
+
+### 1　应用与版本
+
+- 构造 `Registry(*apps, examples=False)` 只装入指定应用和通用工作台。默认额外装入盘点示例。项目文件、模型回复和 HTTP 请求只能提交已登记标识。应用代码和界面资源与宿主具有同等信任级别，需经过代码评审。这里没有第三方插件沙箱。
+- 应用初始化签名为 `init(store, pid, name, demo=...)`。用 `sdk.empty` 起步，`modules` 放模块，`methods` 放选定方法，`questions` 放交付问题和验收条件，`fields` 放输入，`selection` 记录业务选版。`demo=False` 应从空业务事实起步。真实学习请先走候选及发布流程。
+- `derive(facts)` 在本次推导的副本里追加带依赖和依据的结果。缺失量用 `None` 与待核标记表示。保存或出稿前通过 `validate(store, s)` 检查业务范围，`profile(s, template)` 提供跨表取数配置，`scope` 指定范围字段。可选 `reply(s, text, page)` 提供本地推演，返回答复和待确认提案，或交由底座继续处理。
+- 软件提交、SDK 主版本、应用版本以及本体和业务方法选版分别固定。变更会影响用户结果的规则、工具或模板时提升相应版本并回放。更换应用版本需先在备份上迁移和验证，或让旧工作区继续使用原入口。`legacy=("orders@1.0.0",)` 仅接受该模板明确声明的早期无应用锁快照。首次修改在新修订写入锁，不重写旧修订。
+- 编程接口通过 `with apps.activate():` 限定有效范围，使用 `sdk.create_project`、`sdk.project_state`、`sdk.update_project`、`sdk.resolve` 等调用。命令行和服务用 `sdk.run`。切勿依赖某个请求设置的全局变量。
+
+### 2　工具与动作
+
+- `Tool(binding, label, load, calculate, allowed=None)` 对应完整的 `模块.函数@模块版本`。只有当前本体中带返回属性的 `calculation` 可预览。用户要有项目权限和设计人或审核人身份，并通过可选的 `allowed(actor, project_id)`。底层使用 `Host.tools`，函数输入、输出仍按本体检查。
+- 工作台只提交 `rev`、`capability` 和当前项目的 `target`。`load(facts)` 从本次已保存的项目读取可信参数，`calculate(operands)` 返回值或图元。模型只能建议，用户选择后才运行。并发换版或权限变化时丢弃结果，回执登记输入、结果摘要和版本。回执可由执行人或项目审核人查看。
+- 连接外部系统时，适配器还须负责真实对象授权、单位、远端版本与超时。若远端数据会独立换版，在适配器内复核远端快照。预览不得产生业务写入。采用或写入由审批后的 `Host.dispatch` 单独负责，保留幂等与审计记录。
+
+### 3　工作台
+
+- `UI` 可配置助手名、提示、指标、画布类型、初始页、默认血缘、扩展页签与讲解。静态 JS/CSS 以审过的字节在启动时登记，每个文件最多 1 MiB。依据应用与内容摘要生成可寻址的路径。这些文件如同网页静态代码，请勿嵌入凭证或项目数据。
+- ES 模块导出 `mount(api)`，返回 `panel()`、`tour()`、`actions`、`keydown(event, view)` 和 `dispose()` 中需要的成员。声明面板或讲解时对应渲染函数必需。用 `api.state()` 读取当前身份可见的工作数据，`api.esc` 转义动态文本，`api.btn` 绑定受控动作，`api.navigate` 导航。新增事件名不得覆盖已有命令。切换项目时释放自行创建的事件监听器。
+- 没有扩展面板的应用，仍可从「参数表」使用已授权的工具。通用页面编辑、对话、血缘、知识、图谱、DORA、确认记录与评测继续由底座维护。
+
+### 4　输出和验收
+
+- `Delivery.build(s)` 返回原生可编辑页面。用 `sdk.page / add / wire` 定义图元、绑定占位符和 `deps`。`Export` 回调收到经过选择的工作稿数据，返回字节。`area="inputs"` 放到资料入口。`area="export"` 放到导出入口。使用 `ext.<key>` 命名，单件上限 64 MiB。
+- `Delivery.evaluate(context)` 返回 `Check` 列表。每条指定 `delivery` 或 `ontology`，提供结论与理由。失败项阻断对应轨道，待核项令通过状态降为未完成。不能篡改基础分或覆盖已有阻断。没有确认关联的外部稿不可引用项目事实冒充稿面内容。`samples` 只为隔离示例生成回归对照。
+- 用 `sdk.score` 和 `sdk.report_html` 验证结果。报告记录 SDK 应用锁与评测口径，口径变化后应建立新基线。不要把模拟数据、自评分、缺少独立原稿的结果视为验收签字。
+
+## 合并与回滚
+
+底座镜像只接收上游代码。企业代码、发行锁、Agent 回归和工具适配在另一仓管理。每次升级先核对移交包与镜像 SHA，再用只读运行目录跑企业用例。失败时保留旧锁、旧部署和原工作区。升级需要迁移数据时，在副本上迁移并留存回滚快照。身份凭据、工作区、原件、评测集和业务发布库均不进入源码仓。

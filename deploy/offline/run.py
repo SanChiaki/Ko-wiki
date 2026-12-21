@@ -61,9 +61,7 @@ def verify():
     for name, digest in manifest["files"].items():
         f = (ROOT / name).resolve()
         require(
-            f.is_relative_to(ROOT)
-            and f.is_file()
-            and hashlib.sha256(f.read_bytes()).hexdigest() == digest,
+            f.is_relative_to(ROOT) and f.is_file() and hashlib.sha256(f.read_bytes()).hexdigest() == digest,
             "缺失或改动的文件　" + name,
         )
     extras = [
@@ -130,7 +128,7 @@ def install(path, *, root=ROOT):
             exe,
             "-B",
             "-c",
-            "from kowiki.studio import deck, server, station; import sqlite3; assert sqlite3.connect(':memory:').execute(\"select json_valid('{}')\").fetchone()==(1,)",
+            "from kowiki.studio import deck, server, sdk; import sqlite3; assert sqlite3.connect(':memory:').execute(\"select json_valid('{}')\").fetchone()==(1,)",
         ],
         cwd=root / "source",
     )

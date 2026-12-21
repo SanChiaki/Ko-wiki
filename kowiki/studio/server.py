@@ -20,6 +20,7 @@ from . import (
     projects,
     scenarios,
     service,
+    tooling,
     visual,
 )
 from .cli import DEMO_USERS
@@ -34,6 +35,7 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(self, store, port=0, *, demo=False, origin=None, render_local=False):
+        self.registry = applications.current()
         self.store = store
         self.demo = demo
         self.origin = origin
@@ -92,6 +94,10 @@ class Handler(BaseHTTPRequestHandler):
             raise Forbidden("Host 不在服务允许范围内")
         if not url.path.startswith("/api/"):
             require(self.command == "GET", "只读资源")
+            # Only host-declared bytes are addressable, never a directory or path from the project.
+            if url.path in self.server.registry.assets:
+                mime = "text/javascript" if url.path.endswith(".js") else "text/css"
+                return self._send(200, mime + "; charset=utf-8", self.server.registry.assets[url.path])
             file = WEB / ("index.html" if url.path == "/" else url.path.lstrip("/"))
             if (
                 file.parent != WEB
@@ -134,9 +140,20 @@ class Handler(BaseHTTPRequestHandler):
         listing = store.projects()
         actor = self._actor(listing)
         if not write and url.path == "/api/info":
+            visible = []
+            unavailable = 0
+            for row in listing:
+                if not actor.allows(row["project"]):
+                    continue
+                pin, template = row.pop("app"), row.pop("template")
+                if applications.is_compatible(row["kind"], json.loads(pin) if pin else None, template):
+                    visible.append(row)
+                else:
+                    unavailable += 1
             return self._json(
                 {
-                    "projects": [p for p in listing if actor.allows(p["project"])],
+                    "projects": visible,
+                    "unavailable": unavailable,
                     "name": actor.name,
                     "role": actor.role,
                     "applications": applications.choices(),
@@ -160,6 +177,13 @@ class Handler(BaseHTTPRequestHandler):
         if write and op == "op":
             return self._json(service.modify(store, pid, body, actor))
         s = store.get(pid, int(body["rev"]) if not write and body.get("rev") else None)
+        applications.for_state(s)
+        if write and op == "tool":
+            return self._json(
+                tooling.preview(store, s, body, actor, reauthorize=lambda: self._actor(store.projects()))
+            )
+        if not write and op == "receipt":
+            return self._json(tooling.receipt(store, pid, body["id"], actor))
         if write and op == "trial":
             return self._json(scenarios.trial(s, body))
         if write and op == "previewBindings":
@@ -212,7 +236,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
-            self._route()
+            with self.server.registry.activate():
+                self._route()
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             pass
         except Forbidden as e:

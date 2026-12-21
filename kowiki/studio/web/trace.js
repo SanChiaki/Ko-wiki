@@ -187,7 +187,7 @@ function detail(t) {
 }
 function ensure() {
   if (!Object.hasOwn(U.s.trace, U.trace)) {
-    const t = U.s.trace['materials/meters'] || traces().find((t) => t.direct.length) || traces()[0];
+    const t = U.s.trace[U.s.extension.trace] || traces().find((t) => t.direct.length) || traces()[0];
     U.trace = t?.id || '';
   }
 }

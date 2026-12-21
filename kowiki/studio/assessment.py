@@ -7,10 +7,10 @@ from copy import deepcopy
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import deck, fidelity, files, model, rubric, visual
-from .store import encode
+from . import applications, deck, fidelity, files, model, rubric, visual
+from .store import encode, short
 
-VERSION = "studio-1.5"
+VERSION = "studio-1.6"
 WEIGHTS = {"elements": 65, "fidelity": 25, "evidence": 10}
 
 
@@ -28,12 +28,12 @@ def install(store, s, doc):
     s["checks"][role] = spec
 
 
-def seed(store, s):
+def seed(store, s, samples):
     """Explicitly labeled self-regression reference, never an independent customer oracle."""
-    rows = rubric.example_rows()
+    rows = samples["rubric"]
     for name, role, raw in [
         ("合成要素表.xlsx", "rubric", rubric.workbook(rows)),
-        ("独立能力用例.json", "probes", encode(rubric.example_probes()).encode()),
+        ("独立能力用例.json", "probes", encode(samples["probes"]).encode()),
         ("初始版式基线.pptx", "gold", deck.powerpoint(s)),
     ]:
         install(store, s, files.register(store, s, name, raw, role))
@@ -196,8 +196,11 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
     onto = ontology_report(s, probes, threshold)
     diagnosis = differential(s, data, elements["rows"], onto, trusted)
     contract = {k: v["sha"] for k, v in checks.items() if k in ("rubric", "probes", "gold")}
-    basis = fingerprint([VERSION, contract, WEIGHTS, alignment, threshold, rendering])
-    return {
+    app = applications.for_state(s)
+    pin = app.pin() if app else None
+    basis = fingerprint([VERSION, contract, WEIGHTS, alignment, threshold, rendering, pin])
+    report = {
+        "application": pin,
         "engine": VERSION,
         "basis": basis,
         "target": target,
@@ -228,6 +231,42 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
             "regression": bool(gold and gold["sha"] == s["baseline"].get("synthetic")),
         },
     }
+
+    if app and app.delivery.evaluate:
+        # No files, credentials, history, reference answers or mutable base scores cross this boundary.
+        graph, agent = model.definition_views(s)
+        context = {
+            "pages": pages,
+            "trusted": trusted,
+            "trace": traces,
+            "graph": graph,
+            "agent": agent,
+            "facts": data["facts"] if trusted else {},
+        }
+        _extra_checks(report, app.delivery.evaluate(deepcopy(context)))
+    return report
+
+
+def _extra_checks(report, checks):
+    """Additional restrictions never turn a failed or incomplete built-in verdict into a pass."""
+    require(isinstance(checks, (list, tuple)) and len(checks) <= 200, "应用评测须返回检查项列表")
+    results = []
+    for item in checks:
+        require(
+            isinstance(item, applications.Check)
+            and item.track in ("delivery", "ontology")
+            and (item.passed is None or type(item.passed) is bool),
+            "应用评测判定无效",
+        )
+        name, reason = short(item.label, 140), short(item.reason, 1500)
+        results.append({"label": name, "track": item.track, "pass": item.passed, "reason": reason})
+        track = report[item.track]
+        if item.passed is False:
+            track["blockers" if item.track == "delivery" else "critical"].append(name + " · " + reason)
+            track["state"] = "blocked"
+        elif item.passed is None and track["state"] == "pass":
+            track["state"] = "incomplete"
+    report["applicationChecks"] = results
 
 
 # Fixed family weights keep a long list of type checks from swamping decision behaviour.

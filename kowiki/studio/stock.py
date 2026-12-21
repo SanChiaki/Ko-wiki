@@ -186,3 +186,38 @@ def build(s):
     )
     deck.add(p, "boundary", "适用边界", s["guidance"], 68, 613, 1140, 64, size=19, color=deck.GRAY)
     return [p]
+
+
+def profile(s, result):
+    result["inputs"]["inventory"] = "inventory@1"
+    result["rules"] = [
+        {
+            "key": k,
+            "mapping": {
+                "input": "inventory",
+                "sheet": "data",
+                "op": "single",
+                "field": label,
+                "where": {"批次": "$scope"},
+                "unit": "件",
+            },
+        }
+        for k, label in FIELDS.items()
+    ]
+    return result
+
+
+def application():
+    from .applications import Application, Delivery
+
+    return Application(
+        "stock",
+        "盘点复核",
+        "1.0.0",
+        init,
+        derive,
+        Delivery(build),
+        profile=profile,
+        demo="D01 · 盘点复核",
+        legacy=("stock@1.0.0",),
+    )
