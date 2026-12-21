@@ -228,7 +228,10 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         else ("incomplete" if used < 100 or overlap else "failed" if substandard else "pass")
     )
     probes = checks.get("probes", {}).get("rows", [])
-    onto = ontology_report(s, probes, threshold)
+    graph = model.ontology(s)
+    onto = ontology_report(s, probes, threshold, graph=graph)
+    # Labels are presentation metadata. Never mix them with raw comparative scores.
+    readings = {str(i): label for i, row in enumerate(onto["rows"]) if (label := _describe_probe(graph, row))}
     diagnosis = differential(s, data, elements["rows"], onto, trusted)
     contract = {k: v["sha"] for k, v in checks.items() if k in ("rubric", "probes", "gold")}
     app = applications.for_state(s)
@@ -254,6 +257,7 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         "sources": contract,
         "demo": s["demo"],
         "ontology": onto,
+        **({"probeReadings": readings} if readings else {}),
         "diagnosis": diagnosis,
         "delivery": {
             **({"composition": layout} if layout else {}),
@@ -378,7 +382,7 @@ def _describe_probe(graph, row):
                 parts.append("必填" if spec.get("required") else "选填")
             return "、".join(parts)
 
-        row["reading"] = {
+        return {
             "expected": title
             + "（"
             + (describe(row["expected"].get(row["field"], {})) or "存在该属性")
@@ -388,19 +392,18 @@ def _describe_probe(graph, row):
     elif kind == "link":
         role = {"input": "输入", "output": "输出", "dependsOn": "依赖"}.get(row["role"], row["role"])
         expected = f"{label(row['start'])} → {label(row['end'])}（{role}）"
-        row["reading"] = {"expected": expected, "actual": expected if row["pass"] else row["actual"]}
+        return {"expected": expected, "actual": expected if row["pass"] else row["actual"]}
     elif kind == "question":
-        row["reading"] = {
+        return {
             "expected": label(row["expected"]),
             "actual": label(row["actual"]) if isinstance(row["actual"], str) else "缺少关联对象",
         }
 
 
-def ontology_report(s, probes, threshold):
-    graph = model.ontology(s)
+def ontology_report(s, probes, threshold, *, graph=None):
+    if graph is None:
+        graph = model.ontology(s)
     rows = rubric.run_probes(s, probes)
-    for row in rows:
-        _describe_probe(graph, row)
     report = summary(rows)
     coverage = []
     for name, weight, kinds in GROUPS:

@@ -236,6 +236,10 @@ function sceneInfo(index) {
  <small>点开条目查看判定明细。这里汇总已有要素，不重复计分。</small></div>`
   );
 }
+function withReading(group, row, index) {
+  const reading = group === 'ontology' && r().probeReadings?.[index];
+  return reading ? { ...row, reading } : row;
+}
 function ruleTable(group) {
   let data = group === 'ontology' ? r().ontology : r().delivery[group];
   const ontology = group === 'ontology',
@@ -251,7 +255,7 @@ function ruleTable(group) {
       'score'
     );
   const rows = all
-    .map((v, i) => ({ ...v, i }))
+    .map((v, i) => ({ ...withReading(group, v, i), i }))
     .filter((v) => !U.family || !ontology || v.family === U.family)
     .filter((v) => !U.onlyFail || !v.pass)
     .sort((a, b) => (a.pass ?? -1) - (b.pass ?? -1) || b.critical - a.critical || b.deduction - a.deduction);
@@ -294,7 +298,7 @@ function judging(row) {
 function rowInfo(arg) {
   const [g, id] = arg.split('/');
   const data = g === 'ontology' ? r().ontology : r().delivery[g];
-  const row = data.rows[+id];
+  const row = withReading(g, data.rows[+id], +id);
   const out = row.object || row.start || row.decision;
   modal(
     row.label,

@@ -203,7 +203,12 @@ def readable(r):
                 for v in o["coverage"]
             ],
         ),
-        tests(o["rows"]),
+        tests(
+            [
+                {**row, "reading": r.get("probeReadings", {}).get(str(i), row.get("reading", {}))}
+                for i, row in enumerate(o["rows"])
+            ]
+        ),
         "<h3>单一条件变化时，判断是否随之改变</h3>",
         "<p>每组只改变一项输入，期望结果应不同。对照重用上表的独立用例，不重复加减分。</p>",
         table(
