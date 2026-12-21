@@ -1,0 +1,29 @@
+[Unit]
+Description=Ko-wiki Studio pilot (loopback)
+After=network.target
+ConditionPathExists=/etc/ko/studio.env
+
+[Service]
+Type=simple
+User=kowiki
+Group=kowiki
+WorkingDirectory=/opt/ko/ko-runtime/source
+StateDirectory=ko-studio
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=/etc/ko/studio.env
+ExecStart=/opt/ko/venv/bin/python -I -B /opt/ko/ko-runtime/ops/serve.py
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=120s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ko-studio
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

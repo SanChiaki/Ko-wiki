@@ -21,11 +21,21 @@ class Host:
         self.actions = dict(actions or {})
 
     @staticmethod
-    def _binding(table, catalog, key):
+    def binding_ref(catalog, key):
         module = key.split(".")[0]
-        ref = f"{key}@{catalog.modules[module]['version']}"
+        return f"{key}@{catalog.modules[module]['version']}"
+
+    @staticmethod
+    def _binding(table, catalog, key):
+        ref = Host.binding_ref(catalog, key)
         require(callable(table.get(ref)), f"宿主未登记 {ref}")
         return table[ref]
+
+    def tools(self, catalog, *, allowed, load, current, record):
+        """Offer the model only bound calculations, never checks or actions."""
+        from .tools import ReadOnlyTools
+
+        return ReadOnlyTools(self, catalog, allowed=allowed, load=load, current=current, record=record)
 
     def calculate(self, catalog, name, facts):
         require(name in catalog.functions, f"当前版本没有函数 {name}")

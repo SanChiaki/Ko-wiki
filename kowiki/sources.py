@@ -7,13 +7,52 @@ import re
 from collections import Counter
 from io import BytesIO, StringIO
 from pathlib import Path
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 
 from . import registry
 from .ontology import require, text
 
 ROLES = ("input", "history", "reference")
 FORMATS = (".xlsx", ".pptx", ".csv", ".md", ".txt")
+
+
+LIMIT = 24 * 1024 * 1024
+
+
+def inspect_package(raw, ext):
+    require(0 < len(raw) <= LIMIT, "文件须在 24 MB 以内")
+    if ext not in (".xlsx", ".pptx"):
+        return
+    try:
+        with ZipFile(BytesIO(raw)) as z:
+            members = z.infolist()
+            require(
+                len(members) <= 5000 and sum(i.file_size for i in members) <= 130 * 1024**2,
+                "解压后的文件太大或条目过多",
+            )
+            require(len(set(z.namelist())) == len(members), "文件包含重名内容")
+            key = "ppt/presentation.xml" if ext == ".pptx" else "xl/workbook.xml"
+            require(key in z.namelist(), "文档类型与扩展名不符")
+            for item in members:
+                require(
+                    not item.flag_bits & 1 and "vbaproject" not in item.filename.lower(),
+                    "不支持加密文件或宏",
+                )
+                if item.filename.endswith((".xml", ".rels")):
+                    xml = z.read(item)
+                    require(b"<!DOCTYPE" not in xml and b"<!ENTITY" not in xml, "不支持自定义实体")
+                if re.match(r"xl/worksheets/sheet\d+\.xml$", item.filename):
+                    bounds = re.search(rb'<dimension [^>]*ref="(?:\w+:)?([A-Z]+)(\d+)"', xml)
+                    if bounds:
+                        col = 0
+                        for b in bounds[1]:
+                            col = col * 26 + b - 64
+                        require(
+                            col <= 1600 and int(bounds[2]) <= 200000 and col * int(bounds[2]) <= 3000000,
+                            "表格使用范围过大，请删除空白行列或分批导入",
+                        )
+    except (BadZipFile, RuntimeError, KeyError) as e:
+        raise ValueError("请提供可读取的 Office 文件") from e
 
 
 def fingerprint(data) -> str:
@@ -124,11 +163,18 @@ class Sources:
         self.cache = {}
 
     def add(self, path, ref, role):
+        return self._register(path.read_bytes, path.suffix.lower(), ref, role)
+
+    def import_snapshot(self, source, ref, alias):
+        """Copy a verified immutable snapshot, rebinding its reference in this project only."""
+        entry, data = source.blob(ref)
+        return self._register(lambda: data, entry["format"], alias, entry["role"])
+
+    def _register(self, read_bytes, suffix, ref, role):
         versioned(ref)
         require(role in ROLES, f"未知资料角色 {role}")
-        suffix = path.suffix.lower()
         require(suffix in FORMATS, f"不支持该文件类型 {suffix}")
-        data = path.read_bytes()
+        data = read_bytes()
         sha = registry.digest(data)
         entry = {"project": self.project, "ref": ref, "role": role, "format": suffix, "sha256": sha}
         target = self.folder / "blobs" / sha
@@ -151,14 +197,22 @@ class Sources:
                 and text(sha) and re.fullmatch("[0-9a-f]{64}", sha), f"资料登记不一致 {ref}")
         return entry
 
+    def blob(self, ref):
+        """Always check registration and bytes, even if decoded data was cached."""
+        entry = self.metadata(ref)
+        return entry, self._read_blob(entry)
+
+    def _read_blob(self, entry):
+        raw = (self.folder / "blobs" / entry["sha256"]).read_bytes()
+        require(registry.digest(raw) == entry["sha256"], f"资料快照已变化 {entry['ref']}")
+        return raw
+
     def get(self, ref, *, runtime=False):
         versioned(ref)
         entry = self.cache[ref][0] if ref in self.cache else self.metadata(ref)
         require(not runtime or entry["role"] != "history", f"出稿不能使用历史交付件 {ref}")
         if ref not in self.cache:
-            sha = entry["sha256"]
-            blob = (self.folder / "blobs" / sha).read_bytes()
-            require(registry.digest(blob) == sha, f"资料快照已变化 {ref}")
+            blob = self._read_blob(entry)
             try:
                 data = _decode(blob, entry["format"])
             except (BadZipFile, KeyError, csv.Error, ValueError, SyntaxError) as exc:

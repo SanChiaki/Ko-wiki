@@ -21,3 +21,30 @@ jobs:
       - run: python3 -m kowiki wiki --root kowiki/tests/fixtures/mini index --check
       - run: mkdir -p /tmp/dora/cards && cp kowiki/dora/example-cabinet-reuse.yaml /tmp/dora/cards/cabinet-reuse.yaml && python3 -m kowiki dora check --dir /tmp/dora
       - run: python3 -m kowiki wiki --root kowiki/tests/fixtures/mini dashboard --no-record -o /tmp/dashboard.html
+      - name: Build and exercise the offline distribution
+        run: python3 -I -B deploy/build_offline.py --ref "$GITHUB_SHA" --out dist
+      - name: Verify the extracted release and rebuild without a package index
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c *.sha256)
+          python3 -I -B -m zipfile -e dist/*.zip "$RUNNER_TEMP/first"
+          cd "$RUNNER_TEMP"/first/Ko-wiki-*
+          sha256sum -c SHA256SUMS.txt
+          python3 -I -B -m zipfile -e Ko-wiki-运行包.zip .
+          python3 -I -B ko-runtime/run.py verify
+          test "$(cat ko-runtime/REVISION)" = "$GITHUB_SHA"
+          diff -r --exclude=__pycache__ ko-runtime/source/kowiki "$GITHUB_WORKSPACE/kowiki"
+          cache="$PWD/ko-runtime/wheels"
+          cd "$GITHUB_WORKSPACE"
+          python3 -I -B deploy/build_offline.py --ref "$GITHUB_SHA" --wheelhouse "$cache" --out "$RUNNER_TEMP/replay"
+          cmp dist/*.zip "$RUNNER_TEMP"/replay/*.zip
+      - name: Attach the verified main-branch distribution
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ko-wiki-offline-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0

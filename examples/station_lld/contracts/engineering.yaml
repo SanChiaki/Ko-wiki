@@ -1,0 +1,59 @@
+# 仅用于局部示例。没有服务地址、凭据或可执行指令。
+module: engineering
+objects:
+  Sector:
+    label: 站点扇区与设计版本
+    identity: 项目内的站点、扇区、设计版次
+    properties:
+      scope: {type: object, label: 站点扇区与版本}
+      path: {type: array, label: 有序且带单位的已核路径段}
+      mounts: {type: object, label: 杆号与挂载清单}
+      ports: {type: array, label: 有向端口对}
+  Preview:
+    label: 工程预览
+    properties:
+      distance: {type: number, unit: m, label: 沿给定路径的长度}
+      elevation: {type: object, label: 抱杆示意图}
+      circuit: {type: object, label: 天线连接图}
+    functions: [path-length, mount-view, port-view]
+  Adoption:
+    label: 是否将本次预览纳入项目稿
+    role: decision
+    properties:
+      artifact: {type: string, required: true, label: 预览包内容摘要}
+    functions: [same-snapshot]
+    actions: [adopt]
+  Draft:
+    label: 交付草稿
+    properties:
+      artifact: {type: string, label: 已采用的预览包摘要}
+links:
+  - {name: source, from: Sector, to: Preview, label: 生成预览, role: output}
+  - {name: basis, from: Preview, to: Adoption, label: 提供核对依据}
+  - {name: reflected-in, from: Adoption, to: Draft, label: 写入项目草稿, role: output}
+functions:
+  - id: path-length
+    kind: calculation
+    reads: [Sector.scope, Sector.path]
+    returns: Preview.distance
+    statement: 仅计算明确给定的有序路径分段长度，单位为米。不得代替其他距离口径。
+  - id: mount-view
+    kind: calculation
+    reads: [Sector.scope, Sector.mounts]
+    returns: Preview.elevation
+    statement: 从挂载关系得到指定扇区的抱杆示意图，返回节点和关联，不改动工程系统。
+  - id: port-view
+    kind: calculation
+    reads: [Sector.scope, Sector.ports]
+    returns: Preview.circuit
+    statement: 只对给定端口映射进行布局，不推测缺失连线。
+  - id: same-snapshot
+    kind: check
+    statement: 预览必须对应当前有效输入、允许的工具版本和被确认的摘要。
+actions:
+  - id: adopt
+    does: 把已复核的预览摘要加入项目交付稿。
+    uses: [Preview]
+    criteria: [same-snapshot]
+    edits: [Draft.artifact]
+    outputs: [draft-entry]
