@@ -48,12 +48,14 @@ const options = () => Object.values(space().items).filter((r) => r.kind === 'opt
 const live = () => !!(U.graphHost && $('#builder-graph') && U.s);
 const activeTrial = () => space().gates.trial || '';
 const caseOptions = () => [
-  ...[...space().attempts]
-    .reverse()
-    .map((t) => [
-      t.id,
-      (t.id === activeTrial() ? '本版试做' : '旧版试做') + ' · ' + t.scope + ' · r' + t.rev,
-    ]),
+  ...[...space().attempts].reverse().flatMap((t) => {
+    const label = (t.id === activeTrial() ? '本版试做' : '旧版试做') + ' · ' + t.scope + ' · r' + t.rev;
+    if (!t.variant) return [[t.id, label]];
+    const variants = [...t.presentations].sort(
+      (a, b) => Number(b.id === t.variant) - Number(a.id === t.variant)
+    );
+    return variants.map((v) => [v.id === t.variant ? t.id : t.id + '|' + v.id, label + ' · ' + v.name]);
+  }),
   ...space()
     .groups.filter((g) => g.key.startsWith('case-'))
     .map((g) => [g.key, '历史项目 · ' + g.key.slice(5)]),
@@ -334,7 +336,8 @@ function traceObject(id) {
 async function openTrace(token) {
   const t = U.s.trace[token];
   if (!t || U.s.kind !== 'trial') return;
-  B.selected = U.s.ref;
+  B.selected = U.s.ref.split('|')[0];
+  B.trialEdition = U.s.variant || '';
   B.page = t.page - 1;
   B.token = token;
   await B.go(3);

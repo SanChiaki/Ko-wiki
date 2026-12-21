@@ -1,7 +1,7 @@
+import { layoutChecks } from './delivery-view.js';
 import {
   U,
   $,
-  $$,
   btn,
   ico,
   ic,
@@ -24,9 +24,7 @@ import {
   titlebar,
   modal,
   close,
-  navigate,
   toast,
-  op,
   query,
   call,
   download,
@@ -80,7 +78,7 @@ const bar = (s, cls = '') =>
   `<div class="meter ${cls}"><div style="width:${Math.max(0, Math.min(100, s || 0))}%"></div></div>`;
 const percent = (s) => (s == null ? '未测' : fmt(s) + '%');
 const chooseReport = (x) =>
-  `r${x.rev}　${x.alignment === 'index' ? '按页码' : x.alignment === 'content' ? '按内容' : '评测'}　${date(x.time)}　${cut(x.target, 22)}`;
+  `r${x.rev}　${x.alignment === 'index' ? '按页码' : x.alignment === 'content' ? '按内容' : x.alignment === 'definition' ? '按交付定义' : '评测'}　${date(x.time)}　${cut(x.target, 22)}`;
 const access = () => review() || U.s.demo;
 function setup() {
   const s = U.s;
@@ -136,6 +134,7 @@ function context() {
     d = a.delivery;
   const msg = [
     a.demo ? '合成示例' : '',
+    d.alignment === 'definition' ? '按所选交付定义逐页核对，无原稿还原分' : '',
     d.regression ? '初始稿版式回归，不能替代独立客户验收' : '',
     d.trainingOverlap ? '参照与学习或输入资料重复，只计回归观察，需另备独立对照' : '',
     !d.trusted ? '外部文稿没有可信血缘' : '',
@@ -152,9 +151,12 @@ function summary(kind) {
     ? Object.entries(a.factors).map(([k, v]) => ({
         k,
         score: v,
-        name: types[k],
+        name: k === 'fidelity' && a.alignment === 'definition' ? '编排与样式' : types[k],
         weight: a.weights[k],
-        hint: k === 'fidelity' ? a.pages.length + ' 组页面' : a[k].passed + ' / ' + a[k].total + ' 通过',
+        hint:
+          k === 'fidelity'
+            ? a.pages.length + (a.alignment === 'definition' ? ' 页核对' : ' 组页面')
+            : a[k].passed + ' / ' + a[k].total + ' 通过',
       }))
     : a.coverage.map((g, i) => ({ ...g, k: i, hint: g.passed + ' / ' + g.count + ' 通过' }));
   const other = r()[delivery ? 'ontology' : 'delivery'];
@@ -191,7 +193,7 @@ function summary(kind) {
  ${missing?.length ? tip('覆盖缺口　' + missing.join('、'), 'warn') : ''}`;
 }
 function valueText(row, side) {
-  const v = row[side];
+  const v = row.reading?.[side] ?? row[side];
   if (row.op === 'number' && side === 'expected')
     return display(v) + ' ' + row.unit + (row.tolerance ? ' ± ' + row.tolerance : '');
   if (!row.op && !row.kind) return words[v] || display(v);
@@ -320,6 +322,7 @@ function rowInfo(arg) {
 }
 function pageComparison() {
   const d = r().delivery;
+  if (d.alignment === 'definition') return layoutChecks(d.composition, current());
   if (!d.pages.length) return empty('未登记参考原稿', '导入一份独立的 PPTX 后，可逐页核对差异。', 'ppt');
   const missed = d.pages.filter((x) => !x.actual).length,
     extra = d.pages.filter((x) => !x.gold).length;
@@ -352,7 +355,7 @@ function delivery() {
   const d = r().delivery;
   const tabs = [
     ['elements', '专家要素 ' + d.elements.total],
-    ['fidelity', '逐页还原 ' + d.pages.length],
+    ['fidelity', (d.alignment === 'definition' ? '编排与样式 ' : '逐页还原 ') + d.pages.length],
     ['evidence', '证据覆盖 ' + d.evidence.total],
   ];
   return (
@@ -507,7 +510,7 @@ function setupRun() {
  <div><h3>独立对照</h3>${['rubric', 'gold', 'probes']
    .map((k) => {
      const v = selected[k];
-     return `<div class="history-row"><div><b>${words[k]}</b><small>${v ? esc(v.name + ' · ' + (v.pages ? v.pages + ' 页' : v.count + ' 项')) : '未导入，本项会标为缺少覆盖'}</small></div>
+     return `<div class="history-row"><div><b>${words[k]}</b><small>${v ? esc(v.name + ' · ' + (v.pages ? v.pages + ' 页' : v.count + ' 项')) : k === 'gold' && U.s.publication?.bound ? '按交付定义核对时无需原件' : '未导入，本项会标为缺少覆盖'}</small></div>
   ${k === 'rubric' || (k === 'probes' && U.s.extension.samples) ? btn('sample', '样表', 'download', 'link slim', k) : ''}${v ? ico('downloadDoc', 'file', '下载当前对照', v.ref) : ''}${btn('upload', v ? '换一版' : '导入', 'upload', 'slim', k)}</div>`;
    })
    .join('')}</div>
@@ -519,10 +522,13 @@ function setupRun() {
    '页面匹配',
    `<select name="alignment">${opts(
      [
+       ...(U.s.publication?.bound ? [['definition', '按交付定义 · 编排与样式']] : []),
        ['content', '按内容一对一匹配'],
        ['index', '按原始页码'],
      ],
-     r()?.delivery.alignment
+     U.submission || !U.s.publication?.bound
+       ? 'content'
+       : r()?.delivery.alignment || (selected.gold ? 'content' : 'definition')
    )}</select>`
  )}
  ${label('通过线（两轨分别适用）', `<input type="number" name="threshold" min="1" max="100" step="0.1" value="${r()?.threshold || 85}" required>`)}</div>
@@ -553,7 +559,8 @@ function methodology() {
     '评分方法',
     `<article class="scoring-note"><h3>交付物　这份东西能不能交？</h3>
  <p><b>65% 专家要素。</b>按专家表逐项查 PPTX，使用权重和绝对容差。每项只判通过或失败。数值、单位、连接方向、跨页一致性和待核标记分别判断。</p>
- <p><b>25% 逐页还原。</b>优先使用唯一稳定页标。其余页面按内容一对一匹配，需结构相似度达到 35%，有文字时还需文字相似度达到 15%。也可按页码独立复查。未匹配的参照页和额外页分别计零。结构分由文字和数字 50%、位置与尺寸 30%、类型颜色和图像 20% 组成，缺少的比较通道不占分。两侧均有页面图时，再按结构 70% 和渲染 30% 综合。渲染同时核对前景颜色、轮廓、整体画布和长宽比。空白相似不能证明业务正确。</p>
+ <p><b>25% 编排与样式或逐页还原。</b>有交付定义的工作稿可按当前版本核对章节、必答内容、原生连线、位置与可读性。每页四项等权，缺失与多余页计零，按页平均。这种模式不比较参考稿的页码、布局和文案。每个必答项必须可溯源，未通过会阻断交付。</p>
+ <p><b>选择原件对照时，</b>优先使用唯一稳定页标。其余页面按内容一对一匹配，需结构相似度达到 35%，有文字时还需文字相似度达到 15%。也可按页码独立复查。未匹配的参照页和额外页分别计零。结构分由文字和数字 50%、位置与尺寸 30%、类型颜色和图像 20% 组成，缺少的比较通道不占分。两侧均有页面图时，再按结构 70% 和渲染 30% 综合。渲染同时核对前景颜色、轮廓、整体画布和长宽比。空白相似不能证明业务正确。</p>
  <p><b>10% 原始依据。</b>计算业务要素中有可核对原文的占比。版式装饰另记，人工覆盖、待核、未绑定不算已核实。外部文稿只有与本次导出文件摘要完全相同时才沿用血缘。</p>
  <h3>本体　业务问题能不能回答？</h3>
  <p>定义 20%、依赖与接口 25%、交付反查 20%、独立回放 35%。组内按用例权重计分。回放不补用当前项目值，核对缺项、极值、反例和未知值。定义检查针对项目当前选版，决策回放同时检验宿主实现。有业务方法不代表判断正确。</p>
@@ -687,6 +694,11 @@ act({
     ),
 });
 U.changes['run-target'] = (v) => {
+  const opt = $('select[name=alignment] option[value=definition]');
+  if (opt) {
+    opt.disabled = !!v;
+    if (v && opt.selected) opt.parentElement.value = 'content';
+  }
   const el = $('#render-local');
   if (el) {
     el.disabled = !!v;

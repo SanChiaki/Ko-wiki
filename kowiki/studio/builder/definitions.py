@@ -5,7 +5,7 @@ from __future__ import annotations
 from ... import registry
 from ...ontology import qualify, require
 from ...sources import fingerprint
-from .. import applications, bindings, interviews, model
+from .. import applications, bindings, interviews, model, publication
 from ..store import now, short, uid
 from .study import TYPES
 
@@ -140,6 +140,8 @@ def connect(store, s, kind):
     s["items"] = _cards(p, app)
     s["intake"] = intake(p)
     s["componentHash"] = fingerprint([s["items"], s["intake"]])
+    s["delivery"] = publication.defaults(app.delivery.presentation)
+    s["deliveryReview"] = None
 
 
 def intake(p):
@@ -147,9 +149,7 @@ def intake(p):
     labels = {}
     for rule in profile["rules"]:
         m = rule["mapping"]
-        label = labels.setdefault(
-            m["input"], {"alias": m["input"], "sheets": [], "fields": [], "scope": ""}
-        )
+        label = labels.setdefault(m["input"], {"alias": m["input"], "sheets": [], "fields": [], "scope": ""})
         if m["sheet"] not in label["sheets"]:
             label["sheets"].append(m["sheet"])
         if m.get("field"):
@@ -208,9 +208,7 @@ def proposed(s, b, old=None):
     if old:
         card = {**old, "title": title, "body": body}
     else:
-        owner = (
-            target.split(".")[0] if kind in ("function", "action", "method", "question") else "extension"
-        )
+        owner = target.split(".")[0] if kind in ("function", "action", "method", "question") else "extension"
         key = owner + "." + uid("entry")
         card = {
             "id": kind + "-" + key,
@@ -373,6 +371,7 @@ def assemble(store, s, pid, name):
         workshop=w.version,
         options=choices(s),
     )
+    publication.activate(p, s.get("delivery"))
     p["announcement"] = (
         ("合成演练 · " if s["lab"] else "")
         + s["name"]

@@ -68,9 +68,7 @@ def _ev(e, docs):
     if "rows" in e:
         rows = e["rows"]
         detail = "、".join(str(i) for i in rows[:50]) + ("…" if len(rows) > 50 else "")
-        row_info = (
-            f"<small>命中 {len(rows)} 行 · 行号 {detail} · 缺失 {len(e.get('missing', []))} 行</small>"
-        )
+        row_info = f"<small>命中 {len(rows)} 行 · 行号 {detail} · 缺失 {len(e.get('missing', []))} 行</small>"
     excerpt = h(str(value)[:700]) + ("…" if len(str(value)) > 700 else "") if value is not None else ""
     prior = f"<small>修订前的原文</small>{_ev(e['replaced'], docs)}" if e.get("replaced") else ""
     return (
@@ -87,6 +85,14 @@ def trace(s, resolved):
         f"<p>{len(resolved['pages'])} 页　·　{len(tags)} 个要素　·　可查原文 {counts['linked']} 项　·　待核 {counts['pending']} 项</p>"
         "<p>按页查看每个要素。点击输入或计算项可反查影响。可在浏览器中查找 PPT 备注中的要素代号。</p>"
     )
+
+    if s.get("presentation"):
+        from .publication import receipt
+
+        rc = receipt(s, facts)
+        ref = rc["style"].get("sha") or "组件主题"
+        intro += f"<p>{h(rc['name'])}　·　{h(rc['style']['name'])}　·　交付定义 v{h(rc['version'])}　·　业务结果摘要 {h(rc['factsHash'][:16])}</p>"
+        intro += f"<p>样式来源　{h(ref)}。参考样式仅影响呈现，业务依据列在各要素下方。</p>"
 
     def step(key, i):
         row = facts[key]
@@ -135,9 +141,7 @@ def trace(s, resolved):
     for key, row in facts.items():
         linked = [t for t in tags.values() if key in t["path"]]
         if linked:
-            nav = "".join(
-                f'<a href="#{anchor[t["id"]]}">P{t["page"]} · {h(t["label"])}</a>' for t in linked
-            )
+            nav = "".join(f'<a href="#{anchor[t["id"]]}">P{t["page"]} · {h(t["label"])}</a>' for t in linked)
             reverse.append(
                 f'<article id="field-{h(key)}"><h3>{h(row["label"])} · {len(linked)} 处引用</h3>'
                 f"<p>{h(row.get('logic', ''))}</p><nav>{nav}</nav></article>"

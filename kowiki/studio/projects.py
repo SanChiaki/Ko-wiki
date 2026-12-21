@@ -351,7 +351,9 @@ def bundle_findings(s):
 def generate(s):
     if s["kind"] == "generic":
         return generic(s)
-    return applications.for_state(s).delivery.build(s)
+    from . import publication
+
+    return publication.build(s)
 
 
 def _passages(text):
@@ -375,6 +377,7 @@ def regenerate(s, *, reset=False):
     new_pages = generate(s)
     if reset or not s["pages"]:
         s["pages"] = new_pages
+        s.pop("layoutEdited", None)
     elif s["kind"] == "generic":
         known = {k for p in s["pages"] for x in p["items"] for k in model.shape_keys(x)}
         ids = {p["id"] for p in s["pages"]}

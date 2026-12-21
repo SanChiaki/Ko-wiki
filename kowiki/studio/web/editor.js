@@ -1,7 +1,6 @@
 import {
   U,
   $,
-  $$,
   btn,
   ico,
   ic,
@@ -29,10 +28,12 @@ import {
   active,
   byId,
 } from './ui.js';
+import { deliverySummary, deliveryPrompt, planList, proposalActions } from './delivery.js';
 import { extensionPanel, toolButtons } from './extensions.js';
 import { artwork, tokenItem } from './drawing.js';
 
 function previewProposal(p) {
+  if (p.kind === 'presentation') return planList(p);
   if (p.kind === 'tool')
     return `<b>${esc(U.s.tools.find((t) => t.capability === p.capability)?.label || '只读工具')}</b><p>只预览结果，不修改项目。</p>`;
   if (p.kind === 'fields')
@@ -63,7 +64,7 @@ function messages() {
         expired = m.rev !== s.rev;
       let change = m.proposal
         ? `<div class="proposal">${!accepted && !expired ? previewProposal(m.proposal) : ''}
-   ${accepted ? pill('已应用 · r' + (accepted.rev || accepted), 'green') : expired ? pill('项目已更新，请重新推演') : canWrite() ? (m.proposal.kind === 'tool' ? btn('previewTool', '运行预览', 'fn', 'primary', m.proposal.capability) : btn('accept', '确认应用', 'check', 'primary', m.id)) : ''}</div>`
+   ${accepted ? pill('已应用 · r' + (accepted.rev || accepted), 'green') : expired ? pill('项目已更新，请重新推演') : canWrite() ? (m.proposal.kind === 'presentation' ? proposalActions(m) : m.proposal.kind === 'tool' ? btn('previewTool', '运行预览', 'fn', 'primary', m.proposal.capability) : btn('accept', '确认应用', 'check', 'primary', m.id)) : ''}</div>`
         : '';
       return `<div class="msg agent-msg"><small>${ic('spark', 15)} ${esc(m.model === 'local' ? '本地助手' : m.model)}</small><div class="prose">${esc(m.text)}</div>${change}</div>`;
     })
@@ -99,11 +100,12 @@ function chat() {
   const prompts = s.extension.prompts;
   return `<aside class="chat-side ${U.mobileChat ? 'mobile-on' : ''}">
  <div class="chat-head"><div class="minirow">${ic('chat', 18)}<b>对话</b></div><div class="actions">${ico('generate', 'refresh', '更新交付稿', '', '', write ? '' : 'disabled')}${ico('togglePanel', 'close', '返回画布', '', 'chat-fold')}</div></div>
+ ${deliverySummary()}
  <div class="chat-stream scroll" data-scroll="chat">${intro()}${messages()}
  ${write ? `<div class="prompts"><small>${s.messages.length ? '继续推演' : '可以这样问'}</small>${prompts.map((a) => btn('suggestChat', a, '', 'suggestion', a)).join('')}</div>` : ''}</div>
  ${
    write
-     ? `<div class="compose"><form data-form="speak"><textarea rows="3" id="draft-msg" name="text" maxlength="2400" placeholder="说说你的要求，或询问当前页面…" aria-label="给方案助手发送消息" required>${esc(U.chatDraft)}</textarea>
+     ? `<div class="compose">${deliveryPrompt()}<form data-form="speak"><textarea rows="3" id="draft-msg" name="text" maxlength="2400" placeholder="说说你的要求，或询问当前页面…" aria-label="给方案助手发送消息" required>${esc(U.chatDraft)}</textarea>
  <div class="pushrow"><div class="minirow">${ico('upload', 'add', '导入项目资料', 'input')}<button class="model-choice" data-act="mode" type="button"><i></i>${U.mode === 'local' ? '本地推演' : U.s.modelName === 'deepseek-flash' ? 'dsh · Flash' : '模型对话'}${ic('down', 13)}</button></div>
  <button class="send" type="submit" aria-label="发送消息">${ic('send', 20)}</button></div></form><small>Enter 发送 · Shift + Enter 换行</small></div>`
      : `<div class="compose">${tip('当前身份只读，切换为设计人可编辑。')}</div>`
@@ -176,7 +178,7 @@ export function editor() {
   return `<div class="editor ${U.fold ? 'folded' : ''}">${chat()}<section class="workpane"><div class="editor-top">
  ${ico('openChat', 'panel', '展开对话', '', 'chat-open')}
  ${tabbar('viewEdit', tabs, U.sub)}
- <div class="actions end no-mobile"><span class="autosave">${ic('check', 14)} 已保存</span>${canWrite() ? btn('generate', '生成方案', 'spark', 'tint') : ''}</div></div>
+ <div class="actions end no-mobile">${U.s.publication && canWrite() ? btn('dv-open', '交付设置', 'layout', 'slim') : `<span class="autosave">${ic('check', 14)} 已保存</span>`}${canWrite() ? btn('generate', '生成方案', 'spark', 'tint') : ''}</div></div>
  ${U.sub === 'form' ? formEditor() : U.sub === 'extension' ? extensionPanel() : slides()}</section></div>`;
 }
 
@@ -254,7 +256,7 @@ function begin(e) {
     let name = p.items.find((v) => v.id === start).label + ' → ' + i.label;
     U.connect = null;
     run(() =>
-      deck({ op: 'connect', start, end: id, label: cut(name, 115) }, '已连接两个节点', (s) => {
+      deck({ op: 'connect', start, end: id, label: cut(name, 115) }, '已连接两个节点', () => {
         U.item = active().items.at(-1).id;
       })
     );

@@ -7,7 +7,17 @@ from copy import deepcopy
 
 from ...ontology import require
 from ...sources import fingerprint
-from .. import applications, assessment, bindings, deck, files, model, rubric
+from .. import (
+    applications,
+    assessment,
+    bindings,
+    composition,
+    deck,
+    files,
+    model,
+    publication,
+    rubric,
+)
 from ..store import encode, now, short, uid
 from . import definitions as defs
 from . import materials as docs
@@ -25,9 +35,11 @@ CAUSES = {
 
 
 def definition(s):
-    return fingerprint(
-        [s.get(k) for k in ("id", "version", "contract", "connector", "items", "componentHash")]
-    )
+    keys = ("id", "version", "contract", "connector", "items", "componentHash")
+    values = [s.get(k) for k in keys]
+    if s.get("delivery"):
+        values.append(s["delivery"])
+    return fingerprint(values)
 
 
 def authoring(s):
@@ -47,10 +59,7 @@ def amending(issue):
 
 def full_key(s):
     accepted = [
-        (i["id"], a)
-        for i in s["issues"].values()
-        for a in i.get("amendments", [])
-        if a["status"] == "accept"
+        (i["id"], a) for i in s["issues"].values() for a in i.get("amendments", []) if a["status"] == "accept"
     ]
     return fingerprint([authoring(s), [d["id"] for d in docs.pick(s, {"trial"})], accepted])
 
@@ -71,7 +80,7 @@ def verified(s):
 
 
 def snapshot(s):
-    return {
+    payload = {
         k: deepcopy(s[k])
         for k in (
             "id",
@@ -86,6 +95,9 @@ def snapshot(s):
             "intake",
         )
     }
+    if s.get("delivery"):
+        payload["delivery"] = deepcopy(s["delivery"])
+    return payload
 
 
 def put_json(store, s, record):
@@ -103,7 +115,6 @@ def _inputs(store, s, src):
 def generate(store, definition, scope, files_in, actor, name=None):
     """The execution boundary accepts only a frozen definition and this run's user inputs."""
     scope = short(scope, 120)
-    app = defs.provider(definition)
     p = defs.assemble(store, definition, uid("project"), name or definition["name"] + " · " + scope[:28])
     profile = bindings.template(p)
     profile["scope"] = scope
@@ -120,7 +131,7 @@ def generate(store, definition, scope, files_in, actor, name=None):
         used.add(matches[0]["ref"])
     require(len(used) == len(inputs), "发现未使用的工作簿，请核对输入用途或工作表名称")
     bindings.apply(store, p, profile, actor.name)
-    p["pages"] = app.delivery.build(p)
+    p["pages"] = publication.build(p)
     applications.validate(store, p)
     model.resolve(p)
     return p
@@ -139,6 +150,13 @@ def proof_value(rendered, issue):
     return str(tr["value"]).strip()
 
 
+def output(attempt, variant=None):
+    if not variant:
+        return attempt
+    require(isinstance(variant, str) and variant in attempt.get("outputs", {}), "试做记录中没有这个交付版本")
+    return attempt["outputs"][variant]
+
+
 def trial(store, s, b, actor):
     inputs = docs.pick(s, {"trial"})
     require(inputs, "先选择试做输入表")
@@ -154,18 +172,36 @@ def trial(store, s, b, actor):
     for page in data["pages"]:
         for it in page["items"]:
             if it.get("overflow"):
-                results.append(
-                    {"label": page["title"], "passed": False, "reason": it["label"] + "文字溢出"}
-                )
+                results.append({"label": page["title"], "passed": False, "reason": it["label"] + "文字溢出"})
     replays = {}
-    cached = {(scope, tuple(d["id"] for d in inputs)): data}
+    current = p.get("presentation", {}).get("variant", "")
+    outputs = {}
+    cached = {}
+
+    def collect(key, project, rendered, raw):
+        outputs[key] = {
+            "rendered": put_json(store, s, rendered),
+            "deck": store.put(s["id"], raw),
+            "lineage": put_json(store, s, model.lineage(project, rendered)),
+        }
+        cached[scope, tuple(d["id"] for d in inputs), key] = rendered
+
+    presentations = composition.suite(p, collect)
+    if not outputs:
+        collect("", p, data, deck.powerpoint(p, data))
     for issue in s["issues"].values():
         if issue["origin"] != "trial":
             continue
         original = next(x for x in s["attempts"] if x["id"] == issue["attempt"])
-        key = (original["scope"], tuple(d["id"] for d in original["inputs"]))
+        selected = issue.get("variant") or current
+        key = (original["scope"], tuple(d["id"] for d in original["inputs"]), selected)
         if key not in cached:
             prior = generate(store, payload, key[0], _inputs(store, s, original["inputs"]), actor)
+            if selected and selected not in prior.get("delivery", {}).get("variants", {}):
+                replays[issue["id"]] = {"actual": None, "passed": False}
+                continue
+            if selected and selected != current:
+                prior = composition.edition(prior, selected)
             cached[key] = model.resolve(prior)
         actual = proof_value(cached[key], issue)
         replays[issue["id"]] = {"actual": actual, "passed": actual == issue["expected"]}
@@ -178,11 +214,12 @@ def trial(store, s, b, actor):
         "scope": scope,
         "inputs": inputs,
         "checks": results,
+        "presentations": presentations,
+        "variant": current,
+        "outputs": outputs if current else {},
         "replays": replays,
         "definition": definition(s),
-        "rendered": put_json(store, s, data),
-        "deck": store.put(s["id"], deck.powerpoint(p, data)),
-        "lineage": put_json(store, s, model.lineage(p, data)),
+        **outputs[current],
         "pages": len(data["pages"]),
     }
 
@@ -190,7 +227,8 @@ def trial(store, s, b, actor):
 def incident(store, s, b, actor):
     report = trial_now(s)
     require(report and b.get("attempt") == report["id"], "请在本版试做稿上标出问题")
-    data = get_json(store, s, report["rendered"])
+    variant = b.get("variant") or report.get("variant", "")
+    data = get_json(store, s, output(report, variant)["rendered"])
     tr = data["trace"][b["token"]]
     fact = b.get("fact", "")
     require(not fact or fact in tr["path"], "只能选择这个要素实际使用的字段")
@@ -200,6 +238,7 @@ def incident(store, s, b, actor):
         "id": uid("issue"),
         "origin": "trial",
         "attempt": report["id"],
+        "variant": variant,
         "by": actor.name,
         "time": now(),
         "page": tr["page"],
@@ -383,6 +422,12 @@ def validate(store, s, b, actor):
                 "time": now(),
             }
     report = assessment.score(store, p, alignment="content", threshold=85, reviews=votes)
+    variants = composition.suite(p)
+    report["variants"] = variants
+    for variant in variants:
+        if not variant["ok"]:
+            report["delivery"]["state"] = "blocked"
+            report["delivery"]["blockers"].append(variant["name"] + "未满足交付定义")
     report.update(id=uid("report"), rev=s["rev"], actor=actor.name, time=now())
     report["provenance"] = {d["use"] + "-" + d["id"]: d["sha"] for d in docs.pick(s, docs.SEALED)}
     delivery, onto = report["delivery"], report["ontology"]
@@ -397,6 +442,9 @@ def validate(store, s, b, actor):
         "deck": store.put(s["id"], generated),
         "delivery": {
             "score": delivery["score"],
+            "variants": [
+                {k: v[k] for k in ("name", "pages", "passed", "total", "ok", "score")} for v in variants
+            ],
             "state": delivery["state"],
             "pages": len(delivery["pages"]),
             "total": delivery["elements"]["total"],
@@ -418,7 +466,10 @@ def validate(store, s, b, actor):
 def replay_ok(s):
     t = trial_now(s)
     return bool(
-        t and all(c["passed"] for c in t["checks"]) and all(c["passed"] for c in t["replays"].values())
+        t
+        and all(c["passed"] for c in t["checks"])
+        and all(c["passed"] for c in t["replays"].values())
+        and all(v["ok"] for v in t.get("presentations", []))
     )
 
 

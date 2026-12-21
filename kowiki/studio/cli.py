@@ -62,7 +62,7 @@ def configure(sub):
         if name == "evaluate":
             for arg in ("rubric", "gold", "probes", "submission"):
                 p.add_argument("--" + arg, type=Path)
-            p.add_argument("--alignment", choices=("index", "content"), default="content")
+            p.add_argument("--alignment", choices=("index", "content", "definition"), default="content")
 
 
 def command(args):
@@ -141,9 +141,7 @@ def command(args):
             applications.pin_for_write(s)
             for pair in args.input:
                 alias, sep, name = pair.partition("=")
-                require(
-                    sep and name and alias in profile["inputs"], "请按方案中的输入别名指定 别名=文件路径"
-                )
+                require(sep and name and alias in profile["inputs"], "请按方案中的输入别名指定 别名=文件路径")
                 path = Path(name)
                 require(path.stat().st_size <= files.LIMIT, "输入文件太大")
                 files.register(store, s, path.name, path.read_bytes(), "input", profile["inputs"][alias])

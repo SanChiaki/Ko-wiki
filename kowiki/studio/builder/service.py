@@ -5,7 +5,7 @@ from __future__ import annotations
 from ...ontology import require
 from .. import assistant, fidelity, reports, rubric
 from ..store import Forbidden
-from . import criteria, gates, graph, runs, study, workflow
+from . import criteria, delivery, gates, graph, runs, study, workflow
 from . import definitions as defs
 from . import materials as docs
 from . import repository as repo
@@ -26,7 +26,8 @@ def detail(db, s, actor):
     public["docs"] = {k: d for k, d in s["docs"].items() if assessor or d["use"] not in docs.SEALED}
     public["sealedCount"] = len(docs.pick(s, docs.SEALED))
     public["attempts"] = [
-        {k: v for k, v in t.items() if k not in ("rendered", "inputs", "lineage")} for t in s["attempts"]
+        {k: v for k, v in t.items() if k not in ("rendered", "inputs", "lineage", "outputs")}
+        for t in s["attempts"]
     ]
     public["groups"] = [
         {
@@ -41,6 +42,7 @@ def detail(db, s, actor):
             k: v for k, v in s["validation"].items() if k not in ("scope", "deck", "report") or assessor
         }
     public.update(
+        publication=delivery.view(s),
         selectable=defs.can_select(s),
         itemChecks=graph.checks(s),
         history=repo.history(db, s),
@@ -106,7 +108,7 @@ def get(store, b, actor, lab):
         require(doc["use"] in docs.TRAIN or doc["use"] == "trial", "这里只能查阅授权学习和试做资料")
         return docs.inspect(store, s, doc, b.get("query", ""), b.get("start", 0))
     if op == "attempt":
-        return runs.get_json(store, s, _attempt(s, b)["rendered"])
+        return runs.get_json(store, s, runs.output(_attempt(s, b), b.get("variant"))["rendered"])
     if op == "criteria" and assessor:
         return criteria.schema(store, s, b["use"])
     if op == "report" and assessor:
@@ -122,18 +124,19 @@ def download(store, b, actor, lab):
     what = b["what"]
     if what in ("deck", "lineage"):
         t = _attempt(s, b)
-        return f"{s['name']}-试做-r{t['rev']}" + (".pptx" if what == "deck" else "-来源.json"), store.blob(
-            s["id"], t[what]
-        )
+        output = runs.output(t, b.get("variant"))
+        label = next(("-" + v["name"] for v in t.get("presentations", []) if v["id"] == b.get("variant")), "")
+        return f"{s['name']}-试做-r{t['rev']}" + label + (
+            ".pptx" if what == "deck" else "-来源.json"
+        ), store.blob(s["id"], output[what])
     if what == "source":
         d = s["docs"][b["key"]]
+        require(d["use"] != "template", "独立版式样本不保留原件")
         require(d["use"] in docs.TRAIN or d["use"] == "trial" or assessor, "无法查看验收资料")
         return d["name"], store.blob(s["id"], d["sha"])
     if assessor:
         if what == "rubric":
-            pages = (
-                fidelity.extract(store.blob(s["id"], s["attempts"][-1]["deck"])) if s["attempts"] else []
-            )
+            pages = fidelity.extract(store.blob(s["id"], s["attempts"][-1]["deck"])) if s["attempts"] else []
             return "验收要素表.xlsx", rubric.workbook([], pages)
         if what == "probes":
             return "本体验收用例.xlsx", runs.probe_template(defs.assemble(store, s, s["id"], s["name"]))

@@ -163,9 +163,7 @@ def _local(entries):
             title = re.split(r"[：:。！？\n，,]", text, 1)[0].strip("- •")[:36]
             kind = (
                 "method"
-                if re.search(
-                    "如果|应当|必须|不得|当.+时|禁止|仅在|优先|先.+再|否则|若|需要|缺失|未知", text
-                )
+                if re.search("如果|应当|必须|不得|当.+时|禁止|仅在|优先|先.+再|否则|若|需要|缺失|未知", text)
                 else "guidance"
             )
             add(kind, title or "适用条件", text, [i])
@@ -229,8 +227,11 @@ def learn(store, s, group, mode, actor):
                 "evidence": [entries[i - 1] for i in dict.fromkeys(citations)],
             }
         )
+    from . import delivery
+
     return {
         "source": source_key(s, group),
+        "templates": delivery.learn(store, s, group),
         "docs": [d["id"] for d in group],
         "by": actor.name,
         "time": now(),

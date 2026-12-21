@@ -126,11 +126,12 @@ def view(store, db, s, actor, params):
     if ref.startswith("case-"):
         case.update(_history(s, ref))
     elif ref:
-        t = next((v for v in s["attempts"] if v["id"] == ref), None)
+        trial_id, _, variant = ref.partition("|")
+        t = next((v for v in s["attempts"] if v["id"] == trial_id), None)
         require(t, "请选择本 Agent 的试做记录")
         record = repository.load(db, s["id"], actor, s["lab"], t["rev"])
         require(runs.definition(record) == t["definition"], "试做定义不一致，请核查该次试做")
-        data = runs.get_json(store, s, t["rendered"])
+        data = runs.get_json(store, s, runs.output(t, variant)["rendered"])
         docs = {}
         inputs = {doc["sha"]: doc for doc in t["inputs"]}
         for row in data["facts"].values():
@@ -139,6 +140,7 @@ def view(store, db, s, actor, params):
                     docs[ev["ref"]] = inputs[ev["sha"]]
         case.update(
             kind="trial",
+            variant=variant or t.get("variant", ""),
             scope=t["scope"],
             archived=t["id"] != (runs.trial_now(s) or {}).get("id"),
             docs=docs,

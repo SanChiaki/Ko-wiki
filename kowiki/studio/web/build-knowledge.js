@@ -1,3 +1,4 @@
+import { delivery } from './build-delivery.js';
 import { U } from './ui.js';
 import { mountGraph, toGraph } from './build-graph.js';
 import {
@@ -80,6 +81,7 @@ const hintStatus = (h) =>
 const tabList = () => [
   ['hints', '学习候选', space().gates.pending],
   ['definition', '业务定义', cardTable().length],
+  ...(space().publication ? [['delivery', '交付定义', space().publication.confirmed ? 0 : 1]] : []),
   [
     'changes',
     '修改复核',
@@ -259,7 +261,9 @@ function definitionTools(modes = '') {
           ? primary('k-tab', '核对候选 · ' + s.gates.pending, 'hints', 'book')
           : drafts || pending().length
             ? primary('k-tab', '查看待办 · ' + (drafts + pending().length), 'changes', 'eye')
-            : small('map-todo', '确认条件', '', 'check');
+            : s.publication && !s.publication.confirmed && B.tab !== 'delivery' && expert()
+              ? primary('k-tab', '核对交付', 'delivery', 'ppt')
+              : small('map-todo', '确认条件', '', 'check');
   const subnav = tabList()
     .map(
       ([key, label, count]) =>
@@ -285,6 +289,14 @@ function mapTodo() {
   modal(
     '本体核对清单',
     notice(r.done ? '本版已确认。' : r.missing.join('。'), r.done ? 'green' : 'blue') +
+      (s.publication
+        ? line(
+            'ppt',
+            '交付定义',
+            s.publication.confirmed ? '已确认' : '待核对版本和样式',
+            small('k-tab', '核对交付', 'delivery')
+          )
+        : '') +
       line('book', '学习候选', s.gates.pending + ' 条待核对', small('k-tab', '查阅', 'hints')) +
       line(
         'graph',
@@ -322,6 +334,7 @@ export function knowledge() {
    .join('')}</section>`;
   if (B.tab === 'map')
     return `<section id="builder-graph" class="v-graph" aria-label="本体图谱"><div class="loading">正在加载本版定义…</div></section>`;
+  if (B.tab === 'delivery' && s.publication) return definitionTools() + delivery();
   const stale = Object.entries(s.impacts || {}).filter(([, i]) => !i.why);
   return `${definitionTools()}<section class="card work-card">
   ${stale.map(([key, d]) => line('alert', s.items[key].title, d.doc + ' 的依据已撤下', link('k-item', '复核影响', key), 'amber')).join('')}
@@ -602,6 +615,15 @@ function confirm() {
       'intention',
       hidden('op', 'confirm') +
         notice('确认后进入试做。后续变更会触发重新核对。') +
+        (space().publication
+          ? line(
+              'ppt',
+              '交付定义',
+              Object.values(space().publication.catalog.variants)
+                .map((v) => v.name + ' ' + v.pages.length + ' 页')
+                .join('、')
+            )
+          : '') +
         items
           .filter((r) => ['question', 'option'].includes(r.kind))
           .map((r) => line(names[r.kind], r.title, r.kind === 'option' ? choiceText(r) : r.body))

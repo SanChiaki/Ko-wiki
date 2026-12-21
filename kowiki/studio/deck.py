@@ -393,6 +393,11 @@ def powerpoint(s, rendered=None):
     prs.core_properties.author = "Ko-wiki"
     prs.core_properties.subject = f"{s['id']} / r{s['rev']}"
     prs.core_properties.keywords = "ko-lineage/1"
+    rcp = None
+    if s.get("presentation"):
+        from .publication import receipt
+
+        rcp = receipt(s, r["facts"])
     for spec in r["pages"]:
         slide = prs.slides.add_slide(prs.slide_layouts[6])
         bg = slide.background.fill
@@ -406,6 +411,11 @@ def powerpoint(s, rendered=None):
                 f"项目 {s['id']}   修订 {s['rev']}   每一项可按要素代号核对血缘。",
             ],
         )
+        if rcp:
+            notes.append(
+                f"交付定义 {rcp['id']}@{rcp['version']}    {rcp['name']}    {spec.get('template', '自定义页')}"
+            )
+            notes.append(f"业务结果 {rcp['factsHash']}    主题 {rcp['style']['name']}")
         for item in spec["items"]:
             kind = item["kind"]
             if kind == "line":
@@ -447,12 +457,14 @@ def powerpoint(s, rendered=None):
                     par.line_spacing = scale(item["fit"] * 1.25)
                     run = par.add_run()
                     run.text = line
-                    run.font.size = scale(item["fit"])
+                    run.font.size = (
+                        Pt(round(item["fit"] * 1.5) / 2) if s.get("presentation") else scale(item["fit"])
+                    )
                     run.font.color.rgb = _ppt_color(item["color"])
                     run.font.bold = item["bold"]
                     run.font.name = "Arial"
                     east = OxmlElement("a:ea")
-                    east.set("typeface", ea_font)
+                    east.set("typeface", item.get("font") or ea_font)
                     run._r.get_or_add_rPr().set("lang", "zh-CN")
                     run._r.get_or_add_rPr().append(east)
             obj.shadow.inherit = False

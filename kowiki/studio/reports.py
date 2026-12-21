@@ -52,6 +52,7 @@ def _display(v):
 
 def readable(r):
     d, o = r["delivery"], r["ontology"]
+    defined = d.get("alignment") == "definition"
 
     def metric(title, data):
         state = data["state"]
@@ -72,7 +73,7 @@ def readable(r):
             return "通过" if v["pass"] else "关键项未通过" if v["critical"] else "未通过"
 
         def value(v, k):
-            item = v[k]
+            item = v.get("reading", {}).get(k, v[k])
             if item is None:
                 return "未知（空值）"
             return (str(item) + v.get("unit", "")) if k == "expected" and v.get("op") == "number" else item
@@ -92,9 +93,7 @@ def readable(r):
                     result(v),
                     v["deduction"],
                     " ".join(
-                        filter(
-                            None, [v.get("why") or v.get("note"), v.get("hint") if not v["pass"] else ""]
-                        )
+                        filter(None, [v.get("why") or v.get("note"), v.get("hint") if not v["pass"] else ""])
                     ),
                 )
                 for v in values
@@ -106,7 +105,9 @@ def readable(r):
         "参照与已登记的学习或业务输入文件相同，仅作回归观察。" if d.get("trainingOverlap") else "",
         "参照稿取自合成初版，只检验版式回归。" if d.get("regression") else "",
         "外部文稿未绑定当前血缘，不能核实原始依据。" if not d["trusted"] else "",
-        "两侧均有页面图，使用结构 70% 加渲染 30%。"
+        "按所选交付定义核对原生内容与页序，未与指定参考稿逐页比对。"
+        if defined
+        else "两侧均有页面图，使用结构 70% 加渲染 30%。"
         if d["rendering"]["combined"]
         else "未同时取得两侧渲染图，逐页还原只计原生结构。",
     ]
@@ -127,12 +128,13 @@ def readable(r):
                 (name, str(d["weights"][k]) + "%", d["factors"][k])
                 for k, name in [
                     ("elements", "专家要素"),
-                    ("fidelity", "逐页还原"),
+                    ("fidelity", "编排与样式" if defined else "逐页还原"),
                     ("evidence", "原始依据"),
                 ]
             ],
         ),
         '<p class="bad">' + h("、".join(d["blockers"])) + "</p>",
+        *composition_rows(r),
         "<h3>专家要素</h3>",
         *(
             [
@@ -159,21 +161,27 @@ def readable(r):
             else ""
         ),
         tests(d["elements"]["rows"]),
-        "<h3>逐页还原</h3><p>结构部分按文字与数字 50%、位置尺寸 30%、类型颜色与图像 20% 计算。缺页和额外页计零。</p>",
-        table(
-            ["参考页", "实际页", "标题", "结构", "渲染", "分数", "变化"],
-            [
-                (
-                    (p["gold"] or {}).get("number", "—"),
-                    (p["actual"] or {}).get("number", "—"),
-                    (p["gold"] or p["actual"])["title"],
-                    p.get("structural", p["score"]),
-                    p.get("visual", {}).get("score"),
-                    p["score"],
-                    "。".join(p["why"]),
-                )
-                for p in d["pages"]
-            ],
+        *(
+            []
+            if defined
+            else [
+                "<h3>逐页还原</h3><p>结构部分按文字与数字 50%、位置尺寸 30%、类型颜色与图像 20% 计算。缺页和额外页计零。</p>",
+                table(
+                    ["参考页", "实际页", "标题", "结构", "渲染", "分数", "变化"],
+                    [
+                        (
+                            (p["gold"] or {}).get("number", "—"),
+                            (p["actual"] or {}).get("number", "—"),
+                            (p["gold"] or p["actual"])["title"],
+                            p.get("structural", p["score"]),
+                            p.get("visual", {}).get("score"),
+                            p["score"],
+                            "。".join(p["why"]),
+                        )
+                        for p in d["pages"]
+                    ],
+                ),
+            ]
         ),
         "<h3>需要核对依据的要素</h3>",
         f"<p>有原文的业务要素共 {d['evidence']['passed']} / {d['evidence']['total']} 项。下表仅列未通过项。</p>",
@@ -255,3 +263,60 @@ def readable(r):
         "<footer>该文件包含项目评测依据和审阅意见，应按原资料权限保管。</footer></body></html>",
     ]
     return "".join(output).encode("utf-8")
+
+
+def composition_rows(report):
+    c = report["delivery"].get("composition")
+    if not c:
+        return []
+    rc = c["receipt"]
+    rows = [
+        f"<h3>{h(rc['name'])}　/　{h(rc['style']['name'])}</h3>",
+        f"<p>{h(rc['purpose'])}　必答项 {c['passed']} / {c['total']}。业务结果摘要 {h(rc['factsHash'][:16])}。</p>",
+        "<p>按每页的章节顺序、交付项、原生内容与连线、版面与可读性四项等权核对，取各页平均。缺页和额外页为零。任一必答项缺失或原生检查失败会阻断交付。此项无法替代专家判读。</p>",
+        table(
+            ["页码", "交付页", "通过的检查", "分数", "需复核"],
+            [
+                [
+                    v["number"],
+                    v["title"],
+                    "、".join(ch["label"] for ch in v["checks"] if ch["passed"]),
+                    v["score"],
+                    "；".join(v["why"]) or "无",
+                ]
+                for v in c["rows"]
+            ],
+        ),
+        table(
+            ["必答项", "项目值", "引用页", "核对"],
+            [
+                [
+                    it["label"],
+                    _display(it["value"]),
+                    "、".join(map(str, it["pages"])),
+                    "通过" if it["passed"] else "待核",
+                ]
+                for it in c["items"]
+            ],
+        ),
+    ]
+    if report.get("variants"):
+        rows.extend(
+            [
+                "<h3>同一输入的其他交付方式</h3><p>默认版另按独立原件核对。其他版本只验证交付约束及业务结果一致性。</p>",
+                table(
+                    ["版本", "页数", "必答项", "编排与样式", "状态"],
+                    [
+                        [
+                            v["name"],
+                            v["pages"],
+                            f"{v['passed']} / {v['total']}",
+                            v["score"],
+                            "通过" if v["ok"] else "待核",
+                        ]
+                        for v in report["variants"]
+                    ],
+                ),
+            ]
+        )
+    return rows

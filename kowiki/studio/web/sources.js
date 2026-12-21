@@ -23,7 +23,6 @@ import {
   download,
   op,
   close,
-  navigate,
   modal,
   toast,
   tip,
@@ -44,7 +43,7 @@ const spec = {
   history: ['.xlsx,.csv,.md,.txt,.pptx', '用于知识梳理和访谈，工作稿与出稿模型不能直接使用历史答案。'],
   gold: ['.pptx', '按页对比的参考原稿。文件只进入评测区。'],
   submission: ['.pptx', '外部交付件。可按页比对并按可解析的锚点评分，不推断外部文件的原始证据。'],
-  probes: ['.json', '独立于本体定义的能力用例，支持存在性、关系、边界和行为检查。'],
+  probes: ['.json,.xlsx', '独立于本体定义的能力用例，支持存在性、关系、边界和行为检查。'],
   rubric: ['.xlsx,.csv', '上传符合导入模板的专家要素表，按列名读取权重、目标、期望和判定方式。'],
 };
 export const sourceName = (r) => U.s.docs[r]?.name || r;
@@ -127,7 +126,7 @@ function upload(role) {
     'small'
   );
 }
-const toBase64 = (file) =>
+export const toBase64 = (file) =>
   new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(r.result.split(',')[1]);

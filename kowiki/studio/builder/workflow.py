@@ -8,7 +8,7 @@ from ...ontology import require
 from ...registry import version
 from ...sources import fingerprint
 from ..store import Forbidden, now, short, uid
-from . import criteria, gates, graph, runs, study
+from . import criteria, delivery, gates, graph, runs, study
 from . import definitions as defs
 from . import materials as docs
 from . import repository as repo
@@ -95,11 +95,7 @@ def _dependencies(s, b):
             {k: incident.get(k) for k in ("status", "why", "expected")} if incident else None,
             s.get("sessions", {}).get(b.get("session")),
             [r for r in s["items"].values() if r["key"] in (target, b.get("start"))],
-            [
-                x["id"]
-                for x in s["changes"].values()
-                if key and x["item"] == key and x["status"] == "pending"
-            ],
+            [x["id"] for x in s["changes"].values() if key and x["item"] == key and x["status"] == "pending"],
         ]
     if op == "review":
         c = s["changes"].get(key) or {}
@@ -124,12 +120,12 @@ def prepare(store, s, b, actor, reusable=None):
     op = b["op"]
     if op in ("upload", "reuse"):
         if op == "reuse":
-            require(
-                reusable and reusable["use"] in docs.GENERAL and reusable.get("shared"), "资料未授权复用"
-            )
+            require(reusable and reusable["use"] in docs.GENERAL and reusable.get("shared"), "资料未授权复用")
             return docs.prepare(
                 store, s, {**reusable, "shared": False}, actor, store.blob(b["agent"], reusable["sha"])
             )
+        if b.get("use") == "template":
+            gates.previous(s, 2)
         if b.get("use") in docs.TRAIN:
             gates.previous(s, 1)
             require(b.get("authorized") is True, "请先确认资料版本、范围和学习授权")
@@ -147,7 +143,10 @@ def prepare(store, s, b, actor, reusable=None):
         gates.previous(s, 2)
         copy = deepcopy(s)
         defs.connect(store, copy, b.get("kind"))
-        return {k: copy[k] for k in ("connector", "items", "intake", "componentHash")}
+        return {
+            k: copy[k]
+            for k in ("connector", "items", "intake", "componentHash", "delivery", "deliveryReview")
+        }
     if op == "confirm":
         gates.can_ack(s)
         return defs.intake(defs.assemble(store, s, uid("preview"), s["name"]))
@@ -196,9 +195,7 @@ def _session(s, b, actor):
     else:
         require(b["op"] == "saveInterview", "请选择访谈")
         target = b["target"]
-        item = next(
-            (i for i in s["items"].values() if i["kind"] == "decision" and i["key"] == target), None
-        )
+        item = next((i for i in s["items"].values() if i["kind"] == "decision" and i["key"] == target), None)
         require(item, "访谈需要关联决策对象")
         issue = b.get("issue") or ""
         require(
@@ -316,9 +313,7 @@ def _review(s, b, actor):
             h.pop("resolution", None)
     c.update(status=outcome, review=_record(actor, why=short(b["why"], 900)))
     s.pop("ack", None)
-    return (
-        {"merge": "复核并合入", "return": "退回", "cancel": "撤回"}[outcome] + " · " + c["after"]["title"]
-    )
+    return {"merge": "复核并合入", "return": "退回", "cancel": "撤回"}[outcome] + " · " + c["after"]["title"]
 
 
 def _resolve(s, b, actor):
@@ -505,6 +500,9 @@ def apply(db, s, b, actor, prepared):
         )
         people[actor.name] = {"basis": graph.check_keys(s)[key], "time": now()}
         return "已核对定义 · " + s["items"][key]["title"]
+    if op == "delivery":
+        gates.previous(s, 2)
+        return delivery.save(s, b, actor)
     if op == "connect":
         s.update(prepared, itemChecks={})
         return "选择交付组件 · " + s["connector"]["label"]
@@ -540,14 +538,11 @@ def apply(db, s, b, actor, prepared):
         return "提交处理说明 · " + i["label"]
     if op == "close":
         i = s["issues"][key]
-        require(
-            i["status"] != "closed" and runs.issue_ok(s, i), "原案例尚未通过回放，或退回意见缺少处理说明"
-        )
+        require(i["status"] != "closed" and runs.issue_ok(s, i), "原案例尚未通过回放，或退回意见缺少处理说明")
         if i["origin"] == "trial":
             require(runs.replay_ok(s), "还有防错检查没有通过，先核对原因")
             require(
-                any(s["changes"][c]["status"] == "merge" for c in i.get("changes", []))
-                or i.get("response"),
+                any(s["changes"][c]["status"] == "merge" for c in i.get("changes", [])) or i.get("response"),
                 "请将问题关联到已合入的变更，或补充处理说明",
             )
         i.update(
@@ -601,9 +596,7 @@ def apply(db, s, b, actor, prepared):
         )
         name = short(b.get("name", ""), 60, empty=True)
         if name:
-            roles = {"validation": ("reviewer",), "release": ("publisher", "reviewer")}.get(
-                key, ("expert",)
-            )
+            roles = {"validation": ("reviewer",), "release": ("publisher", "reviewer")}.get(key, ("expert",))
             require(_member(repo.members(db, s["team"]), name, roles), "请选择能处理这项任务的授权成员")
             s["tasks"][key] = _record(actor, name=name, why=short(b.get("why", ""), 380, empty=True))
         else:

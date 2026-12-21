@@ -332,6 +332,12 @@ def resolve(s):
                 "geometryChange": item.get("geometryChange"),
                 "scope": list(dict.fromkeys(str(f[k].get("scope", "")) for k in direct)),
             }
+            if s.get("presentation"):
+                tr["delivery"] = {
+                    "variant": s["presentation"]["variant"],
+                    "section": p["id"],
+                    "template": p.get("template"),
+                }
             trace[token] = tr
             slide["items"].append(
                 {
@@ -349,7 +355,10 @@ def resolve(s):
 
 
 def lineage(s, rendered):
+    from .publication import receipt
+
     return {
+        **({"presentation": receipt(s, rendered["facts"])} if s.get("presentation") else {}),
         "format": "ko-lineage/1",
         "project": s["id"],
         "revision": s["rev"],

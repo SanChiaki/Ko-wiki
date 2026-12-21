@@ -37,7 +37,7 @@ function shape(v, selected, can) {
   const margin = kind === 'text' ? 0 : 10,
     tx = align === 'left' ? x + margin : align === 'right' ? x + w - margin : cx;
   const copy = lines.length
-    ? `<text font-size="${fit}" fill="${v.color}" font-weight="${v.bold ? 650 : 430}" xml:space="preserve" text-anchor="${align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start'}">${lines.map((s, i) => `<tspan x="${tx}" y="${cy + (i - (lines.length - 1) / 2) * fit * 1.27 + fit * 0.35}">${esc(s)}</tspan>`).join('')}</text>`
+    ? `<text ${v.font ? `font-family="${esc(v.font)}"` : ''} font-size="${fit}" fill="${v.color}" font-weight="${v.bold ? 650 : 430}" xml:space="preserve" text-anchor="${align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start'}">${lines.map((s, i) => `<tspan x="${tx}" y="${cy + (i - (lines.length - 1) / 2) * fit * 1.27 + fit * 0.35}">${esc(s)}</tspan>`).join('')}</text>`
     : '';
   const frame =
     can || selected

@@ -47,9 +47,15 @@ const verdicts = { pass: '通过', incomplete: '覆盖不足', blocked: '关键�
 const v = (x) => (x == null ? '待核' : typeof x === 'boolean' ? (x ? '是' : '否') : String(x));
 const documents = (use) => Object.values(space().docs).filter((d) => d.use === use);
 const getTrial = () => space().attempts.find((t) => t.id === B.selected) || latest();
-const seen = () => B.trial?.id === getTrial()?.id;
+const edition = (t) =>
+  t?.presentations?.some((v) => v.id === B.trialEdition) ? B.trialEdition : t?.variant || '';
+const seen = () => B.trial?.id === getTrial()?.id && B.trial?.edition === edition(getTrial());
 const currentTrial = () => space().gates.trial === getTrial()?.id;
-const ok = (t) => !!t && t.checks.every((x) => x.passed) && Object.values(t.replays).every((x) => x.passed);
+const ok = (t) =>
+  !!t &&
+  (t.presentations || []).every((v) => v.ok) &&
+  t.checks.every((x) => x.passed) &&
+  Object.values(t.replays).every((x) => x.passed);
 const ready = () => expert() && space().gates.done >= 3;
 const scores = (t) =>
   t.checks
@@ -134,13 +140,7 @@ function issueRow(i) {
   const amend =
     expert() && i.page
       ? pending
-        ? btn(
-            'decide-amend',
-            amendment.by === mine() ? '查看或撤回更正' : '复核预期更正',
-            'check',
-            '',
-            i.id
-          )
+        ? btn('decide-amend', amendment.by === mine() ? '查看或撤回更正' : '复核预期更正', 'check', '', i.id)
         : link('amend', '更正预期', i.id)
       : '';
   return `<div class="issue" data-issue="${i.id}"><div class="headrow"><h3>${e(label)}</h3>${pill(status, i.status === 'closed' ? 'green' : 'amber')}</div>
@@ -165,18 +165,29 @@ export function trial() {
   const intake = `<article class="card pad">${t ? `<details ${!s.gates.trial ? 'open' : ''}><summary>${ic('form')}试做输入 · ${documents('trial').length} 份</summary>${trialInput()}</details>` : trialInput()}</article>`;
   if (!t) return intake + incidentRows();
   const valid = currentTrial();
+  const fileKey = t.id + (edition(t) && edition(t) !== t.variant ? '|' + edition(t) : '');
+  const variants = t.variant
+    ? `<select name="trialEdition" aria-label="预览交付版本">${opts(
+        t.presentations.map((v) => [
+          v.id,
+          v.name + ' · ' + v.pages + ' 页' + (v.id === t.variant ? ' · 默认' : ''),
+        ]),
+        edition(t)
+      )}</select>`
+    : '';
   const latestOK = valid && ok(t) && !s.gates.unresolved;
   return (
     intake +
     `<article class="card pad deck">
- ${title('试做稿 · ' + t.scope, '点击要素查看来源和处理过程。', small('map-trial', '查看项目实例', t.id, 'graph') + small('file', '下载 PPT', 'deck|' + t.id, 'download') + small('file', '血缘', 'lineage|' + t.id, 'flow'))}
- <div class="headrow"><select name="attempt" aria-label="试做记录">${opts(
+ ${title('试做稿 · ' + t.scope, '点击要素查看来源和处理过程。', small('map-trial', '查看项目实例', fileKey, 'graph') + small('file', '下载 PPT', 'deck|' + fileKey, 'download') + small('file', '血缘', 'lineage|' + fileKey, 'flow'))}
+ <div class="headrow">${variants}<select name="attempt" aria-label="试做记录">${opts(
    [...s.attempts].reverse().map((r) => [r.id, 'r' + r.rev + ' · ' + date(r.time) + ' · ' + r.by]),
    t.id
  )}</select>${pill(valid ? '本版' : '历史稿', valid ? 'green' : 'amber')}</div>
  <div id="art">${seen() ? art() : '正在读取要素和原始血缘…'}</div></article>
  ${incidentRows()}
  <article class="card pad">${title('防错检查与复验', '这些检查用于发现回归，独立验收另行进行。', pill(ok(t) ? '全部通过' : '有未通过项', ok(t) ? 'green' : 'red'))}
+ ${variantResults(t.presentations)}
  ${scores(t) || '<p>组件未指定额外的防错用例。</p>'}
  ${!ok(t) && can ? notice('请从试做稿标记问题，或核对计算选项、输入口径和适用范围。', 'amber') + link('k-tab', '检查业务定义', 'definition') : ''}
  ${can && valid && !s.gates.steps[3].done ? `<div class="end-row">${primary('proof', '确认试做结果', '', 'check', latestOK ? '' : 'disabled')}</div>` : ''}
@@ -187,7 +198,10 @@ export function trial() {
 export async function hydrate() {
   if (B.step === 3 && $('#art') && getTrial() && !seen()) {
     const t = getTrial();
-    B.trial = { id: t.id, data: await fetchData('attempt', { key: t.id }) };
+    const which = edition(t);
+    const data = await fetchData('attempt', { key: t.id, variant: which });
+    if (B.step !== 3 || !$('#art') || t.id !== getTrial()?.id || which !== edition(t)) return;
+    B.trial = { id: t.id, edition: which, data };
     if (B.page >= B.trial.data.pages.length) B.page = 0;
     $('#art').innerHTML = art();
   }
@@ -203,6 +217,7 @@ function flag(token) {
       'issue',
       hidden('token', token) +
         hidden('attempt', t.id) +
+        hidden('variant', edition(t)) +
         notice('第 ' + tr.page + ' 页 · ' + tr.label + '　' + tr.value, 'amber', 'target') +
         select(
           'fact',
@@ -271,13 +286,7 @@ handlers({
       '提交给同事复核',
       { key },
       notice('原预期为 ' + issue.expected + '。更正须经另一位业务专家复核，再对当时的输入重做。', 'amber') +
-        input(
-          'expected',
-          '更正后的预期',
-          issue.expected,
-          '保持原有单位和格式',
-          'required maxlength="1500"'
-        ),
+        input('expected', '更正后的预期', issue.expected, '保持原有单位和格式', 'required maxlength="1500"'),
       '请说明原预期的错误和更正依据。'
     );
   },
@@ -305,6 +314,7 @@ handlers({
   origin: async (id) => {
     const i = space().issues[id];
     B.selected = i.attempt;
+    B.trialEdition = i.variant || '';
     B.page = i.page - 1;
     B.token = i.token;
     await B.go(3);
@@ -351,7 +361,16 @@ handlers({
 watch({
   attempt: (el) => {
     B.selected = el.value;
+    B.trialEdition = '';
     B.page = 0;
+    B.token = '';
+    B.go(3, true);
+  },
+  trialEdition: (el) => {
+    const selected = B.trial?.data.pages[B.page]?.id;
+    B.trialEdition = el.value;
+    const order = space().publication?.definition.variants[el.value]?.order || [];
+    B.page = Math.max(0, order.indexOf(selected));
     B.token = '';
     B.go(3, true);
   },
@@ -361,12 +380,17 @@ watch({
 forms({
   trial: (data) => {
     B.selected = '';
+    B.trialEdition = '';
     progress('正在跨表核对输入、生成 PPT 并回放原问题…');
     return update('trial', data, () => B.go(3));
   },
   issue: (data) => update('issue', data, () => B.go(3, true)),
 });
 
+function variantResults(rows) {
+  if (!rows?.length) return '';
+  return `<div class="dv-variants">${rows.map((v) => line('ppt', v.name + ' · ' + v.pages + ' 页', '必答项 ' + v.passed + ' / ' + v.total + '　编排与样式 ' + v.score + ' 分' + (v.blockers?.length ? '　' + v.blockers.join('，') : ''), pill(v.ok ? '符合定义' : '待复核', v.ok ? 'green' : 'amber'))).join('')}</div>`;
+}
 function metrics(r) {
   const a = r.delivery,
     b = r.ontology;
@@ -443,6 +467,7 @@ export function acceptance() {
  ${title(live ? '独立验收结果' : '上一次验收', r.by + ' · ' + date(r.time), s.assessor ? reportButtons() : '')}
  ${!live ? notice('构建内容或验收对照已变化，这份报告不再用于本版放行。', 'amber') : ''}
  ${metrics(r)}
+ ${variantResults(r.delivery.variants)}
  ${s.witness && live ? notice(s.witness.by + ' 已签认 · ' + s.witness.why, 'green', 'check') : ''}
  ${edit && live ? `<div class="actions footer">${btn('feedback', '回流问题', 'chat') + (r.passed && !s.witness ? primary('attest', '签认两项结果', '', 'check') : r.delivery.awaiting ? primary('report', '完成人工判读', '', 'eye') : '')}</div>` : ''}
  </section>`

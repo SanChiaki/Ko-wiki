@@ -39,7 +39,7 @@ python3 -m kowiki studio serve --dir "$HOME/ko-studio-demo" --demo
 
 ## 业务专家协作构建
 
-用独立空目录运行 `python3 -m kowiki studio serve --dir "$HOME/ko-builder-lab" --builder-lab --port 0`，打开终端显示的本机演练地址。多位专家可以共同整理通用资料和历史项目，在决策关系中核对本体、续答 DORA 访谈、从试做稿标记问题、复验并按版本发布。演练只使用合成数据。正式团队使用个人凭证和单独的工作区。详见[构建向导与放行条件](docs/builder.md)。
+用独立空目录运行 `python3 -m kowiki studio serve --dir "$HOME/ko-builder-lab" --builder-lab --port 0`，打开终端显示的本机演练地址。多位专家可以共同整理通用资料和历史项目，在决策关系中核对本体、续答 DORA 访谈、从试做稿标记问题、复验并按版本发布。演练只使用合成数据。正式团队使用个人凭证和单独的工作区。详见[构建向导与放行条件](docs/builder.md)。支持多版本 PPT 的应用还可以[确认交付定义、学习模板和在工作台通过对话调整版式](docs/delivery.md)。
 
 ## 在独立仓库开发 Agent
 

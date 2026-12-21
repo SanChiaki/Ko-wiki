@@ -83,6 +83,7 @@ class Delivery:
     evaluate: Callable | None = None  # (context) -> list[Check]
     samples: Callable | None = None  # () -> rubric / probes / scenes, for examples only
     workshop: Workshop | None = None
+    presentation: dict | None = None  # Optional, versioned presentation contract for build(state)
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,10 @@ def _check(app):
     require(app.key not in ("generic", "constructor", "prototype"), "应用标识已预留")
     require(isinstance(app.delivery, Delivery) and isinstance(app.ui, UI), "请使用受支持的界面与交付接口")
     ui, delivery = app.ui, app.delivery
+    if delivery.presentation is not None:
+        from .publication import check_catalog
+
+        check_catalog(delivery.presentation)
     w = delivery.workshop
     if w is not None:
         require(isinstance(w, Workshop) and callable(app.profile), "构建向导需要已注册的取数方案")
@@ -182,9 +187,7 @@ def _check(app):
     for content in (ui.style, ui.module):
         require(len(content) <= 1024 * 1024, "单个界面模块不能超过 1 MiB")
         content.decode("utf-8")
-    require(
-        isinstance(app.tools, tuple) and isinstance(delivery.exports, tuple), "扩展项必须使用不可变元组"
-    )
+    require(isinstance(app.tools, tuple) and isinstance(delivery.exports, tuple), "扩展项必须使用不可变元组")
     bindings = set()
     for tool in app.tools:
         require(isinstance(tool, Tool), "工具注册无效")

@@ -150,6 +150,7 @@ def published_record(db, actor, lab, key, version):
         "approval": s["approval"],
         "submission": s["submission"],
         "witness": s["witness"],
+        "deliveryDefinition": payload.get("delivery"),
         "delivery": report["delivery"],
         "ontology": report["ontology"],
         "changes": [

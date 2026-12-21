@@ -10,6 +10,7 @@ export const B = {
   tab: 'hints',
   focus: '',
   selected: '',
+  trialEdition: '',
   trial: null,
   page: 0,
   token: '',
@@ -125,8 +126,8 @@ export const fetchData = (op, data = {}) =>
   request('builder', { op, ...(B.s ? { id: B.s.id } : {}), ...data });
 export const send = (body) => request('builder', body, true);
 export const laboratory = (name) => request('laboratory', name ? { name } : {}, !!name);
-export async function file(what, key = '') {
-  const res = await request('build-file', { id: B.s.id, what, key }, false, true);
+export async function file(what, key = '', variant = '') {
+  const res = await request('build-file', { id: B.s.id, what, key, variant }, false, true);
   const filename = decodeURIComponent(
     (res.headers.get('Content-Disposition') || '').split("''")[1] || '导出文件'
   );
@@ -149,6 +150,7 @@ export async function current() {
   B.s = s;
   if (old.attempts.at(-1)?.id !== latest()?.id) {
     B.trial = null;
+    B.trialEdition = '';
     B.page = 0;
     B.token = '';
   }

@@ -14,15 +14,15 @@ from zipfile import BadZipFile, ZipFile
 
 from ...ontology import require
 from ...registry import digest
-from ...sources import column, fingerprint, inspect_package
-from .. import files, rubric
+from ...sources import _decode, column, fingerprint, inspect_package
+from .. import design, files, rubric
 from ..store import now, short, uid
 
 GENERAL = {"product": "产品文档", "package": "方案包", "guide": "指导手册", "standard": "规范与约束"}
 HISTORY = {"pastIn": "历史输入", "pastOut": "历史交付件"}
 TRAIN = {**GENERAL, **HISTORY}
 SEALED = {"blind": "独立输入", "gold": "参考交付件", "rubric": "验收要素表", "probes": "本体验收用例"}
-USES = {**TRAIN, "trial": "试做输入", **SEALED}
+USES = {**TRAIN, "trial": "试做输入", "template": "版式样本", **SEALED}
 SUPPORTED = {".txt", ".md", ".csv", ".xlsx", ".pptx", ".docx", ".pdf"}
 
 
@@ -55,9 +55,7 @@ def _word(raw):
 
 def _pdf(raw):
     exe = shutil.which("pdftotext")
-    require(
-        exe and os.getenv("KOWIKI_BUILDER_PDF") == "1", "宿主未开启 PDF 文本解析，请改用 Word 或导出文本"
-    )
+    require(exe and os.getenv("KOWIKI_BUILDER_PDF") == "1", "宿主未开启 PDF 文本解析，请改用 Word 或导出文本")
     require(raw.startswith(b"%PDF-"), "PDF 文件无效")
     try:
         result = subprocess.run(
@@ -137,12 +135,27 @@ def prepare(store, s, b, actor, raw=None):
         "trial": {".xlsx", ".csv"},
         "blind": {".xlsx", ".csv"},
         "gold": {".pptx"},
+        "template": {".pptx"},
         "rubric": {".xlsx", ".csv"},
         "probes": {".json", ".xlsx"},
     }.get(use, SUPPORTED)
     require(ext in allowed, "支持 " + "、".join(sorted(allowed)))
     raw = raw if raw is not None else raw_bytes(b.get("data"))
-    data = decode(raw, ext)
+    sample = None
+    if use == "template":
+        from .definitions import provider
+
+        catalog = provider(s).delivery.presentation
+        require(catalog and b.get("authorized") is True, "请确认已获版式学习授权")
+        sample = design.sample(raw, [catalog])
+        # Reuse the same content fingerprint as sealed PPTX files without caching any
+        # template text or retaining the upload. Only a user-assigned alias is recorded.
+        try:
+            data = _decode(raw, ext)
+        except Exception as exc:
+            raise ValueError("无法核对样本与独立验收资料是否重复，请另存为标准 PPTX") from exc
+    else:
+        data = decode(raw, ext)
     if use == "rubric":
         rubric.parse_rows(data)
     if use in TRAIN:
@@ -157,7 +170,8 @@ def prepare(store, s, b, actor, raw=None):
         "ext": ext,
         "use": use,
         "case": case,
-        "sha": store.put(s["id"], raw),
+        "sha": sample["sha"] if sample else store.put(s["id"], raw),
+        **({"sample": sample} if sample else {}),
         "content": fingerprint(data),
         "edition": version,
         "scope": scope,

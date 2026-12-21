@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import socket
 import sys
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -211,6 +210,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(tooling.receipt(store, pid, body["id"], actor))
         if write and op == "trial":
             return self._json(scenarios.trial(s, body))
+        if write and op == "previewDelivery":
+            from . import narrative
+
+            actor.check("author", "reviewer")
+            require(body.get("rev") == s["rev"], "项目版本已更新，请刷新")
+            return self._json(narrative.preview(s, body["turn"], actor.name))
         if write and op == "previewBindings":
             require(body.get("rev") == s["rev"], "版本已更新，请刷新后再预览")
             return self._json(bindings.preview(store, s, body["profile"], actor))
@@ -224,6 +229,10 @@ class Handler(BaseHTTPRequestHandler):
                 visual.render_generated(store, s)
             return self._json(service.assess(store, s, body, actor))
         if not write:
+            if op == "deliveryCheck":
+                from . import composition
+
+                return self._json(composition.inspect(s))
             if op == "state":
                 return self._json(service.state(store, s, actor))
             if op == "file":
@@ -254,16 +263,14 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 )
             if op == "suggest":
-                return self._json(
-                    service.suggestions(store, s, body["ref"], body["sheet"], int(body["row"]))
-                )
+                return self._json(service.suggestions(store, s, body["ref"], body["sheet"], int(body["row"])))
         self._json({"error": "没有这个操作"}, 404)
 
     def do_GET(self):
         try:
             with self.server.registry.activate():
                 self._route()
-        except (BrokenPipeError, ConnectionResetError, socket.timeout):
+        except (TimeoutError, BrokenPipeError, ConnectionResetError):
             pass
         except Forbidden as e:
             self._json({"error": str(e)}, 403)

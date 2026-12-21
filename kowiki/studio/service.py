@@ -13,12 +13,15 @@ from . import (
     assessment,
     assistant,
     bindings,
+    composition,
     confirmation,
     deck,
+    design,
     files,
     interviews,
     model,
     projects,
+    publication,
     rubric,
     scenarios,
     tooling,
@@ -77,6 +80,7 @@ def state(store, s, actor):
     public.update(
         **model.resolve(s),
         extension=applications.describe(s),
+        publication=publication.view(s, actor.name),
         tools=tooling.cards(s, actor),
         definitionReview=confirmation.status(s, actor),
         graph=graph,
@@ -194,6 +198,12 @@ def _transition(store, s, body, actor, db, chat):
         s["findings"].append(row)
         return "补充项目发现"
     actor.check("author", "reviewer")
+    if kind == "style":
+        s.setdefault("styleCandidates", {})[actor.name] = chat
+        seen = s.setdefault("styleSources", [])
+        if chat["sha"] not in seen:
+            seen.append(chat["sha"])
+        return "提取参考稿版式 · " + str(chat["count"]) + " 页"
     if kind == "chat":
         s["messages"] = (s["messages"] + chat)[-80:]
         return "对话推演"
@@ -222,6 +232,7 @@ def _transition(store, s, body, actor, db, chat):
         return _bulk(store, s, body, actor)
     if kind == "deck":
         require(body["op"] in EDIT_OPS, "不支持的文稿操作")
+        s["layoutEdited"] = True
         return deck.edit(s, body, actor.name)
     if kind == "generate":
         projects.regenerate(s, reset=body.get("reset") is True)
@@ -232,6 +243,10 @@ def _transition(store, s, body, actor, db, chat):
         previous = store._load(db, s["id"], version)
         # A content restore cannot restore a permission, revoke an approval, or alter a rubric.
         s["pages"] = previous["pages"]
+        for key in ("presentation", "layoutEdited"):
+            s.pop(key, None)
+            if key in previous:
+                s[key] = previous[key]
         s["fields"] = previous["fields"]
         s["bindingProfile"] = previous.get("bindingProfile", {})
         return f"恢复工作稿与输入 r{version}"
@@ -244,6 +259,20 @@ def modify(store, pid, body, actor):
     if body.get("rev") != s["rev"]:
         raise Conflict("项目已有新版本，请刷新后重试")
     chat = None
+    if body["kind"] == "style":
+        actor.check("author", "reviewer")
+        c = publication.catalog(s)
+        require(
+            c
+            and short(body.get("name"), 180).lower().endswith(".pptx")
+            and isinstance(body.get("base64"), str),
+            "请选择 .pptx 参考文件",
+        )
+        chat = design.sample(base64.b64decode(body["base64"], validate=True), [c])
+        require(
+            not any(d["sha"] == chat["sha"] and d["role"] in files.PRIVATE for d in s["docs"].values()),
+            "不能使用受限资料作为参考稿",
+        )
     if body["kind"] == "chat":
         actor.check("author", "reviewer")
         chat = assistant.prepare(s, body, actor)
@@ -317,6 +346,8 @@ def download(store, s, actor, params):
     authorize(s, actor)
     what = params["what"]
     title = f"{s['id']}-r{s['rev']}"
+    if what == "deliveryCheck":
+        return title + "-delivery.json", encode(composition.inspect(s)).encode()
     if what == "pptx":
         return title + ".pptx", deck.powerpoint(s)
     if what == "traceHtml":
@@ -356,9 +387,7 @@ def download(store, s, actor, params):
         if app and app.delivery.samples:
             samples = app.delivery.samples()
             if what == "probes":
-                return "probes-example.json", json.dumps(
-                    samples[what], ensure_ascii=False, indent=2
-                ).encode()
+                return "probes-example.json", json.dumps(samples[what], ensure_ascii=False, indent=2).encode()
             return what + "-example.xlsx", rubric.workbook(samples[what])
         if what == "rubric":
             return "elements-template.xlsx", rubric.workbook([])
@@ -412,8 +441,6 @@ def download(store, s, actor, params):
         )
         from .. import registry
 
-        file = registry.release_path(
-            store.folder(s["id"]) / "registry", row["release"], row["version"], True
-        )
+        file = registry.release_path(store.folder(s["id"]) / "registry", row["release"], row["version"], True)
         return row["id"] + ".md", file.read_bytes()
     raise ValueError("未知导出类型")

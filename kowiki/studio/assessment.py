@@ -7,10 +7,10 @@ from copy import deepcopy
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import applications, deck, fidelity, files, model, rubric, visual
+from . import applications, composition, deck, fidelity, files, model, rubric, visual
 from .store import encode, short
 
-VERSION = "studio-1.6"
+VERSION = "studio-1.7"
 WEIGHTS = {"elements": 65, "fidelity": 25, "evidence": 10}
 
 
@@ -20,7 +20,14 @@ def install(store, s, doc):
     if role == "rubric":
         spec["rows"] = rubric.parse_rows(files.read(store, s, doc["ref"]))
     elif role == "probes":
-        spec["rows"] = rubric.parse_probes(store.blob(s["id"], doc["sha"]))
+        if doc["ext"] == ".xlsx":
+            from .builder.runs import probe_from_sheet
+
+            spec["rows"] = rubric.parse_probes(
+                encode(probe_from_sheet(s, files.read(store, s, doc["ref"]))).encode()
+            )
+        else:
+            spec["rows"] = rubric.parse_probes(store.blob(s["id"], doc["sha"]))
     elif role in ("gold", "submission"):
         spec["pages"] = len(fidelity.extract(store.blob(s["id"], doc["sha"])))
     else:
@@ -120,13 +127,30 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         if item["op"] == "anchor":
             group["anchors"].append(item["expected"])
     elements["scenes"] = list(scenes.values())
-    gold = checks.get("gold")
+    require(alignment in ("content", "index", "definition"), "请选择核对方式")
+    by_definition = alignment == "definition"
+    require(
+        not by_definition or (trusted and s.get("presentation")),
+        "按交付定义评测需要与当前项目和版式绑定的工作稿",
+    )
+    gold = None if by_definition else checks.get("gold")
     comparison = (
-        fidelity.compare(fidelity.extract(store.blob(s["id"], gold["sha"])), pages, alignment)
-        if gold
-        else []
+        fidelity.compare(fidelity.extract(store.blob(s["id"], gold["sha"])), pages, alignment) if gold else []
     )
     rendering = visual.enrich(store, s["id"], comparison, gold and gold["sha"], digest(raw))
+    layout = composition.inspect(s, data, raw, pages) if trusted and s.get("presentation") else None
+    if by_definition:
+        comparison = [
+            {
+                "gold": {"id": r["id"], "number": r["number"], "title": r["title"]} if r["id"] else None,
+                "actual": fidelity._summary(pages[i]) if i < len(pages) else None,
+                "score": r["score"],
+                "match": "definition",
+                "why": r["why"],
+                "checks": r["checks"],
+            }
+            for i, r in enumerate(layout["rows"])
+        ]
     fidelity_score = round(sum(r["score"] for r in comparison) / len(comparison), 2) if comparison else None
     # Denominator counts business content, not blank shapes or section labels.
     business = [r for r in traces.values() if r["status"] != "template"]
@@ -160,6 +184,8 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         round(sum(WEIGHTS[k] * v for k, v in factors.items() if v is not None) / used, 2) if used else None
     )
     blockers = list(elements["critical"])
+    if layout:
+        blockers.extend(layout["blockers"])
     if trusted:
         for hit in elements["rows"]:
             trace = traces.get(hit.get("token"), {})
@@ -187,6 +213,15 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
             for d in s["docs"].values()
         )
     )
+    if gold and gold["sha"] in s.get("styleSources", []):
+        overlap = True
+    if layout and gold:
+        rc = layout["receipt"]
+        overlap = overlap or gold["sha"] in (
+            rc["style"].get("sha"),
+            rc.get("orderSource"),
+            rc.get("templateSource"),
+        )
     state = (
         "blocked"
         if blockers
@@ -198,6 +233,13 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
     contract = {k: v["sha"] for k, v in checks.items() if k in ("rubric", "probes", "gold")}
     app = applications.for_state(s)
     pin = app.pin() if app else None
+    if by_definition:
+        contract.pop("gold", None)
+    if layout:
+        rc = layout["receipt"]
+        contract["delivery"] = fingerprint(
+            [rc["definitionHash"], rc["variant"], rc["order"], rc["layout"], rc["style"]]
+        )
     basis = fingerprint([VERSION, contract, WEIGHTS, alignment, threshold, rendering, pin])
     report = {
         "application": pin,
@@ -214,6 +256,7 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         "ontology": onto,
         "diagnosis": diagnosis,
         "delivery": {
+            **({"composition": layout} if layout else {}),
             "score": total,
             "coverage": used,
             "factors": factors,
@@ -308,9 +351,56 @@ def contrast_pairs(tests):
     return pairs
 
 
+def _describe_probe(graph, row):
+    """Freeze human-readable labels with the result. Machine IDs stay in the raw report."""
+    objects = graph["objects"]
+
+    def label(key):
+        return (objects.get(key) or {}).get("label") or key
+
+    kind = row["kind"]
+    if kind == "field":
+        actual = row["actual"] or {}
+        if not isinstance(actual, dict) or not isinstance(row["expected"], dict):
+            return
+        name = actual.get("label") or row["field"]
+        title = str(label(row.get("object"))) + " · " + name
+
+        def describe(spec):
+            parts = []
+            if typ := spec.get("type"):
+                parts.append(
+                    {"integer": "整数", "string": "文本", "boolean": "是或否", "number": "数值"}.get(typ, typ)
+                )
+            if spec.get("unit"):
+                parts.append("单位为" + str(spec["unit"]))
+            if "required" in spec:
+                parts.append("必填" if spec.get("required") else "选填")
+            return "、".join(parts)
+
+        row["reading"] = {
+            "expected": title
+            + "（"
+            + (describe(row["expected"].get(row["field"], {})) or "存在该属性")
+            + "）",
+            "actual": (name + " · " + (describe(actual) or "存在该属性")) if actual else "未找到属性",
+        }
+    elif kind == "link":
+        role = {"input": "输入", "output": "输出", "dependsOn": "依赖"}.get(row["role"], row["role"])
+        expected = f"{label(row['start'])} → {label(row['end'])}（{role}）"
+        row["reading"] = {"expected": expected, "actual": expected if row["pass"] else row["actual"]}
+    elif kind == "question":
+        row["reading"] = {
+            "expected": label(row["expected"]),
+            "actual": label(row["actual"]) if isinstance(row["actual"], str) else "缺少关联对象",
+        }
+
+
 def ontology_report(s, probes, threshold):
     graph = model.ontology(s)
     rows = rubric.run_probes(s, probes)
+    for row in rows:
+        _describe_probe(graph, row)
     report = summary(rows)
     coverage = []
     for name, weight, kinds in GROUPS:

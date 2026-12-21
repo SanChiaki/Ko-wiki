@@ -120,6 +120,8 @@ W="$(mktemp -d)"
 
 ### 4　输出和验收
 
+可选的 `Delivery.presentation` 让专家配置多种受众版本，试做和项目运行复用同一套原生交付组件。目录结构、参考样本隔离、版式与血缘约定见[交付定义与模板学习](delivery.md)。
+
 - `Delivery.build(s)` 返回原生可编辑页面。用 `sdk.page / add / wire` 定义图元、绑定占位符和 `deps`。`Export` 回调收到经过选择的工作稿数据，返回字节。`area="inputs"` 放到资料入口。`area="export"` 放到导出入口。使用 `ext.<key>` 命名，单件上限 64 MiB。
 - `Delivery.evaluate(context)` 返回 `Check` 列表。每条指定 `delivery` 或 `ontology`，提供结论与理由。失败项阻断对应轨道，待核项令通过状态降为未完成。不能篡改基础分或覆盖已有阻断。没有确认关联的外部稿不可引用项目事实冒充稿面内容。`samples` 只为隔离示例生成回归对照。
 - 用 `sdk.score` 和 `sdk.report_html` 验证结果。报告记录 SDK 应用锁与评测口径，口径变化后应建立新基线。不要把模拟数据、自评分、缺少独立原稿的结果视为验收签字。

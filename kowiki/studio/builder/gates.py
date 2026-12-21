@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from ...sources import fingerprint
 from . import definitions as defs
+from . import delivery, runs, study
 from . import materials as docs
-from . import runs, study
 
 TITLES = ("明确交付", "整理资料", "核对业务理解", "试做与纠错", "独立验收", "审核与发布")
 CRITERIA = (
     "确认使用者、交付内容、适用边界和验收标准。",
     "通用资料注明版本和适用范围，历史项目配齐输入与交付件。完成每组学习。",
-    "选好交付组件，核对每条候选的证据，完成变更复核，确认本版业务定义。",
+    "核对学习候选、本体和交付定义，复核变更后确认本版。",
     "按原输入复现已报问题，核对受影响页面与例外，全部通过后由专家确认。",
     "用未参与学习的项目分别验证交付稿和本体。两项均通过且验收人签认。",
     "提交固定版本，由独立审核人检查依据和适用范围，发布负责人授权本团队使用。",
@@ -75,6 +75,8 @@ def statuses(s):
         misses[2].append("请选择生成交付件所用的组件")
     if err:
         misses[2].append(err)
+    if not delivery.ready(s):
+        misses[2].append("请核对交付定义，确认各版本的页序、主题和样本授权")
     if pending:
         misses[2].append(f"还有 {len(pending)} 条学习建议待取舍")
     if not linked:

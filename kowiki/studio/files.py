@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import re
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 
+from .. import sources
 from ..ontology import require
-from ..sources import LIMIT as LIMIT
 from ..sources import _decode, column, inspect_package, locate, versioned
 from .store import short
 
+LIMIT = sources.LIMIT
 KINDS = {"input", "reference", "history", "rubric", "gold", "submission", "probes"}
 PRIVATE = {"history", "rubric", "gold", "submission", "probes"}
 DATA = {".csv", ".xlsx", ".pptx", ".txt", ".md"}
@@ -59,7 +59,7 @@ def register(store, s, name, raw, role, ref=None):
         "gold": {".pptx"},
         "submission": {".pptx"},
         "rubric": {".csv", ".xlsx"},
-        "probes": {".json"},
+        "probes": {".json", ".xlsx"},
     }.get(role, DATA)
     require(ext in allowed, "该用途支持 " + " / ".join(sorted(allowed)))
     inspect_package(raw, ext)

@@ -1,3 +1,4 @@
+import { learned } from './build-delivery.js';
 import {
   B,
   $,
@@ -60,8 +61,7 @@ export function contract() {
 const general = ['product', 'package', 'guide', 'standard'];
 const history = ['pastIn', 'pastOut'];
 const sealed = ['blind', 'gold', 'rubric', 'probes'];
-const typeIcon = (d) =>
-  d.ext === '.pptx' ? 'ppt' : d.ext === '.xlsx' || d.ext === '.csv' ? 'form' : 'file';
+const typeIcon = (d) => (d.ext === '.pptx' ? 'ppt' : d.ext === '.xlsx' || d.ext === '.csv' ? 'form' : 'file');
 export function documentRow(d, edit) {
   return line(
     typeIcon(d),
@@ -85,7 +85,7 @@ export function materials() {
   const kinds = (key) => Object.values(s.docs).filter((d) => key.includes(d.use));
   const types = [
     ['guide', '通用知识', '产品说明、方案包、指导手册或规范。可单独学习。', 'book'],
-    ['past', '历史项目', '将同一项目的输入和交付件放在一组，按项目对照。', 'stack'],
+    ['past', '历史项目', '将同一项目的输入和交付件放在一组，同时提取历史 PPT 的版式候选。', 'stack'],
   ];
   return `<section class="card pad">${title('哪些资料可以用于学习？', '只上传已获授权的学习资料。独立验收件由验收人另行保管。', edit ? btn('library', '团队资料库', 'project') : '')}
  ${edit ? `<div class="source-tiles">${types.map(([value, name, desc, icon]) => `<button class="source-tile" data-act="upload" data-arg="${value}">${ic(icon, 22)}<b>${name}</b><small>${desc}</small><span>${ic('add', 16)}添加资料</span></button>`).join('')}</div>` : ''}
@@ -113,7 +113,7 @@ export function materials() {
        const missing = past && !history.every((k) => ds.some((d) => d.use === k));
        return `<details class="source-group"><summary>${ic(past ? 'stack' : typeIcon(first))}<div class="grow"><b>${e(past ? first.case : first.name)}</b><small>${e(past ? ds.length + ' 份输入与交付资料' : [B.index.uses[first.use], first.edition, first.scope].join(' · '))}</small></div>${pill(study ? study.suggestions.length + ' 条候选' : missing ? '资料未配齐' : '待学习', study ? 'green' : missing ? 'amber' : 'blue')}${ic('down', 16)}</summary>
  ${ds.map((d) => documentRow(d, edit)).join('')}
- ${study ? `<div class="hint-bar">${e(study.receipt.model)} · 核对 ${study.count} 个证据位置 · ${e(study.by)} · ${date(study.time)}</div>` : missing ? notice('请登记同一项目编号的输入与交付件。', 'amber') : edit ? link('learn-one', '单独学习这组', g.key, 'spark') : ''}
+ ${study ? `<div class="hint-bar">${e(study.receipt.model)} · 核对 ${study.count} 个证据位置 · ${e(study.by)} · ${date(study.time)}</div>${learned(study)}` : missing ? notice('请登记同一项目编号的输入与交付件。', 'amber') : edit ? link('learn-one', '单独学习这组', g.key, 'spark') : ''}
  </details>`;
      })
      .join('') || empty('还没有学习资料', '只有通用文档也可以起步。试做和验收时再提供相应项目。', 'book')
@@ -163,9 +163,7 @@ function upload(arg) {
           ? input('edition', '资料版本或生效日期', '', '如 V2.1 或 2026-07', 'required maxlength="80"')
           : '') +
         (past
-          ? notice(
-              '可以一次选择同一项目下的多份资料，也可读取包含多个项目子文件夹的目录。请逐项确认用途。'
-            ) +
+          ? notice('可以一次选择同一项目下的多份资料，也可读取包含多个项目子文件夹的目录。请逐项确认用途。') +
             input(
               'case',
               '历史项目编号',
@@ -232,8 +230,7 @@ async function uploadFiles(data, f) {
     authorized: data.authorized,
     shared: data.shared,
   }));
-  if (rows.some((r) => history.includes(r.use) && !r.case.trim()))
-    throw Error('每份历史资料都要有项目编号');
+  if (rows.some((r) => history.includes(r.use) && !r.case.trim())) throw Error('每份历史资料都要有项目编号');
   let saved = 0;
   const rev = B.s.rev;
   try {
@@ -348,10 +345,7 @@ function reasonRetire(key, d) {
       'intention',
       hidden('op', 'retire') +
         hidden('key', key) +
-        notice(
-          d.name + ' 的原始快照仍会保留。变更关联证据后，请重新核对受影响的定义和验收结果。',
-          'amber'
-        ) +
+        notice(d.name + ' 的原始快照仍会保留。变更关联证据后，请重新核对受影响的定义和验收结果。', 'amber') +
         area('why', '撤下原因', '', '说明版本变更或用途有误的原因'),
       '确认撤下',
       btn('close', '取消')
