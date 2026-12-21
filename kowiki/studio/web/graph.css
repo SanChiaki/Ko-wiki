@@ -621,3 +621,37 @@ button.def-line:hover {
     flex-wrap: wrap;
   }
 }
+
+.g-preview {
+  border-top: 1px solid var(--line2);
+  padding-top: 13px;
+  margin: 4px 0 16px;
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .graph-grid.portrait .g-canvas {
+    height: auto;
+  }
+  .portrait .graph-stage {
+    flex: none;
+  }
+  .portrait #graph-svg {
+    height: auto;
+    max-width: 525px;
+    margin: 0 auto;
+    touch-action: pan-y;
+  }
+  .portrait #graph-svg.magnified {
+    touch-action: none;
+  }
+  .portrait .zoom-group {
+    left: auto;
+    right: 8px;
+  }
+  .portrait .col-name {
+    paint-order: stroke;
+    stroke: #fbfcff;
+    stroke-width: 6px;
+    stroke-linejoin: round;
+  }
+}

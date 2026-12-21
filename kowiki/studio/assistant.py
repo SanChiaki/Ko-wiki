@@ -47,8 +47,9 @@ def _answer(text):
 def context(s, page=None):
     """Positive projection. Never send the study, test key, documents, audit or review inbox."""
     facts = model.facts(s)
+    graph, agent = model.definition_views(s)
     return {
-        "goal": s["name"],
+        "agent": agent,
         "selectedPage": page,
         "facts": {
             k: {
@@ -68,7 +69,7 @@ def context(s, page=None):
             for p in s["pages"]
         ],
         "guidance": s["guidance"],
-        "ontology": model.ontology(s),
+        "ontology": graph,
         "dialogue": [{k: m[k] for k in ("role", "text")} for m in s["messages"][-8:]],
     }
 

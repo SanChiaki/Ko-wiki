@@ -86,6 +86,33 @@ class Workspace(unittest.TestCase):
 
 
 class TestProject(Workspace):
+    def test_agent_definition_and_ontology_use_one_selection(self):
+        s = self.make()
+        before = deepcopy(s)
+        view = service.state(self.db, s, self.user)
+        context = assistant.context(s)
+        self.assertEqual(view["agent"], context["agent"])
+        self.assertEqual(view["graph"], context["ontology"])
+        self.assertEqual(view["agent"]["questions"]["solution.cable"]["object"], station.CABLE)
+        self.assertEqual(view["agent"]["goal"], s["name"])
+        self.assertNotIn("questions", view["graph"])
+        self.assertNotIn("guidance", view["graph"])
+        self.assertEqual(
+            [len(view["graph"][k]) for k in ("objects", "links", "functions", "actions")], [12, 16, 3, 3]
+        )
+        self.assertEqual(view["graph"]["objects"][station.CABLE]["role"], "decision")
+        self.assertEqual(view["graph"]["selection"], view["selection"])
+        self.assertEqual(s, before)
+
+    def test_question_binding_uses_only_declared_references(self):
+        self.assertEqual(model.question_object("stock", {"question": "Batch.total"}), "")
+        mapped = {"query": {"property": "Batch.total"}}
+        self.assertEqual(model.question_object("stock", mapped), "stock.Batch")
+        self.assertEqual(model.question_object("stock", {"object": "shared.Batch"}), "shared.Batch")
+        self.assertEqual(
+            model.question_object("stock", {}, {"property": "shared.Batch.total"}), "shared.Batch"
+        )
+
     def test_generic_upload_one_cell_and_revision(self):
         self.make("generic", False)
         ref = self.upload("编号,数量\nA1,12\n".encode(), "明细.csv")
@@ -118,6 +145,11 @@ class TestProject(Workspace):
         self.db.create(s)
         a = service.state(self.db, s, self.user)
         b = service.state(self.db, s, self.reviewer)
+        self.assertEqual(a["agent"]["goal"], "复核物品")
+        self.assertEqual(a["agent"]["questions"]["stock.counted"]["query"]["property"], "Batch.total")
+        self.assertEqual(a["agent"]["questions"]["stock.counted"]["object"], "stock.Batch")
+        self.assertNotIn("questions", a["graph"])
+        self.assertNotIn("当时的 A 批次", encode(a["agent"]))
         self.assertEqual(a["facts"]["answer1"]["evidence"][0]["ref"], "scan@2")
         self.assertNotIn("report@1", a["docs"])
         self.assertNotIn("scan@1", a["docs"])
@@ -711,6 +743,10 @@ class TestInterviews(Workspace):
         doc = self.upload("只有满足适用条件才能给出结论。".encode(), "history.txt", "history", self.expert)
         started = self.invoke("start", object=station.CABLE, ref=doc, location="line:1", title="例外范围")
         thread = started["conversations"][0]
+        self.assertEqual(
+            thread["prompts"]["D"]["text"], started["agent"]["questions"]["solution.cable"]["question"]
+        )
+        self.assertIn("Agent 定义", thread["prompts"]["D"]["source"])
         self.assertEqual(thread["prompts"]["R"]["basis"], "doc")
         return thread["id"]
 

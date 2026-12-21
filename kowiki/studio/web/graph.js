@@ -6,7 +6,6 @@ import {
   ico,
   btn,
   pill,
-  badge,
   esc,
   display,
   cut,
@@ -19,11 +18,28 @@ import {
   empty,
   tip,
   search,
-  toast,
-  words,
 } from './ui.js';
-import { availableCases, instance, projectTools, inputLinks } from './instances.js';
-import { atlas, afterAtlas } from './atlas.js';
+import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
+import { atlas, afterAtlas, showAtlas } from './atlas.js';
+import { questionContext } from './agent.js';
+import {
+  arc,
+  canTrace,
+  explanation,
+  graphData as ag,
+  isFlow,
+  label as nameOf,
+  linkName,
+  questionTarget,
+  title,
+} from './definitions.js';
+const phone = window.matchMedia('(max-width:760px)');
+phone.addEventListener('change', () => {
+  if (U.view === 'graph' && U.gMode !== 'atlas' && U.s) {
+    U.gTransform = null;
+    U.render();
+  }
+});
 const palette = {
   source: ['#2365a8', '#ebf5ff', 'file', '项目原件'],
   decision: ['#6a46d2', '#f2edff', 'target', '决策点'],
@@ -33,30 +49,24 @@ const palette = {
   method: ['#965510', '#fff1d9', 'book', '经验'],
   fn: ['#a15915', '#fff2da', 'fn', '函数'],
   action: ['#b44a65', '#ffeaf0', 'bolt', '动作'],
-  question: ['#53647e', '#e8edf6', 'chat', '问题'],
 };
-const ag = () => U.s.graph;
 const names = () => Object.entries(ag().objects);
 const factsFor = (k) => Object.entries(U.s.facts).filter(([id, v]) => v.object === k);
-const nameOf = (k) => ag().objects[k]?.label || k?.split('.').at(-1) || '未命名';
 const val = (v) => display(v.value) + (v.value == null ? '' : v.unit || '');
-const decisions = () => names().filter(([k, o]) => o.role === 'decision');
 const sources = () => Object.values(ag().links);
-const arc = (e) => (e.role === 'input' ? [e.to, e.from] : [e.from, e.to]);
 function base() {
   const connections = new Map();
-  for (const l of sources()) {
+  for (const l of sources().filter(isFlow)) {
     const [a, b] = arc(l),
-      neutral = !['input', 'output'].includes(l.role),
-      key = (neutral ? 'r' : 'f') + a + '/' + b;
-    if (!ag().objects[a] || !ag().objects[b]) continue;
-    if (!connections.has(key)) connections.set(key, { a, b, neutral, links: [] });
+      key = a + '/' + b;
+    if (!canTrace(a) || !canTrace(b)) continue;
+    if (!connections.has(key)) connections.set(key, { a, b, links: [] });
     connections.get(key).links.push(l);
   }
   const edges = Array.from(connections.values());
   const nodes = names().map(([id, o]) => {
-    let to = edges.some((e) => !e.neutral && e.b === id),
-      from = edges.some((e) => !e.neutral && e.a === id);
+    let to = edges.some((e) => e.b === id),
+      from = edges.some((e) => e.a === id);
     let type =
       o.role === 'decision'
         ? 'decision'
@@ -66,13 +76,17 @@ function base() {
             ? 'result'
             : 'object';
     const cnt = Object.keys(o.properties || {}).length;
-    const facts = factsFor(id);
-    const fact = facts.find(([k, v]) => ['decision', 'record', 'calc'].includes(v.kind));
+    const declarations = [
+      o.functions?.length && o.functions.length + ' 个函数',
+      o.actions?.length && o.actions.length + ' 个动作',
+    ]
+      .filter(Boolean)
+      .join(' · ');
     return {
       id,
       type,
       label: nameOf(id),
-      sub: fact ? fact[1].label + ' ' + val(fact[1]) : cnt ? cnt + ' 项属性' : palette[type][3],
+      sub: declarations || (cnt ? cnt + ' 项属性' : palette[type][3]),
       module: id.split('.')[0],
       o,
     };
@@ -91,49 +105,31 @@ function related(selected, edges) {
       visited.add(here);
       for (const e of edges) {
         if ((out ? e.a : e.b) !== here) continue;
-        if (e.neutral && here !== selected) continue;
         routes.add(e);
         const next = out ? e.b : e.a;
         seen.add(next);
-        if (!e.neutral && !visited.has(next)) q.push(next);
+        if (!visited.has(next)) q.push(next);
       }
     }
   }
   return { seen, routes };
 }
 function build() {
-  if (U.gMode === 'project' && availableCases().length) return instance();
-  let { nodes, edges } = base(),
-    used = new Set(edges.filter((e) => !e.neutral).flatMap((e) => [e.a, e.b]));
-  if (U.gMode === 'flow' && used.size) {
-    edges = edges.filter((e) => !e.neutral);
-    nodes = nodes.filter((n) => used.has(n.id) || n.type === 'decision');
-  }
-  if (U.gLayer) nodes = nodes.filter((n) => n.module === U.gLayer);
-  if (!nodes.some((n) => n.id === U.gSelected))
-    U.gSelected = nodes.find((n) => n.type === 'decision')?.id || nodes[0]?.id || '';
-  const id = U.gSelected,
-    keep = new Set(nodes.map((n) => n.id));
+  if (U.gMode === 'project') return instance();
+  let { nodes, edges } = base();
+  const used = new Set(edges.flatMap((e) => [e.a, e.b]));
+  nodes = nodes.filter(
+    (n) => (used.has(n.id) || n.type === 'decision') && (!U.gLayer || n.module === U.gLayer)
+  );
+  const keep = new Set(nodes.map((n) => n.id));
   edges = edges.filter((e) => keep.has(e.a) && keep.has(e.b));
-  if (U.gMode === 'detail' && ag().objects[id]) {
-    const def = ag().objects[id];
-    edges = edges.filter((e) => e.a === id || e.b === id);
-    let nearby = new Set([id, ...edges.flatMap((e) => [e.a, e.b])]);
-    nodes = nodes.filter((n) => nearby.has(n.id));
-    const add = (key, type, label, sub, back) => {
-      const uid = type + ':' + key;
-      nodes.push({ id: uid, type, label, sub, key });
-      edges.push({ a: back ? uid : id, b: back ? id : uid, definition: true, links: [] });
-    };
-    for (const [k, m] of Object.entries(ag().methods))
-      if (m.applies_to?.includes(id)) add(k, 'method', m.title, '适用经验 · ' + m.version, true);
-    for (const k of def.functions || []) add(k, 'fn', ag().functions[k]?.label || k, '判断函数', true);
-    for (const k of def.actions || []) add(k, 'action', ag().actions[k]?.does || k, '可用动作', false);
-    for (const [k, q] of Object.entries(ag().questions))
-      if (q.object === id) add(k, 'question', q.question, '交付问题', true);
+  if (!U.gSelected || (U.gLayer && !keep.has(U.gSelected)))
+    U.gSelected = nodes.find((n) => n.type === 'decision')?.id || '';
+  const reach = related(U.gSelected, edges);
+  if (!nodes.some((n) => n.type === 'decision' && reach.seen.has(n.id))) {
+    return { nodes: [], edges: [], ...reach };
   }
-  const reach = related(id, edges);
-  if (U.gFocus && U.gMode !== 'detail') {
+  if (U.gFocus) {
     nodes = nodes.filter((n) => reach.seen.has(n.id));
     edges = edges.filter((e) => reach.routes.has(e));
   }
@@ -142,7 +138,7 @@ function build() {
 // Rank the actual directed subgraph. Links within a cycle remain visible at the same depth.
 function rank(items, edges) {
   const adjacency = new Map(items.map((n) => [n.id, []]));
-  for (const e of edges) if (!e.neutral) adjacency.get(e.a).push(e.b);
+  for (const e of edges) adjacency.get(e.a).push(e.b);
   const ids = new Map(),
     low = new Map(),
     stack = [],
@@ -175,7 +171,7 @@ function rank(items, edges) {
   for (const e of edges) {
     let a = part.get(e.a),
       b = part.get(e.b);
-    if (!e.neutral && a !== b) {
+    if (a !== b) {
       a.next.add(b);
       b.parents.add(a);
     }
@@ -193,6 +189,46 @@ function rank(items, edges) {
     (cols[n.col] ??= []).push(n);
   }
   return cols;
+}
+// On a narrow screen stack the same ranks vertically. Long connections
+// enter side gutters so a label or a card never hides the middle of a path.
+function portrait(map, cols, loc) {
+  const width = 450;
+  let y = 18;
+  for (const col of cols) {
+    y += 35;
+    col.forEach((n, i) => {
+      n.x = col.length === 1 ? 137 : i % 2 ? 240 : 34;
+      n.y = y + Math.floor(i / 2) * 105;
+      n.w = 176;
+      n.h = 76;
+    });
+    y += Math.ceil(col.length / 2) * 105 + 15;
+  }
+  for (const [idx, e] of map.edges.entries()) {
+    const a = loc.get(e.a),
+      b = loc.get(e.b);
+    const x1 = a.x + 88,
+      x2 = b.x + 88,
+      y1 = a.y + 76,
+      y2 = b.y;
+    if (y2 >= y1 && y2 - y1 < 100) {
+      const mid = (y1 + y2) / 2;
+      e.d = `M${x1} ${y1} C${x1} ${mid} ${x2} ${mid} ${x2} ${y2}`;
+    } else if (a.y === b.y && a !== b) {
+      const right = a.x < b.x;
+      e.d = `M${a.x + (right ? 176 : 0)} ${a.y + (right ? 26 : 50)}H${b.x + (right ? 0 : 176)}`;
+    } else if (a === b) {
+      e.d = `M${a.x} ${a.y + 24}c-34 -18 -34 47 0 29`;
+    } else {
+      const side = (x1 + x2) / 2 > width / 2 ? width - 14 - (idx % 4) * 4 : 14 + (idx % 4) * 4;
+      const d = y2 < y1 ? -1 : 1;
+      const start = d > 0 ? y1 : a.y,
+        end = d > 0 ? y2 : y2 + 76;
+      e.d = `M${x1} ${start} Q${x1} ${start + 14 * d} ${side} ${start + 14 * d} V${end - 14 * d} Q${x2} ${end - 14 * d} ${x2} ${end}`;
+    }
+  }
+  return { ...map, loc, cols, width, height: y + 15, portrait: true };
 }
 function layout(map) {
   const { nodes, edges } = map,
@@ -216,13 +252,14 @@ function layout(map) {
     for (const col of cols) {
       for (const n of col) {
         const near = edges
-          .filter((e) => !e.neutral && (pass % 2 ? e.b : e.a) === n.id)
+          .filter((e) => (pass % 2 ? e.b : e.a) === n.id)
           .map((e) => loc.get(pass % 2 ? e.a : e.b).order);
         n.bary = near.length ? near.reduce((a, b) => a + b) / near.length : n.order;
       }
       col.sort((a, b) => a.bary - b.bary);
     }
   }
+  if (phone.matches) return portrait(map, cols, loc);
   const w = 176,
     h = 76,
     gap = 54,
@@ -249,7 +286,9 @@ function layout(map) {
       by = b.y + h / 2;
     const source = a.x + w,
       target = b.x;
-    if (a.col === b.col) {
+    if (a === b) {
+      e.d = `M${a.x} ${ay - 17}c-45 -25 -45 60 0 34`;
+    } else if (a.col === b.col) {
       const l = a.x - 24 - (idx % 2) * 8;
       e.d = `M${a.x} ${ay} C${l - 6} ${ay} ${l - 6} ${by} ${b.x} ${by}`;
     } else if (b.col - a.col === 1) {
@@ -278,16 +317,14 @@ function layout(map) {
 }
 const labelFor = (n, mode, index, count) => {
   if (mode === 'project') return n[0].lane || '项目实例';
-  if (count === 1) return '对象';
-  if (mode === 'detail')
-    return index === 0 ? '关联输入与依据' : index === count - 1 ? '影响与动作' : '当前对象';
+  if (count === 1) return n[0].type === 'decision' ? '决策点' : '对象';
+  if (n.some((x) => x.type === 'decision')) return index <= 1 ? '分析与决策' : '关联决策';
   if (!index) return '业务输入';
   if (index === count - 1) return '交付结果';
-  if (n.some((x) => x.type === 'decision')) return index === 1 ? '分析与决策' : '关联决策';
   return '执行结果';
 };
 const arrows = () =>
-  ['#a9b8d0', '#3065dd', '#089285', '#a2adc0', '#b48337']
+  ['#a9b8d0', '#3065dd', '#089285']
     .map(
       (c, i) =>
         `<marker id="marker-${i}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="${c}"/></marker>`
@@ -297,7 +334,7 @@ function node(n, m) {
   const [color, bg, icon, type] = palette[n.type],
     sel = U.gSelected === n.id,
     dim = !m.seen.has(n.id);
-  const act = n.open || (n.key ? 'graphDefinition' : 'gPick');
+  const act = n.open || 'gPick';
   const iconSVG = ic(icon, 17).replace('<svg ', '<svg x="12" y="14" ');
   return `<g transform="translate(${n.x} ${n.y})" role="button" tabindex="0" data-act="${act}" data-arg="${esc(n.arg || n.id)}" class="g-node ${sel ? 'sel' : ''} ${dim ? 'dim' : ''}" aria-label="${esc(n.label + '，' + type)}" style="--node:${color};--light:${bg}">
  <title>${esc(n.label + ' · ' + n.sub)}</title>
@@ -319,31 +356,40 @@ function shortLabel(label, w) {
   return out;
 }
 function scene(m) {
-  if (!m.nodes.length) return empty('此范围内没有可显示的对象', '选择其他模块或查看业务全图。', 'graph');
+  if (!m.nodes.length) {
+    const project = U.gMode === 'project';
+    return empty(
+      project ? '当前修订没有匹配的项目实例' : '当前范围没有关联决策',
+      project
+        ? '可以选择其他有事实的对象，或在工作台补充数据。'
+        : '选择其他对象或模块，或在本体全景中查看对象的全部链接。',
+      project ? 'file' : 'flow'
+    );
+  }
   const links = m.edges.map((e, ix) => {
     const lit = m.routes.has(e),
       up = e.b === U.gSelected || isAncestor(e.b, U.gSelected, m.edges);
-    const kind = e.neutral ? 3 : e.definition ? 4 : up ? 1 : 2;
+    const kind = up ? 1 : 2;
     const active = lit ? kind : 0;
-    const title = e.links.map((l) => l.label || l.as_role || l.name).join(' · ');
+    const title = e.links.map((l) => linkName(l)).join(' · ');
     const clickable = e.links.length
       ? `data-act="gEdge" data-arg="${ix}" tabindex="0" role="button" aria-label="${esc(title)}"`
       : '';
     return `<g ${clickable} class="g-edge e${active} ${lit ? 'lit' : ''}"><title>${esc(title)}</title>
    <path d="${e.d}" class="hit"/><path d="${e.d}" class="route" marker-end="url(#marker-${active})"/>
-   ${lit && !e.neutral ? `<path d="${e.d}" class="liquid"/>` : ''}</g>`;
+   ${lit ? `<path d="${e.d}" class="liquid"/>` : ''}</g>`;
   });
   const headings = m.cols
     .map(
       (col, i) =>
-        `<g class="col-name" transform="translate(${col[0].x} 24)"><text x="0" y="10">${String(i + 1).padStart(2, '0')}　${labelFor(col, U.gMode, i, m.cols.length)}</text><path d="M0 24H176"/></g>`
+        `<g class="col-name" transform="translate(${m.portrait ? 35 : col[0].x} ${m.portrait ? col[0].y - 25 : 24})"><text x="0" y="10">${String(i + 1).padStart(2, '0')}　${labelFor(col, U.gMode, i, m.cols.length)}</text>${m.portrait ? '' : '<path d="M0 24H176"/>'}</g>`
     )
     .join('');
-  return `<svg id="graph-svg" viewBox="0 0 ${m.width} ${m.height}" aria-label="本体关系图" role="group"><defs>${arrows()}</defs><g id="viewport">${headings}${links.filter((_, i) => !m.routes.has(m.edges[i])).join('')}${links.filter((_, i) => m.routes.has(m.edges[i])).join('')}${m.nodes.map((n) => node(n, m)).join('')}</g></svg>`;
+  return `<svg id="graph-svg" viewBox="0 0 ${m.width} ${m.height}" aria-label="${U.gMode === 'project' ? '项目实例图' : '决策流图'}"  role="group"><defs>${arrows()}</defs><g id="viewport">${headings}${links.filter((_, i) => !m.routes.has(m.edges[i])).join('')}${links.filter((_, i) => m.routes.has(m.edges[i])).join('')}${m.nodes.map((n) => node(n, m)).join('')}</g></svg>`;
 }
 function isAncestor(id, selected, edges) {
   const found = new Set([id]);
-  for (const k of found) for (const edge of edges) if (edge.a === k && !edge.neutral) found.add(edge.b);
+  for (const k of found) for (const edge of edges) if (edge.a === k) found.add(edge.b);
   return found.has(selected);
 }
 
@@ -361,7 +407,6 @@ function definitionList(id, o) {
   const g = ag(),
     props = Object.entries(o.properties || {}),
     types = { integer: '整数', string: '文本', number: '数值', boolean: '布尔', date: '日期' };
-  const questions = Object.entries(g.questions).filter(([k, q]) => q.object === id);
   const functions = o.functions || [],
     actions = o.actions || [];
   const relationships = sources().filter((l) => l.from === id || l.to === id);
@@ -373,10 +418,9 @@ function definitionList(id, o) {
  <small>${esc(id)} · ${esc(g.modules[id.split('.')[0]])}</small>
  ${o.identity ? `<p>识别范围　${esc(o.identity)}</p>` : ''}
  ${block('属性', props, ([k, v]) => `<div class="def-line"><div><b>${esc(v.label || k)}</b><small>${esc(k)}</small></div>${pill([types[v.type] || v.type, v.unit, v.required ? '必填' : ''].filter(Boolean).join(' · '))}</div>`)}
- ${block('链接', relationships, (l) => `<button class="def-line" data-act="gPick" data-arg="${esc(l.from === id ? l.to : l.from)}"><div><b>${esc(nameOf(l.from === id ? l.to : l.from))}</b><small>${esc(l.label || l.as_role || l.name)} · ${l.role === 'input' ? '输入' : l.role === 'output' ? '输出' : '关联'}</small></div>${ic('right', 14)}</button>`)}
+ ${block('链接', relationships, (l) => `<button class="def-line" data-act="gPick" data-arg="${esc(l.from === id ? l.to : l.from)}"><div><b>${esc(nameOf(l.from === id ? l.to : l.from))}</b><small>${esc(linkName(l))} · ${l.role === 'input' ? '输入' : l.role === 'output' ? '输出' : '关联'}</small></div>${ic('right', 14)}</button>`)}
  ${block('函数', functions, (k) => defButton('fn', k, g.functions[k]?.label || k))}
  ${block('动作', actions, (k) => defButton('action', k, g.actions[k]?.does || k))}
- ${block('交付问题', questions, ([k, v]) => defButton('question', k, v.question))}
  </div>`;
 }
 const defButton = (type, key, label) =>
@@ -384,10 +428,11 @@ const defButton = (type, key, label) =>
 function detail() {
   const id = U.gSelected,
     o = ag().objects[id];
-  if (!o) return empty('点击对象查看定义');
+  if (!o || !U.gMap.nodes.length)
+    return `${empty(o ? nameOf(id) : '没有选中的对象', U.gMode === 'project' ? '这里只展示当前修订中实际存在的记录。' : '输入和输出关系由本体显式声明。', 'cube')}<div class="actions">${btn('gMode', '返回本体全景', 'graph', 'slim', 'atlas')}</div>`;
   const n = U.gMap.nodes.find((n) => n.id === id);
   const isDecision = o.role === 'decision';
-  const related = factsFor(id),
+  const related = U.gMode === 'project' ? caseFacts(id) : factsFor(id),
     own = new Set(related.map(([k]) => k));
   const parents = new Set(related.flatMap(([, v]) => v.parents || []).filter((k) => !own.has(k)));
   const children = Object.entries(U.s.facts).filter(
@@ -407,10 +452,11 @@ function detail() {
   const outputs = related.filter(([k, v]) => !['note', 'method'].includes(v.kind));
   const stage = (n, title, data, c = '') =>
     `<section class="io-step ${c}"><div class="io-title"><i>${n}</i><b>${title}</b></div>${data}</section>`;
+  const project = U.gMode === 'project';
   const inList = U.gMode === 'project' ? inputLinks(U.gMap) : neighbors(id, 'in'),
-    outList = neighbors(id, 'out');
+    outList = project ? '' : neighbors(id, 'out');
   return `<div class="detail-heading">
- <div class="pushrow">${pill(palette[n?.type || 'object'][3], isDecision ? 'violet' : 'blue')}${btn('gInspect', U.gMode === 'detail' ? '业务全图' : '展开定义', 'stack', 'link slim')}</div>
+ <div class="pushrow">${pill(palette[n?.type || 'object'][3], isDecision ? 'violet' : 'blue')}${btn('gMode', '本体全景', 'graph', 'link slim', 'atlas')}</div>
  <div class="pushrow"><h2>${esc(nameOf(id))}</h2>${U.s.controls?.[id] ? btn('trial', '试改条件', 'swap', 'slim', id) : ''}</div>
  ${o.description ? `<p>${esc(o.description)}</p>` : ''}
  ${U.gMode === 'project' ? '<p class="instance-note">当前修订的证据与引用。切换到决策流查看本体声明的关系。</p>' : ''}
@@ -420,38 +466,43 @@ function detail() {
      ? `<div class="io-flow">
  ${stage(
    '1',
-   '输入',
-   `<div class="actions">${inList || '<small>未声明输入链接</small>'}</div>${Array.from(parents)
-     .filter((k) => U.s.facts[k])
-     .map((k) => factrow([k, U.s.facts[k]]))
-     .join('')}`
+   project ? '项目依据' : '输入',
+   `<div class="actions">${inList || (project ? '<small>当前记录没有原件引用</small>' : '<small>未声明输入链接</small>')}</div>${
+     project
+       ? Array.from(parents)
+           .filter((k) => U.s.facts[k])
+           .map((k) => factrow([k, U.s.facts[k]]))
+           .join('')
+       : ''
+   }`
  )}
  ${stage(
    '2',
    '判断依据',
-   `${why.length ? why.map((w) => (w.length > 108 ? `<details class="instance-logic"><summary>${esc(cut(w, 60))}</summary><p>${esc(w)}</p></details>` : `<p>${esc(w)}</p>`)).join('') : !methods.length ? '<p>本次没有可回放的实例。请核对已声明的函数与适用范围。</p>' : ''}
+   `${project && why.length ? why.map((w) => (w.length > 108 ? `<details class="instance-logic"><summary>${esc(cut(w, 60))}</summary><p>${esc(w)}</p></details>` : `<p>${esc(w)}</p>`)).join('') : !methods.length && !o.functions?.length ? '<p>尚未声明函数或业务经验。</p>' : ''}
  ${methods.map(([k, v]) => `<button class="method-link" data-act="graphDefinition" data-arg="${esc('method:' + k)}">${ic('book', 15)}<span>${esc(cut(v.title, 34))} · v${esc(v.version)}</span>${ic('right', 14)}</button>`).join('')}
  ${(o.functions || []).map((k) => defButton('fn', k, ag().functions[k]?.label || k)).join('')}`,
    'logic'
  )}
- ${stage('3', '输出与影响', `${outputs.map(factrow).join('')}${children.map(factrow).join('')}<div class="actions">${outList || '<small>未声明输出链接</small>'}</div>`, 'out')}
+ ${stage('3', '输出与影响', project ? outputs.map(factrow).join('') + children.map(factrow).join('') : `<div class="actions">${outList || '<small>未声明输出链接</small>'}</div>${(o.actions || []).map((k) => defButton('action', k, title(ag().actions[k], k))).join('')}`, 'out')}
+ ${!project && outputs.length ? `<section class="g-preview"><div class="pushrow"><b>当前修订 · r${U.s.rev}</b>${btn('gMode', '核对实例', 'file', 'slim link', 'project')}</div>${outputs.map(factrow).join('')}</section>` : ''}
  </div>`
      : `<div class="g-values"><h3>项目实例</h3>${related.map(factrow).join('') || '<p>仅有定义，尚未关联项目事实。</p>'}
  <div class="actions">${inList}${outList}</div>${methods.map(([k, v]) => defButton('method', k, v.title)).join('')}</div>`
  }
  ${affected.length ? `<button class="affected" data-act="traceObject" data-arg="${esc(id)}"><span>${ic('flow', 16)} 影响 ${pages.size} 页 · ${affected.length} 个要素</span>${ic('arrow', 16)}</button>` : ''}
- ${definitionList(id, o)}
- <div class="actions">${btn('askObject', '访谈此对象', 'interview', 'slim', id)}${btn('libraryObject', '相关知识', 'book', 'slim', id)}</div>
+ ${project ? '' : definitionList(id, o)}
+ <div class="actions">${isDecision ? btn('askObject', '访谈此决策', 'interview', 'slim', id) : ''}${btn('libraryObject', '相关知识', 'book', 'slim', id)}</div>
  </div>`;
 }
 function graphDef(arg) {
   const t = arg.split(':')[0],
     key = arg.slice(t.length + 1),
     g = ag();
-  const v = g[{ fn: 'functions', action: 'actions', method: 'methods', question: 'questions' }[t]]?.[key];
+  const v = g[{ fn: 'functions', action: 'actions', method: 'methods' }[t]]?.[key];
   if (!v) return;
   const fields = {
-    statement: '核验内容',
+    statement: '函数逻辑',
     returns: '结果定义',
     reads: '读取属性',
     does: '动作内容',
@@ -462,8 +513,6 @@ function graphDef(arg) {
     outputs: '输出',
     creates: '创建',
     edits: '编辑',
-    acceptance: '接受条件',
-    mapping: '计算方式',
     applies_to: '适用对象',
     version: '版本',
   };
@@ -471,12 +520,12 @@ function graphDef(arg) {
     .filter(([k]) => v[k] != null && v[k] !== '' && (!Array.isArray(v[k]) || v[k].length))
     .map(
       ([k, label]) =>
-        `<div class="def-info"><small>${label}</small><div class="prose">${esc(Array.isArray(v[k]) ? v[k].map((x) => (ag().objects[x] ? nameOf(x) : display(x))).join('\n') : display(v[k]))}</div></div>`
+        `<div class="def-info"><small>${label}</small><div class="prose">${esc(Array.isArray(v[k]) ? v[k].map((x) => (ag().objects[x] ? nameOf(x) : display(x))).join('\n') : explanation(v[k]))}</div></div>`
     )
     .join('');
   modal(
     palette[t][3],
-    `<h2>${esc(v.title || v.question || v.label || v.does || key)}</h2><small>${esc(key)}</small>${lines}${v.body ? `<article class="method-note">${esc(v.body.trim()).replace(/^#+ (.+)$/gm, '<b>$1</b>')}</article>` : ''}`
+    `<h2>${esc(v.title || v.label || v.does || key)}</h2><small>${esc(key)}</small>${lines}${v.body ? `<article class="method-note">${esc(v.body.trim()).replace(/^#+ (.+)$/gm, '<b>$1</b>')}</article>` : ''}`
   );
 }
 function edgeDetail(ix) {
@@ -489,7 +538,7 @@ function edgeDetail(ix) {
       .map(
         (
           l
-        ) => `<div class="def-info"><b>${esc(l.label || l.as_role || l.name)}</b><p>${esc(l.name)} · ${l.role === 'input' ? '输入关系，图中按信息流方向展示' : l.role === 'output' ? '输出关系' : '对象关联'}</p><small>定义方向　${esc(nameOf(l.from) + ' → ' + nameOf(l.to))}</small>
+        ) => `<div class="def-info"><b>${esc(linkName(l))}</b><p>${esc(l.name)} · ${l.role === 'input' ? '输入关系，图中按信息流方向展示' : l.role === 'output' ? '输出关系' : '对象关联'}</p><small>定义方向　${esc(nameOf(l.from) + ' → ' + nameOf(l.to))}</small>
  ${Object.entries(l.fields || {})
    .map(
      ([k, unit]) => `<p>${esc(ag().objects[l.to]?.properties?.[k]?.label || k)} ${unit ? pill(unit) : ''}</p>`
@@ -501,35 +550,39 @@ function edgeDetail(ix) {
   );
 }
 export function graph() {
-  const examples = availableCases();
   if (!U.gMode) U.gMode = 'atlas';
-  if (U.gMode === 'project' && !examples.length) U.gMode = 'all';
+  if (U.questionId && !questionTarget(U.questionId)) U.questionId = '';
   const g = ag(),
+    project = U.gMode === 'project',
     m = (U.gMap = U.gMode === 'atlas' ? null : layout(build()));
-  return `<div class="titlebar"><div><h1>本体图谱</h1><p>${names().length} 个对象　${sources().length} 条链接　${decisions().length} 个决策点　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
+  return `<div class="titlebar"><div><h1>本体图谱</h1><p>${names().length} 个对象　${sources().length} 条链接　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
  <div class="actions">${tabbar(
    'gMode',
    [
-     ['atlas', '本体全景', 'layout'],
+     ['atlas', '本体全景', 'graph'],
      ['flow', '决策流', 'flow'],
-     ...(examples.length ? [['project', '项目实例', 'file']] : []),
-     ['all', '业务全图', 'graph'],
-     ['detail', '定义关系', 'stack'],
+     ['project', '项目实例', 'file'],
    ],
    U.gMode
  )}
  ${btn('gModules', '项目选版', 'stack')}</div></div>
+ ${questionContext()}
  ${
-   U.gMode === 'atlas'
+   !m
      ? atlas()
-     : `<section class="graph-grid">
- <div class="g-canvas card"><div class="g-tools"><div class="g-search-wrap">${search('graph-query', '查找对象、属性或方法')}<div class="matches" hidden></div></div>
- ${U.gMode === 'project' ? projectTools() : `<select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, k + ' · ' + v])], U.gLayer)}</select>`}
- ${btn('gFocus', '只看关联', 'filter', 'slim ' + (U.gFocus ? 'active' : ''), '', ['detail', 'project'].includes(U.gMode) ? 'disabled' : '')}</div>
+     : `<section class="graph-grid ${m.portrait ? 'portrait' : ''}">
+ <div class="g-canvas card"><div class="g-tools">
+ ${
+   project
+     ? projectTools()
+     : `<div class="g-search-wrap">${search('graph-query', '查找对象、属性或方法')}<div class="matches" hidden></div></div>
+ <select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, k + ' · ' + v])], U.gLayer)}</select>
+ ${btn('gFocus', U.gFocus ? '显示全部' : '只看关联', 'filter', 'slim ' + (U.gFocus ? 'active' : ''), '', m.nodes.length ? '' : 'disabled')}`
+ }</div>
  <div class="graph-stage">${scene(m)}
- <div class="zoom-group">${ico('gZoom', 'minus', '缩小', '0.84')}<button data-act="gReset" aria-label="恢复适应大小" id="zoom-state">100%</button>${ico('gZoom', 'add', '放大', '1.2')}${ico('gReset', 'zoom', '适应窗口')}</div></div>
- <div class="g-caption"><span class="enter">上游输入</span><span class="dec">决策点</span><span class="leave">下游影响</span><div class="push"></div><small>${m.nodes.length} 个节点 · 滚轮缩放，拖动平移</small></div></div>
- <aside class="g-detail card scroll" data-scroll="g-${esc(U.gSelected)}">${detail()}</aside></section>`
+ ${m.nodes.length ? `<div class="zoom-group">${ico('gZoom', 'minus', '缩小', '0.84')}<button data-act="gReset" aria-label="恢复适应大小" id="zoom-state">100%</button>${ico('gZoom', 'add', '放大', '1.2')}${ico('gReset', 'zoom', '适应窗口')}</div>` : ''}</div>
+ <div class="g-caption">${project ? '<span class="enter">项目依据</span><span class="leave">结果与引用</span>' : '<span class="enter">上游输入</span><span class="dec">决策点</span><span class="leave">下游影响</span>'}<div class="push"></div><small>${m.nodes.length} 个节点 · 滚轮缩放，拖动平移</small></div></div>
+ <aside class="g-detail card scroll" data-scroll="g-${U.gMode}-${esc(U.gSelected)}">${detail()}</aside></section>`
  }`;
 }
 function transform() {
@@ -537,6 +590,7 @@ function transform() {
   if (!el) return;
   let v = U.gTransform || { x: 0, y: 0, z: 1 };
   U.gTransform = v;
+  $('#graph-svg').classList.toggle('magnified', v.z !== 1);
   el.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.z})`);
   $('#zoom-state').textContent = Math.round(v.z * 100) + '%';
 }
@@ -549,7 +603,22 @@ function zoom(k, p) {
   U.gTransform = { x: x - ((x - v.x) * z) / v.z, y: y - ((y - v.y) * z) / v.z, z };
   transform();
 }
+function setupSearch() {
+  const input = $('#graph-query');
+  if (!input) return;
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('.matches button')?.click();
+    if (e.key === 'Escape') $('.matches').hidden = true;
+  });
+  input.onfocus = () => U.inputs['graph-query'](input.value);
+  input.onblur = () =>
+    setTimeout(() => {
+      const d = $('.matches');
+      if (d && !d.contains(document.activeElement)) d.hidden = true;
+    }, 180);
+}
 export function afterGraph() {
+  setupSearch();
   if (U.gMode === 'atlas') return afterAtlas();
   const svg = $('#graph-svg');
   if (!svg) return;
@@ -558,7 +627,7 @@ export function afterGraph() {
   svg.addEventListener(
     'wheel',
     (e) => {
-      if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > 0) {
+      if (e.ctrlKey || e.metaKey || (!phone.matches && Math.abs(e.deltaY) > 0)) {
         e.preventDefault();
         zoom(Math.exp(-e.deltaY * 0.0018), position(e));
       }
@@ -566,7 +635,12 @@ export function afterGraph() {
     { passive: false }
   );
   svg.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('[data-act]') || e.button !== 0) return;
+    if (
+      e.target.closest('[data-act]') ||
+      e.button !== 0 ||
+      (phone.matches && e.pointerType === 'touch' && U.gTransform.z === 1)
+    )
+      return;
     const start = position(e),
       v = { ...U.gTransform };
     svg.setPointerCapture(e.pointerId);
@@ -585,61 +659,55 @@ export function afterGraph() {
       e.target.closest('[data-act]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
     }
   });
-  const input = $('#graph-query');
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') $('.matches button')?.click();
-    if (e.key === 'Escape') $('.matches').hidden = true;
-  });
-  input.onfocus = () => U.inputs['graph-query'](input.value);
-  input.onblur = () =>
-    setTimeout(() => {
-      const d = $('.matches');
-      if (d && !d.contains(document.activeElement)) d.hidden = true;
-    }, 180);
-}
-function select(id, fromOther = false) {
-  if (!ag().objects[id]) return;
-  const was = U.gMap?.loc.has(id);
-  if (U.gMode === 'project' && !fromOther && availableCases().some(([key]) => key === id)) {
-    U.gSelected = id;
-    U.gTransform = null;
-    close();
-    U.render();
-    return;
-  }
-  if (!was || fromOther) {
-    U.gMode = 'all';
-    U.gLayer = '';
-    U.gFocus = false;
-    U.gTransform = null;
-  }
-  if (U.gFocus || U.gMode === 'detail') U.gTransform = null;
-  U.gSelected = id;
-  if (fromOther) navigate('graph');
-  else {
-    close();
-    U.render();
-  }
 }
 function change(k, v) {
   U[k] = v;
   U.gTransform = null;
   U.render();
 }
+
+function show(mode, id, question = '') {
+  if (!['atlas', 'flow', 'project'].includes(mode)) return;
+  if (mode === 'atlas') return showAtlas(id, question);
+  U.gSelected = id;
+  U.gMode = mode;
+  U.gLayer = '';
+  U.gTransform = null;
+  U.gFocus = mode === 'flow' && !!question;
+  U.questionId = question;
+  if (U.atlas) U.atlas.big = false;
+  navigate('graph');
+}
+function locateQuestion(id, mode) {
+  const target = questionTarget(id);
+  if (!target) return;
+  U.agentReturn = id;
+  U.atlas = null;
+  show(mode, target, id);
+}
 act({
-  gMode: (m) => {
-    if (m === 'atlas' && U.gMode !== 'atlas' && U.gSelected && ag().objects[U.gSelected])
-      return U.handlers.atPick(U.gSelected);
-    U.gFocus = false;
-    if (m === 'project') U.gLayer = '';
-    change('gMode', m);
+  locateQuestion: (id, mode) => (id ? locateQuestion(id, mode) : locateQuestion(U.questionId, U.gMode)),
+  exitQuestion: () => show(U.gMode, U.gSelected),
+  gMode: (mode) => {
+    const target = questionTarget(U.questionId);
+    show(mode, target || U.gSelected, target ? U.questionId : '');
   },
-  gInspect: () => {
-    U.gFocus = false;
-    change('gMode', U.gMode === 'detail' ? 'all' : 'detail');
+  gPick: (id) => {
+    if (!ag().objects[id]) return;
+    close();
+    if (!canTrace(id) && U.gMode !== 'project') return showAtlas(id);
+    if (U.gMode === 'project' && !availableCases().some(([key]) => key === id)) return showAtlas(id);
+    if (!U.gMap?.loc.has(id) || (U.questionId && !U.gMap.seen.has(id))) {
+      U.gLayer = '';
+      U.gFocus = false;
+      U.questionId = '';
+    }
+    if (U.gFocus || U.gMode === 'project') U.gTransform = null;
+    U.gSelected = id;
+    U.render();
   },
-  gPick: (id) => select(id),
-  openObject: (id) => select(id, true),
+  openObject: (id) => showAtlas(id),
+  openFlow: (id) => show('flow', id, U.questionId && questionTarget(U.questionId) === id ? U.questionId : ''),
   gEdge: edgeDetail,
   graphDefinition: graphDef,
   gFocus: () => change('gFocus', !U.gFocus),
@@ -661,21 +729,24 @@ act({
     ),
 });
 U.changes.gModule = (v) => {
+  U.questionId = '';
   U.gFocus = false;
   change('gLayer', v);
 };
 U.inputs['graph-query'] = (t) => {
   const needle = t.trim().toLowerCase();
-  const matches = names().filter(([k, v]) =>
-    (
-      k +
-      JSON.stringify(v) +
-      Object.values(ag().methods)
-        .filter((m) => m.applies_to?.includes(k))
-        .map((m) => m.title)
-    )
-      .toLowerCase()
-      .includes(needle)
+  const matches = names().filter(
+    ([k, v]) =>
+      canTrace(k) &&
+      (
+        k +
+        JSON.stringify(v) +
+        Object.values(ag().methods)
+          .filter((m) => m.applies_to?.includes(k))
+          .map((m) => m.title)
+      )
+        .toLowerCase()
+        .includes(needle)
   );
   const el = $('.matches');
   el.hidden = false;

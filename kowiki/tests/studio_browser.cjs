@@ -149,46 +149,93 @@ async function main() {
   await click('locateItem');
   await page.locator('.tr-output').waitFor();
   assert.match(await page.locator('.tr-lead').innerText(), /配电端/);
+  const cable = 'solution.CableReuseAssessment',
+    resource = 'solution.CableResourceSummary';
+  const types = ['objects', 'links', 'functions', 'actions'];
+  const atNode = (key) => page.locator('#at-graph .at-node[data-arg="' + key + '"]');
+  const countTypes = () =>
+    page
+      .locator('#at-graph .at-node[data-type]')
+      .evaluateAll((nodes) =>
+        ['objects', 'links', 'functions', 'actions'].map(
+          (t) => nodes.filter((n) => n.dataset.type === t).length
+        )
+      );
+  const detail = () => page.locator('.at-inspector').innerText();
+  const tabs = () => page.locator('.titlebar [data-act=gMode]').allTextContents();
   await nav('graph');
   await page.locator('#at-graph').waitFor();
-  assert.equal(await page.locator('.at-dp').count(), 3);
-  await click('atPick', 'solution.CableResourceSummary');
-  const yFor = (id) =>
-    page
-      .locator('.at-node[data-arg="' + id + '"]')
-      .evaluate((node) => node.transform.baseVal.getItem(0).matrix.f);
-  assert.ok((await yFor('solution.CableReuseAssessment')) > (await yFor('solution.CableResourceSummary')));
-  await click('atReset');
-  await page.locator('[data-act=atPick].at-node[data-arg="solution.CabinetAssessment"]').press('Enter');
-  assert.match(await page.locator('.at-inspector').innerText(), /机柜/);
-  assert.ok((await page.locator('.at-pulse').count()) >= 4);
-  for (const role of ['read', 'write']) {
-    const color = await page
-      .locator('.at-legend .at-dot.' + role)
-      .evaluate((el) => getComputedStyle(el).backgroundColor);
-    assert.equal(
-      await page
-        .locator('.at-edge.on.' + role)
-        .first()
-        .evaluate((el) => getComputedStyle(el).stroke),
-      color
-    );
-  }
-  await click('atPick', 'solution.CableReuseAssessment');
-  await page
-    .locator('.at-operations [data-act=atImpl][data-arg="functions:solution.cable-reuse-gap"]')
-    .click();
-  assert.match(await page.locator('.at-inspector').innerText(), /判断逻辑/);
-  assert.ok((await page.locator('.at-node.at-fade').count()) > 0);
-  assert.equal(await page.locator('.at-legend .at-dot.logic').count(), 1);
+  assert.deepEqual(await tabs(), ['本体全景', '决策流', '项目实例']);
+  assert.deepEqual(await countTypes(), [12, 16, 3, 3]);
+  assert.deepEqual(await page.locator('.at-legend [data-type]').allTextContents(), [
+    '对象',
+    '链接',
+    '函数',
+    '动作',
+  ]);
+  assert.deepEqual(
+    await page.locator('.at-tree-section').evaluateAll((ns) => ns.map((n) => n.dataset.type)),
+    types
+  );
+  assert.doesNotMatch(await page.locator('.atlas').innerText(), /业务问题|交付目标|本场景利旧/);
+  await atNode('solution.CabinetAssessment').press('Enter');
+  assert.match(await detail(), /机柜处置/);
+  assert.equal(await page.locator('.at-connector:not(.at-fade)').count(), 4);
   await click('atFocus');
-  assert.equal(await page.locator('.at-node.at-fade').count(), 0);
-  await click('atWide');
-  await page.locator('.atlas.is-wide').waitFor();
-  await page.keyboard.press('Escape');
+  assert.deepEqual(await countTypes(), [4, 4, 1, 0]);
+  assert.equal(await page.locator('.at-connector[aria-label*="告警端点"]').count(), 2);
   await click('atReset');
   await page.locator('#at-search').fill('CableResourceSummary');
   assert.equal(await page.locator('.at-tree [data-filter]:visible').count(), 1);
+  await click('atReset');
+  await page.locator('#at-search').fill('核实可用量');
+  assert.ok(await page.locator('.at-tree [data-act=atPick][data-arg="' + resource + '"]').isVisible());
+  await nav('agent');
+  assert.equal(await page.locator('.agent-question').count(), 3);
+  await page.locator('#agent-search').fill('缺口');
+  assert.equal(await page.locator('.agent-question:visible').count(), 1);
+  await page.locator('.agent-question h3 [data-arg="solution.cable"]').click();
+  await page.locator('#at-graph').waitFor();
+  assert.match(await page.locator('.question-context').innerText(), /利旧和新增/);
+  assert.equal(await atNode(cable).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#at-search').inputValue(), '');
+  assert.deepEqual(await countTypes(), [5, 4, 2, 2]);
+  assert.match(await detail(), /电源线利旧评估/);
+  await page.locator('.at-connector[aria-label*="现网电源线"]').press('Enter');
+  assert.match(
+    await detail(),
+    /定义方向[\s\S]*电源线利旧评估[\s\S]*现网电源线[\s\S]*信息流向[\s\S]*现网电源线[\s\S]*电源线利旧评估/
+  );
+  assert.deepEqual(await countTypes(), [2, 1, 0, 0]);
+  await click('locateQuestion');
+  await atNode('functions:solution.cable-reuse-gap').click();
+  assert.match(await detail(), /计算逻辑[\s\S]*预.*新增/);
+  assert.ok((await page.locator('.at-line.dependency').count()) >= 2);
+  await click('locateQuestion');
+  await atNode('actions:solution.estimate').click();
+  assert.match(await detail(), /核验函数[\s\S]*数量与许可核验[\s\S]*电源线工程量估算/);
+  assert.equal(await page.locator('.at-node[data-type=objects][aria-label*="工程量估算"]').count(), 0);
+  await click('atFocus');
+  assert.ok((await page.locator('.at-fade').count()) > 0);
+  await click('atWide');
+  await page.locator('.atlas.is-wide').waitFor();
+  await page.keyboard.press('Escape');
+  await click('gMode', 'flow');
+  await page.locator('.g-node.sel[data-arg="' + cable + '"]').waitFor();
+  assert.ok(await page.locator('.g-node[data-arg="' + resource + '"]').isVisible());
+  assert.equal(await page.locator('.g-node[data-arg="solution.CabinetAssessment"]').count(), 0);
+  await click('gMode', 'project');
+  await page.locator('.g-node[data-act=gPage]').first().waitFor();
+  assert.equal(await page.locator('#gCase').inputValue(), cable);
+  await click('returnAgent');
+  await page.locator('.agent-question.last[data-question="solution.cable"]').waitFor();
+  await page.locator('#agent-search').fill('');
+  await click('agentDecision', 'solution.cabinet');
+  await page.locator('.g-node.sel[data-arg="solution.CabinetAssessment"]').waitFor();
+  await click('gMode', 'atlas');
+  assert.equal(await atNode('solution.CabinetAssessment').getAttribute('aria-pressed'), 'true');
+  await click('exitQuestion');
+  assert.equal(await page.locator('.question-context').count(), 0);
   await click('atReset');
   await click('gMode', 'flow');
   await page.locator('.g-node.sel').waitFor();
@@ -213,12 +260,14 @@ async function main() {
   await page.locator('.g-node[data-act=gPage]').first().click();
   await page.locator('dialog [data-act=openTrace]').first().waitFor();
   await click('close');
-  await click('gMode', 'detail');
-  await page.locator('.g-node[data-act="graphDefinition"]').first().click();
+  await page.locator('.g-detail [data-act=graphDefinition]').first().click();
   await page.locator('dialog[open]').waitFor();
   await click('close');
-  await click('gMode', 'all');
-  await click('gPick', 'solution.CableReuseAssessment');
+  await click('gMode', 'atlas');
+  await page
+    .locator('.at-inspector details')
+    .filter({ hasText: '项目数据与判断' })
+    .evaluate((el) => (el.open = true));
   await click('openFact', 'reuse');
   await page.locator('.source-box').first().waitFor();
   await page.locator('.source-box [data-act=locate]').first().click();
@@ -334,7 +383,7 @@ async function main() {
   await click('gMode', 'atlas');
   for (const width of [390, 960, 1366]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 760 });
-    for (const route of ['work', 'graph', 'trace', 'report', 'knowledge', 'dora', 'tour']) {
+    for (const route of ['work', 'agent', 'graph', 'trace', 'report', 'knowledge', 'dora', 'tour']) {
       await nav(route);
       if (route === 'graph' && width === 390) {
         await click('atBrowse');
@@ -365,8 +414,11 @@ async function main() {
   await click('projects');
   await click('choose', 'stock');
   await page.locator('button.proj').filter({ hasText: '盘点复核' }).waitFor();
-  await nav('graph');
+  await nav('agent');
+  assert.equal(await page.locator('.agent-question').count(), 1);
+  await click('agentQuestion', 'inventory.review');
   await page.locator('#at-graph').waitFor();
+  assert.deepEqual(await countTypes(), [3, 2, 1, 1]);
   await click('gMode', 'flow');
   await page.locator('.g-node.sel').waitFor();
   assert.match(await page.locator('.io-flow').innerText(), /建议复盘/);
@@ -400,9 +452,85 @@ async function main() {
   await click('generate');
   const instance = await save(() => click('updateDeck'));
   assert.equal(instance.trace['result-1/answer'].value, '27');
+  await nav('agent');
+  assert.equal(await page.locator('.agent-question').count(), 0);
+  await click('agentMap');
+  await page.locator('.atlas').waitFor();
+  assert.deepEqual(await tabs(), ['本体全景', '决策流', '项目实例']);
+  await click('gMode', 'flow');
+  assert.match(await page.locator('.graph-stage').innerText(), /业务判断/);
+  await click('gMode', 'project');
+  assert.match(await page.locator('.graph-stage').innerText(), /没有匹配的项目实例/);
+  // A real imported candidate with no decisions. Two questions refer to the
+  // same object, a third is unbound, and an ordinary link is not a flow.
+  const seed = spawnSync(
+    python,
+    [
+      '-c',
+      `
+from pathlib import Path
+import sys
+from examples.delivery import FIXTURE
+from kowiki import learning, registry
+from kowiki.sources import Sources, read_mapping
+from kowiki.studio import projects
+from kowiki.studio.store import Store
+
+db = Store(Path(sys.argv[1]))
+folder = Path(sys.argv[1]) / "import-test"
+learning.init(folder, "counts", "核对批次", "stock")
+draft = read_mapping(FIXTURE / "draft.yaml")
+del draft["questions"]["counted"]["object"]
+draft["questions"]["other"] = dict(question="批次名称？", object="Batch", acceptance="列明批次。")
+draft["questions"]["unknown"] = dict(question="批次是否需要处置？", acceptance="请专家补充。")
+evidence = draft["findings"][0]["evidence"][:2]
+draft["findings"].extend([
+    dict(question="other", answer="A 批次和 B 批次", basis="observed", evidence=evidence),
+    dict(question="unknown", answer="待核", basis="open", evidence=evidence, limits="只有核对数量。"),
+])
+(folder / "draft.yaml").write_text(registry.dump(draft), encoding="utf-8")
+src = Sources(folder)
+src.add(FIXTURE / "before.csv", "scan@1", "input")
+src.add(FIXTURE / "history.txt", "report@1", "history")
+learning.check(folder, freeze="first")
+s = projects.ingest(db, "mapped", "映射验证", folder, candidate="first")
+s["fields"]["answer1"]["value"] = "甲"
+s["fields"]["answer2"]["value"] = "乙"
+db.create(s)
+`,
+      dir,
+    ],
+    { env: rawEnv, encoding: 'utf8' }
+  );
+  assert.equal(seed.status, 0, seed.stderr);
+  await page.reload();
+  await click('projects');
+  await click('choose', 'mapped');
+  await page.locator('button.proj').filter({ hasText: '映射验证' }).waitFor();
+  await nav('agent');
+  assert.match(await page.locator('.agent-goal').innerText(), /核对批次/);
+  assert.equal(await page.locator('.agent-question').count(), 3);
+  const unbound = page.locator('[data-question="stock.unknown"]');
+  assert.match(await unbound.innerText(), /尚未绑定对象/);
+  assert.equal(await unbound.locator('button').count(), 0);
+  assert.equal(await act('agentDecision').count(), 0);
+  await click('agentQuestion', 'stock.counted');
+  await atNode('stock.Batch').waitFor();
+  assert.deepEqual(await countTypes(), [2, 1, 0, 0]);
+  await click('gMode', 'flow');
+  assert.match(await page.locator('.graph-stage').innerText(), /没有关联决策/);
+  await click('gMode', 'project');
+  assert.match(await page.locator('.graph-stage').innerText(), /甲/);
+  assert.doesNotMatch(await page.locator('.graph-stage').innerText(), /乙/);
+  await click('returnAgent');
+  await click('agentQuestion', 'stock.other');
+  await page.locator('#at-graph').waitFor();
+  await click('gMode', 'project');
+  assert.match(await page.locator('.graph-stage').innerText(), /乙/);
+  assert.doesNotMatch(await page.locator('.graph-stage').innerText(), /甲/);
   assert.deepEqual(errors, []);
   console.log(
-    'PASS · slides, chat, impact, diagrams, lineage, graph, library, DORA, reports, tour, 3 widths, authenticated generic project'
+    'PASS · slides, chat, impact, diagrams, lineage, Agent questions, ontology, flow, instances, library, DORA, reports, tour, 3 widths, authenticated generic project'
   );
 }
 main()

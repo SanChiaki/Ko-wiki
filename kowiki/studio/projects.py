@@ -20,6 +20,11 @@ KINDS = {
 }
 
 
+def _question_object(app, question):
+    mapping = app.delivery["mappings"].get(question.get("mapping"))
+    return model.question_object(app.module, question, mapping)
+
+
 def _answer(s, key, item, app, result, index):
     q = app.delivery["questions"][item["question"]]
     citations = list(item.get("evidence", []))
@@ -49,7 +54,7 @@ def _answer(s, key, item, app, result, index):
         from .store import encode
 
         value = encode(value)
-    oid = qualify(app.module, q["object"]) if q.get("object") else ""
+    oid = _question_object(app, q)
     s["records"]["answer" + str(index)] = {
         "label": q["question"],
         "kind": item["kind"],
@@ -98,7 +103,12 @@ def ingest(
         guidance=app.delivery["guidance"] if app else "",
         issues=study.get("blockers", []),
     )
-    sources = Sources(folder) if (folder / "project.yaml").exists() else None
+    project_file = folder / "project.yaml"
+    sources = Sources(folder) if project_file.exists() else None
+    if sources:
+        goal = read_mapping(project_file).get("goal")
+        if isinstance(goal, str) and goal.strip():
+            s["goal"] = goal.strip()
     input_case = read_mapping(Path(case)) if case else {}
     needed = {
         row["ref"]
@@ -132,7 +142,7 @@ def ingest(
                 **f,
                 "id": f"knowledge-{i + 1}",
                 "title": q["question"],
-                "object": qualify(app.module, q["object"]) if q.get("object") else "",
+                "object": _question_object(app, q),
             }
         )
     if case:
@@ -149,7 +159,7 @@ def ingest(
                 "type": "string",
                 "value": None,
                 "question": qualify(app.module, k),
-                "object": qualify(app.module, q["object"]) if q.get("object") else "",
+                "object": _question_object(app, q),
             }
     s["pages"] = generic(s)
     s["announcement"] = "已从 Ko-wiki 项目导入已选定义和可见输入。历史依据仅在有权限的知识视图中显示。"

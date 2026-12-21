@@ -20,9 +20,9 @@ const story = [
     '统一表达',
     '让取舍也能被查询。',
     '业务对象描述站点、设备和资源。需要复查的决定也建成对象。链接给出它依赖什么、会影响什么，函数核对计算和约束，动作明确允许提交的结果。',
-    '选中电源线利旧评估，蓝线进入，绿线流出。展开定义关系，看方法如何写明例外和判断理由。这里只保留业务必须说清楚的关系，模型自行决定如何分析。',
-    '去看决策流',
-    'graph',
+    '打开 Agent 定义，点击电源线问题，看对象、链接、函数和动作。切到决策流，蓝线进入，绿线流出。这里只保留业务必须说清楚的关系，模型自行决定如何分析。',
+    '去看 Agent 定义',
+    'agent',
   ],
   [
     '项目协作',
@@ -125,7 +125,7 @@ function live() {
   const i = U.talkStep;
   if (i === 0 && U.s.pages.some((p) => p.id === 'materials')) return U.handlers.openSlide('materials/meters');
   if (i === 1) return U.handlers.openTrace('materials/meters');
-  if (i === 2) return U.handlers.openObject('solution.CableReuseAssessment');
+  if (i === 2) U.agentQuery = U.agentReturn = '';
   if (i === 3) {
     U.chatDraft = '预留一根备用，会怎样？';
     U.mobileChat = true;
@@ -142,7 +142,7 @@ function live() {
     U.entry = 'case-4';
     U.libBasis = U.libObject = U.librarySearch = '';
   }
-  if (i === 6) U.gMode = 'all';
+  if (i === 6) return U.handlers.agentMap();
   navigate(story[i][5]);
 }
 act({

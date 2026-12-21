@@ -30,6 +30,7 @@ import {
   empty,
 } from './ui.js';
 import { editor, afterEditor, editorKey } from './editor.js';
+import { agent, afterAgent } from './agent.js';
 import { graph, afterGraph } from './graph.js';
 import { trace, afterTrace } from './trace.js';
 import { report, afterReport } from './report.js';
@@ -40,6 +41,7 @@ import './scenarios.js';
 
 const routes = {
   work: ['工作台', 'layout', editor, afterEditor],
+  agent: ['Agent 定义', 'target', agent, afterAgent],
   graph: ['本体', 'graph', graph, afterGraph],
   trace: ['血缘', 'flow', trace, afterTrace],
   report: ['评测', 'score', report, afterReport],
@@ -51,7 +53,7 @@ const logo = `<img src="/mark.svg" class="logo" alt=""><b>Ko-wiki</b>`;
 function shell() {
   const s = U.s;
   const link = ([k, [n, i]]) =>
-    `<a class="rail-link" href="#${k}" aria-current="${U.view === k ? 'page' : 'false'}" title="${n}">${ic(i, 21)}<span>${n}</span></a>`;
+    `<a class="rail-link" href="#${k}" aria-current="${U.view === k ? 'page' : 'false'}" title="${n}">${ic(i, 21)}<span>${k === 'agent' ? 'Agent<em> 定义</em>' : n}</span></a>`;
   return `<header class="mast"><a class="brand" href="#work">${logo}<span>Studio</span></a>
  <i class="slash"></i><button class="proj" data-act="projects"><span>${esc(s.name)}</span>${ic('down', 15)}</button>
  ${s.demo ? pill('合成示例', 'warm') : ''}
@@ -117,6 +119,9 @@ function resetView() {
     librarySearch: '',
     thread: '',
     atlas: null,
+    questionId: '',
+    agentQuery: '',
+    agentReturn: '',
     sliceTab: 'card',
     sliceImpl: '',
     gSelected: '',

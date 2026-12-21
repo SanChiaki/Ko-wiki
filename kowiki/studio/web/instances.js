@@ -5,32 +5,48 @@ import { evidenceLink } from './sources.js';
 const facts = () => U.s.facts;
 const value = (f) => display(f.value) + (f.value == null ? '' : f.unit || '');
 const names = (id) => U.s.graph.objects[id]?.label || id.split('.').at(-1);
-const cases = (id) =>
-  Object.entries(facts()).filter(
-    ([k, v]) => v.object === id && !['method', 'input', 'note'].includes(v.kind)
+// Preserve an explicit question when several answers share one object. Older
+// templates record object-level evidence and have no per-question record ids.
+export function caseFacts(id, question = U.questionId) {
+  const decision = U.s.graph.objects[id]?.role === 'decision';
+  const rows = Object.entries(facts()).filter(
+    ([, v]) =>
+      v.object === id &&
+      !['method', 'note'].includes(v.kind) &&
+      (v.kind !== 'input' || (!decision && (v.value != null || v.evidence?.length)))
   );
+  if (!question || !rows.some(([, v]) => v.question)) return rows;
+  return rows.filter(([, v]) => v.question === question);
+}
 export const availableCases = () =>
   Object.entries(U.s.graph.objects)
-    .filter(([k, v]) => v.role === 'decision' && cases(k).length)
-    .map(([k, v]) => [k, names(k)]);
+    .filter(([k]) => caseFacts(k, '').length)
+    .sort(([, a], [, b]) => Number(b.role === 'decision') - Number(a.role === 'decision'))
+    .map(([k]) => [k, names(k)]);
 
 export function projectTools() {
-  return `<select id="gCase" aria-label="选择项目中的决策">${opts(availableCases(), U.gSelected)}</select><small>修订 r${U.s.rev} · 依据和页面引用</small>`;
+  const all = availableCases();
+  if (U.gSelected && !all.some(([k]) => k === U.gSelected))
+    all.unshift([U.gSelected, names(U.gSelected) + ' · 暂无实例']);
+  return `${all.length ? `<select id="gCase" aria-label="选择项目实例">${opts(all, U.gSelected)}</select>` : ''}<small>修订 r${U.s.rev} · 依据和页面引用</small>`;
 }
 export function instance() {
-  const all = availableCases();
-  if (!all.some(([k]) => k === U.gSelected)) U.gSelected = all[0]?.[0];
+  if (!U.gSelected) U.gSelected = availableCases()[0]?.[0] || '';
   const id = U.gSelected;
+  const visible = caseFacts(id);
+  if (!id || !visible.length) return { nodes: [], edges: [], seen: new Set(), routes: new Set() };
+  const decision = U.s.graph.objects[id].role === 'decision';
   const map = new Map(),
     connected = new Map();
   const connect = (a, b) => connected.set(a + '→' + b, { a, b, links: [] });
   const add = (node) => map.set(node.id, node);
-  const visible = cases(id);
   const targets = new Set(visible.map(([k]) => k));
-  const incoming = new Set(),
+  const visited = new Set(),
+    incoming = new Set(),
     proof = new Map();
   function visit(k) {
-    if (incoming.has(k)) return;
+    if (visited.has(k)) return;
+    visited.add(k);
     const v = facts()[k];
     if (!v) return;
     if (!targets.has(k) && v.kind !== 'note') incoming.add(k);
@@ -48,8 +64,8 @@ export function instance() {
   for (const [k] of visible) visit(k);
   add({
     id,
-    type: 'decision',
-    lane: '当前决策',
+    type: decision ? 'decision' : 'object',
+    lane: decision ? '当前决策' : '当前对象',
     label: names(id),
     sub: visible.length + ' 项结果 · r' + U.s.rev,
   });
@@ -145,6 +161,7 @@ act({
   },
 });
 U.changes.gCase = (id) => {
+  U.questionId = '';
   U.gSelected = id;
   U.gTransform = null;
   U.render();

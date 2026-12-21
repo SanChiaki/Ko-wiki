@@ -134,7 +134,7 @@ function article() {
   const similar = entries().filter((x) => o && x.object === o && x.id !== e.id);
   return `<article class="library-article"><div class="actions">${typeLabel(e.basis)}${e.version ? pill('v' + e.version) : ''}${e.author ? pill(e.author) : ''}${e.basis === 'hypothesis' || e.basis === 'open' ? pill('未采纳', 'amber') : ''}</div>
  <h2>${esc(e.title)}</h2>
- ${e.question && e.question !== e.title ? `<p class="question">${esc(U.s.graph.questions[e.question]?.question || e.question)}</p>` : ''}
+ ${e.question && e.question !== e.title ? `<p class="question">${esc((U.s.agent || U.s.graph).questions[e.question]?.question || e.question)}</p>` : ''}
  ${o && U.s.graph.objects[o] ? btn('openObject', objName(o), 'graph', 'link slim', o) : ''}
  <section><h4>${method ? '采用的经验' : interview ? '访谈摘要' : fact ? '项目记录' : '从材料中学到的内容'}</h4>
  <div class="prose ${method ? 'method-note' : ''}">${esc(display(e.answer))
