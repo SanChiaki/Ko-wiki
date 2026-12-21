@@ -1,0 +1,304 @@
+/* Independent answer books. Visible element names and field types carry no suggested expected values. */
+import {
+  B,
+  $,
+  e,
+  btn,
+  ico,
+  small,
+  line,
+  notice,
+  empty,
+  input,
+  area,
+  select,
+  form,
+  modal,
+  handlers,
+  watch,
+  forms,
+  fetchData,
+  update,
+} from './build-base.js';
+
+const titles = { rubric: '交付要素表', probes: '本体验收用例' };
+const kinds = {
+  object: '对象存在',
+  field: '对象属性',
+  link: '输入或输出关系',
+  question: '业务问题',
+  behavior: '决策回放',
+};
+const common = () => input('label', '本条检查什么？', '', '使用简短的业务名称', 'required maxlength="120"');
+const get = () => B.criteria;
+const reverse = (list, value) => Object.entries(list).find(([, key]) => key === value)?.[0] || '';
+const keyOf = (map, key) => map[key]?.label || map[key]?.question || key;
+const listOf = (map) => Object.keys(map).map((key) => [key, keyOf(map, key)]);
+const pick = (name, label, items, initial = '') => select(name, label, [['', '请选择'], ...items], initial);
+const flag = (name, word, on) =>
+  `<label class="tick"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span>${e(word)}</span></label>`;
+function describe(row) {
+  if (row.op)
+    return [row.page, reverse(get().ops, row.op), row.expected, row.unit].filter(Boolean).join(' · ');
+  const obj = keyOf(get().objects, row.object),
+    result = get().results.find((f) => f.id === row.result)?.label;
+  return [
+    kinds[row.kind] || '已有用例',
+    obj,
+    result,
+    row.kind === 'behavior' ? '期望 ' + (row.expected ?? '待核') : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+function refreshList() {
+  const { rows } = get();
+  $('#rules-list').innerHTML =
+    rows
+      .map((r, i) =>
+        line(
+          'check',
+          r.label,
+          describe(r),
+          (r.kind === 'behavior' ? small('copy-row', '复制对照', i, 'copy') : '') +
+            ico('delete-row', 'trash', '移除此项', i)
+        )
+      )
+      .join('') || empty('还没有检查项', '可在下方逐项编制。');
+  $('#criteria-count').textContent = String(rows.length);
+  $('#save-rules').disabled = !rows.length;
+}
+function rubricFields() {
+  const s = get();
+  return (
+    common() +
+    `<div class="field-row">${pick(
+      'testPage',
+      '页面',
+      s.pages.map((p) => [p.id, p.number + '　' + p.title])
+    )}
+ <div id="elements">${select('element', '页面要素', [['', '请先选择页面']])}</div></div>
+ <div class="field-row">${select(
+   'testOp',
+   '如何核对',
+   Object.entries(s.ops)
+     .filter(([, v]) => v !== 'anchor')
+     .map(([k, v]) => [v, k]),
+   'eq'
+ )}
+ <div id="wants">${expectation('eq')}</div></div>`
+  );
+}
+function expectation(op) {
+  if (['pending', 'grounded', 'exists'].includes(op)) return notice('此项只检查状态，无需填写数值。');
+  if (op === 'consistent')
+    return pick(
+      'expected',
+      '须与哪一项相同',
+      get().pages.flatMap((p) => p.items.map((i) => [i.id, p.title + ' · ' + i.label]))
+    );
+  if (op === 'number')
+    return (
+      input('expected', '应当等于', '', '填写数字', 'required type="number" step="any"') +
+      input('unit', '计量单位', '', '如 米', 'maxlength="30"') +
+      input('tolerance', '容差', 0, '', 'type="number" required step="any" min="0"')
+    );
+  if (op === 'judge') return area('expected', '判读依据', '', '写明怎样算通过、部分通过和不通过。', 3);
+  return input(
+    'expected',
+    op === 'connect' ? '连接的起点与终点' : '独立期望值',
+    '',
+    op === 'connect' ? '起点代号→终点代号' : '按独立对照填写'
+  );
+}
+function inputs(fields, row = {}) {
+  const s = get();
+  return fields
+    .map((key) => {
+      const spec = s.inputs[key];
+      const v = row.input?.[key];
+      const label = spec.label + (spec.unit ? ' · ' + spec.unit : '');
+      const val = v === null ? '空值' : (v ?? '');
+      return spec.choices
+        ? select(
+            'given-' + key,
+            label,
+            [['', '不提供'], ['空值', '明确缺失'], ...spec.choices.map((c) => [c, c])],
+            val,
+            ''
+          )
+        : input('given-' + key, label, val, '不提供', 'maxlength="220"');
+    })
+    .join('');
+}
+function scenario(result, row = {}) {
+  if (!result) return '';
+  const s = get();
+  const primary = s.results.find((v) => v.id === result);
+  const other = Object.keys(s.inputs).filter((k) => !primary.keys.includes(k));
+  const expected = row.expected === null ? '待核' : (row.expected ?? '');
+  return `<div class="field-row">${
+    input(
+      'expected',
+      '预期结果' + (primary.unit ? ' · ' + primary.unit : ''),
+      expected,
+      '未知填待核，其余按结果单位填写'
+    ) +
+    select(
+      'outType',
+      '结果类型',
+      [
+        ['number', '数值'],
+        ['text', '文字'],
+      ],
+      primary.numeric ? 'number' : 'text'
+    )
+  }</div>
+ <small>每次回放独立提供输入。留空表示不提供，填入“空值”表示明确测试缺失。用复制对照只改一项输入和预期结果。</small>
+ <div class="field-row">${inputs(primary.keys, row)}</div>
+ ${other.length ? `<details><summary>其他输入</summary><div class="field-row">${inputs(other, row)}</div></details>` : ''}`;
+}
+function probeFields(kind, row = {}) {
+  const s = get(),
+    objects = listOf(s.objects);
+  let more = '';
+  if (kind === 'field') {
+    more = `<div class="field-row"><div id="prop-choices">${select('field', '属性', [['', '请先选择对象']])}</div>${input('unit', '单位要求', '', '可选', 'maxlength="30"')}</div>`;
+  } else if (kind === 'question') {
+    more = pick('question', '这个对象用于回答哪个问题？', listOf(s.questions));
+  } else if (kind === 'link') {
+    more = `<div class="field-row">${
+      select('role', '关系用途', [
+        ['input', '读取输入'],
+        ['output', '影响输出'],
+      ]) + pick('end', '关联对象', objects)
+    }</div>`;
+  } else if (kind === 'behavior') {
+    more =
+      pick(
+        'result',
+        '要检查的结果项',
+        s.results.map((x) => [x.id, x.label]),
+        row.result
+      ) + `<div id="scenario">${scenario(row.result, row)}</div>`;
+  }
+  return (
+    pick(
+      'testObject',
+      kind === 'link' ? '关系起点' : '对应对象',
+      kind === 'behavior' ? objects.filter(([k]) => s.objects[k].role === 'decision') : objects,
+      row.object
+    ) + more
+  );
+}
+function makeGrid(row = {}) {
+  const formBody =
+    get().use === 'rubric'
+      ? rubricFields()
+      : common() +
+        select('testKind', '检查内容', Object.entries(kinds), row.kind || 'object') +
+        `<div id="capability">${probeFields(row.kind || 'object', row)}</div>`;
+  $('#rule-editor').innerHTML = form(
+    'rule',
+    formBody +
+      `<div class="field-row">${input('weight', '分值权重', row.weight || 1, '', 'required type="number" min="0.01" step="any"') + flag('critical', '关键项，失败时阻止发布', row.critical !== false)}</div>` +
+      area('hint', '复核提示', '', '扣分时说明核对方向，不向开发人透露答案。', 2, 'maxlength="240"'),
+    '加入清单'
+  );
+}
+async function edit(use) {
+  const data = await fetchData('criteria', { use });
+  B.criteria = { ...data, use };
+  modal(
+    '编制' + titles[use],
+    notice('逐条给出独立预期，保存后生成新的验收清单。旧版结果需重新验收。', 'blue', 'lock') +
+      `<h3>已登记 <span class="count" id="criteria-count"></span></h3><div id="rules-list"></div><h3>增加检查项</h3>
+  <div id="rule-editor"></div><div class="actions footer">${btn('close', '取消')}<button type="button" data-act="save-rules" id="save-rules" class="btn primary">保存整份清单</button></div>`,
+    'wide-dialog'
+  );
+  refreshList();
+  makeGrid();
+}
+function addRow(data) {
+  const s = get();
+  const row = { label: data.label, weight: Number(data.weight), critical: data.critical, hint: data.hint };
+  if (s.use === 'rubric') {
+    Object.assign(row, {
+      page: data.testPage,
+      element: data.element || '',
+      op: data.testOp,
+      expected: data.expected || '',
+      unit: data.unit || '',
+      tolerance: Number(data.tolerance || 0),
+    });
+  } else {
+    Object.assign(row, { object: data.testObject, kind: data.testKind });
+    if (row.kind === 'field') {
+      row.field = data.field;
+      if (data.unit) row.unit = data.unit;
+    }
+    if (row.kind === 'question') row.question = data.question;
+    if (row.kind === 'link') {
+      row.start = row.object;
+      row.end = data.end;
+      row.role = data.role;
+    }
+    if (row.kind === 'behavior') {
+      row.input = {};
+      row.result = data.result;
+      for (const key of Object.keys(s.inputs)) {
+        const raw = data['given-' + key];
+        if (raw == null || raw === '') continue;
+        row.input[key] =
+          raw === '空值' ? null : ['integer', 'number'].includes(s.inputs[key].type) ? Number(raw) : raw;
+        if (Number.isNaN(row.input[key])) throw Error(s.inputs[key].label + ' 需要数字或“空值”');
+      }
+      if (!Object.keys(row.input).length) throw Error('行为回放需要输入');
+      row.expected =
+        data.expected === '待核' ? null : data.outType === 'number' ? Number(data.expected) : data.expected;
+      if (Number.isNaN(row.expected)) throw Error('期望请填写数字或待核');
+    }
+  }
+  if (s.rows.some((x) => x.label === row.label)) throw Error('请用不同的名称区分用例');
+  s.rows.push(row);
+  refreshList();
+  makeGrid();
+  $('#rules-list').scrollTop = $('#rules-list').scrollHeight;
+  $('#modal').scrollTop = 0;
+}
+handlers({
+  criteria: edit,
+  'delete-row': (index) => {
+    get().rows.splice(Number(index), 1);
+    refreshList();
+  },
+  'copy-row': (index) => {
+    makeGrid(get().rows[index]);
+    $('#rule-editor input').focus();
+  },
+  'save-rules': async () => {
+    const { rows, use } = get();
+    await update('criteria', { use, rows });
+    B.criteria = null;
+  },
+});
+forms({ rule: addRow });
+watch({
+  testPage: (el) => {
+    const p = get().pages.find((v) => v.id === el.value);
+    $('#elements').innerHTML = pick('element', '页面要素', p?.items.map((r) => [r.id, r.label]) || []);
+  },
+  testOp: (el) => ($('#wants').innerHTML = expectation(el.value)),
+  testKind: (el) => ($('#capability').innerHTML = probeFields(el.value)),
+  testObject: (el) => {
+    if ($('#prop-choices'))
+      $('#prop-choices').innerHTML = pick(
+        'field',
+        '属性',
+        listOf(get().objects[el.value]?.properties || {})
+      );
+  },
+  result: (el) => {
+    if ($('#scenario')) $('#scenario').innerHTML = scenario(el.value);
+  },
+});

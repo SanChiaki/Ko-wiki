@@ -9,7 +9,17 @@ from ..decisions import append as append_decision
 from ..ontology import Catalog, require
 from ..runtime import Host
 from . import files
-from .applications import API, UI, Application, Check, Delivery, Export, Registry, Tool
+from .applications import (
+    API,
+    UI,
+    Application,
+    Check,
+    Delivery,
+    Export,
+    Registry,
+    Tool,
+    Workshop,
+)
 from .assessment import install as install_checks
 from .assessment import score
 from .assistant import delta, explanation
@@ -60,6 +70,7 @@ __all__ = [
     "Registry",
     "Store",
     "Tool",
+    "Workshop",
     "acquisition",
     "add",
     "append_decision",

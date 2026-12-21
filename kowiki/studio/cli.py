@@ -32,6 +32,7 @@ def configure(sub):
             p.add_argument(
                 "--render-local", action="store_true", help="允许审核人按需渲染本服务自身生成的工作稿"
             )
+            p.add_argument("--builder-lab", action="store_true", help="在独立空目录启动仅限本机构建演练")
             p.add_argument("--origin", help="可信反向代理的 HTTPS 源")
         if name not in ("serve", "grant"):
             p.add_argument("--id", required=True)
@@ -50,7 +51,7 @@ def configure(sub):
             p.add_argument("--input", action="append", default=[], help="资料别名=本地文件路径，可重复")
         if name == "grant":
             p.add_argument("--user", required=True)
-            p.add_argument("--role", choices=list(DEMO_USERS), required=True)
+            p.add_argument("--role", choices=[*DEMO_USERS, "publisher"], required=True)
             p.add_argument("--project", action="append", required=True)
         if name in ("grant", "export", "evaluate"):
             p.add_argument("--out", type=Path, required=True)
@@ -83,7 +84,10 @@ def command(args):
 
     store = Store(args.dir)
     op = args.studio
+    if (store.root / ".builder-lab").exists():
+        require(op == "serve" and args.builder_lab, "演练工作区只用于本机构建演练，请使用独立目录")
     if op == "serve":
+        require(not args.builder_lab or not (args.demo or args.origin), "构建演练请使用单独的本机服务")
         if args.origin:
             require(
                 urlsplit(args.origin).scheme == "https"
@@ -105,9 +109,15 @@ def command(args):
                         print(f"示例页面图未生成，改用原生结构核对。{exc}", file=sys.stderr)
                 service.assess(store, s, {"rev": s["rev"]}, Actor("示例基线", "reviewer", (app.key,)))
         with Server(
-            store, args.port, demo=args.demo, origin=args.origin, render_local=args.render_local
+            store,
+            args.port,
+            demo=args.demo,
+            origin=args.origin,
+            render_local=args.render_local,
+            builder_lab=args.builder_lab,
         ) as http:
-            print(f"Ko-wiki Studio  http://127.0.0.1:{http.server_port}/", flush=True)
+            landing = "builder.html" if args.builder_lab else ""
+            print(f"Ko-wiki Studio  http://127.0.0.1:{http.server_port}/{landing}", flush=True)
             try:
                 http.serve_forever()
             except KeyboardInterrupt:

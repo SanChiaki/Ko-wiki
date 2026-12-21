@@ -57,6 +57,7 @@ function shell() {
  <i class="slash"></i><button class="proj" data-act="projects"><span>${esc(s.name)}</span>${ic('down', 15)}</button>
  ${s.demo ? pill('合成示例', 'warm') : ''}
  <div class="push"></div>
+ ${U.info.builder ? `<a href="/builder.html" class="revision" title="进入 Agent 中心">${ic('cube', 16)}${U.info.role==='author'?'使用 Agent':'构建向导'}</a>` : ''}
  <button class="revision" data-act="history" title="查看修订历史">${ic('time', 16)}<span>修订 </span>r${s.rev}</button>
  <div class="mast-actions">${ico('journey', 'guide', '使用指南')}${btn('docs', '资料', 'project', 'plain')}${btn('exports', '导出', 'download', 'primary')}</div>
  <button class="profile" data-act="account" title="${esc(s.user)} · ${roleNames[s.role]}" aria-label="账户与身份">${esc(roleNames[s.role].slice(0, 1))}</button>
@@ -166,6 +167,10 @@ async function boot(reset = false) {
   try {
     U.info = await call('/api/info');
     if (!U.info.projects.length) {
+      if (U.info.builder) {
+        location.replace('/builder.html');
+        return;
+      }
       unload();
       U.s = null;
       close();
@@ -223,6 +228,7 @@ function account() {
    U.info.demoUser
      ? `<p>演示身份用于体验不同职责。所有操作都记在示例项目中。请勿上传内部资料。</p>
  <div class="grid2 roles">${Object.entries(roleNames)
+   .filter(([r]) => r !== 'publisher')
    .map(([r, n]) => btn('switch', n, r === U.s.role ? 'check' : 'user', r === U.s.role ? 'active' : '', r))
    .join('')}</div>`
      : btn('logout', '退出此账户', 'lock')

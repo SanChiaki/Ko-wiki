@@ -1,0 +1,93 @@
+"""Independent reviewers may author the same contracts with forms or spreadsheets."""
+
+from __future__ import annotations
+
+from ...ontology import require
+from .. import model, rubric
+from ..store import encode
+from . import definitions as defs
+from . import gates, runs
+from . import materials as docs
+
+TITLES = {"rubric": "交付要素表", "probes": "本体验收用例"}
+
+
+def current(store, s, project, use):
+    require(use in TITLES, "未知的验收清单")
+    found = docs.pick(s, {use})
+    if not found:
+        return []
+    doc = found[0]
+    data = docs.read(store, s, doc)
+    if use == "rubric":
+        return rubric.parse_rows(data)
+    if doc["ext"] == ".json":
+        return data
+    return runs.probe_from_sheet(project, data)
+
+
+def schema(store, s, use):
+    """Offer names and typed input slots, with no suggested answers or overrides."""
+    gates.previous(s, 4)
+    p = defs.assemble(store, s, s["id"], s["name"])
+    rows = current(store, s, p, use)
+    sample = runs.get_json(store, s, s["attempts"][-1]["rendered"])
+    if use == "rubric":
+        return {
+            "rows": rows,
+            "ops": rubric.OPS,
+            "pages": [
+                {
+                    "id": pg["id"],
+                    "title": pg["title"],
+                    "number": pg["number"],
+                    "items": [{"id": it["token"], "label": it["label"]} for it in pg["items"]],
+                }
+                for pg in sample["pages"]
+            ],
+        }
+    graph, agent = model.definition_views(p)
+    inputs = {
+        k: {name: f.get(name) for name in ("label", "type", "choices", "unit")}
+        for k, f in p["fields"].items()
+    }
+    results = []
+    for k, row in sample["facts"].items():
+        obj = graph["objects"].get(row.get("object"))
+        if not obj or obj.get("role") != "decision" or row["kind"] in ("input", "note", "record"):
+            continue
+        results.append(
+            {
+                "id": k,
+                "label": row["label"],
+                "unit": row["unit"],
+                "numeric": bool(row["unit"]) or type(row["value"]) in (int, float),
+                "keys": [name for name in model.ancestors(sample["facts"], [k]) if name in inputs],
+            }
+        )
+    return {
+        "rows": rows,
+        "inputs": inputs,
+        "results": results,
+        "objects": graph["objects"],
+        "questions": agent["questions"],
+    }
+
+
+def prepare(store, s, b, actor):
+    gates.previous(s, 4)
+    use = b["use"]
+    require(use in TITLES, "请选择交付要素表或本体验收用例")
+    rows = b.get("rows")
+    require(isinstance(rows, list) and all(isinstance(x, dict) for x in rows), "请填写验收项目")
+    if use == "rubric":
+        require(len(rows) <= 2000, "最多登记 2000 条验收要素")
+        parsed = rubric.parse_rows(
+            {"tables": {"要素表": [rubric.COLUMNS, *[[row.get(k) for k in rubric.FIELDS] for row in rows]]}}
+        )
+        raw = rubric.workbook(parsed)
+        ext = ".xlsx"
+    else:
+        raw = encode(rubric.parse_probes(encode(rows))).encode()
+        ext = ".json"
+    return docs.prepare(store, s, {"use": use, "name": TITLES[use] + " · 网页编制" + ext}, actor, raw)

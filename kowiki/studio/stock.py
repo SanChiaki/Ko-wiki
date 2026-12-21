@@ -208,7 +208,7 @@ def profile(s, result):
 
 
 def application():
-    from .applications import Application, Delivery
+    from .applications import Application, Delivery, Workshop
 
     return Application(
         "stock",
@@ -216,7 +216,7 @@ def application():
         "1.0.0",
         init,
         derive,
-        Delivery(build),
+        Delivery(build, workshop=Workshop("1.0.0", "按批次读取盘点表，生成差额和复核意见。")),
         profile=profile,
         demo="D01 · 盘点复核",
         legacy=("stock@1.0.0",),

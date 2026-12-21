@@ -80,6 +80,8 @@ def definition_views(s):
         "questions": questions,
         "guidance": graph.pop("guidance"),
     }
+    if s.get("selection", {}).get("agent") and s.get("guidance"):
+        agent["guidance"]["agent"] = s["guidance"]
     return graph, agent
 
 

@@ -65,11 +65,24 @@ class Check:
 
 
 @dataclass(frozen=True)
+class Workshop:
+    """Declarative choices in a delivery extension. Only host code interprets a choice."""
+
+    version: str
+    description: str
+    # (key, caption, explanatory text, ((id, label), ...)). First option is the default.
+    options: tuple = ()
+    configure: Callable | None = None  # (empty project, choices) -> None
+    checks: Callable | None = None  # (facts, choices) -> list[Check] for preflight regression
+
+
+@dataclass(frozen=True)
 class Delivery:
     build: Callable  # (state) -> editable pages
     exports: tuple[Export, ...] = ()
     evaluate: Callable | None = None  # (context) -> list[Check]
     samples: Callable | None = None  # () -> rubric / probes / scenes, for examples only
+    workshop: Workshop | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +123,27 @@ def _check(app):
     require(app.key not in ("generic", "constructor", "prototype"), "应用标识已预留")
     require(isinstance(app.delivery, Delivery) and isinstance(app.ui, UI), "请使用受支持的界面与交付接口")
     ui, delivery = app.ui, app.delivery
+    w = delivery.workshop
+    if w is not None:
+        require(isinstance(w, Workshop) and callable(app.profile), "构建向导需要已注册的取数方案")
+        version(w.version)
+        _label(w.description)
+        require(isinstance(w.options, tuple) and (not w.options or callable(w.configure)), "构建选项未绑定")
+        require(w.configure is None or callable(w.configure), "构建配置入口无效")
+        require(w.checks is None or callable(w.checks), "复验入口无效")
+        keys = set()
+        for key, label, note, choices in w.options:
+            identifier(key)
+            _label(label)
+            _label(note)
+            require(key not in keys and isinstance(choices, tuple) and choices, "选项为空或重复")
+            keys.add(key)
+            ids = set()
+            for value, caption in choices:
+                identifier(value)
+                _label(caption)
+                require(value not in ids, "构建选项重复")
+                ids.add(value)
     require(all(callable(fn) for fn in (app.init, app.derive, delivery.build)), "缺少应用入口")
     for fn in (app.validate, app.profile, app.reply, delivery.samples, delivery.evaluate):
         require(fn is None or callable(fn), "扩展入口不可调用")

@@ -16,6 +16,7 @@ from . import (
     applications,
     assistant,
     bindings,
+    builder,
     files,
     projects,
     scenarios,
@@ -34,7 +35,9 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, store, port=0, *, demo=False, origin=None, render_local=False):
+    def __init__(self, store, port=0, *, demo=False, origin=None, render_local=False, builder_lab=False):
+        require(not builder_lab or (not demo and not origin), "构建演练只能在独立的本机服务上运行")
+        self.lab_keys = builder.laboratory(store, builder_lab)
         self.registry = applications.current()
         self.store = store
         self.demo = demo
@@ -137,8 +140,27 @@ class Handler(BaseHTTPRequestHandler):
         else:
             body = dict(parse_qsl(url.query, max_num_fields=20))
         store = self.server.store
+        if url.path == "/api/studio/laboratory":
+            if not write:
+                return self._json({"users": builder.LAB_USERS if self.server.lab_keys else {}})
+            if body.get("name") not in self.server.lab_keys:
+                raise Forbidden("当前服务未开放演练身份")
+            return self._json({"key": self.server.lab_keys[body["name"]]})
         listing = store.projects()
         actor = self._actor(listing)
+        if url.path in ("/api/studio/builder", "/api/studio/build-file"):
+            from .builder import service as building
+
+            if self.server.demo or not self.headers.get("Authorization", "").startswith("Bearer "):
+                raise Forbidden("请使用有团队权限的个人凭证或独立的构建演练工作区")
+            lab = bool(self.server.lab_keys)
+            if url.path.endswith("/build-file"):
+                require(not write, "下载请使用只读请求")
+                filename, data = building.download(store, body, actor, lab)
+                return self._send(200, "application/octet-stream", data, filename)
+            if write:
+                return self._json(building.write(store, body, actor, lab, lambda: self._actor([])))
+            return self._json(building.get(store, body, actor, lab))
         if not write and url.path == "/api/info":
             visible = []
             unavailable = 0
@@ -153,6 +175,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(
                 {
                     "projects": visible,
+                    "builder": not self.server.demo
+                    and any(k.startswith("team-") for k in actor.projects)
+                    and actor.role != "viewer",
                     "unavailable": unavailable,
                     "name": actor.name,
                     "role": actor.role,

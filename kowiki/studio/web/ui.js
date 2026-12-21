@@ -163,7 +163,7 @@ export const submit = (txt, cls = '') =>
 export const code = (x) => `<code>${esc(x)}</code>`;
 export const search = (id, label, v = '') =>
   `<label class="search">${ic('search', 17)}<input type="search" id="${id}" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(v)}"></label>`;
-export const roleNames = { author: '设计人', expert: '专家', reviewer: '审核人', viewer: '访客' };
+export const roleNames = { author: '设计人', expert: '专家', reviewer: '审核人', publisher: '发布人', viewer: '访客' };
 export const U = {
   info: null,
   s: null,

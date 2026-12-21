@@ -127,3 +127,32 @@ W="$(mktemp -d)"
 ## 合并与回滚
 
 底座镜像只接收上游代码。企业代码、发行锁、Agent 回归和工具适配在另一仓管理。每次升级先核对移交包与镜像 SHA，再用只读运行目录跑企业用例。失败时保留旧锁、旧部署和原工作区。升级需要迁移数据时，在副本上迁移并留存回滚快照。身份凭据、工作区、原件、评测集和业务发布库均不进入源码仓。
+
+## 在构建向导中提供交付组件
+
+在现有 `Delivery` 上注册可选的 `workshop`。原有应用不声明时继续保留原有入口。宿主可继续使用 SDK v1，新增能力需要含 `Workshop` 的底座发行版。参见[协作流程与发布范围](builder.md)和[盘点复核示例](../kowiki/studio/stock.py)。
+
+```python
+from kowiki.studio.sdk import Delivery, Workshop
+
+delivery = Delivery(
+    build=build_pages,
+    workshop=Workshop(
+        version="1.0.0",
+        description="按批次导入盘点表，生成复核意见。",
+        options=(
+            ("timing", "比较口径", "选择适用的截止时点。", (
+                ("day", "当日截止"),
+                ("month", "月末截止"),
+            )),
+        ),
+        configure=configure_project,
+        checks=regression_checks,
+    ),
+)
+```
+
+- `Application.init(store, pid, name, demo=False)` 返回可重复构建的空白业务项目，仅含初始定义和结构，不能装入案例、验收件或历史输入。注册 `profile` 生成可按工作表名称和范围标识匹配的取数规格。
+- `options` 每项给出稳定标识、显示名、说明和可选值对。首项为默认值。服务端只接收登记过的值。`configure(project, choices)` 在业务定义合入后检查属性和单位，绑定已有取数或计算能力。未满足条件时抛出面向专家的具体错误。
+- `checks(facts, choices)` 在试做时接收独立副本，返回 `list[Check]`。将可复现的反例和明确的失败原因交给专家。独立验收另走已有评测引擎和 `Delivery.evaluate`。组件自带样例不参与独立验收。
+- 宿主应让试做、验收和正式使用遵循相同的生成入口。稳定的页面和要素代号用来定位问题及重放原始输入。发布内容保存应用和组件版本、初始结构摘要、业务定义和选项。交付实现改变时更新组件版本并保留已发布版本的相应环境。不要运行资料、模型或网页中提交的代码。

@@ -94,7 +94,7 @@ class Store:
             conn.close()
 
     def grant(self, name, role, projects):
-        require(role in ("author", "expert", "reviewer", "viewer"), "未知角色")
+        require(role in ("author", "expert", "reviewer", "viewer", "publisher"), "未知角色")
         require(projects and all(x == "*" or identifier(x) for x in projects), "需要明确授权项目")
         token = secrets.token_urlsafe(38)
         with self.connection(write=True) as db:

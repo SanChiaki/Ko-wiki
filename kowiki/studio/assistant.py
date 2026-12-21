@@ -103,6 +103,10 @@ def complete(s, message, page, cards=()):
         require(len(prompt.encode()) <= 512000, "项目上下文过大，请精简工作稿")
         reply, _ = dsh.run(prompt)
         return _answer(reply)
+    return _answer(http_text(system, project, message))
+
+
+def http_text(system, project, message):
     url = urlsplit(os.environ["KOWIKI_MODEL_URL"])
     require(
         url.hostname
@@ -137,7 +141,7 @@ def complete(s, message, page, cards=()):
         body = resp.read(512002)
         require(len(body) < 512002, "模型响应过长")
         text = json.loads(body)["choices"][0]["message"]["content"].strip()
-        return _answer(text)
+        return text
     except (
         KeyError,
         TypeError,
