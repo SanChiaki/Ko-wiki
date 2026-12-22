@@ -19,6 +19,7 @@ from kowiki.studio.builder import service
 from kowiki.studio.growth import (
     author,
     cases,
+    execution,
     exhibit,
     families,
     interview,
@@ -329,6 +330,45 @@ class Growth(unittest.TestCase):
         s.put("context-revised", ctx)
         with self.assertRaises(ValueError):
             author.replay(s, "revised")
+
+    def test_scoped_case_has_its_own_judgment_and_provenance(self):
+        s = self.session()
+        pipeline.advance(s)
+        clean, p = author.replay(s, "initial")
+        match = {"T1": "A"}
+        clean.put("decisionBook", {"whole": "preserved"})
+        decision = "business.chase"
+        ref = execution.key("R1", decision)
+        book = execution.case_book(clean, p, "R1", match, requested=[decision])
+        self.assertEqual(clean.get("decisionBook"), {"whole": "preserved"})
+        self.assertEqual(set(book), {ref})
+        self.assertFalse(book[ref]["approved"])
+        self.assertEqual(book[ref]["cells"][0]["value"], "5")
+        self.assertEqual(book[ref]["status"], "unknown")
+        findings = list(book.values())
+        with self.assertRaisesRegex(ValueError, "当前实例"):
+            exhibit.explain(clean, p, "R2", match, "变化", findings=findings)
+        brief = author.project(p)
+        brief["decisions"]["business.unused"] = {"label": "不应交给出稿人"}
+        with patch.object(exhibit.probes, "context", return_value=brief):
+            check = exhibit.explain(clean, p, "R1", match, "变化", findings=findings)
+        self.assertNotIn("business.unused", self.fake.prompts[-1])
+        self.assertIn("decisionReview", self.fake.prompts[-1])
+        store = Store(self.root / "studio")
+        for change, expected in (
+            ({"snapshot": "wrong"}, "资料快照"),
+            ({"methodRefs": [{"key": "other", "version": "2"}]}, "当前方法"),
+            ({"approved": True}, "审核状态"),
+        ):
+            with self.assertRaisesRegex(ValueError, expected):
+                exhibit.attach(store, p, clean, "R1", match, check, book={ref: {**book[ref], **change}})
+        check["rows"][0].update(judgment="forged", state="fact")
+        delivery = exhibit.attach(store, p, clean, "R1", match, check, book=book)
+        self.assertEqual(check["rows"][0]["judgment"], ref)
+        self.assertTrue(p["records"]["item1"]["pending"])
+        self.assertEqual(p["records"]["item1"]["parents"], [ref])
+        self.assertIn(ref, delivery["trace"]["contrast/item0c1"]["path"])
+        self.assertEqual(p["records"][ref]["evidence"][0]["location"].split("!")[-1], "C2")
 
     def test_checked_arithmetic(self):
         row = {"meaning": "数量", "unit": "件", "a": 7, "b": 3, "op": "-", "value": 4}

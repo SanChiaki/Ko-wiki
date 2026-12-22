@@ -49,7 +49,7 @@ learn_delivery replay --candidate reviewed --allow-dsh --out "$HOME/ko-experimen
 learn_delivery case --candidate reviewed --entity "$ENTITY" --allow-dsh --out "$HOME/ko-experiment/case"
 ```
 
-`replay` 在只登记本次输入的独立目录出稿，输出可编辑 PPT、血缘、工程数据和选例记录。`case` 用指定实例和候选逐项复核，结果应与自主选例分开。算术校验不能判断业务前提是否成立。判断和动作的描述供模型使用，不能直接执行文件中的代码。
+`replay` 在只登记本次输入的独立目录出稿，输出可编辑 PPT、血缘、工程数据和选例记录。`case` 按指定实例独立试算，使用与整稿相同的依赖、原始单元格和算术复核。只允许引用本次已执行的判断。`judgments.json` 保存这些判断，`lineage.json` 可从展示项追到判断及原始证据。单例试算不覆盖整稿的判断记录，验收时应与自主选例分开。对照选项 `--direct` 跳过逐项试算，不提供这层判断血缘。算术校验不能判断业务前提是否成立。判断和动作的描述供模型使用，不能直接执行文件中的代码。
 
 ## 当前范围
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from ...ontology import require
 from .. import deck, dsh, model
 from ..store import Store
-from . import author, cases, exhibit, interview, judgments, pages, pipeline
+from . import author, cases, execution, exhibit, interview, pages, pipeline
 from . import review as feedback
 from .session import Session, save, start
 
@@ -113,10 +113,10 @@ def main(argv=None):
                 and all(col in root.inputs.profile[k]["columns"] for k, col in match.items()),
                 "请提供有效的表名和标识列",
             )
+            book = None
             if not args.direct:
-                decisions = judgments.resolve(root, project, args.entity, match)
-                rows = judgments.verify(root, match, args.entity, decisions)
-                findings = judgments.reconcile(root, project, match, args.entity, rows)
+                book = execution.case_book(root, project, args.entity, match)
+                findings = list(book.values())
             answer = exhibit.explain(
                 root,
                 project,
@@ -125,7 +125,7 @@ def main(argv=None):
                 "基于给定实例明细，独立形成一页完整典型场景方案和必要说明。",
                 findings=findings,
             )
-            rendered = exhibit.attach(store, project, root, args.entity, match, answer)
+            rendered = exhibit.attach(store, project, root, args.entity, match, answer, book=book)
         output = args.out.expanduser().resolve()
         require(not output.exists(), "输出目录已存在，请使用新目录保留上次试做")
         output.mkdir(mode=0o700, parents=True)

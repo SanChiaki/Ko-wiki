@@ -3,11 +3,20 @@
 from ...ontology import require, text
 from ...sources import fingerprint
 from .. import deck, model
-from . import author, pages, probes
+from . import author, execution, pages, probes
 
 
 def explain(s, p, identity, match, assignment, *, findings=None):
     brief = probes.context(s, p)
+    if findings is not None:
+        active = {row["decision"] for row in findings}
+        require(
+            len(active) == len(findings)
+            and active <= brief["decisions"].keys()
+            and all(row.get("entity", identity) == identity for row in findings),
+            "只可使用当前实例已核对的决策，且每项仅出现一次",
+        )
+        brief["decisions"] = {k: v for k, v in brief["decisions"].items() if k in active}
     source = author.scope_details(s.inputs, author.keyed(s.inputs, match), identity)
     require(source, "未在输入中找到该案例")
 
@@ -21,14 +30,19 @@ def explain(s, p, identity, match, assignment, *, findings=None):
                 "项目最多11字，处置40字，理由50字",
             )
             require(r["state"] in ("fact", "proposal", "pending"), "需区分事实、建议和待核")
-            require(r["decision"] in brief["decisions"] or r["decision"] == "", "使用精确决策标识")
+            r.pop("judgment", None)
+            require(
+                r["decision"] in brief["decisions"] or r["decision"] == "",
+                "只可引用本次实际提供的决策标识，直接照录原表时用空串",
+            )
             for addr in r["sources"]:
                 require(
                     addr["table"] in source and str(addr["row"]) in source[addr["table"]]["rows"],
                     "只可使用当前标识实际出现的来源行号",
                 )
             require(
-                r["sources"] or (r["state"] != "fact" and r["decision"]), "事实需原始行，条件分支须有决策依据"
+                r["sources"] or (r["state"] != "fact" and r["decision"]),
+                "事实需原始行，条件分支须有决策依据",
             )
         for phase in ("before", "after"):
             require(1 <= len(d[phase]) <= 5, "每侧用一到五条有实际意义的连接")
@@ -41,7 +55,10 @@ def explain(s, p, identity, match, assignment, *, findings=None):
                     v["rows"] and all(type(i) is int and 1 <= i <= len(d["rows"]) for i in v["rows"]),
                     "连接依据应指向实际行序号",
                 )
-        require(isinstance(d["limits"], list) and all(text(i) for i in d["limits"]), "写明限制")
+        require(
+            isinstance(d["limits"], list) and all(text(i) for i in d["limits"]),
+            "写明限制",
+        )
 
     data = {
         "definition": brief,
@@ -79,12 +96,36 @@ def explain(s, p, identity, match, assignment, *, findings=None):
     )
 
 
-def attach(store, p, s, identity, match, data):
+def attach(store, p, s, identity, match, data, *, book=None):
     from .. import files
 
+    if book is not None:
+        snapshot = fingerprint([{d["ref"]: d["sha256"] for d in s.manifest["files"]}, match])
+        require(
+            all(r["entity"] == identity and r["snapshot"] == snapshot for r in book.values()),
+            "判断与当前实例或资料快照不一致",
+        )
+        decisions = probes.context(s, p)["decisions"]
+        require(
+            all(
+                k == execution.key(identity, r["decision"]) == r["id"]
+                and r["decision"] in decisions
+                and r["methodRefs"] == decisions[r["decision"]]["methodRefs"]
+                and r["depends"] == decisions[r["decision"]]["depends"]
+                and all(execution.key(identity, dep) in book for dep in r["depends"])
+                and r["approved"] is False
+                for k, r in book.items()
+            ),
+            "判断与当前方法、依赖或审核状态不一致",
+        )
+        for row in data["rows"]:
+            row.pop("judgment", None)
+            execution.apply_state(row, identity, book)
     for f in s.manifest["files"]:
         require(f["role"] == "input", "案例出稿禁止访问历史交付件")
         files.register(store, p, f["name"], s.source.blob(f["ref"])[1], "input", f["ref"])
+    if book is not None:
+        execution.attach(p, book, {})
     keys = []
     for n, row in enumerate(data["rows"], 1):
         ev = []
@@ -108,7 +149,7 @@ def attach(store, p, s, identity, match, data):
         p["records"][key] = {
             "label": row["label"],
             "kind": "decision" if row["decision"] else "proposal",
-            "parents": [],
+            "parents": [row["judgment"]] if book is not None and row.get("judgment") else [],
             "object": row["decision"] or None,
             "value": pages.clean(row["result"]),
             "scope": data["scope"],

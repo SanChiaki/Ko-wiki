@@ -77,6 +77,72 @@ def sample_warnings(s, match, scope):
     ]
 
 
+def _evaluate(s, p, brief, scope, requested, match, snapshot, facts):
+    active, cycles = planning.order(brief["decisions"], requested)
+    if not active:
+        return []
+    if not scope:
+        rows = aggregate(s, brief, facts, active)
+    else:
+        initial = judgments.resolve(s, p, scope, match, active=active)
+        checked = judgments.verify(s, match, scope, initial)
+        rows = judgments.reconcile(s, p, match, scope, checked)
+    partial = sample_warnings(s, match, scope)
+    answer = {r["decision"]: r for r in rows}
+    recorded = {}
+    for name in active:
+        spec = brief["decisions"][name]
+        value = deepcopy(answer[name])
+        needs = spec["depends"]
+        warnings = list(partial)
+        if name in cycles:
+            warnings.append("上游判断存在循环，不能据此确认下游结果")
+        uncertain = [
+            v for v in needs if recorded.get(v, {}).get("status") in (None, "conditional", "unknown")
+        ]
+        if uncertain:
+            warnings.append("存在未确认的上游判断")
+        if value["status"] == "fact" and not any(c["value"] is not None for c in value["cells"]) and scope:
+            warnings.append("所引单元格均缺值")
+        if warnings and value["status"] not in ("unknown", "outside"):
+            value.update(
+                sourceStatus=value["status"],
+                status="unknown" if name in cycles else "conditional",
+            )
+        ref = key(scope, name)
+        recorded[name] = dict(
+            value,
+            id=ref,
+            entity=scope,
+            title=spec["label"],
+            warnings=warnings,
+            snapshot=snapshot,
+            depends=needs,
+            inputs=spec["inputs"],
+            outputs=spec["outputs"],
+            parents=[
+                key(scope, t) for t in needs if t in recorded and t not in cycles and name not in cycles
+            ],
+            methodRefs=spec["methodRefs"],
+            approved=False,
+        )
+    return list(recorded.values())
+
+
+def case_book(s, p, scope, match, *, requested=None):
+    """Use the same scoped checks for an isolated case without replacing the full trial."""
+    from .author import project
+
+    require(text(scope), "请指定非空实例标识")
+    brief = project(p)
+    if requested is None:
+        requested = brief["decisions"]
+    sources = {d["ref"]: d["sha256"] for d in s.manifest["files"]}
+    snapshot = fingerprint([sources, match])
+    rows = _evaluate(s, p, brief, scope, requested, match, snapshot, {})
+    return {row["id"]: row for row in rows}
+
+
 def run(s, p, brief, facts, plan, *, workers=2):
     selected = defaultdict(dict)
     for page in plan["pages"]:
@@ -87,58 +153,7 @@ def run(s, p, brief, facts, plan, *, workers=2):
 
     def evaluate(pair):
         scope, requested = pair
-        active, cycles = planning.order(brief["decisions"], requested)
-        if not active:
-            return []
-        if not scope:
-            rows = aggregate(s, brief, facts, active)
-        else:
-            initial = judgments.resolve(s, p, scope, match, active=active)
-            checked = judgments.verify(s, match, scope, initial)
-            rows = judgments.reconcile(s, p, match, scope, checked)
-        partial = sample_warnings(s, match, scope)
-        answer = {r["decision"]: r for r in rows}
-        recorded = {}
-        for name in active:
-            spec = brief["decisions"][name]
-            value = deepcopy(answer[name])
-            needs = spec["depends"]
-            warnings = list(partial)
-            if name in cycles:
-                warnings.append("上游判断存在循环，不能据此确认下游结果")
-            uncertain = [
-                v for v in needs if recorded.get(v, {}).get("status") in (None, "conditional", "unknown")
-            ]
-            if uncertain:
-                warnings.append("存在未确认的上游判断")
-            if (
-                value["status"] == "fact"
-                and not any(c["value"] is not None for c in value["cells"])
-                and scope
-            ):
-                warnings.append("所引单元格均缺值")
-            if warnings and value["status"] not in ("unknown", "outside"):
-                value.update(
-                    sourceStatus=value["status"], status="unknown" if name in cycles else "conditional"
-                )
-            ref = key(scope, name)
-            recorded[name] = dict(
-                value,
-                id=ref,
-                entity=scope,
-                title=spec["label"],
-                warnings=warnings,
-                snapshot=mapper["snapshot"],
-                depends=needs,
-                inputs=spec["inputs"],
-                outputs=spec["outputs"],
-                parents=[
-                    key(scope, t) for t in needs if t in recorded and t not in cycles and name not in cycles
-                ],
-                methodRefs=spec["methodRefs"],
-                approved=False,
-            )
-        return list(recorded.values())
+        return _evaluate(s, p, brief, scope, requested, match, mapper["snapshot"], facts)
 
     with ThreadPoolExecutor(max_workers=min(3, max(1, workers))) as pool:
         rows = [v for group in pool.map(evaluate, selected.items()) for v in group]
