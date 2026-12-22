@@ -108,6 +108,13 @@ def state(store, s, actor):
         model=can_use_model,
         modelName=assistant.model_name() if can_use_model else None,
     )
+    if public.get("mappingReview") or any(v.get("judgment") for v in public["facts"].values()):
+        from .growth import planning
+
+        usage = public["judgmentPages"] = planning.judgment_pages(public)
+        if public.get("mappingReview"):
+            public["mappingReview"] = deepcopy(public["mappingReview"])
+            planning.link_pages(public, public, usage)
     if s.get("upgradedFrom") and actor.allows(s["upgradedFrom"]["project"]):
         public["upgradedFrom"] = {k: s["upgradedFrom"][k] for k in ("project", "rev", "version")}
     public["controls"] = scenarios.controls(s, public["facts"])

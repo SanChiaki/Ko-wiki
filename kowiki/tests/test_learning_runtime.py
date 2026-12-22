@@ -630,6 +630,29 @@ class LearningRuntime(unittest.TestCase):
                 )
         self.assertTrue(runs.trial_now(self.load()))
 
+    def test_first_cited_judgment_and_inherited_pages_are_distinct(self):
+        from kowiki.studio.growth import planning
+
+        view = {
+            "facts": {
+                "row": {"parents": ["b"]},
+                "a": {"object": "base", "judgment": {"status": "fact"}, "parents": []},
+                "b": {"object": "derived", "judgment": {"status": "conditional"}, "parents": ["a"]},
+            },
+            "trace": {
+                "1": {"page": 1, "direct": ["a"], "path": ["a"]},
+                "2": {"page": 2, "direct": ["row"], "path": ["row", "b", "a"]},
+                "3": {"page": 3, "direct": ["row", "a"], "path": ["row", "b", "a"]},
+            },
+        }
+        usage = planning.judgment_pages(view)
+        self.assertEqual(usage["a"], {"direct": [1, 3], "via": [2]})
+        self.assertEqual(usage["b"], {"direct": [2, 3], "via": []})
+        needs = {"scope": {"decisions": ["base"]}}
+        planning.link_pages({"mappingReview": {"needs": needs}}, view, usage)
+        self.assertEqual(needs["scope"]["coverage"]["directPages"], [1, 3])
+        self.assertEqual(needs["scope"]["coverage"]["indirectPages"], [2])
+
     def test_cycles_and_only_referenced_question_paths(self):
         from kowiki.studio.growth import planning
 

@@ -1,5 +1,13 @@
 import { esc as e, pill, cut, btn } from './ui.js';
 
+export function pageUse(direct = [], via = [], onPage = null) {
+  const labels = (rows) => rows.map((n) => onPage?.(n) || 'P' + Number(n)).join(onPage ? ' ' : '、');
+  const tail = via.length
+    ? `<details><summary>沿判断依赖间接关联　${via.length} 页</summary>${labels(via)}</details>`
+    : '';
+  return `<p>${direct.length ? '直接引用　' + labels(direct) : '未发现直接引用'}</p>${tail}`;
+}
+
 export function sourceReview(m, options = {}) {
   if (!m) return '';
   const fields = m.fields || [],
@@ -17,7 +25,7 @@ export function sourceReview(m, options = {}) {
    <b>${e(v.result)}</b> · ${e(v.form)}
    ${v.acceptance ? `<p>验收时检查　${e(v.acceptance)}</p>` : ''}
    <p>${v.order?.length ? '按依赖顺序核对　' + e(v.order.map((x) => options.name?.(x) || x).join(' → ')) : '直接查证，无前置判断'}</p>
-   ${v.coverage ? `<p>${v.coverage.pages.length ? '候选关联页　' + v.coverage.pages.map((n) => 'P' + Number(n)).join('、') : '未找到可核实的页面引用'}</p>` : ''}
+   ${v.coverage?.directPages ? pageUse(v.coverage.directPages, v.coverage.indirectPages, options.onPage) : v.coverage ? `<p>${v.coverage.pages.length ? '关联范围（含间接引用）　' + e(v.coverage.pages.map((n) => 'P' + n).join('、')) : '未找到判断引用'}</p>` : ''}
    ${v.coverage?.toolPages?.length ? '<p>已采用成果　' + e(v.coverage.toolPages.map((n) => 'P' + n).join('、')) + '</p>' : ''}
    ${v.coverage?.stalePages?.length ? '<p class="kw-risk">原前提已变化，请复查　' + e(v.coverage.stalePages.map((n) => 'P' + n).join('、')) + '</p>' : ''}
    ${v.coverage?.missingDecisions?.length ? '<p class="kw-risk">缺少判断引用　' + e(v.coverage.missingDecisions.map((k) => options.name?.(k) || k).join('、')) + '</p>' : ''}

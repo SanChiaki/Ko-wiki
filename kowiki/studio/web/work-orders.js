@@ -18,7 +18,7 @@ import {
   empty,
   close,
 } from './ui.js';
-import { sourceReview, capabilityInfo, caseReview, caseResult } from './requirements.js';
+import { sourceReview, capabilityInfo, caseReview, caseResult, pageUse } from './requirements.js';
 
 const entries = () => Object.entries(U.s.facts || {}).filter(([, v]) => v.judgment);
 const bindings = () => U.s.selection?.capabilities || {};
@@ -54,6 +54,8 @@ export function workButton() {
   return tabs().length ? btn('work-open', '交付推演' + (n ? ' · ' + n : ''), 'flow', 'slim tint') : '';
 }
 
+const goToPage = (n) =>
+  U.s.pages[n - 1] ? btn('page', 'P' + Number(n), '', 'slim link', U.s.pages[n - 1].id) : null;
 function decisions() {
   const records = entries();
   const groups = Map.groupBy
@@ -61,7 +63,7 @@ function decisions() {
     : records.reduce((m, r) => m.set(r[1].scope, [...(m.get(r[1].scope) || []), r]), new Map());
   return (
     caseReview(U.s.caseReview) +
-    sourceReview(U.s.mappingReview, { name: titleOf, canRequest: linked }) +
+    sourceReview(U.s.mappingReview, { name: titleOf, canRequest: linked, onPage: goToPage }) +
     `<h3>本次判断 · ${records.length}</h3>` +
     Array.from(
       groups,
@@ -69,8 +71,7 @@ function decisions() {
  ${records
    .map(([id, r]) => {
      const j = r.judgment,
-       linked = Object.values(U.s.trace).filter((t) => t.path.includes(id)),
-       pages = [...new Set(linked.map((t) => t.page))];
+       used = U.s.judgmentPages?.[id] || {};
      return `<article><strong>${e(r.label)}</strong> ${pill(r.staleBy ? '前提已变' : { unknown: '待补证', fact: '有数据', conditional: '有条件', outside: '不适用' }[j.status] || '待核', r.pending ? 'amber' : 'blue')}
   <p>${e(r.value)}</p>
   <p><b>成立前提</b>　${e(j.premises)}</p><p><b>交付影响</b>　${e(j.effect)}</p>
@@ -78,7 +79,8 @@ function decisions() {
   ${j.inputs?.length || j.outputs?.length ? `<p><b>输入</b>　${e((j.inputs || []).map(titleOf).join('、') || '—')}　<b>影响</b>　${e((j.outputs || []).map(titleOf).join('、') || '—')}</p>` : ''}
   ${j.checks?.length ? `<details><summary>算式核验 · ${j.checks.length} 项</summary><small>只校验算术，仍需复核取数口径和适用条件。</small>${j.checks.map((c) => '<p>' + e(c.meaning + '　' + (['min', 'max'].includes(c.op) ? c.op + '(' + c.a + ', ' + c.b + ')' : c.a + ' ' + c.op + ' ' + c.b) + ' = ' + c.value + ' ' + c.unit) + '</p>').join('')}</details>` : ''}
   ${j.cells?.length ? `<details><summary>原始输入 · ${j.cells.length} 个位置</summary>${j.cells.map((c) => '<p>' + e((U.s.docs[c.ref]?.name || c.ref) + ' · ' + c.sheet + '!' + c.address + '　' + c.header + '　' + (c.value ?? '空值')) + '</p>').join('')}</details>` : ''}
-  <small>${e(j.methodRefs.map((m) => (U.s.graph?.methods?.[m.key]?.title || m.key) + ' @' + m.version).join('、') || '项目依据')}　·　${e(pages.length ? '涉及 ' + pages.map((n) => 'P' + n).join('、') : '未引用')}</small>
+  <small>${e(j.methodRefs.map((m) => (U.s.graph?.methods?.[m.key]?.title || m.key) + ' @' + m.version).join('、') || '项目依据')}</small>
+  ${pageUse(used.direct, used.via, goToPage)}
   <div class="actions">${btn('openFact', '查看来源', 'flow', 'slim link', id)}${U.s.changeRoots?.includes(id) ? btn('work-impact', '改变前提', 'swap', 'slim', id) : ''}</div></article>`;
    })
    .join('')}</details>`

@@ -158,11 +158,39 @@ def facets(plan, match, choices):
     return out
 
 
-def link_pages(p, view):
+def judgment_pages(view):
+    """The first judgement on each evidence branch is cited. Its parents are dependencies."""
+    active = {k: (set(), set()) for k, v in view["facts"].items() if v.get("judgment")}
+    if not active:
+        return {}
+    for item in view["trace"].values():
+        reached = set(item["path"])
+        for k in reached.intersection(active):
+            active[k][1].add(item["page"])
+        queue = list(item["direct"])
+        seen = set()
+        while queue:
+            node = queue.pop()
+            if node in seen or node not in reached:
+                continue
+            seen.add(node)
+            if node in active:
+                active[node][0].add(item["page"])
+            else:
+                queue.extend(view["facts"][node].get("parents", []))
+    return {
+        k: {"direct": sorted(first), "via": sorted(all_pages - first)}
+        for k, (first, all_pages) in active.items()
+    }
+
+
+def link_pages(p, view, uses=None):
     """Report actual references, without conflating a reference with a correct answer."""
     from collections import defaultdict
 
+    uses = judgment_pages(view) if uses is None else uses
     cited = defaultdict(set)
+    direct = defaultdict(set)
     active = defaultdict(set)
     withdrawn = defaultdict(set)
     tools = defaultdict(set)
@@ -174,6 +202,7 @@ def link_pages(p, view):
                     withdrawn[fact["object"]].add(item["page"])
                     continue
                 cited[fact["object"]].add(item["page"])
+                direct[fact["object"]].update(uses[k]["direct"])
                 active[fact["object"]].add(k)
             if fact.get("tool") and fact.get("requirement"):
                 tools[fact["requirement"]].add(item["page"])
@@ -182,8 +211,12 @@ def link_pages(p, view):
         path = need.get("order", required)
         refs = {ref for d in path for ref in active[d]}
         issues = Counter(view["facts"][r]["judgment"]["status"] for r in refs)
+        base = {i for k in required for i in cited[k]}
+        immediate = {i for k in required for i in direct[k]}
         need["coverage"] = {
-            "pages": sorted({i for k in required for i in cited[k]} | tools[key]),
+            "directPages": sorted(immediate),
+            "indirectPages": sorted(base - immediate),
+            "pages": sorted(base | tools[key]),
             "toolPages": sorted(tools[key]),
             "stalePages": sorted({i for k in path for i in withdrawn[k]}),
             "missingDecisions": [k for k in required if not cited[k]],
