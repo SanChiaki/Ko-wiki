@@ -1,4 +1,4 @@
-import { mountCenter, versionStrip } from './version-center.js';
+import { versionStrip } from './version-summary.js';
 import {
   B,
   $,
@@ -176,22 +176,12 @@ function showHome() {
     `<main class="center">
  <div class="welcome"><div><div class="eyebrow">${use ? '使用 AGENT' : '开发 AGENT'}</div><h1>${use ? '选择已发布的版本' : '团队构建空间'}</h1>
  <p>${use ? '按版本创建项目，已有项目保持原来的定义和方法。' : '从交付目标出发，与同事一起整理知识、验证结果、发布版本。'}</p></div>
- <div class="actions">${use ? '<a class="btn" href="/">已有项目</a>' : ''}<a class="btn" href="#center">${ic('stack',16)}本体中心</a>${create}${ico('home', 'refresh', '刷新')}</div></div>
+ <div class="actions">${use ? '<a class="btn" href="/">已有项目</a>' : ''}${create}${ico('home', 'refresh', '刷新')}</div></div>
  ${!s.teams.length ? notice('当前凭证没有团队权限。请让工作区管理员将个人账号加入同一团队。', 'amber') : ''}
  ${s.lab ? notice('本机演练与正式版本分开保存。可开多个标签页，分别选择不同的演练身份。', 'blue', 'info') : ''}
  ${!use ? `<div class="section-title"><h2>开发中的 Agent <span class="count">${agents.length}</span></h2></div><section class="card-grid">${agents.map(card).join('') || `<div class="card start-card">${iconTile('stack')}<h2>${create ? '从空白定义开始' : '等待团队创建 Agent'}</h2><p>${create ? '先写清使用者和要交付的结果。构建向导会逐步说明每一步要做什么。' : '有任务时可在这里查看进度和处理交接。'}</p>${create ? link('create', '打开构建向导', '', 'arrow') : ''}</div>`}</section>` : ''}
  ${releases.length || use ? `<div class="section-title"><h2>开放给团队的版本 <span class="count">${releases.length}</span></h2></div><section class="card-grid">${releases.map(releaseCard).join('') || '<p class="muted">团队还没有已发布版本。</p>'}</section>` : ''}
  </main>`;
-}
-async function openCenter() {
-  resetGraph();
-  close();
-  B.s=null;
-  B.presence=[];
-  const data=await fetchData('center');
-  document.title='本体中心 · Ko-wiki Studio';
-  $('#root').innerHTML=logoHead()+'<main class="vc-surface vc-studio" id="vc-root"></main>';
-  mountCenter($('#vc-root'),data);
 }
 async function home() {
   resetGraph();
@@ -232,9 +222,11 @@ async function boot() {
     return login(err.message);
   }
   const [id, p] = location.hash.slice(1).split('/');
-  if(id==='center')return openCenter();
   if (id && B.index.agents.some((a) => a.id === id)) await open(id, p ? Number(p) : undefined);
-  else showHome();
+  else {
+    if (id) history.replaceState(null, '', location.pathname);
+    showHome();
+  }
 }
 const taskText = (k) =>
   space().items[k]?.title ||
@@ -663,7 +655,6 @@ function followLocation() {
     const [id, n] = location.hash.slice(1).split('/');
     if (!id) return home();
     await loadIndex();
-    if(id==='center')return openCenter();
     if (!B.index.agents.some((a) => a.id === id)) return home();
     await open(id, n === undefined ? undefined : Number(n));
   });

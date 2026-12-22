@@ -1,57 +1,13 @@
-"""Read-only reference index and explicit side-by-side project upgrades."""
+"""Explicit side-by-side project upgrades from published Agent versions."""
 
 from __future__ import annotations
 
-from ..ontology import qualify, require
+from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
 from . import applications, center, model
 from .builder import repository as repo
 from .store import Conflict, Forbidden, Store
-
-
-def _module_summary(m, available):
-    key = m["module"]
-
-    def endpoint(ref):
-        owner, name = qualify(key, ref).split(".", 1)
-        obj = available[owner]["objects"][name]
-        return obj.get("label") or name
-
-    def part(item, detail):
-        return {
-            "name": item.get("label") or item.get("id") or item.get("name", ""),
-            "description": detail,
-        }
-
-    return {
-        "key": key,
-        "name": m.get("label") or m.get("title") or key,
-        "version": m["version"],
-        "hash": fingerprint(m),
-        "imports": m.get("imports", {}),
-        "objects": [
-            {
-                "key": key + "." + name,
-                "name": obj.get("label", name),
-                "description": obj.get("description", ""),
-                "properties": [
-                    {
-                        "key": k,
-                        "name": f.get("label", k),
-                        "type": f.get("type", ""),
-                        "unit": f.get("unit", ""),
-                        "description": f.get("description", ""),
-                    }
-                    for k, f in obj.get("properties", {}).items()
-                ],
-            }
-            for name, obj in m.get("objects", {}).items()
-        ],
-        "relations": [part(r, endpoint(r["from"]) + " → " + endpoint(r["to"])) for r in m.get("links", [])],
-        "functions": [part(f, f.get("statement", "")) for f in m.get("functions", [])],
-        "actions": [part(a, a.get("does", "")) for a in m.get("actions", [])],
-    }
 
 
 def changes(old, new):
@@ -89,77 +45,6 @@ def changes(old, new):
     if old.get("imports") != new.get("imports"):
         result.append({"title": "更新依赖模块版本", "description": ""})
     return result or [{"title": "更新模块说明或定义顺序", "description": ""}]
-
-
-def directory(db, actor, lab):
-    """Team releases and granted projects only. No project facts or authoring history."""
-    teams = set(repo.teams(actor)) if actor.role in repo.ROLES else set()
-    projects, granted, releases, catalog = [], set(), [], {}
-    for r in db.execute(
-        """
-        SELECT v.project, v.rev, json_extract(v.data,'$.name') name,
-            json_extract(v.data,'$.selection.agent') agent,
-            json_extract(v.data,'$.selection.version') version,
-            json_extract(v.data,'$.selection.releaseHash') hash,
-            json_extract(v.data,'$.upgradedFrom.project') source
-        FROM versions v JOIN (SELECT project, MAX(rev) rev FROM versions GROUP BY project) c
-        ON v.project=c.project AND v.rev=c.rev
-        WHERE json_extract(v.data,'$.demo')=? AND json_extract(v.data,'$.selection.ontology') IS NOT NULL
-        """,
-        (int(lab),),
-    ):
-        if actor.allows(r["project"]):
-            granted.add((r["agent"], r["version"], r["hash"]))
-            project = dict(r)
-            if r["source"] and not actor.allows(r["source"]):
-                project.pop("source")
-            projects.append(project)
-    for row in db.execute(
-        "SELECT id,version,team,time,hash FROM editions WHERE lab=? ORDER BY rowid DESC",
-        (int(lab),),
-    ):
-        key, v = row["id"], row["version"]
-        if row["team"] not in teams and (key, v, row["hash"]) not in granted:
-            continue
-        data = center.released(db, key, v, lab, row["hash"])
-        if "ontologyLock" not in data:
-            continue
-        spec = data["agentSpec"]
-        lock = data["ontologyLock"]
-        for module, m in center.resolve(db, data, lock).items():
-            catalog[(data["team"], module, m["version"])] = m
-        releases.append(
-            {
-                **dict(row),
-                "name": data["name"],
-                "goal": spec["goal"],
-                "ontology": lock,
-                "questions": [q["question"] for q in spec["questions"].values() if q.get("question")],
-                "decisions": [q.get("label", k) for k, q in spec.get("decisions", {}).items()],
-                "methods": [q.get("title", k) for k, q in spec["methods"].items()],
-                "selectable": data["team"] in teams and actor.role == "author",
-            }
-        )
-    modules, prev = [], {}
-    for team, key, v in sorted(catalog, key=lambda x: (x[0], x[1], center.number(x[2]))):
-        m = catalog[team, key, v]
-        previous = prev.get((team, key))
-        available = {name: catalog[team, name, version] for name, version in m.get("imports", {}).items()}
-        modules.append(
-            {
-                **_module_summary(m, {key: m, **available}),
-                "team": team,
-                "previous": previous and previous["version"],
-                "changes": changes(previous, m) if previous else [],
-            }
-        )
-        prev[team, key] = m
-    return {
-        "modules": modules,
-        "agents": releases,
-        "projects": projects,
-        "lab": bool(lab),
-    }
 
 
 class _Replay:

@@ -78,9 +78,9 @@ function dependencies() {
   const guidance = distinct([s.guidance, ...Object.values(s.agent?.guidance || g.guidance || {})]);
   const controls = Object.keys(s.controls || {}).filter(subject);
   return `<aside class="agent-assets">
-    <section class="card"><h2>${ic('stack', 18)}选用本体${ico('gModules', 'next', '查看项目选版')}</h2>
+    <section class="card"><h2>${ic('stack', 18)}选用本体${btn('gModules', '项目选版', 'stack', 'slim plain')}</h2>
     ${modules.map(([k, v]) => `<div class="ag-version"><span title="${esc(k)}">${esc(sel.ontology?.modules[k]?.name||k)}</span>${pill(v, 'blue')}</div>`).join('') || '<p>项目尚未选择本体版本。</p>'}
-    ${sel.ontology ? `<small>${esc(sel.agentName)} · v${esc(sel.version)} · 项目已锁定</small><div class="actions">${btn('nav','本体中心','stack','slim','center')}</div>` : sel.candidate || sel.lock || sel.template ? `<small>${esc(sel.candidate ? '候选 · ' + sel.candidate : sel.lock ? '版本锁 · ' + sel.lock : '模板 · ' + sel.template)}</small>` : ''}
+    ${sel.ontology ? `<small>${esc(sel.agentName)} · v${esc(sel.version)} · 项目已锁定</small>` : sel.candidate || sel.lock || sel.template ? `<small>${esc(sel.candidate ? '候选 · ' + sel.candidate : sel.lock ? '版本锁 · ' + sel.lock : '模板 · ' + sel.template)}</small>` : ''}
     </section>
     ${reviewCard()}
     <section class="card"><h2>${ic('book', 18)}业务方法</h2>

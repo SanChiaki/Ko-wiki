@@ -126,6 +126,16 @@ async function main() {
   await page.locator('button.proj').filter({ hasText: '盘点复核' }).waitFor();
   await nav('agent');
   assert.equal(await page.locator('.agent-question').count(), 1);
+  assert.equal(await page.locator('a[href="#center"], [data-arg="center"]').count(), 0);
+  await click('gModules');
+  assert.match(await page.locator('dialog[open]').innerText(), /项目选版/);
+  assert.equal(await page.locator('dialog[open] [data-act=vcCompare]').count(), 0);
+  await click('close');
+  // A bookmark from a previous release still opens the current project's graph.
+  await page.goto(host + '/#center');
+  await page.locator('main.v-graph').waitFor();
+  assert.equal(new URL(page.url()).hash, '#graph');
+  await nav('agent');
   await nav('graph');
   await page.locator('.at-bar [data-act=atReset]').click();
   assert.deepEqual(await countTypes(), [2, 0, 0, 0]);
@@ -227,6 +237,9 @@ async function main() {
   await click('gMode', 'flow');
   assert.match(await page.locator('.graph-stage').innerText(), /业务判断/);
   await click('gMode', 'project');
+  assert.match(await page.locator('.ob-lens').textContent(), /当前修订没有判断记录/);
+  assert.equal(await page.locator('.lp-wires .read, .lp-wires .effect').count(), 0);
+  await click('gEvidenceMap');
   assert.match(await page.locator('.graph-stage').innerText(), /没有匹配的项目实例/);
   // A real imported candidate with no decisions. Two questions refer to the
   // same object, a third is unbound, and an ordinary link is not a flow.

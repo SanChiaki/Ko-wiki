@@ -537,7 +537,7 @@ function reviewEvidence() {
  ${s.witness ? line('score', '独立验收 · ' + s.witness.by, s.witness.why, link('step', '查阅', 4)) : ''}
  ${r && s.gates.validation ? metrics(r) : ''}</details>`;
 }
-import { versionStrip } from './version-center.js';
+import { versionStrip } from './version-summary.js';
 export function release() {
   const s = space(),
     g = s.gates,

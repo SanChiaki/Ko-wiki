@@ -19,7 +19,7 @@ import {
   search,
   words,
 } from './ui.js';
-import { projectVersion } from './version-workspace.js';
+import { showProjectVersion } from './version-workspace.js';
 import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
 import { atlas, afterAtlas, showAtlas, scopeSwitch, syncInstance } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
@@ -939,18 +939,16 @@ act({
     transform();
   },
   gModules: () =>
-    modal(
-      '项目选版',
-      `${projectVersion()}<p>本项目固定使用以下定义与业务方法。后续评审不会自动替换当前选版。</p><div class="vstack">${Object.entries(
-        ag().modules
-      )
-        .map(
-          ([k, v]) =>
-            `<div class="pushrow"><b>${esc(U.s.selection.ontology?.modules[k]?.name || k)}</b>${pill(v, 'blue')}</div>`
-        )
-        .join('')}${Object.entries(ag().methods)
-        .map(([k, v]) => defButton('method', k, v.title + ' · ' + v.version))
-        .join('')}${tip(U.s.guidance || '项目通过 Ko-wiki 候选或锁定版本加载。')}</div>`
+    showProjectVersion(
+      (U.s.selection.ontology
+        ? ''
+        : Object.entries(ag().modules)
+            .map(([key, version]) => `<div class="pushrow"><b>${esc(key)}</b>${pill(version, 'blue')}</div>`)
+            .join('')) +
+        Object.entries(ag().methods)
+          .map(([k, v]) => defButton('method', k, v.title + ' · ' + v.version))
+          .join('') +
+        tip(U.s.guidance || '项目通过 Ko-wiki 候选或锁定版本加载。')
     ),
 });
 U.changes.gModule = (v) => {

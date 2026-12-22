@@ -245,7 +245,7 @@ function showOptions() {
         .join('')
   );
 }
-import { versionStrip } from './version-center.js';
+import { versionStrip } from './version-summary.js';
 function versionInfo() {
   const s = U.s,
     g = s.graph;
@@ -256,7 +256,6 @@ function versionInfo() {
         ? notice('初始本体引用自 ' + space().ontologySource.name + ' v' + space().ontologySource.version)
         : '') +
       versionStrip(g.selection?.ontology, space().status === 'published' ? '锁定本体' : '拟引用本体') +
-      '<a class="btn slim" href="#center">查看本体中心</a>' +
       Object.entries(g.modules)
         .map(([k, v]) => line('stack', g.selection?.ontology?.modules[k]?.name || k, k + ' · 版本 ' + v))
         .join('') +

@@ -81,11 +81,6 @@ def get(store, b, actor, lab):
     repo.initialize(store)
     op = b.get("op", "list")
     with store.connection() as db:
-        if op == "center":
-            from .. import versions
-
-            actor.check(*repo.ROLES)
-            return versions.directory(db, actor, lab)
         if op == "list":
             actor.check(*repo.ROLES)
             return {

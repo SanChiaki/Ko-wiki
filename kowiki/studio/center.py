@@ -1,4 +1,4 @@
-"""Studio ontology center. Only reviewed definitions are shared. Facts stay in projects."""
+"""Module publication and project pins. Only reviewed definitions are shared. Facts stay in projects."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def _read(row):
         and m["version"] == row["version"]
         and fingerprint(m) == row["hash"]
         and digest(m) == row["body"],
-        "本体中心版本内容校验失败",
+        "本体模块版本内容校验失败",
     )
     return m
 

@@ -1,4 +1,4 @@
-import { pinText } from './version-center.js';
+import { pinText } from './version-summary.js';
 import { delivery } from './build-delivery.js';
 import { U } from './ui.js';
 import { mountGraph, toGraph } from './build-graph.js';
@@ -362,7 +362,7 @@ export function knowledge() {
   if (!s.connector)
     return `<section class="card pad">${title('学习得到 ' + hints().length + ' 条候选', '先选用已接入的取数、计算和交付组件。系统会把组件自带定义与本次学习候选分开展示。')}
  ${B.index.offerings.map((a) => line('stack', a.label + ' · v' + a.version, a.description, expert() ? primary('connect', '选择组件', a.id, 'add') : '')).join('') || notice('宿主尚未注册可用的交付组件，请联系部署人员。', 'amber')}
- ${expert() && publishedSets() ? `<h4>从本体中心复用</h4>${publishedSets()}` : ''}
+ ${expert() && publishedSets() ? `<h4>复用已发布 Agent 的本体</h4>${publishedSets()}` : ''}
  <h4>来自资料的候选</h4>${hints()
    .map((h) => line(names[h.kind], h.title, cut(h.body, 95), pill(kindName(h.kind), tint(h.kind))))
    .join('')}</section>`;
