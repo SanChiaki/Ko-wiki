@@ -13,6 +13,7 @@ from typing import NamedTuple
 from ..ontology import require
 from ..registry import digest, identifier, write_once
 from ..sources import fingerprint
+from . import center
 
 
 class Conflict(ValueError):
@@ -76,6 +77,7 @@ class Store:
                 CREATE TABLE IF NOT EXISTS users(
                   name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, role TEXT, projects TEXT);
             """)
+            conn.executescript(center.SCHEMA)
         self.db.chmod(0o600)
 
     @contextmanager
@@ -132,10 +134,33 @@ class Store:
         require(digest(data) == sha, "资料与登记版本不符")
         return data
 
+    def copy_release(self, source, pid, rev):
+        """Transfer only the published references needed by an isolated review workspace."""
+        from .builder import repository
+
+        repository.initialize(self)
+        with source.connection() as src, self.connection(write=True) as dst:
+            project = self._load(src, pid, rev)
+            sel = project["selection"]
+            if "ontology" not in sel:
+                return
+            version = (sel["agent"], sel["version"])
+            row = src.execute("SELECT * FROM editions WHERE id=? AND version=?", version).fetchone()
+            dst.execute("INSERT OR IGNORE INTO editions VALUES(?,?,?,?,?,?,?,?,?)", tuple(row))
+            for key, pin in sel["ontology"]["modules"].items():
+                row = src.execute(
+                    "SELECT * FROM ontology_versions WHERE team=? AND lab=? AND module=? AND version=?",
+                    (sel["team"], project["demo"], key, pin["version"]),
+                ).fetchone()
+                dst.execute("INSERT OR IGNORE INTO ontology_versions VALUES(?,?,?,?,?,?,?,?,?)", tuple(row))
+            center.project_record(dst, project)
+
     def projects(self):
         with self.connection() as db:
             rows = db.execute("""SELECT v.project, v.rev, json_extract(v.data,'$.name') AS name,
                 json_extract(v.data,'$.demo') AS demo, json_extract(v.data,'$.kind') AS kind,
+                json_extract(v.data,'$.selection.agentName') AS agentName,
+                json_extract(v.data,'$.selection.version') AS agentVersion,
                 json_extract(v.data,'$.application') AS app, json_extract(v.data,'$.selection.template') AS template
                 FROM versions v JOIN (SELECT project,max(rev) r FROM versions GROUP BY project) x
                 ON v.project=x.project AND v.rev=x.r ORDER BY v.project""")
@@ -150,7 +175,7 @@ class Store:
         require(item is not None, "项目或版本不存在")
         data = json.loads(item["data"])
         require(fingerprint(data) == item["hash"], "工作区版本校验失败")
-        return data
+        return center.hydrate(conn, data)
 
     def get(self, pid, rev=None):
         with self.connection() as db:
@@ -158,6 +183,7 @@ class Store:
 
     @staticmethod
     def _insert(db, data, who, action):
+        data = center.project_record(db, data)
         db.execute(
             "INSERT INTO versions VALUES(?,?,?,?,?,?,?)",
             (data["id"], data["rev"], who, now(), action, fingerprint(data), encode(data)),
@@ -180,8 +206,15 @@ class Store:
             state = self._load(db, pid)
             if type(rev) is not int or state["rev"] != rev:
                 raise Conflict("有人已更新项目。请刷新后重试，本次操作没有覆盖新内容。")
+            locked = "ontology" in state["selection"]
+            binding = fingerprint([state["selection"], state.get("upgradedFrom")]) if locked else None
             state["rev"] += 1
             action = update(state, db)
+            if locked:
+                require(
+                    fingerprint([state["selection"], state.get("upgradedFrom")]) == binding,
+                    "原工作稿的版本与来源不可更换，请比较升级后另建工作稿",
+                )
             self._insert(db, state, actor.name, short(action, 240))
             return state
 

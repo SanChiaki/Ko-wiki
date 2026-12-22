@@ -7,6 +7,7 @@ from copy import deepcopy
 from ...ontology import require
 from ...registry import version
 from ...sources import fingerprint
+from .. import center
 from ..store import Forbidden, now, short, uid
 from . import criteria, delivery, gates, graph, runs, study
 from . import definitions as defs
@@ -118,6 +119,16 @@ def prepare(store, s, b, actor, reusable=None):
     """Run long tasks against an isolated read snapshot, outside the SQLite writer lock."""
     _role(s, b, actor)
     op = b["op"]
+    if op in ("submit", "approve", "publish"):
+        gates.previous(s, 5)
+        plan = defs.assemble(store, s, s["id"], s["name"])
+        if op != "submit":
+            require(
+                s.get("submission", {}).get("ontology") == plan["selection"]["ontology"]
+                and s["submission"].get("specHash") == fingerprint(center.spec(plan)),
+                "送审后本体版本或绑定已变化，请撤回后重新核对",
+            )
+        return plan
     if op in ("upload", "reuse"):
         if op == "reuse":
             require(reusable and reusable["use"] in docs.GENERAL and reusable.get("shared"), "资料未授权复用")
@@ -143,9 +154,22 @@ def prepare(store, s, b, actor, reusable=None):
         gates.previous(s, 2)
         copy = deepcopy(s)
         defs.connect(store, copy, b.get("kind"))
+        if b.get("source"):
+            src = b["source"]
+            with store.connection() as db:
+                release = repo.edition(db, actor, s["lab"], src["id"], src["version"])
+            defs.reference(store, copy, release)
         return {
             k: copy[k]
-            for k in ("connector", "items", "intake", "componentHash", "delivery", "deliveryReview")
+            for k in (
+                "connector",
+                "items",
+                "intake",
+                "componentHash",
+                "delivery",
+                "deliveryReview",
+                "ontologySource",
+            )
         }
     if op == "confirm":
         gates.can_ack(s)
@@ -370,7 +394,7 @@ def _amend(s, b, actor):
     return "保留原预期 · " + issue["label"]
 
 
-def _seal(db, s, b, actor):
+def _seal(db, s, b, actor, plan):
     status, op = s["status"], b["op"]
     if op == "fork":
         require(status == "published", "只能从已发布版本另开新版")
@@ -378,7 +402,18 @@ def _seal(db, s, b, actor):
         require(tuple(map(int, v.split("."))) > tuple(map(int, s["version"].split("."))), "新版本号应更大")
         s["retired"] += docs.pick(s, docs.SEALED)
         s["docs"] = {k: v for k, v in s["docs"].items() if v["use"] not in docs.SEALED}
-        for key in ("ack", "proof", "validation", "witness", "approval", "submission", "published"):
+        s["baseEdition"] = s["version"]
+        for key in (
+            "ack",
+            "proof",
+            "validation",
+            "witness",
+            "approval",
+            "submission",
+            "published",
+            "ontologyLock",
+            "agentSpec",
+        ):
             s.pop(key, None)
         s.update(version=v, status="draft", tasks={}, itemChecks={})
         return "从已发布版创建新草稿 · " + v
@@ -386,7 +421,14 @@ def _seal(db, s, b, actor):
     if op == "submit":
         require(status == "draft", "已经送审")
         gates.previous(s, 5)
-        s["submission"] = _record(actor, hash=gates.signature(s), why=reason, rev=s["rev"] + 1)
+        s["submission"] = _record(
+            actor,
+            why=reason,
+            rev=s["rev"] + 1,
+            ontology=plan["selection"]["ontology"],
+            specHash=fingerprint(center.spec(plan)),
+        )
+        s["submission"]["hash"] = gates.signature(s)
         s["status"] = "review"
         return "固定送审版本 · " + s["version"]
     if op in ("return", "withdraw"):
@@ -434,6 +476,7 @@ def _seal(db, s, b, actor):
         actor.name not in (s["submission"]["by"], s["approval"]["by"], s["witness"]["by"]),
         "请由独立发布人开放版本",
     )
+    center.freeze(db, s, plan, actor, now())
     payload = runs.snapshot(s)
     repo.publish(db, s, actor, payload)
     s["published"] = _record(actor, hash=fingerprint(payload), why=reason)
@@ -447,7 +490,7 @@ def apply(db, s, b, actor, prepared):
     if actor.role == "expert" and actor.name not in s["participants"] and op not in ("note", "assign"):
         s["participants"].append(actor.name)
     if op in SEAL:
-        return _seal(db, s, b, actor)
+        return _seal(db, s, b, actor, prepared)
     if op == "contract":
         contract = {k: short(b.get(k), 800) for k in ("users", "deliver", "boundary", "criteria")}
         require(contract != s["contract"], "约定没有变化")
@@ -505,6 +548,9 @@ def apply(db, s, b, actor, prepared):
         return delivery.save(s, b, actor)
     if op == "connect":
         s.update(prepared, itemChecks={})
+        if s.get("ontologySource"):
+            src = s["ontologySource"]
+            return "引用已发布本体 · " + src["name"] + " v" + src["version"]
         return "选择交付组件 · " + s["connector"]["label"]
     if op in ("saveInterview", "discardInterview"):
         return _session(s, b, actor)

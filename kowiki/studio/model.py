@@ -7,7 +7,7 @@ import re
 from copy import deepcopy
 
 from .. import viewer
-from ..ontology import Catalog, qualify, require
+from ..ontology import Catalog, property_ref, qualify, require
 from ..sources import fingerprint
 from . import applications, files
 from .store import short
@@ -46,6 +46,40 @@ def empty(pid, name, kind="generic", demo=False):
     }
 
 
+def _split_bindings(s, decisions):
+    """Keep decision result addresses with the Agent. Modules remain independently readable."""
+
+    def target(owner, field, value):
+        return (
+            qualify(owner, value)
+            if field in ("uses", "creates")
+            else property_ref(owner, value).rpartition(".")[0]
+        )
+
+    bindings = {}
+    for owner, module in s["modules"].items():
+        for section, fields in (("functions", ("reads",)), ("actions", ("edits", "uses", "creates"))):
+            for item in module.get(section, []):
+                refs = {}
+                for field in fields:
+                    links = {
+                        str(i): v
+                        for i, v in enumerate(item.get(field, []))
+                        if target(owner, field, v) in decisions
+                    }
+                    if links:
+                        refs[field] = links
+                        item[field] = [v for i, v in enumerate(item[field]) if str(i) not in links]
+                if section == "functions" and "returns" in item:
+                    key = property_ref(owner, item["returns"]).rpartition(".")[0]
+                    if key in decisions:
+                        refs["returns"] = item.pop("returns")
+                if refs:
+                    bindings.setdefault(section, {})[qualify(owner, item["id"])] = refs
+    if bindings:
+        s["decisionBindings"] = bindings
+
+
 def separate_decisions(s):
     """Normalize a *new* Studio project. Never migrate an existing signed revision.
 
@@ -70,6 +104,7 @@ def separate_decisions(s):
     if not decisions:
         s.pop("decisions")
         return s
+    _split_bindings(s, decisions)
     dependencies = s["dependencies"] = {}
     for owner, module in s["modules"].items():
         retained = []
@@ -89,6 +124,17 @@ def separate_decisions(s):
 def reference_modules(s):
     """Compile SDK v1 addresses on a copy for the existing validation/execution engine."""
     modules = deepcopy(s["modules"])
+    for section, items in s.get("decisionBindings", {}).items():
+        for ref, fields in items.items():
+            owner, name = ref.split(".", 1)
+            record = next((r for r in modules[owner][section] if r["id"] == name), None)
+            require(record is not None, "找不到决策引用的函数或动作")
+            for field, values in fields.items():
+                if field == "returns":
+                    record[field] = values
+                else:
+                    for position in sorted(values, key=int):
+                        record[field].insert(int(position), values[position])
     for ref, item in s.get("decisions", {}).items():
         owner, name = ref.split(".", 1)
         require(
@@ -122,6 +168,7 @@ def editable_template(s):
         s["questions"] = reference_questions(s)
         s.pop("decisions")
         s.pop("dependencies", None)
+        s.pop("decisionBindings", None)
     return s
 
 

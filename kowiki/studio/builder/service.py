@@ -81,6 +81,11 @@ def get(store, b, actor, lab):
     repo.initialize(store)
     op = b.get("op", "list")
     with store.connection() as db:
+        if op == "center":
+            from .. import versions
+
+            actor.check(*repo.ROLES)
+            return versions.directory(db, actor, lab)
         if op == "list":
             actor.check(*repo.ROLES)
             return {
@@ -96,7 +101,11 @@ def get(store, b, actor, lab):
         if op == "edition":
             return repo.published_record(db, actor, lab, b["id"], b["version"])
         if op == "detail":
-            return detail(db, s, actor)
+            result = detail(db, s, actor)
+            if s["status"] == "draft" and result["gates"]["step"] == 5:
+                preview = defs.assemble(store, s, s["id"], s["name"])
+                result["plannedOntology"] = preview["selection"]["ontology"]
+            return result
         if op == "graph":
             return graph.view(store, db, s, actor, b)
         if op == "activity":

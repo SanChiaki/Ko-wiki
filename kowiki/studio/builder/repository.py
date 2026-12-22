@@ -199,13 +199,19 @@ def directory(db, actor, lab):
             records.extend(map(dict, rows))
         rows = db.execute(
             """SELECT id,version,team,actor,time,hash,json_extract(data,'$.name') name,
-                    json_extract(data,'$.contract') contract,json_extract(data,'$.intake') intake
+                    json_extract(data,'$.contract') contract,json_extract(data,'$.intake') intake,
+                    json_extract(data,'$.ontologyLock') ontology, json_extract(data,'$.connector.id') component
                     FROM editions WHERE team=? AND lab=? ORDER BY rowid DESC""",
             (team, lab),
         )
         for row in rows:
             releases.append(
-                {**dict(row), "contract": json.loads(row["contract"]), "intake": json.loads(row["intake"])}
+                {
+                    **dict(row),
+                    "contract": json.loads(row["contract"]),
+                    "intake": json.loads(row["intake"]),
+                    "ontology": json.loads(row["ontology"]) if row["ontology"] else None,
+                }
             )
     return {
         "teams": teams(actor),
@@ -256,7 +262,8 @@ def attach_project(db, project, actor):
     projects = json.loads(row["projects"])
     projects.append(project["id"])
     db.execute("UPDATE users SET projects=? WHERE name=?", (encode(projects), actor.name))
-    Store._insert(db, project, actor.name, "从已发布 Agent 新建工作稿")
+    title = "升级另建工作稿" if project.get("upgradedFrom") else "从已发布 Agent 新建工作稿"
+    Store._insert(db, project, actor.name, title)
 
 
 def changed():

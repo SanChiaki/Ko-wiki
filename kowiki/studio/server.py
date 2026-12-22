@@ -198,6 +198,20 @@ class Handler(BaseHTTPRequestHandler):
         identifier(pid)
         if not actor.allows(pid):
             raise Forbidden("没有项目权限")
+        if op in ("center", "upgrade"):
+            from . import versions
+            from .builder import repository
+
+            repository.initialize(store)
+            if not write and op == "center":
+                source = store.get(pid)
+                service.authorize(source, actor)
+                with store.connection() as db:
+                    return self._json(versions.directory(db, actor, source["demo"]))
+            if write and op == "upgrade":
+                return self._json(
+                    versions.upgrade(store, pid, body, actor, lambda: self._actor(store.projects()))
+                )
         if write and op == "op":
             return self._json(service.modify(store, pid, body, actor))
         s = store.get(pid, int(body["rev"]) if not write and body.get("rev") else None)

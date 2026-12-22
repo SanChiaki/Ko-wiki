@@ -1,3 +1,4 @@
+import { pinText } from './version-center.js';
 import { delivery } from './build-delivery.js';
 import { U } from './ui.js';
 import { mountGraph, toGraph } from './build-graph.js';
@@ -311,7 +312,9 @@ function mapTodo() {
         .join('') +
       openInterviews() +
       line('eye', '待复核的修改', s.gates.changes + ' 项', small('k-tab', '查看修改', 'changes')) +
-      (s.selectable && expert() && B.index.offerings.length > 1 ? link('reselect', '重选交付组件') : '') +
+      (s.selectable && expert() && (B.index.offerings.length > 1 || publishedSets())
+        ? link('reselect', '重选交付组件')
+        : '') +
       (expert() && !r.done && s.gates.confirmable ? primary('k-confirm', '确认本版', '', 'check') : '')
   );
 }
@@ -323,12 +326,43 @@ function issueOnMap() {
   return B.step === 2 && B.tab === 'map' && issue && issue.status !== 'closed' ? B.mapIssue : '';
 }
 
+const availableSets = (kind) =>
+  B.index.releases.filter((r) => r.ontology && r.component === kind && r.team === space().team);
+function publishedSets() {
+  return B.index.offerings
+    .flatMap((a) =>
+      availableSets(a.id).map((r) =>
+        line(
+          'stack',
+          r.name + ' · Agent v' + r.version,
+          pinText(r.ontology),
+          btn('reference-set', '引用此版本', 'link', 'slim', r.id + '|' + r.version)
+        )
+      )
+    )
+    .join('');
+}
+function referenceSet(arg) {
+  const [id, version] = arg.split('|');
+  const r = B.index.releases.find((x) => x.id === id && x.version === version);
+  if (!r) return;
+  modal(
+    '引用本体版本',
+    notice(
+      '选用以下模块和计算选项。业务问题、决策、方法和交付定义由当前 Agent 单独核对，不会带入其他项目资料。'
+    ) +
+      `<h3>${e(r.name)} · v${e(version)}</h3><p>${e(pinText(r.ontology))}</p>
+  <p>引用后仍需试做和独立验收。修改模块将在发布时另存新版本。</p>
+  <div class="actions end">${btn('close', '取消')}${btn('reference-apply', '引用并核对', 'check', 'primary', arg)}</div>`
+  );
+}
 export function knowledge() {
   const s = space(),
     g = s.gates;
   if (!s.connector)
     return `<section class="card pad">${title('学习得到 ' + hints().length + ' 条候选', '先选用已接入的取数、计算和交付组件。系统会把组件自带定义与本次学习候选分开展示。')}
  ${B.index.offerings.map((a) => line('stack', a.label + ' · v' + a.version, a.description, expert() ? primary('connect', '选择组件', a.id, 'add') : '')).join('') || notice('宿主尚未注册可用的交付组件，请联系部署人员。', 'amber')}
+ ${expert() && publishedSets() ? `<h4>从本体中心复用</h4>${publishedSets()}` : ''}
  <h4>来自资料的候选</h4>${hints()
    .map((h) => line(names[h.kind], h.title, cut(h.body, 95), pill(kindName(h.kind), tint(h.kind))))
    .join('')}</section>`;
@@ -669,10 +703,17 @@ handlers({
         'amber'
       ) +
         B.index.offerings
-          .filter((a) => a.id !== space().connector.id)
+          .filter((a) => a.id !== space().connector.id || space().ontologySource)
           .map((a) => line('stack', a.label, a.description, btn('connect', '换用此组件', 'swap', '', a.id)))
-          .join('')
+          .join('') +
+        publishedSets()
     ),
+  'reference-set': referenceSet,
+  'reference-apply': (arg) => {
+    const [id, version] = arg.split('|');
+    const r = B.index.releases.find((x) => x.id === id && x.version === version);
+    return update('connect', { kind: r.component, source: { id, version } }, () => toGraph());
+  },
   connect: (key) => update('connect', { kind: key }, () => toGraph()),
   'map-add': () => edit({ issue: issueOnMap() }),
   'map-todo': mapTodo,

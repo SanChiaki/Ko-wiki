@@ -97,6 +97,10 @@ def snapshot(s):
     }
     if s.get("delivery"):
         payload["delivery"] = deepcopy(s["delivery"])
+    if s.get("ontologySource"):
+        payload["ontologySource"] = deepcopy(s["ontologySource"])
+    if s.get("ontologyLock"):
+        payload.update(ontologyLock=deepcopy(s["ontologyLock"]), agentSpec=deepcopy(s["agentSpec"]))
     return payload
 
 
@@ -484,6 +488,7 @@ def issue_ok(s, issue):
 
 
 def release_project(store, payload, b, actor):
+    require(payload.get("ontologyLock"), "旧版 Agent 没有本体锁，请完成新版本的评审与发布")
     files_in = b.get("inputs")
     require(isinstance(files_in, list) and 1 <= len(files_in) <= 24, "请选择新项目输入表")
     p = generate(

@@ -79,8 +79,8 @@ function dependencies() {
   const controls = Object.keys(s.controls || {}).filter(subject);
   return `<aside class="agent-assets">
     <section class="card"><h2>${ic('stack', 18)}选用本体${ico('gModules', 'next', '查看项目选版')}</h2>
-    ${modules.map(([k, v]) => `<div class="ag-version"><span>${esc(k)}</span>${pill(v, 'blue')}</div>`).join('') || '<p>项目尚未选择本体版本。</p>'}
-    ${sel.candidate || sel.lock || sel.template ? `<small>${esc(sel.candidate ? '候选 · ' + sel.candidate : sel.lock ? '版本锁 · ' + sel.lock : '模板 · ' + sel.template)}</small>` : ''}
+    ${modules.map(([k, v]) => `<div class="ag-version"><span title="${esc(k)}">${esc(sel.ontology?.modules[k]?.name||k)}</span>${pill(v, 'blue')}</div>`).join('') || '<p>项目尚未选择本体版本。</p>'}
+    ${sel.ontology ? `<small>${esc(sel.agentName)} · v${esc(sel.version)} · 项目已锁定</small><div class="actions">${btn('nav','本体中心','stack','slim','center')}</div>` : sel.candidate || sel.lock || sel.template ? `<small>${esc(sel.candidate ? '候选 · ' + sel.candidate : sel.lock ? '版本锁 · ' + sel.lock : '模板 · ' + sel.template)}</small>` : ''}
     </section>
     ${reviewCard()}
     <section class="card"><h2>${ic('book', 18)}业务方法</h2>
@@ -116,7 +116,7 @@ export function agent() {
     entries = Object.entries(questions()),
     goal = s.agent?.goal || s.name;
   const linked = entries.filter(([k]) => questionTarget(k)).length;
-  return `${titlebar('Agent 定义', '查看交付目标、业务问题和当前版本依据。', btn('agentMap', '浏览本体', 'graph') + btn('nav', '进入工作台', 'layout', 'primary', 'work'))}
+  return `${titlebar('Agent 定义', s.selection.ontology?s.selection.agentName+' · v'+s.selection.version+'　项目使用已发布的定义和业务方法。':'查看交付目标、业务问题和当前版本依据。', btn('agentMap', '浏览本体', 'graph') + btn('nav', '进入工作台', 'layout', 'primary', 'work'))}
     <div class="agent-scroll scroll" data-scroll="agent"><div class="agent-content">
       <header class="agent-goal">
         <div><b>${ic('target', 17)}交付目标</b><h2>${esc(goal)}</h2></div>

@@ -228,7 +228,9 @@ function reviewBlock(c) {
     else tools = tip('等待另一位有权限的审核人评审。');
   }
   if (c.status === 'approved')
-    tools = `${tip('业务方法已通过评审。采用后，项目会固定使用此版本，已有数值函数保持原样。')}${reviewer() ? btn('doraActivate', '采用到当前项目', 'check', 'primary', c.id) : ''}`;
+    tools = U.s.selection.ontology
+      ? tip('原项目保持当前发布版。请由专家在构建向导的新版草稿中复核这份方法，重新验收后发布。')
+      : `${tip('业务方法已通过评审。采用后，项目会固定使用此版本，已有数值函数保持原样。')}${reviewer() ? btn('doraActivate', '采用到当前项目', 'check', 'primary', c.id) : ''}`;
   if (c.status === 'active')
     tools = `${tip('项目已采用 v' + c.version + '，下次生成会带入已审核的业务方法。可在对话中询问“本次采用哪些业务方法”。', 'good')}<div class="actions">${btn('nav', '回到工作台', 'layout', '', 'work')}${btn('nav', '重新评测', 'score', '', 'report')}${btn('graphDefinition', '查看已选业务方法', 'book', '', 'method:' + c.release)}</div>`;
   return `<div class="dora-work vstack">

@@ -16,6 +16,7 @@ def init(store, pid, name, demo=False):
     s["modules"] = {
         "inventory": {
             "module": "inventory",
+            "label": "库存盘点",
             "version": "1.0.0",
             "objects": {
                 "Batch": {

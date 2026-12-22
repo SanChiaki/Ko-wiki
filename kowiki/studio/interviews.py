@@ -251,6 +251,9 @@ def update(store, s, body, actor):
         s["releases"].append(release)
         row.update(status="approved", release=key, version=version)
         return "审核通过 · 等待项目选版"
+    require(
+        not s["selection"].get("ontology"), "请将新方法提交到 Agent 新版复核。已发布版本不能在项目内改写。"
+    )
     require(op == "activate" and row["status"] == "approved", "只可采用已审核、尚未生效的业务方法")
     require(row["base"] == fingerprint(model.reference_modules(s)), "适用定义已变，请重新评审")
     rel = next(r for r in s["releases"] if r["id"] == row["id"])

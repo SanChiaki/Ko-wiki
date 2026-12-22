@@ -30,6 +30,7 @@ import {
   empty,
 } from './ui.js';
 import { editor, afterEditor, editorKey } from './editor.js';
+import { centerPage, afterCenter } from './version-workspace.js';
 import { agent, afterAgent } from './agent.js';
 import { graph, afterGraph, graphKey } from './graph.js';
 import { trace, afterTrace } from './trace.js';
@@ -42,7 +43,8 @@ import './scenarios.js';
 const routes = {
   work: ['工作台', 'layout', editor, afterEditor],
   agent: ['Agent 定义', 'target', agent, afterAgent],
-  graph: ['本体', 'graph', graph, afterGraph],
+  graph: ['本体图谱', 'graph', graph, afterGraph],
+  center: ['本体中心', 'stack', centerPage, afterCenter],
   trace: ['血缘', 'flow', trace, afterTrace],
   report: ['评测', 'score', report, afterReport],
   knowledge: ['知识', 'book', knowledge, afterLibrary],
@@ -54,7 +56,7 @@ function shell() {
   const link = ([k, [n, i]]) =>
     `<a class="rail-link" href="#${k}" aria-current="${U.view === k ? 'page' : 'false'}" title="${esc(n)}">${ic(i, 21)}<span>${k === 'agent' ? 'Agent<em> 定义</em>' : esc(n)}</span></a>`;
   return `<header class="mast"><a class="brand" href="#work">${logo}<span>Studio</span></a>
- <i class="slash"></i><button class="proj" data-act="projects"><span>${esc(s.name)}</span>${ic('down', 15)}</button>
+ <i class="slash"></i><button class="proj" data-act="projects"><span>${esc(s.name)}</span>${s.selection.ontology?`<small class="vc-version-chip">Agent v${esc(s.selection.version)}</small>`:''}${ic('down', 15)}</button>
  ${s.demo ? pill('合成示例', 'warm') : ''}
  <div class="push"></div>
  ${U.info.builder ? `<a href="/builder.html" class="revision" title="进入 Agent 中心">${ic('cube', 16)}${U.info.role==='author'?'使用 Agent':'构建向导'}</a>` : ''}
@@ -277,7 +279,7 @@ act({
   projects: () =>
     modal(
       '项目',
-      `<div class="action-list">${U.info.projects.map((p) => `<button data-act="choose" data-arg="${esc(p.project)}">${ic('project', 20)}<div><b>${esc(p.name)}</b><small>${esc(U.info.applications.find(([k]) => k === p.kind)?.[1] || '通用交付')} · ${p.demo ? '合成示例' : '项目空间'}</small></div>${p.project === U.pid ? ic('check') : ic('right')}</button>`).join('')}</div><div class="actions end">${U.info.canCreate ? btn('create', '新建项目', 'add', 'primary') : ''}${btn('account', '账户与凭证', 'user')}</div>`,
+      `<div class="action-list">${U.info.projects.map((p) => `<button data-act="choose" data-arg="${esc(p.project)}">${ic('project', 20)}<div><b>${esc(p.name)}</b><small>${esc(p.agentName ? p.agentName+' · v'+p.agentVersion : (U.info.applications.find(([k]) => k === p.kind)?.[1] || '通用交付')+' · 独立项目')} · ${p.demo ? '合成示例' : '项目空间'}</small></div>${p.project === U.pid ? ic('check') : ic('right')}</button>`).join('')}</div><div class="actions end">${U.info.canCreate ? btn('create', '新建项目', 'add', 'primary') : ''}${btn('account', '账户与凭证', 'user')}</div>`,
       'small'
     ),
   choose: async (pid) => {

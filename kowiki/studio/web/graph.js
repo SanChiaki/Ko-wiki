@@ -20,6 +20,7 @@ import {
   search,
   words,
 } from './ui.js';
+import { projectVersion } from './version-workspace.js';
 import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
 import { atlas, afterAtlas, showAtlas, scopeSwitch } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
@@ -629,7 +630,7 @@ export function graph() {
   );
   const heading = U.graphHost
     ? U.graphHost.toolbar(modes)
-    : `<div class="titlebar"><div><h1>本体图谱</h1><p>${Object.keys(g.objects).length} 个对象　${Object.keys(g.links).length} 条关系　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
+    : `<div class="titlebar"><div><h1>本体图谱</h1><p>${U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : ''}${Object.keys(g.objects).length} 个对象　${Object.keys(g.links).length} 条关系　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
  <div class="actions">${modes} ${scopeSwitch()}${btn('gModules', '项目选版', 'stack')}</div></div>`;
   return `${heading}
  ${questionContext()}
@@ -645,7 +646,7 @@ export function graph() {
      : m.observed
        ? observedTools(m)
        : `<div class="g-search-wrap">${search('graph-query', '查找对象、属性或业务方法')}<div class="matches" hidden></div></div>
- <select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, k + ' · ' + v])], U.gLayer)}</select>
+ <select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, (g.selection?.ontology?.modules[k]?.name || k) + ' · ' + v])], U.gLayer)}</select>
  ${btn('gFocus', U.gFocus ? '显示全部' : '只看关联', 'filter', 'slim ' + (U.gFocus ? 'active' : ''), '', m.nodes.length ? '' : 'disabled')}`
  }${project && U.graphHost ? scopeSwitch() : ''}</div>
  <div class="graph-stage">${scene(m)}
@@ -797,10 +798,13 @@ act({
   gModules: () =>
     modal(
       '项目选版',
-      `<p>本项目固定使用以下定义与业务方法。后续评审不会自动替换当前选版。</p><div class="vstack">${Object.entries(
+      `${projectVersion()}<p>本项目固定使用以下定义与业务方法。后续评审不会自动替换当前选版。</p><div class="vstack">${Object.entries(
         ag().modules
       )
-        .map(([k, v]) => `<div class="pushrow"><b>${esc(k)}</b>${pill(v, 'blue')}</div>`)
+        .map(
+          ([k, v]) =>
+            `<div class="pushrow"><b>${esc(U.s.selection.ontology?.modules[k]?.name || k)}</b>${pill(v, 'blue')}</div>`
+        )
         .join('')}${Object.entries(ag().methods)
         .map(([k, v]) => defButton('method', k, v.title + ' · ' + v.version))
         .join('')}${tip(U.s.guidance || '项目通过 Ko-wiki 候选或锁定版本加载。')}</div>`

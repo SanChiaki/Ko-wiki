@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest.mock import patch
 
-from kowiki.studio import server
+from kowiki.studio import center, server, versions
 from kowiki.studio.builder import (
     definitions,
     gates,
@@ -513,3 +513,189 @@ class Builder(unittest.TestCase):
             finally:
                 http.shutdown()
                 thread.join()
+
+    # Focused storage tests. The end-to-end browser suite also exercises all publication gates.
+    def seal(self, version="1.0.0", description=None, goal=None):
+        draft = self.load()
+        draft["version"] = version
+        if goal:
+            draft["contract"]["deliver"] = goal
+        if description:
+            draft["items"]["object-inventory.Batch"]["body"] = description
+        p = definitions.assemble(self.store, draft, draft["id"], draft["name"])
+        draft["submission"] = {"ontology": p["selection"]["ontology"]}
+        with self.store.connection(write=True) as db:
+            center.freeze(db, draft, p, self.p, "test")
+            payload = runs.snapshot(draft)
+            repository.publish(db, draft, self.p, payload)
+        return payload
+
+    def project(self, name="盘点甲"):
+        return self.save(
+            "use",
+            self.u,
+            name=name,
+            version="1.0.0",
+            scope="T01",
+            inputs=[{"name": "盘点.csv", "data": b64(BATCH)}],
+        )["project"]
+
+    def test_project_references_survive_release_and_reject_in_place_edits(self):
+        self.ready()
+        first = self.seal()
+        left, right = self.project(), self.project("盘点乙")
+        original = self.store.get(left)
+        second = self.seal("1.0.1", goal="复核范围")
+        third = self.seal("1.0.2", description="复核批次的范围")
+        self.assertEqual(first["ontologyLock"], second["ontologyLock"])
+        self.assertEqual(
+            "Recount.variance",
+            first["agentSpec"]["decisionBindings"]["functions"]["inventory.variance"]["returns"],
+        )
+        self.assertNotIn("Recount.", encode(original["modules"]))
+        from kowiki.ontology import Catalog
+
+        Catalog(original["modules"], {})
+        self.assertNotEqual(first["agentSpec"], second["agentSpec"])
+        self.assertNotEqual(first["ontologyLock"], third["ontologyLock"])
+        self.assertEqual(self.store.get(left), original)
+        self.assertEqual(self.store.get(right)["selection"], original["selection"])
+        with self.store.connection() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ontology_versions").fetchone()[0], 2)
+            saved = json.loads(db.execute("SELECT data FROM versions WHERE project=?", (left,)).fetchone()[0])
+            self.assertFalse(saved.keys() & {"modules", *center.SPEC})
+            self.assertEqual(saved["selection"]["ontology"], first["ontologyLock"])
+            self.assertTrue(saved["docs"])
+            self.assertEqual("inventory", next(iter(first["ontologyLock"]["modules"])))
+        for change in (
+            lambda s: s["selection"].pop("ontology"),
+            lambda s: s["modules"]["inventory"].clear(),
+            lambda s: s.update(goal="修改旧版"),
+            lambda s: s["selection"].update(version="1.0.2"),
+        ):
+            with self.assertRaises(ValueError):
+                self.store.mutate(left, 1, self.u, lambda s, db, change=change: change(s) or "修改绑定")
+            self.assertEqual(self.store.get(left), original)
+        with self.store.connection(write=True) as db:
+            db.execute(
+                "UPDATE ontology_versions SET hash='changed' WHERE version=?",
+                (first["ontologyLock"]["modules"]["inventory"]["version"],),
+            )
+        with self.assertRaisesRegex(ValueError, "校验失败"):
+            self.store.get(left)
+
+    def test_release_directory_permissions_and_separate_agent_reuse(self):
+        self.ready()
+        first = self.seal(description="只核对复核批次")
+        pid = self.project()
+        self.project("另一个项目")
+        self.seal("1.0.1", description="改用其他范围")
+        entry = self.view("center", actor=self.u)
+        self.assertEqual(len(entry["projects"]), 0)
+        self.assertEqual(len(entry["agents"]), 2)
+        local = self.view("center", actor=Actor("访客", "author", (pid,)))
+        self.assertEqual([x["project"] for x in local["projects"]], [pid])
+        self.assertEqual([x["version"] for x in local["agents"]], ["1.0.0"])
+        self.assertFalse(local["agents"][0]["selectable"])
+        self.assertEqual(len(local["modules"]), 1)
+        self.assertNotIn("盘点.csv", encode(local))
+        other = self.view("center", actor=Actor("其他人", "expert", ("team-x",)))
+        self.assertFalse(other["agents"] or other["modules"] or other["projects"])
+        with self.store.connection() as db:
+            self.assertFalse(versions.directory(db, self.a, True)["modules"])
+        source = {"id": self.key, "version": "1.0.0"}
+        self.key = self.save("create", name="第二个智能体", team=TEAM)["id"]
+        self.save("contract", **{**PROFILE, "deliver": "只统计件数"})
+        self.guide()
+        self.study()
+        self.save("connect", kind="stock", source=source)
+        draft = self.load()
+        self.assertFalse(draft["attempts"] or draft["issues"] or draft["changes"])
+        self.assertEqual(first["ontologyLock"], draft["ontologySource"]["ontology"])
+        p = definitions.assemble(self.store, draft, draft["id"], draft["name"])
+        self.assertEqual(first["ontologyLock"], p["selection"]["ontology"])
+        self.assertEqual("只统计件数", p["goal"])
+        self.assertFalse(p["docs"])
+        with self.assertRaises(ValueError):
+            definitions.reference(self.store, draft, {**first, "team": "team-x"})
+
+    def test_upgrade_is_explicit_reauthorized_and_never_overwrites(self):
+        self.ready()
+        self.seal()
+        pid = self.project()
+        a = Actor(self.u.name, "author", (TEAM, pid))
+        source = self.store.get(pid)
+        release = self.seal("1.0.1", description="同一批次，不含样件")
+
+        def run(actor=a, authorize=lambda: a, **values):
+            b = {"mode": "preview", "rev": 1, "version": "1.0.1", **values}
+            return versions.upgrade(self.store, pid, b, actor, authorize)
+
+        with self.assertRaises(Forbidden):
+            run(actor=self.a)
+        with self.assertRaises(Forbidden):
+            run(actor=self.u)
+        with self.assertRaises(Forbidden):
+            run(actor=Actor("个人", "author", (pid,)))
+        with self.assertRaises(ValueError):
+            run(version="1.0.0")
+        before = set(self.store.root.rglob("*"))
+        info = run()
+        self.assertEqual(before, set(self.store.root.rglob("*")))
+        self.assertTrue(info["modules"][0]["changes"])
+        self.assertTrue(info["facts"])
+        self.assertFalse(any(x["changed"] for x in info["facts"]))
+        create = {"mode": "create", "proof": info["proof"], "checked": True}
+        for invalid in ({"checked": False}, {"proof": "forged"}):
+            with self.assertRaises(ValueError):
+                run(**{**create, **invalid})
+        with self.assertRaises(Forbidden):
+            run(authorize=lambda: self.u, **create)
+        self.assertEqual(len(self.store.projects()), 1)
+        result = run(**create)
+        with self.assertRaises(Conflict):
+            run(**create)
+        dest = self.store.get(result["project"])
+        self.assertEqual(dest["upgradedFrom"]["project"], pid)
+        self.assertEqual(dest["selection"]["ontology"], release["ontologyLock"])
+        self.assertEqual(self.store.get(pid), source)
+        self.assertEqual(len(self.store.projects()), 2)
+        self.store.mutate(pid, 1, a, lambda s, db: "保存修订")
+        with self.assertRaises(Conflict):
+            run(**create)
+        with self.assertRaises(ValueError):
+            run(rev=2, **create)
+
+    def test_dependency_changes_cascade_and_racing_release_rolls_back(self):
+        source = {"team": TEAM, "lab": False}
+
+        def plan(db, label):
+            modules = {
+                "extra": {"module": "extra", "imports": {"base": "1.0.0"}, "objects": {}},
+                "base": {"module": "base", "objects": {}, "label": label},
+            }
+            p = {"modules": modules}
+            p["selection"] = {"ontology": center.plan(db, source, p, {})}
+            return p
+
+        def freeze(db, p):
+            draft = {**source, "submission": {"ontology": p["selection"]["ontology"]}}
+            center.freeze(db, draft, p, self.p, "test")
+
+        with self.store.connection(write=True) as db:
+            original, conflict = plan(db, "第一版"), plan(db, "竞争版本")
+            freeze(db, original)
+        with self.assertRaisesRegex(ValueError, "冲突版本"), self.store.connection(write=True) as db:
+            freeze(db, conflict)
+        with self.store.connection(write=True) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM ontology_versions").fetchone()[0], 2)
+            new = plan(db, "第二版")
+            freeze(db, new)
+            self.assertEqual(new["modules"]["extra"]["imports"], {"base": "1.0.1"})
+            self.assertEqual(new["modules"]["extra"]["version"], "1.0.1")
+            self.assertEqual(
+                original["modules"], center.resolve(db, source, original["selection"]["ontology"])
+            )
+            cycle = {"x": {"module": "x", "imports": {"x": "1.0.0"}}}
+            with self.assertRaisesRegex(ValueError, "循环"):
+                center.plan(db, source, {"modules": cycle}, {})
