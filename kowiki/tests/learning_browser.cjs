@@ -145,6 +145,22 @@ async function main() {
   await send('case-evidence');
   await page.locator('.kw-case-detail').filter({ hasText: 'B2' }).waitFor();
   await snap('05-selection');
+  const filters = page.locator('.kw-filters');
+  const find = filters.locator('input');
+  await find.fill('unknown-case-no-result');
+  assert.equal(await page.locator('details.kw-group:visible').count(), 0);
+  await find.fill('');
+  await filters.locator('select').selectOption('changed');
+  assert.ok((await page.locator('details.kw-group:visible').count()) > 0);
+  const review = page.locator('.kw-recheck').first();
+  await review
+    .locator('xpath=ancestor::details[contains(@class,"kw-group")]')
+    .locator('summary')
+    .first()
+    .click();
+  await review.locator('summary').click();
+  assert.match(await review.innerText(), /缺日期/);
+  assert.match(await review.innerText(), /原判断/);
   await visible('[data-act="work-open"][data-arg="goal"]').click();
   const plan = f('work-plan');
   await plan.locator('textarea').fill('核对 R1 的租借差额');

@@ -34,6 +34,8 @@ def measure(s, pool, chosen, lookup):
     shortlist = {str(v["entity"]) for v in pool["pool"]}
     by_field = [Counter() for d in dims]
     domains = [{} for d in dims]
+    # Local integer keys preserve exact equality without storing every raw multiset twice.
+    codes = [{} for d in dims] if lookup is not None else None
     selected_values = [set() for d in dims]
     failures = Counter()
     rows = {}
@@ -75,6 +77,10 @@ def measure(s, pool, chosen, lookup):
         if lookup is not None:
             rows[key] = {
                 "values": vals,
+                "codes": [
+                    codes[i].setdefault(v, len(codes[i])) if v is not None else None
+                    for i, v in enumerate(full)
+                ],
                 "locations": row["locations"],
                 "absent": absent,
                 "disagree": disagree,
@@ -105,6 +111,10 @@ def measure(s, pool, chosen, lookup):
             {
                 "rows": rows,
                 "fields": summaries,
+                "selection": {
+                    "candidates": [str(v["entity"]) for v in pool["pool"]],
+                    "representatives": {str(v["entity"]): v["count"] for v in pool.get("groups", [])},
+                },
                 "pairs": {str(i): j for i, j in compared.items()},
                 "sheets": {
                     t: {"name": source.profile[t]["sheet"], "key": k, "ref": source.profile[t]["ref"]}
@@ -134,6 +144,60 @@ def register(store, project, session):
     project["caseReview"] = coverage(session, lookup=lookup)
     if lookup:
         project["caseIndex"] = store.put(project["id"], encode(lookup).encode())
+
+
+def selection(index, key):
+    """Explain membership from the frozen shortlist, including unselected cases."""
+    path = index["selection"]
+    rows = index["rows"]
+    focus = rows[key]
+    candidates = path["candidates"]
+    primary = [i for i, f in enumerate(index["fields"]) if f["primary"]]
+    result = {
+        "position": candidates.index(key) + 1 if key in candidates else None,
+        "poolSize": len(candidates),
+        "primary": len(primary),
+    }
+    if not primary or focus["absent"]:
+        return result
+    peers = {k: r for k, r in rows.items() if all(r["codes"][i] == focus["codes"][i] for i in primary)}
+    recorded = path["representatives"]
+    representatives = [k for k in recorded if k in peers and recorded[k] == len(peers)]
+    rep = representatives[0] if len(representatives) == 1 else None
+    alternate = peers.get(rep) if rep != key else None
+    group = result["group"] = {
+        "size": len(peers),
+        "candidates": sum(r["candidate"] for r in peers.values()),
+        "picked": sum(bool(r["topics"]) for r in peers.values()),
+        "representative": rep,
+        "inDraft": bool(rep and peers[rep]["topics"]),
+        "splits": [],
+    }
+    if len(peers) == 1:
+        return result
+    for i, code in enumerate(focus["codes"]):
+        if i in primary or code is None:
+            continue
+        counts = Counter(r["codes"][i] for r in peers.values())
+        missing = counts.pop(None, 0)
+        # A blank value alone cannot establish a different observed category.
+        if len(counts) < 2:
+            continue
+        different = alternate and alternate["codes"][i] not in (None, code)
+        column = index["fields"][i]
+        group["splits"].append(
+            {
+                "field": i,
+                "table": column["table"],
+                "remain": counts[code],
+                "missing": missing,
+                "different": bool(different),
+                "other": alternate["values"][i] if alternate else None,
+                "locations": alternate["locations"][i] if alternate else [],
+            }
+        )
+    group["splits"].sort(key=lambda x: (not x["different"], x["missing"], x["remain"]))
+    return result
 
 
 def find(store, owner, ref, entity):
@@ -168,4 +232,7 @@ def find(store, owner, ref, entity):
                 "count": row["counts"].get(table, 0),
             }
         )
-    return {"entity": key, "candidate": row["candidate"], "topics": row["topics"], "observations": fields}
+    result = {"entity": key, "candidate": row["candidate"], "topics": row["topics"], "observations": fields}
+    if "selection" in index:
+        result["selection"] = selection(index, key)
+    return result

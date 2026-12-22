@@ -56,6 +56,84 @@ export function workButton() {
 
 const goToPage = (n) =>
   U.s.pages[n - 1] ? btn('page', 'P' + Number(n), '', 'slim link', U.s.pages[n - 1].id) : null;
+function calculation(c) {
+  const op = ['min', 'max'].includes(c.op)
+    ? c.op + '(' + c.a + ', ' + c.b + ')'
+    : c.a + ' ' + c.op + ' ' + c.b;
+  return e(c.meaning + '　' + op + ' = ' + c.value + ' ' + c.unit);
+}
+
+function reviewHistory(j) {
+  if (!j.beforeReview) return '';
+  const prev = j.beforeReview;
+  const missing = new Set(prev.unmatchedChecks);
+  const status = { unknown: '待补证', conditional: '有条件', fact: '有数据', outside: '不适用' };
+  return `<details class="kw-recheck"><summary>模型复核前后　${e(status[prev.status])} → ${e(status[j.status])}
+   ${missing.size ? pill(missing.size + ' 组原算式有变化', 'amber') : ''}</summary>
+  <p><b>改判原因</b>　${e(j.problem)}</p>
+  <p><b>原判断</b>　${e(prev.outcome)}</p>
+  <p><b>原前提</b>　${e(prev.premises)}</p>
+  <p><b>原影响</b>　${e(prev.effect)}</p>
+  <small>以上为模型复核前的记录，当前判断见上方。复核没有代替专家确认。</small>
+  ${prev.cells?.length ? `<p><b>原依据</b>　${prev.cells.map((c) => e([U.s.docs[c.ref]?.name || c.ref, c.sheet + '!' + c.address, c.value ?? '空值'].join(' · '))).join('　')}</p>` : ''}
+  ${prev.checks.map((c, i) => '<p>' + calculation(c) + (missing.has(i) ? ' ' + pill('现记录未列相同算式', 'amber') : '') + '</p>').join('')}
+  ${missing.size ? '<small>按运算符、两项输入及单位对照。算式变化可能源于纠错或遗漏，请核实适用条件。相同算式也可能描述不同对象。</small>' : ''}
+  </details>`;
+}
+
+function filters(records) {
+  if (!records.length) return '';
+  const revised = records.filter(([, r]) => r.judgment.beforeReview);
+  const missing = revised.filter(([, r]) => r.judgment.beforeReview.unmatchedChecks.length);
+  return `<div class="kw-filters">
+   <input type="search" aria-label="按范围或判断名称查找" placeholder="查找标识、判断名称或内容">
+   <select aria-label="按模型复核结果筛选">
+     <option value="all">全部判断 · ${records.length}</option>
+     <option value="changed">模型改判 · ${revised.length}</option>
+     <option value="missing">原算式有变化 · ${missing.length}</option>
+   </select>
+   <span role="status">共 ${records.length} 条</span>
+  </div>`;
+}
+
+function bindFilters() {
+  const bar = document.querySelector('#modal .kw-filters');
+  if (!bar) return;
+  const input = bar.querySelector('input'),
+    select = bar.querySelector('select');
+  const groups = Array.from(bar.parentElement.querySelectorAll('details.kw-group'), (group) => ({
+    group,
+    label: group.querySelector('summary span').textContent.toLowerCase(),
+    count: group.querySelector('summary small'),
+    items: Array.from(group.querySelectorAll('article'), (item) => ({
+      item,
+      text: item.textContent.toLowerCase(),
+    })),
+  }));
+  const update = () => {
+    const query = input.value.trim().toLowerCase();
+    let total = 0;
+    for (const { group, label, count, items } of groups) {
+      let visible = 0;
+      for (const { item, text } of items) {
+        const ok =
+          select.value === 'all' ||
+          (select.value === 'changed' ? item.dataset.review !== 'same' : item.dataset.review === 'missing');
+        item.hidden = !ok || !(label.includes(query) || text.includes(query));
+        if (!item.hidden) visible++;
+      }
+      count.textContent = (visible === items.length ? '' : visible + ' / ') + items.length + ' 条';
+      group.hidden = !visible;
+      total += visible;
+    }
+    bar.querySelector('[role=status]').textContent = total ? '共 ' + total + ' 条' : '未找到匹配判断';
+    const shown = groups.filter(({ group }) => !group.hidden);
+    if (query && shown.length === 1) shown[0].group.open = true;
+  };
+  input.addEventListener('input', update);
+  select.addEventListener('change', update);
+}
+
 function decisions() {
   const records = entries();
   const groups = Map.groupBy
@@ -64,20 +142,26 @@ function decisions() {
   return (
     caseReview(U.s.caseReview) +
     sourceReview(U.s.mappingReview, { name: titleOf, canRequest: linked, onPage: goToPage }) +
-    `<h3>本次判断 · ${records.length}</h3>` +
+    `<h3>本次判断</h3>` +
+    filters(records) +
     Array.from(
       groups,
-      ([scope, records]) => `<details class="kw-group"><summary>${e(scope)}　${records.length} 条</summary>
+      ([
+        scope,
+        records,
+      ]) => `<details class="kw-group"><summary><span>${e(scope)}</span>　<small>${records.length} 条</small></summary>
  ${records
    .map(([id, r]) => {
      const j = r.judgment,
        used = U.s.judgmentPages?.[id] || {};
-     return `<article><strong>${e(r.label)}</strong> ${pill(r.staleBy ? '前提已变' : { unknown: '待补证', fact: '有数据', conditional: '有条件', outside: '不适用' }[j.status] || '待核', r.pending ? 'amber' : 'blue')}
+     const review = j.beforeReview ? (j.beforeReview.unmatchedChecks.length ? 'missing' : 'changed') : 'same';
+     return `<article data-review="${review}"><strong>${e(r.label)}</strong> ${pill(r.staleBy ? '前提已变' : { unknown: '待补证', fact: '有数据', conditional: '有条件', outside: '不适用' }[j.status] || '待核', r.pending ? 'amber' : 'blue')}
   <p>${e(r.value)}</p>
   <p><b>成立前提</b>　${e(j.premises)}</p><p><b>交付影响</b>　${e(j.effect)}</p>
   ${j.warnings.map((t) => tip(t, 'warn')).join('')}
+  ${reviewHistory(j)}
   ${j.inputs?.length || j.outputs?.length ? `<p><b>输入</b>　${e((j.inputs || []).map(titleOf).join('、') || '—')}　<b>影响</b>　${e((j.outputs || []).map(titleOf).join('、') || '—')}</p>` : ''}
-  ${j.checks?.length ? `<details><summary>算式核验 · ${j.checks.length} 项</summary><small>只校验算术，仍需复核取数口径和适用条件。</small>${j.checks.map((c) => '<p>' + e(c.meaning + '　' + (['min', 'max'].includes(c.op) ? c.op + '(' + c.a + ', ' + c.b + ')' : c.a + ' ' + c.op + ' ' + c.b) + ' = ' + c.value + ' ' + c.unit) + '</p>').join('')}</details>` : ''}
+  ${j.checks?.length ? `<details><summary>算式核验 · ${j.checks.length} 项</summary><small>只校验算术，仍需复核取数口径和适用条件。</small>${j.checks.map((c) => '<p>' + calculation(c) + '</p>').join('')}</details>` : ''}
   ${j.cells?.length ? `<details><summary>原始输入 · ${j.cells.length} 个位置</summary>${j.cells.map((c) => '<p>' + e((U.s.docs[c.ref]?.name || c.ref) + ' · ' + c.sheet + '!' + c.address + '　' + c.header + '　' + (c.value ?? '空值')) + '</p>').join('')}</details>` : ''}
   <small>${e(j.methodRefs.map((m) => (U.s.graph?.methods?.[m.key]?.title || m.key) + ' @' + m.version).join('、') || '项目依据')}</small>
   ${pageUse(used.direct, used.via, goToPage)}
@@ -224,6 +308,7 @@ function open(key = '', arg = '') {
  ${active === 'goal' ? goals(arg) : active === 'change' ? changes(arg) : decisions()}</div>`,
     'wide kw-modal'
   );
+  if (active === 'reason') bindFilters();
 }
 
 act({

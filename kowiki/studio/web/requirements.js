@@ -106,6 +106,46 @@ export function caseReview(data, attempt = '') {
   </form><div role="status" class="kw-case-detail" aria-live="polite"></div></div>`;
 }
 
+function caseGroup({ selection, entity, observations }) {
+  if (!selection) return '';
+  const { group, position, poolSize, primary } = selection;
+  const status = position
+    ? '在 ' + poolSize + ' 个候选中排第 ' + position + '，序号只表示提供给模型的顺序。'
+    : '当次给模型的 ' + poolSize + ' 个大纲候选中没有该标识。';
+  const caption = primary
+    ? '主要条件不全，未计入完整组合。其他选例依据仍可让它进入候选。'
+    : '本轮没有主要分组条件。';
+  if (!group) return `<div class="kw-peer"><p>${e(status)}</p><small>${e(caption)}</small></div>`;
+  const { size, candidates, picked, representative, inDraft, splits } = group;
+  const compare = representative && representative !== entity;
+  const role = representative
+    ? (compare ? '当时的组合代表是 ' + representative : '该标识是当时的组合代表') +
+      (inDraft ? '，已入稿。' : '，未入稿。')
+    : '本轮未记录可核实的组合代表。';
+  const row = (item) => {
+    const field = observations[item.field];
+    const col = field.column === '#' ? field.idColumn : field.column;
+    const addresses = item.locations.map((i) => col + i).join('、');
+    return `<div class="kw-peer-row">
+      <div><b>${e(field.label)}</b><small>${e(item.table + '.' + field.column + ' · ' + field.sheet)}</small></div>
+      <div>${e(field.value)}<small>${e(field.addresses.join('、'))}</small></div>
+      ${compare ? `<div>${e(item.other ?? '无观测')}${item.different && item.other === field.value ? pill('完整值不同', 'amber') : ''}<small>${e(addresses)}</small></div>` : ''}
+      <div><b>${item.remain} / ${size}</b><small>${item.missing ? '缺值 ' + item.missing + ' 项' : '均有值'}</small></div>
+    </div>`;
+  };
+  const contrast = splits.length
+    ? `<details><summary>加一个主条件，仍有多少标识与它同组？　${splits.length} 项可区分</summary>
+       <small>每次只增加一项，统计仍和当前标识同组的数量，包含它自己。缺值单列。相同的预览文字可能有不同的原始类型、明细或次数。</small>
+       <div class="kw-peer-table${compare ? ' with-peer' : ''}">
+       <div class="kw-peer-row"><b>备选条件</b><b>${e(entity)}</b>${compare ? '<b>' + e(representative) + '</b>' : ''}<b>仍同组</b></div>
+       ${splits.map(row).join('')}</div>
+       <small>仅比较当前组合，不修改选例条件，也不预测模型是否会选用。</small></details>`
+    : '';
+  return `<div class="kw-peer"><b>按 ${primary} 项主条件归在同一组</b>
+  <div class="kw-strip"><span>同组 <b>${size}</b></span><span>成为候选 <b>${candidates}</b></span><span>入稿 <b>${picked}</b></span></div>
+  <p>${e(role)}</p><small>${e(status)}</small>${contrast}</div>`;
+}
+
 export function caseResult(result, form) {
   const el = form.nextElementSibling;
   if (!result.entity) {
@@ -126,7 +166,8 @@ export function caseResult(result, form) {
   const missing = items.filter((c) => c.missing);
   el.innerHTML = `<h4>${e(result.entity)}　${pill(name, result.topics.length ? 'green' : 'amber')}</h4>
  <p>${e(result.topics.join(' · '))}</p>
- <p>${missing.length ? '缺少主条件　' + e(missing.map((c) => c.label).join('、')) : '未发现主条件缺值。'} 案例由模型选取，以下是当时的输入观测。</p>
+ ${caseGroup(result)}
+ <p>${missing.length ? '缺少主条件　' + e(missing.map((c) => c.label).join('、')) : '以下是当时的输入观测。'}</p>
  <small>同名列的对象和粒度可能不同，仅供查证，不自动补值或认定冲突。</small>
  <div class="kw-evidence-grid">${items
    .map(

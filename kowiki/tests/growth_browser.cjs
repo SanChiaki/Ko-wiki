@@ -99,6 +99,8 @@ async function main() {
   await field('entity', 'R1');
   await submit('case-evidence');
   await page.locator('.kw-case-detail').filter({ hasText: 'B2' }).waitFor();
+  await page.locator('.kw-peer').filter({ hasText: '候选' }).waitFor();
+  assert.ok((await page.locator('.kw-peer').innerText()).includes('主条件'));
   await page.locator('.case-audit > summary').click();
   const download = page.waitForEvent('download');
   await click('file', '[data-arg^="deck|"]');

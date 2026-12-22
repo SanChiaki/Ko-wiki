@@ -301,6 +301,11 @@ class Growth(unittest.TestCase):
         self.assertEqual(len(book), 1)
         decision = next(iter(book.values()))
         self.assertEqual(decision["status"], "unknown")
+        self.assertEqual(decision["problem"], "缺日期")
+        self.assertEqual(decision["beforeReview"]["outcome"], "三件")
+        self.assertEqual(decision["beforeReview"]["status"], "conditional")
+        self.assertEqual(decision["beforeReview"]["cells"][0]["address"], "B2")
+        self.assertNotIn("beforeReview", execution.context(book, {"R1"})[0])
         self.assertEqual(decision["cells"][0]["address"], "C2")
         self.assertEqual(decision["cells"][0]["value"], "5")
         self.assertEqual(clean.get("content")["pages"][0]["rows"][0]["state"], "pending")
@@ -354,6 +359,7 @@ class Growth(unittest.TestCase):
             check = exhibit.explain(clean, p, "R1", match, "变化", findings=findings)
         self.assertNotIn("business.unused", self.fake.prompts[-1])
         self.assertIn("decisionReview", self.fake.prompts[-1])
+        self.assertNotIn("beforeReview", self.fake.prompts[-1])
         store = Store(self.root / "studio")
         for change, expected in (
             ({"snapshot": "wrong"}, "资料快照"),
@@ -369,6 +375,22 @@ class Growth(unittest.TestCase):
         self.assertEqual(p["records"]["item1"]["parents"], [ref])
         self.assertIn(ref, delivery["trace"]["contrast/item0c1"]["path"])
         self.assertEqual(p["records"][ref]["evidence"][0]["location"].split("!")[-1], "C2")
+
+    def test_review_delta_keeps_unmatched_and_duplicate_arithmetic(self):
+        before = {
+            "status": "conditional",
+            "outcome": "借还差额",
+            "premises": "同批",
+            "effect": "追踪",
+            "cells": [],
+        }
+        op = {"meaning": "件数", "unit": "件", "a": 7, "b": 3, "op": "-", "value": 4}
+        before["checks"] = [op, dict(op), {**op, "unit": "箱"}]
+        after = {"checks": [{**op, "a": "7.00"}, {**op, "b": 2, "value": 5}]}
+        change = judgments.review_delta(before, after)
+        self.assertEqual(change["unmatchedChecks"], [1, 2])
+        self.assertEqual(change["checks"], before["checks"])
+        self.assertEqual(len(after["checks"]), 2)
 
     def test_checked_arithmetic(self):
         row = {"meaning": "数量", "unit": "件", "a": 7, "b": 3, "op": "-", "value": 4}
@@ -432,6 +454,48 @@ class Growth(unittest.TestCase):
         selected = next(g for g in review["groups"] if g["picked"])
         self.assertEqual(selected["count"], 2)
         self.assertEqual(selected["picked"], ["r3"])
+
+    def test_explain_omitted_peer_from_frozen_unabridged_values(self):
+        from kowiki.studio.growth import case_audit
+
+        s = self.session()
+        s.put("turns/survey", {"match": {"T1": "A"}})
+        s.put("turns/dimensions", {"core": ["T1"]})
+        # The feature previews are identical. Only the fifth multi-valued observation differs.
+        source = s.inputs
+        source.tables["T1"][1:] = [
+            *[["r1", x, 0] for x in "ABCDE"],
+            *[["r2", x, 0] for x in "ABCDF"],
+            *[["r3", None, 0] for _ in range(5)],
+            ["r4", "X", None],
+            *[["r5", x, "0"] for x in "ABCDE"],
+        ]
+        pool = {
+            "pool": [{"entity": k} for k in ("r2", "r4")],
+            "groups": [{"entity": "r2", "count": 3}],
+            "dimensions": [
+                {"table": "T1", "column": "C", "criterion": "primary", "label": "数量"},
+                {"table": "T1", "column": "B", "label": "分类"},
+            ],
+        }
+        data = {}
+        case_audit.measure(s, pool, {"r2": ["案例"]}, data)
+        # Match the persisted JSON boundary. The representative comes from the original pool.
+        index = json.loads(json.dumps(data))
+        left = case_audit.selection(index, "r1")
+        self.assertIsNone(left["position"])
+        g = left["group"]
+        self.assertEqual((g["size"], g["candidates"], g["picked"], g["representative"]), (3, 1, 1, "r2"))
+        (split,) = g["splits"]
+        self.assertTrue(split["different"])
+        self.assertEqual(split["other"], index["rows"]["r1"]["values"][1])
+        self.assertEqual((split["remain"], split["missing"], split["locations"]), (1, 1, [7, 8, 9]))
+        self.assertEqual(case_audit.selection(index, "r2")["position"], 1)
+        self.assertNotIn("group", case_audit.selection(index, "r4"))
+        self.assertEqual(case_audit.selection(index, "r5")["group"]["size"], 1)
+        self.assertIsNone(case_audit.selection(index, "r5")["group"]["representative"])
+        index["selection"]["representatives"]["r2"] = 2
+        self.assertIsNone(case_audit.selection(index, "r1")["group"]["representative"])
 
     def test_only_reads_and_real_addresses(self):
         s = self.session()

@@ -198,6 +198,70 @@ dialog.kw-modal {
   min-width: 150px;
   flex: 1;
 }
+.kw-filters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+.kw-filters input,
+.kw-filters select {
+  border: 1px solid var(--line, #ccd8e7);
+  font: inherit;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: white;
+}
+.kw-filters input {
+  flex: 1;
+}
+.kw-filters span {
+  min-width: 82px;
+  font-size: 13px;
+  color: #516781;
+}
+.kw-group .kw-recheck[open] {
+  margin: 12px 0;
+  padding: 12px 16px;
+  background: #f5f8fc;
+  border-left: 3px solid #7993b9;
+  border-radius: 5px;
+  scroll-margin-top: 68px;
+}
+.kw-peer {
+  padding: 12px 16px;
+  background: var(--soft, #f3f7fb);
+  border-radius: 10px;
+  margin: 10px 0;
+}
+.kw-peer .kw-strip {
+  background: transparent;
+  padding: 6px 0 0;
+}
+.kw-peer-row {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 0.7fr;
+  gap: 12px;
+  padding: 9px 6px;
+  border-bottom: 1px solid var(--line, #dce3ed);
+}
+.with-peer .kw-peer-row {
+  grid-template-columns: 1.3fr 1fr 1fr 0.7fr;
+}
+.kw-peer-row:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  color: #32516e;
+  margin-top: 8px;
+  background: #f3f7fb;
+}
+.kw-modal .kw-peer-row:first-child {
+  top: 62px;
+}
+.kw-peer-row small {
+  display: block;
+}
 .kw-evidence-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));

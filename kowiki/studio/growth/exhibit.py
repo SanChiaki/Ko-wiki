@@ -76,7 +76,8 @@ def explain(s, p, identity, match, assignment, *, findings=None):
     kind = "exhibit-"
     if findings is not None:
         kind = "resolved-"
-        data["decisionReview"] = findings
+        # Do not reintroduce a superseded answer into the authoring prompt.
+        data["decisionReview"] = [{k: v for k, v in r.items() if k != "beforeReview"} for r in findings]
     return s.call(
         kind + fingerprint([identity, match, assignment])[:12],
         """

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 
 from ...ontology import require, text
@@ -123,6 +124,26 @@ def verify(s, match, identity, result):
     return out
 
 
+def review_delta(prior, current):
+    """Keep rejected evidence separate from the live claim and its outgoing dependencies."""
+
+    def signature(op):
+        return (op["op"], Decimal(str(op["a"])), Decimal(str(op["b"])), op["unit"])
+
+    kept = Counter(signature(c) for c in current["checks"])
+    unmatched = []
+    for i, op in enumerate(prior["checks"]):
+        key = signature(op)
+        if kept[key]:
+            kept[key] -= 1
+        else:
+            unmatched.append(i)
+    return {
+        **{k: prior[k] for k in ("status", "outcome", "premises", "effect", "cells", "checks")},
+        "unmatchedChecks": unmatched,
+    }
+
+
 def reconcile(s, p, match, identity, rows):
     """Ask Flash to challenge any cross-scope inference before presenting the decision record."""
     brief = probes.context(s, p)
@@ -178,7 +199,13 @@ def reconcile(s, p, match, identity, rows):
         data,
         check=check,
     )
-    revised = {item["decision"]: item for item in rows}
-    for edit in review["corrections"]:
-        revised[edit["decision"]] = edit
-    return verify(s, match, identity, {"results": revised})
+    previous = {item["decision"]: item for item in rows}
+    changes = {item["decision"]: item for item in review["corrections"]}
+    reviewed = verify(s, match, identity, {"results": {**previous, **changes}})
+    for row in reviewed:
+        key = row["decision"]
+        if key in changes:
+            row["beforeReview"] = review_delta(previous[key], row)
+        else:
+            row.pop("problem", None)
+    return reviewed
