@@ -53,8 +53,7 @@ def schema(store, s, use):
     }
     results = []
     for k, row in sample["facts"].items():
-        obj = graph["objects"].get(row.get("object"))
-        if not obj or obj.get("role") != "decision" or row["kind"] in ("input", "note", "record"):
+        if row.get("object") not in agent["decisions"] or row["kind"] in ("input", "note", "record"):
             continue
         results.append(
             {
@@ -70,6 +69,7 @@ def schema(store, s, use):
         "inputs": inputs,
         "results": results,
         "objects": graph["objects"],
+        "decisions": agent["decisions"],
         "questions": agent["questions"],
     }
 

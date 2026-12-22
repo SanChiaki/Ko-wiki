@@ -19,9 +19,9 @@ def snapshot(s):
         {
             "application": app.pin() if app else None,
             "selection": s["selection"],
-            "modules": s["modules"],
+            "modules": model.reference_modules(s),
             "methods": s["methods"],
-            "agent": model.definition_views(s)[1],
+            "agent": model.reference_views(s)[1],
             "guidance": s["guidance"],
             "issues": s.get("issues", []),
         }

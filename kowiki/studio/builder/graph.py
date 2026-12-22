@@ -10,20 +10,34 @@ from .. import model
 from . import definitions, materials, repository, runs, study
 
 
-def _item_ids(s, graph):
+def _item_ids(s, graph, agent):
     """The viewer numbers edges across modules. Cards index originals within a module.
 
     Added edges carry their allocated name. Never resolve by human labels or
     endpoint pairs — multiple relations can share both.
     """
     items = s["items"]
-    result = {k: {} for k in ("objects", "links", "functions", "actions", "methods", "questions")}
+    result = {
+        k: {}
+        for k in (
+            "objects",
+            "links",
+            "functions",
+            "actions",
+            "methods",
+            "questions",
+            "decisions",
+            "dependencies",
+        )
+    }
     for row in items.values():
-        tab = "objects" if row["kind"] == "decision" else row["kind"] + "s"
+        tab = row["kind"] + "s"
         if tab in result:
             result[tab][row["key"]] = row["id"]
     position = defaultdict(int)
-    for key, edge in graph["links"].items():
+    edges = {**graph["links"], **agent["dependencies"]}
+    for key in sorted(edges, key=int):
+        edge = edges[key]
         owner = edge["module"]
         original = f"relation-{owner}.{position[owner]}"
         position[owner] += 1
@@ -33,7 +47,7 @@ def _item_ids(s, graph):
             item and (item["start"], item["target"]) == (edge["from"], edge["to"]),
             "关系与当前定义不一致，请重新载入组件",
         )
-        result["links"][key] = item["id"]
+        result["dependencies" if key in agent["dependencies"] else "links"][key] = item["id"]
     return result
 
 
@@ -160,5 +174,5 @@ def view(store, db, s, actor, params):
         "guidance": p["guidance"],
         "graph": graph,
         "agent": agent,
-        "itemIds": _item_ids(record, graph),
+        "itemIds": _item_ids(record, graph, agent),
     }

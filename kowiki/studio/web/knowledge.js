@@ -1,3 +1,4 @@
+import { subject } from './definitions.js';
 import {
   U,
   $,
@@ -68,7 +69,7 @@ const items = (ref) => {
       : ids.map((id) => lib().entries[id]).filter(Boolean);
 };
 const visible = (e) => {
-  const o = U.s.graph.objects[e.object];
+  const o = subject(e.object);
   return (
     (!U.libBasis || e.basis === U.libBasis) &&
     (!U.libObject || e.object === U.libObject) &&
@@ -87,7 +88,7 @@ const visible = (e) => {
         .includes(U.librarySearch.toLowerCase().trim()))
   );
 };
-const objName = (k) => U.s.graph.objects[k]?.label || k;
+const objName = (k) => subject(k)?.label || k;
 function docCard(ref) {
   const d = U.s.docs[ref],
     n = items(ref).filter(visible).length;
@@ -135,7 +136,7 @@ function article() {
   return `<article class="library-article"><div class="actions">${typeLabel(e.basis)}${e.version ? pill('v' + e.version) : ''}${e.author ? pill(e.author) : ''}${e.basis === 'hypothesis' || e.basis === 'open' ? pill('未采纳', 'amber') : ''}</div>
  <h2>${esc(e.title)}</h2>
  ${e.question && e.question !== e.title ? `<p class="question">${esc((U.s.agent || U.s.graph).questions[e.question]?.question || e.question)}</p>` : ''}
- ${o && U.s.graph.objects[o] ? btn('openObject', objName(o), 'graph', 'link slim', o) : ''}
+ ${o && subject(o) ? btn('openObject', objName(o), 'graph', 'link slim', o) : ''}
  <section><h4>${method ? '采用的业务方法' : interview ? '访谈摘要' : fact ? '项目记录' : '从材料中学到的内容'}</h4>
  <div class="prose ${method ? 'method-note' : ''}">${esc(display(e.answer))
    .trim()

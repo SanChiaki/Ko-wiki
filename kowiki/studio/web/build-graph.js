@@ -38,7 +38,12 @@ import { evidenceLink } from './sources.js';
 import { source } from './build-study.js';
 
 const historical = () => U.s.kind === 'history';
-const idFor = (kind, key) => U.s.itemIds[kind]?.[key];
+const idFor = (kind, key) => {
+  const ids = U.s.itemIds;
+  if (kind === 'objects' && ids.decisions?.[key]) return ids.decisions[key];
+  if (kind === 'links' && ids.dependencies?.[key]) return ids.dependencies[key];
+  return ids[kind]?.[key];
+};
 const card = (kind, key) => space().items[idFor(kind, key)];
 const pending = () => Object.values(space().changes).filter((c) => c.status === 'pending');
 const openDrafts = () => Object.values(space().sessions || {}).filter((r) => r.status === 'open');
@@ -235,14 +240,20 @@ function showOptions() {
         .join('')
   );
 }
+import { versionStrip } from './version-center.js';
 function versionInfo() {
   const s = U.s,
     g = s.graph;
   modal(
     '组件与版本',
     notice(s.name + ' · v' + s.version + ' · 修订 r' + s.rev) +
+      (space().ontologySource
+        ? notice('初始本体引用自 ' + space().ontologySource.name + ' v' + space().ontologySource.version)
+        : '') +
+      versionStrip(g.selection?.ontology, space().status === 'published' ? '锁定本体' : '拟引用本体') +
+      '<a class="btn slim" href="#center">查看本体中心</a>' +
       Object.entries(g.modules)
-        .map(([k, v]) => line('stack', k, '版本 ' + v))
+        .map(([k, v]) => line('stack', g.selection?.ontology?.modules[k]?.name || k, k + ' · 版本 ' + v))
         .join('') +
       Object.entries(g.methods)
         .map(([k, m]) =>
@@ -390,7 +401,7 @@ async function switchMode(mode) {
   const wasProject = U.gMode === 'project';
   U.gMode = mode;
   U.gTransform = null;
-  U.gFocus = false;
+  U.gFocus = mode === 'flow' && Boolean(U.questionId || U.s.agent?.decisions?.[object]);
   U.gLayer = '';
   if (mode === 'project') {
     U.gScope = 'run';
@@ -411,6 +422,8 @@ function focus(key) {
     if (item.kind === 'relation') {
       const k = Object.entries(U.s.itemIds.links).find(([, id]) => id === item.id)?.[0];
       if (k) return U.handlers.atLink(k);
+      const anchor = [item.start, item.target].find((id) => U.s.agent.decisions[id]);
+      if (anchor) return U.handlers.atExplore(anchor);
     }
     if (['method', 'function', 'action'].includes(item.kind)) {
       return U.handlers.atImpl(item.kind + 's:' + item.key);
@@ -418,7 +431,7 @@ function focus(key) {
     if (item.kind === 'question' && questionTarget(item.key)) return U.handlers.agentQuestion(item.key);
   }
   const id = item?.key || key;
-  if (!U.s.graph.objects[id]) return draw();
+  if (!U.s.graph.objects[id] && !U.s.agent?.decisions?.[id]) return draw();
   U.gSelected = id;
   if (U.gMode !== 'atlas') return draw();
   return U.handlers.atExplore(id);

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from pathlib import Path
 
 from .. import delivery, learning, registry
@@ -169,7 +170,9 @@ def ingest(
             }
     s["pages"] = generic(s)
     s["announcement"] = "已从 Ko-wiki 项目导入已选定义和可见输入。历史依据仅在有权限的知识视图中显示。"
-    return s
+    # Work on an imported copy, keeping the signed source catalog untouched.
+    s["modules"] = deepcopy(s["modules"])
+    return model.separate_decisions(s)
 
 
 def generic(s):
@@ -224,6 +227,7 @@ def new(store, pid, name, *, kind="generic", demo=False):
         app = applications.select(kind)
         s = app.init(store, pid, name, demo=demo)
         require(s["id"] == pid and s["kind"] == kind and s["demo"] is demo, "应用初始化返回的项目不匹配")
+        model.separate_decisions(s)
         s["application"] = app.pin()
         if not s["pages"]:
             s["pages"] = app.delivery.build(s)
@@ -239,11 +243,6 @@ def new(store, pid, name, *, kind="generic", demo=False):
                 "module": "business",
                 "version": "candidate",
                 "objects": {
-                    "Assessment": {
-                        "role": "decision",
-                        "label": "业务判断",
-                        "properties": {"conclusion": {"type": "string", "label": "结论"}},
-                    },
                     "Delivery": {"label": "业务交付件", "properties": {}},
                 },
                 "links": [
@@ -257,6 +256,13 @@ def new(store, pid, name, *, kind="generic", demo=False):
                 ],
             }
         }
+        s["decisions"] = {
+            "business.Assessment": {
+                "label": "业务判断",
+                "results": {"conclusion": {"type": "string", "label": "结论"}},
+            }
+        }
+        model.separate_decisions(s)
         s["pages"] = generic(s)
         s["announcement"] = "新项目可先导入资料、绑定原文，再添加交付内容。"
     return s

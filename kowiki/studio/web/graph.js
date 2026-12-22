@@ -20,6 +20,7 @@ import {
   search,
   words,
 } from './ui.js';
+import { projectVersion } from './version-workspace.js';
 import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
 import { atlas, afterAtlas, showAtlas, scopeSwitch } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
@@ -30,6 +31,9 @@ import {
   canTrace,
   explanation,
   graphData as ag,
+  flowData,
+  bindings,
+  subject,
   isFlow,
   isDecision as decisionObject,
   label as nameOf,
@@ -54,9 +58,9 @@ const palette = {
   fn: ['#a15915', '#fff2da', 'fn', '函数'],
   action: ['#b44a65', '#ffeaf0', 'bolt', '动作'],
 };
-const names = () => Object.entries(ag().objects);
+const names = () => Object.entries(flowData().nodes);
 const val = (v) => display(v.value) + (v.value == null ? '' : v.unit || '');
-const sources = () => Object.values(ag().links);
+const sources = () => Object.values(flowData().edges);
 function base() {
   const connections = new Map();
   for (const l of sources().filter(isFlow)) {
@@ -77,7 +81,7 @@ function base() {
         : to && edges.some((e) => e.b === id && decisionObject(e.a))
           ? 'result'
           : 'object';
-    const cnt = Object.keys(o.properties || {}).length;
+    const cnt = Object.keys(o.properties || o.results || {}).length;
     const declarations = [
       o.functions?.length && o.functions.length + ' 个函数',
       o.actions?.length && o.actions.length + ' 个动作',
@@ -88,7 +92,7 @@ function base() {
       id,
       type,
       label: nameOf(id),
-      sub: declarations || (cnt ? cnt + ' 项属性' : palette[type][3]),
+      sub: declarations || (cnt ? cnt + (o.results ? ' 个结果字段' : ' 项属性') : palette[type][3]),
       module: id.split('.')[0],
       o,
     };
@@ -421,7 +425,7 @@ function neighbors(id, role) {
 }
 function definitionList(id, o) {
   const g = ag(),
-    props = Object.entries(o.properties || {}),
+    props = Object.entries(o.properties || o.results || {}),
     types = { integer: '整数', string: '文本', number: '数值', boolean: '布尔', date: '日期' };
   const functions = o.functions || [],
     actions = o.actions || [];
@@ -433,8 +437,8 @@ function definitionList(id, o) {
   return `<div class="schema-info">
  <small>${esc(id)} · ${esc(g.modules[id.split('.')[0]])}</small>
  ${o.identity ? `<p>识别范围　${esc(o.identity)}</p>` : ''}
- ${block('属性', props, ([k, v]) => `<div class="def-line"><div><b>${esc(v.label || k)}</b><small>${esc(k)}</small></div>${pill([types[v.type] || v.type, v.unit, v.required ? '必填' : ''].filter(Boolean).join(' · '))}</div>`)}
- ${block(words.link, relationships, (l) => `<button class="def-line" data-act="gPick" data-arg="${esc(l.from === id ? l.to : l.from)}"><div><b>${esc(nameOf(l.from === id ? l.to : l.from))}</b><small>${esc(linkName(l))} · ${l.role === 'input' ? '输入' : l.role === 'output' ? '输出' : '关联'}</small></div>${ic('right', 14)}</button>`)}
+ ${block(o.results ? '结果字段' : '属性', props, ([k, v]) => `<div class="def-line"><div><b>${esc(v.label || k)}</b><small>${esc(k)}</small></div>${pill([types[v.type] || v.type, v.unit, v.required ? '必填' : ''].filter(Boolean).join(' · '))}</div>`)}
+ ${block(o.results ? '决策依赖' : words.link, relationships, (l) => `<button class="def-line" data-act="gPick" data-arg="${esc(l.from === id ? l.to : l.from)}"><div><b>${esc(nameOf(l.from === id ? l.to : l.from))}</b><small>${esc(linkName(l))} · ${l.role === 'input' ? '输入' : l.role === 'output' ? '输出' : '关联'}</small></div>${ic('right', 14)}</button>`)}
  ${block('函数', functions, (k) => defButton('fn', k, g.functions[k]?.label || k))}
  ${block('动作', actions, (k) => defButton('action', k, g.actions[k]?.does || k))}
  </div>`;
@@ -445,7 +449,7 @@ function detail() {
   if (U.gMap.observed) return observedDetails(U.gMap);
   if (U.gMode === 'project' && U.graphHost?.historical) return U.graphHost.historyDetail();
   const id = U.gSelected,
-    o = ag().objects[id];
+    o = subject(id);
   if (!o || !U.gMap.nodes.length)
     return `${empty(o ? nameOf(id) : '没有选中的对象', U.gMode === 'project' ? '这里只展示当前修订中实际存在的记录。' : '输入和输出关系由本体显式声明。', 'cube')}<div class="actions">${btn('gMode', '返回本体全景', 'graph', 'slim', 'atlas')}</div>`;
   const n = U.gMap.nodes.find((n) => n.id === id);
@@ -463,7 +467,7 @@ function detail() {
   );
   const affected = Object.values(U.s.trace).filter((t) => t.path.some((k) => own.has(k)));
   const pages = new Set(affected.map((t) => t.page));
-  const methods = Object.entries(ag().methods).filter(([k, m]) => m.applies_to?.includes(id));
+  const methods = Object.entries(ag().methods).filter(([k, m]) => bindings(m).includes(id));
   const why = Array.from(
     new Set(
       related
@@ -549,13 +553,14 @@ function graphDef(arg) {
     creates: '创建',
     edits: '编辑',
     applies_to: '适用对象',
+    decisions: '适用决策',
     version: '版本',
   };
   const lines = Object.entries(fields)
     .filter(([k]) => v[k] != null && v[k] !== '' && (!Array.isArray(v[k]) || v[k].length))
     .map(
       ([k, label]) =>
-        `<div class="def-info"><small>${label}</small><div class="prose">${esc(Array.isArray(v[k]) ? v[k].map((x) => (ag().objects[x] ? nameOf(x) : display(x))).join('\n') : explanation(v[k]))}</div></div>`
+        `<div class="def-info"><small>${label}</small><div class="prose">${esc(Array.isArray(v[k]) ? v[k].map((x) => (subject(x) ? nameOf(x) : display(x))).join('\n') : explanation(v[k]))}</div></div>`
     )
     .join('');
   modal(
@@ -577,12 +582,13 @@ function edgeDetail(ix) {
  ${
    U.graphHost?.tools(
      'links',
-     Object.keys(ag().links).find((k) => ag().links[k] === l)
+     Object.keys(flowData().edges).find((k) => flowData().edges[k] === l)
    ) || ''
  }
  ${Object.entries(l.fields || {})
    .map(
-     ([k, unit]) => `<p>${esc(ag().objects[l.to]?.properties?.[k]?.label || k)} ${unit ? pill(unit) : ''}</p>`
+     ([k, unit]) =>
+       `<p>${esc((subject(l.to)?.properties || subject(l.to)?.results)?.[k]?.label || k)} ${unit ? pill(unit) : ''}</p>`
    )
    .join('')}</div>`
       )
@@ -624,7 +630,7 @@ export function graph() {
   );
   const heading = U.graphHost
     ? U.graphHost.toolbar(modes)
-    : `<div class="titlebar"><div><h1>本体图谱</h1><p>${names().length} 个对象　${sources().length} 条关系　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
+    : `<div class="titlebar"><div><h1>本体图谱</h1><p>${U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : ''}${Object.keys(g.objects).length} 个对象　${Object.keys(g.links).length} 条关系　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
  <div class="actions">${modes} ${scopeSwitch()}${btn('gModules', '项目选版', 'stack')}</div></div>`;
   return `${heading}
  ${questionContext()}
@@ -640,7 +646,7 @@ export function graph() {
      : m.observed
        ? observedTools(m)
        : `<div class="g-search-wrap">${search('graph-query', '查找对象、属性或业务方法')}<div class="matches" hidden></div></div>
- <select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, k + ' · ' + v])], U.gLayer)}</select>
+ <select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, (g.selection?.ontology?.modules[k]?.name || k) + ' · ' + v])], U.gLayer)}</select>
  ${btn('gFocus', U.gFocus ? '显示全部' : '只看关联', 'filter', 'slim ' + (U.gFocus ? 'active' : ''), '', m.nodes.length ? '' : 'disabled')}`
  }${project && U.graphHost ? scopeSwitch() : ''}</div>
  <div class="graph-stage">${scene(m)}
@@ -737,7 +743,7 @@ function show(mode, id, question = '') {
   U.gMode = mode;
   U.gLayer = '';
   U.gTransform = null;
-  U.gFocus = mode === 'flow' && !!question;
+  U.gFocus = mode === 'flow' && Boolean(question || decisionObject(id));
   U.questionId = question;
   if (U.atlas) U.atlas.big = false;
   navigate('graph');
@@ -766,7 +772,7 @@ act({
     show(mode, target || U.gSelected, target ? U.questionId : '');
   },
   gPick: (id) => {
-    if (!ag().objects[id]) return;
+    if (!subject(id)) return;
     close();
     if (!canTrace(id) && U.gMode !== 'project') return showAtlas(id);
     if (U.gMode === 'project' && !availableCases().some(([key]) => key === id)) return showAtlas(id);
@@ -792,10 +798,13 @@ act({
   gModules: () =>
     modal(
       '项目选版',
-      `<p>本项目固定使用以下定义与业务方法。后续评审不会自动替换当前选版。</p><div class="vstack">${Object.entries(
+      `${projectVersion()}<p>本项目固定使用以下定义与业务方法。后续评审不会自动替换当前选版。</p><div class="vstack">${Object.entries(
         ag().modules
       )
-        .map(([k, v]) => `<div class="pushrow"><b>${esc(k)}</b>${pill(v, 'blue')}</div>`)
+        .map(
+          ([k, v]) =>
+            `<div class="pushrow"><b>${esc(U.s.selection.ontology?.modules[k]?.name || k)}</b>${pill(v, 'blue')}</div>`
+        )
         .join('')}${Object.entries(ag().methods)
         .map(([k, v]) => defButton('method', k, v.title + ' · ' + v.version))
         .join('')}${tip(U.s.guidance || '项目通过 Ko-wiki 候选或锁定版本加载。')}</div>`
@@ -815,7 +824,7 @@ U.inputs['graph-query'] = (t) => {
         k +
         JSON.stringify(v) +
         Object.values(ag().methods)
-          .filter((m) => m.applies_to?.includes(k))
+          .filter((m) => bindings(m).includes(k))
           .map((m) => m.title)
       )
         .toLowerCase()
@@ -828,7 +837,7 @@ U.inputs['graph-query'] = (t) => {
       .slice(0, 45)
       .map(
         ([k, v]) =>
-          `<button data-act="gPick" data-arg="${esc(k)}">${ic(v.role === 'decision' ? 'target' : 'cube', 15)}<span>${esc(nameOf(k))}</span></button>`
+          `<button data-act="gPick" data-arg="${esc(k)}">${ic(decisionObject(k) ? 'target' : 'cube', 15)}<span>${esc(nameOf(k))}</span></button>`
       )
       .join('') || '<p>没有找到对象</p>';
 };

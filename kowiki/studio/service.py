@@ -94,6 +94,8 @@ def state(store, s, actor):
         model=can_use_model,
         modelName=assistant.model_name() if can_use_model else None,
     )
+    if s.get("upgradedFrom") and actor.allows(s["upgradedFrom"]["project"]):
+        public["upgradedFrom"] = {k: s["upgradedFrom"][k] for k in ("project", "rev", "version")}
     public["controls"] = scenarios.controls(s, public["facts"])
     if actor.role == "viewer" and not s["demo"]:
         public["messages"] = []

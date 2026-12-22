@@ -1,92 +1,140 @@
-// Object cards show declared properties and direct bindings only. Read/write
-// dependencies, action criteria and applicable methods belong to a decision.
+// The overview groups by module, then follows adjacent objects. These groups
+// are navigation only: they add neither objects nor links to a definition.
 import { esc, ic } from './ui.js';
-import { object, label, distinct, graphData, linkName } from './definitions.js';
-import { projection, running, statusLabel } from './projection.js';
+import { object, label, graphData, linkName } from './definitions.js';
+import { running, statusLabel } from './projection.js';
 
-export function cardColumns(groups, count, w, h) {
-  if (!count) return [];
-  // A narrow phone can scroll vertically. A short tablet canvas gains more
-  // readable type by fitting three columns instead of shrinking six rows.
-  const twoColumns = w < 480 && (count <= 4 || w < 365 || h >= 110 * Math.ceil(count / 2));
-  const capacity = Math.max(3, Math.floor(w / 155));
-  const n = Math.min(
-    count,
-    twoColumns ? 2 : Math.min(capacity, Math.max(3, Math.ceil(Math.sqrt((count * w) / h))))
-  );
-  const rows = Math.ceil(count / n);
-  if (groups.length <= n && groups.length >= Math.min(count, 3) && groups.every((col) => col.length <= rows))
-    return groups;
-  const ids = groups.flat();
-  // Keep the objects that own decisions together if a full middle column fits.
-  const anchors = new Set([...projection().tasks.values()].map((t) => t.id));
-  const ordinary = ids.filter((id) => !anchors.has(id));
-  const decisions = ids.filter((id) => anchors.has(id));
-  const separate = n >= 3 && decisions.length === rows;
-  const remaining = separate ? ordinary : ids;
-  if (separate) {
-    const tasks = [...projection().tasks.values()];
-    const reads = new Set(tasks.flatMap((t) => t.reads));
-    const writes = new Set(tasks.flatMap((t) => t.writes));
-    for (const l of Object.values(graphData().links))
-      if (l.role === 'output' && !reads.has(l.to)) writes.add(l.to);
-    // Keep first-order inputs close to the anchor column, followed by its results.
-    const rank = (id) => (writes.has(id) ? 2 : reads.has(id) ? 1 : 0);
-    remaining.sort((a, b) => rank(a) - rank(b));
+export const pageSize = 9;
+let source, index;
+export function clusters() {
+  const graph = graphData();
+  if (source === graph) return index;
+  const ids = Object.keys(graph.objects);
+  const adjacent = new Map(ids.map((k) => [k, new Set()]));
+  const links = Object.values(graph.links);
+  if (ids.length <= pageSize) return [];
+  for (const l of links) {
+    adjacent.get(l.from)?.add(l.to);
+    adjacent.get(l.to)?.add(l.from);
   }
-  const total = separate ? n - 1 : n;
-  const cols = Array.from({ length: total }, (_, i) =>
-    remaining.slice(
-      Math.round((i * remaining.length) / total),
-      Math.round(((i + 1) * remaining.length) / total)
-    )
-  );
-  if (separate) cols.splice(Math.floor(n / 2), 0, decisions);
-  return cols;
+  const modules = new Map(),
+    groups = [],
+    member = new Map();
+  for (const k of ids) {
+    const name = k.split('.')[0];
+    if (!modules.has(name)) modules.set(name, []);
+    modules.get(name).push(k);
+  }
+  for (const [name, keys] of modules) {
+    const order = keys.sort((a, b) => adjacent.get(b).size - adjacent.get(a).size);
+    const remaining = new Set(order);
+    // Start each neighbourhood at its best-connected remaining object.
+    let cursor = 0;
+    while (remaining.size) {
+      const members = [];
+      while (members.length < pageSize && remaining.size) {
+        while (!remaining.has(order[cursor])) cursor++;
+        const queue = new Set([order[cursor]]);
+        for (const k of queue) {
+          remaining.delete(k);
+          members.push(k);
+          if (members.length >= pageSize) break;
+          for (const v of adjacent.get(k)) if (remaining.has(v)) queue.add(v);
+        }
+      }
+      const first = members[0];
+      const group = { id: first, name, members, internal: 0, external: 0 };
+      groups.push(group);
+      for (const k of members) member.set(k, group);
+    }
+  }
+  for (const l of links) {
+    const a = member.get(l.from),
+      b = member.get(l.to);
+    if (!a || !b) continue;
+    if (a === b) a.internal++;
+    else {
+      a.external++;
+      b.external++;
+    }
+  }
+  source = graph;
+  index = groups;
+  return index;
 }
 
-export function objectLayout(cols, w, h, peers) {
-  const positions = new Map();
-  const tasks = new Map();
-  for (const t of projection().tasks.values()) {
-    if (!tasks.has(t.id)) tasks.set(t.id, []);
-    tasks.get(t.id).push(t);
+// The grid is bounded by pageSize. Prefer adjacent cells, with a small
+// directional penalty. Swaps never change data order outside the canvas.
+function cellsFor(ids, edges, cols, rows) {
+  const slots = Array.from({ length: cols * rows }, (_, i) => ({ col: i % cols, row: Math.floor(i / cols) }));
+  const links = edges.map(([, l]) => [ids.indexOf(l.from), ids.indexOf(l.to)]);
+  function cost(order) {
+    let sum = 0;
+    for (const [from, to] of links) {
+      const a = order[from],
+        b = order[to];
+      const dx = b.col - a.col,
+        dy = b.row - a.row;
+      sum += 5 * (dx * dx + dy * dy) + (dx && dy ? 5 : 0) + (dx < 0 || (!dx && dy < 0) ? 1 : 0);
+    }
+    return sum;
   }
-  const rows = Math.max(1, ...cols.map((c) => c.length));
-  const width = Math.max(w, cols.length * 148 + 8);
-  const height = Math.max(h, rows * 126 + 8);
-  const dx = (width - 8) / Math.max(1, cols.length);
-  const dy = (height - 8) / rows;
-  const cardWidth = Math.min(206, Math.floor(dx - Math.max(24, dx * 0.17)));
-  for (const [i, col] of cols.entries())
-    col.forEach((id, j) => {
-      const o = object(id);
-      const props = Object.entries(o.properties || {}).map(([k, v]) => v.label || k);
-      const actions = distinct(o.actions || []).length;
-      const functions = distinct(o.functions || []).length;
-      const choices = tasks.get(id) || [];
-      const degree = peers.get(id).length;
-      const cardHeight = 62 + (actions || functions ? 22 : 0) + (choices.length ? 26 : 0);
-      // Shared gutters are kept clear for links that span more than one column.
-      const row =
-        col.length === 1 ? Math.floor((rows - 1) / 2) : Math.round((j * (rows - 1)) / (col.length - 1));
-      positions.set(id, {
-        x: Math.round(4 + (i + 0.5) * dx),
-        y: Math.round(4 + (row + 0.5) * dy),
-        dx,
-        dy,
-        col: i,
-        row,
-        rows,
-        w: cardWidth,
-        h: cardHeight,
-        props,
-        actions,
-        functions,
-        choices,
-        degree,
-      });
+  let best = slots,
+    score = Infinity;
+  for (let i = 0; i < Math.min(6, ids.length); i++) {
+    const current = slots.slice(i).concat(slots.slice(0, i));
+    let penalty = cost(current);
+    for (let n = 0; n < slots.length; n++) {
+      let changed = false;
+      for (let l = 0; l < ids.length; l++)
+        for (let r = l + 1; r < slots.length; r++) {
+          [current[l], current[r]] = [current[r], current[l]];
+          const next = cost(current);
+          if (next < penalty) {
+            penalty = next;
+            changed = true;
+          } else [current[l], current[r]] = [current[r], current[l]];
+        }
+      if (!changed) break;
+    }
+    if (penalty < score) {
+      score = penalty;
+      best = current;
+    }
+  }
+  return best;
+}
+export function objectLayout(ids, edges, w, h) {
+  const positions = new Map();
+  const n = ids.length;
+  const cols = Math.max(
+    1,
+    Math.min(n, n <= 4 && w < 720 ? 2 : n <= 6 && w < 460 ? 2 : n === 4 && w > 780 && h < 300 ? 4 : 3)
+  );
+  const rows = Math.max(1, Math.ceil(n / cols));
+  const width = Math.max(w, cols * 150 + 8),
+    height = Math.max(h, rows * 84 + 8);
+  const dx = (width - 12) / cols,
+    dy = (height - 6) / rows;
+  const cells = cellsFor(ids, edges, cols, rows);
+  const cardWidth = Math.floor(Math.min(192, dx - Math.max(24, dx * 0.25)));
+  ids.forEach((id, i) => {
+    const { col, row } = cells[i];
+    const props = Object.entries(object(id).properties || {}).map(([k, v]) => v.label || k);
+    positions.set(id, {
+      x: Math.round(6 + (col + 0.5) * dx),
+      y: Math.round(3 + (row + 0.5) * dy),
+      dx,
+      dy,
+      col,
+      row,
+      rows,
+      w: cardWidth,
+      h: 56,
+      props,
+      degree: edges.filter(([, l]) => l.from === id || l.to === id).length,
     });
+  });
   return { width, height, positions };
 }
 
@@ -138,49 +186,25 @@ const fit = (str, limit) => {
 };
 
 export function objectCard(k, p, state, pressed) {
-  const { w, h, choices, props, degree, actions, functions } = p;
+  const { w, h, props, degree } = p;
   const name = label(k);
-  const choose = choices.length === 1;
-  const title = fit(name, (w - 31) / (w >= 136 ? 14 : 13));
-  const info = props.length
-    ? w >= 142
-      ? `${props.length} 属性 · ${props[0]}`
-      : `${props[0]}${props.length > 1 ? '等' + props.length + '项' : ''}`
-    : `${degree} 条关系`;
-  const summary = [
-    name,
-    props.length + ' 个属性',
-    ...props,
-    functions && functions + ' 个函数',
-    actions && actions + ' 个动作',
-    choices.length && (choose ? '展开决策 · ' + choices[0].name : '查看 ' + choices.length + ' 项决策'),
-    running() && statusLabel[state],
-  ]
+  const heading = fit(name, (w - 36) / (w >= 136 ? 14 : 13));
+  const summary = [name, props.length + ' 个属性', ...props, running() && statusLabel[state]]
     .filter(Boolean)
     .join(' · ');
+  const hint = props.length ? props.length + ' 属性 · ' + props[0] : degree + ' 条关系';
   const status = running() && ['manual', 'missing', 'conflict'].includes(state);
-  return `<g class="at-node lp-object ob-card ${w >= 136 ? 'ob-roomy' : ''} ${choices.length ? 'ob-decision' : ''}" data-type="objects" data-id="${esc(k)}"
-    data-act="${choose ? 'atExplore' : 'atPick'}" data-arg="${esc(k)}" role="button" tabindex="0" transform="translate(${p.x} ${p.y})"
+  return `<g class="at-node lp-object ob-card ${w >= 136 ? 'ob-roomy' : ''}" data-type="objects" data-id="${esc(k)}"
+    data-act="atPick" data-arg="${esc(k)}" role="button" tabindex="0" transform="translate(${p.x} ${p.y})"
     aria-pressed="${pressed}" aria-label="${esc('对象 · ' + summary)}">
     <title>${esc(summary)}</title>
     <g transform="translate(${-w / 2} ${-h / 2})">
-    <rect class="core" width="${w}" height="${h}" rx="10"/>
-    ${symbol('cube', 16, 9, 11)}
-    <text class="ob-name" x="28" y="24">${esc(title)}</text>
-    <text class="ob-props" x="10" y="46">${esc(fit(info, (w - 18) / 12))}</text>
-    ${functions ? `<g class="ob-functions">${symbol('fn', 14, 9, 56)}<text x="26" y="68">函数 ${functions}</text></g>` : ''}
-    ${actions ? `<g class="ob-actions" transform="translate(${functions ? Math.max(56, w / 2 - 2) : 0} 0)">${symbol('bolt', 14, 9, 56)}<text x="26" y="68">动作 ${actions}</text></g>` : ''}
-    ${
-      choices.length
-        ? `<g class="ob-open" transform="translate(0 ${h - 28})">
-      <path d="M1 0 H${w - 1} v18 q0 9 -9 9 H10 q-9 0 -9 -9 Z"/>
-      ${symbol('target', 14, 10, 6)}<text x="28" y="18">${choose ? '展开决策' : choices.length + ' 项决策'}</text>
-      ${symbol('right', 14, w - 23, 6)}</g>`
-        : ''
-    }
+    <rect class="core" width="${w}" height="${h}" rx="9"/>
+    ${symbol('cube', 16, 10, 10)}
+    <text class="ob-name" x="31" y="23">${esc(heading)}</text>
+    <text class="ob-props" x="11" y="43">${esc(fit(hint, (w - 24) / 12))}</text>
     ${status ? `<circle cx="${w - 3}" cy="3" r="5" class="lp-dot is-${state}"/>` : ''}
-    </g>
-  </g>`;
+    </g></g>`;
 }
 
 // Label a relationship only when there is room along the line. The full

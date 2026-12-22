@@ -537,6 +537,7 @@ function reviewEvidence() {
  ${s.witness ? line('score', '独立验收 · ' + s.witness.by, s.witness.why, link('step', '查阅', 4)) : ''}
  ${r && s.gates.validation ? metrics(r) : ''}</details>`;
 }
+import { versionStrip } from './version-center.js';
 export function release() {
   const s = space(),
     g = s.gates,
@@ -567,6 +568,7 @@ export function release() {
   return `<section class="card pad"><div class="release-title">${ic(done ? 'check' : 'lock', 30)}<div>
  <small>${e(s.team)}　·　v${e(s.version)}</small><h2>${e(s.name)}</h2></div>${pill(g.label, done ? 'green' : 'blue')}</div>
  <p class="prose">${e(text)}</p>
+ ${versionStrip(s.ontologyLock || s.submission?.ontology || s.plannedOntology, done ? '锁定本体' : s.submission ? '送审选版' : '拟引用本体')}
  ${s.lab ? notice('演练版只在本机演练团队生效，不能带入生产环境。', 'amber', 'lock') : ''}
  ${g.steps
    .slice(0, 5)

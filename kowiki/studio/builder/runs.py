@@ -97,6 +97,10 @@ def snapshot(s):
     }
     if s.get("delivery"):
         payload["delivery"] = deepcopy(s["delivery"])
+    if s.get("ontologySource"):
+        payload["ontologySource"] = deepcopy(s["ontologySource"])
+    if s.get("ontologyLock"):
+        payload.update(ontologyLock=deepcopy(s["ontologyLock"]), agentSpec=deepcopy(s["agentSpec"]))
     return payload
 
 
@@ -263,7 +267,7 @@ def _facts(p):
 
 def probe_from_sheet(p, source):
     """Translate reviewer-authored XLSX labels into native engine cases."""
-    graph, agent = model.definition_views(p)
+    graph, agent = model.reference_views(p)
 
     def lookup(mapping, value):
         hits = [key for key, label in mapping.items() if label == value or key == value]
@@ -284,7 +288,9 @@ def probe_from_sheet(p, source):
             if not any(x is not None for x in cells):
                 continue
             r = dict(zip(table[0], cells))
-            case = {"critical": True, "label": r["用例"], "object": lookup(objs, r["对象"])}
+            # Accept the SDK v1 column name in previously exported workbooks.
+            ref = r.get("决策事项", r.get("对象或决策", r.get("对象")))
+            case = {"critical": True, "label": r["用例"], "object": lookup(objs, ref)}
             if sheet == "定义":
                 case["kind"] = "object"
                 if r.get("属性"):
@@ -300,7 +306,7 @@ def probe_from_sheet(p, source):
                 case.update(
                     kind="link",
                     start=case["object"],
-                    end=lookup(objs, r["关联对象"]),
+                    end=lookup(objs, r.get("关联对象或决策", r.get("关联对象"))),
                     role="input" if r["用途"] == "输入" else "output",
                 )
             if sheet == "业务问题":
@@ -313,7 +319,7 @@ def probe_from_sheet(p, source):
                 inputs = {
                     lookup(fields, key): parse(value)
                     for key, value in r.items()
-                    if key not in ("对象", "用例", "结果项", "期望") and value is not None
+                    if key not in ("对象", "决策事项", "用例", "结果项", "期望") and value is not None
                 }
                 require(r.get("期望") is not None, "缺失期望请显式填入待核")
                 case.update(
@@ -337,9 +343,9 @@ def probe_template(p):
     book.remove(book.active)
     for name, header in [
         ("定义", ["用例", "对象", "属性", "单位"]),
-        ("关系", ["用例", "对象", "用途", "关联对象"]),
-        ("业务问题", ["用例", "对象", "问题"]),
-        ("行为回放", ["用例", "对象", "结果项", "期望", *[f["label"] for f in p["fields"].values()]]),
+        ("关系", ["用例", "对象或决策", "用途", "关联对象或决策"]),
+        ("业务问题", ["用例", "对象或决策", "问题"]),
+        ("行为回放", ["用例", "决策事项", "结果项", "期望", *[f["label"] for f in p["fields"].values()]]),
         ("填写说明", ["内容", "名称", "代号"]),
     ]:
         sheet = book.create_sheet(name)
@@ -350,12 +356,13 @@ def probe_template(p):
             c.fill = PatternFill("solid", fgColor="204F9C")
             c.font = Font(bold=True, color="FFFFFF")
             sheet.column_dimensions[get_column_letter(i)].width = 34 if i < 4 else 20
-    sheet.append(["关系", "决策对象为起点，用途填输入或输出"])
+    sheet.append(["关系", "决策事项为起点，用途填输入或输出"])
     sheet.append(["回放", "为每个决策提供一组只改一个输入的对照"])
     sheet.append(["回放", "无关留空，刻意缺失填空值，期望未知填待核"])
     graph, agent = model.definition_views(p)
     for tag, values in (
         ("对象", graph["objects"]),
+        ("决策事项", agent["decisions"]),
         ("问题", agent["questions"]),
         ("结果", {k: {"label": v} for k, v in _facts(p).items()}),
     ):
@@ -481,6 +488,7 @@ def issue_ok(s, issue):
 
 
 def release_project(store, payload, b, actor):
+    require(payload.get("ontologyLock"), "旧版 Agent 没有本体锁，请完成新版本的评审与发布")
     files_in = b.get("inputs")
     require(isinstance(files_in, list) and 1 <= len(files_in) <= 24, "请选择新项目输入表")
     p = generate(

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 from ... import registry
 from ...ontology import qualify, require
 from ...sources import fingerprint
-from .. import applications, bindings, interviews, model, publication
+from .. import applications, bindings, center, interviews, model, publication
 from ..store import now, short, uid
 from .study import TYPES
 
@@ -135,13 +137,47 @@ def connect(store, s, kind):
     choices = {a["id"]: a for a in offerings()}
     require(kind in choices, "宿主未提供该组件")
     s["connector"] = choices[kind]
+    s["ontologySource"] = None
     app = provider(s)
-    p = app.init(store, s["id"], s["name"], demo=False)
+    p = model.editable_template(app.init(store, s["id"], s["name"], demo=False))
     s["items"] = _cards(p, app)
     s["intake"] = intake(p)
     s["componentHash"] = fingerprint([s["items"], s["intake"]])
     s["delivery"] = publication.defaults(app.delivery.presentation)
     s["deliveryReview"] = None
+
+
+def reference(store, draft, release):
+    """Seed compatible component cards from a reviewed ontology, not another Agent's reasoning."""
+    require(
+        release.get("ontologyLock")
+        and release["team"] == draft["team"]
+        and release["lab"] == draft["lab"]
+        and release["connector"]["id"] == draft["connector"]["id"]
+        and release["componentHash"] == draft["componentHash"],
+        "请选用同一团队、同一交付组件的已发布本体",
+    )
+    lock = release["ontologyLock"]
+    with store.connection() as db:
+        modules = center.resolve(db, release, lock)
+    objects = {owner + "." + k for owner, m in modules.items() for k in m["objects"]}
+    for key, card in release["items"].items():
+        kind = card["kind"]
+        if kind == "relation":
+            if card["start"] not in objects or card["target"] not in objects:
+                continue
+        elif kind not in ("object", "function", "action", "option"):
+            continue
+        # Options describe the plug-in binding (including the fields read by functions).
+        draft["items"][key] = deepcopy(card)
+    compiled = assemble(store, draft, draft["id"], draft["name"])
+    require(compiled["selection"]["ontology"] == lock, "这些模块依赖其他决策或组件，请核对后再选用")
+    draft["ontologySource"] = {
+        "id": release["id"],
+        "version": release["version"],
+        "name": release["name"],
+        "ontology": lock,
+    }
 
 
 def intake(p):
@@ -220,7 +256,9 @@ def proposed(s, b, old=None):
         }
     if kind in ("object", "decision"):
         card.update(
-            identity=short(b.get("identity", ""), 280, empty=True),
+            identity=(old or {}).get("identity", "")
+            if kind == "decision"
+            else short(b.get("identity", ""), 280, empty=True),
             properties=_props(b.get("properties", []), (old or {}).get("properties", [])),
         )
     elif kind != "guidance":
@@ -243,7 +281,7 @@ def interview(s, b, actor):
     target = b["target"]
     require(
         any(x["kind"] == "decision" and x["key"] == target for x in s["items"].values()),
-        "访谈需要关联决策对象",
+        "访谈需要关联决策事项",
     )
     row = {
         "id": uid("interview"),
@@ -268,7 +306,9 @@ def choices(s):
 def assemble(store, s, pid, name):
     """Compile a fresh project from the reviewed business definition, never from a trial."""
     app = provider(s)
-    p = app.init(store, pid, name, demo=False)
+    p = model.separate_decisions(app.init(store, pid, name, demo=False))
+    template = deepcopy(p["modules"])
+    model.editable_template(p)
     require(not p["docs"] and not p["checks"], "交付组件必须从空白业务项目起步")
     base = _cards(p, app)
     require(fingerprint([base, intake(p)]) == s["componentHash"], "交付组件内容改变，请加载原版本")
@@ -362,16 +402,21 @@ def assemble(store, s, pid, name):
     w = app.delivery.workshop
     if w.configure:
         w.configure(p, choices(s))
-    model.catalog(p)
+    model.separate_decisions(p)
     p.update(demo=s["lab"], application=app.pin())
     p["selection"].update(
         agent=s["id"],
         version=s["version"],
         definition=fingerprint(s["items"]),
         workshop=w.version,
+        methods={k: v["version"] for k, v in p["methods"].items()},
         options=choices(s),
     )
     publication.activate(p, s.get("delivery"))
+    with store.connection() as db:
+        lock = center.plan(db, s, p, template)
+    model.catalog(p)
+    p["selection"].update(agentName=s["name"], team=s["team"], ontology=lock)
     p["announcement"] = (
         ("合成演练 · " if s["lab"] else "")
         + s["name"]

@@ -1,3 +1,4 @@
+import { subject, flowData } from './definitions.js';
 // A projection over a specific work revision. These edges must never alter ontology definitions.
 import { U, act, esc, btn, pill, modal, opts, cut, display, words, tip } from './ui.js';
 import { evidenceLink } from './sources.js';
@@ -5,7 +6,7 @@ import { isDecision } from './definitions.js';
 
 const facts = () => U.s.facts;
 const value = (f) => display(f.value) + (f.value == null ? '' : f.unit || '');
-const names = (id) => U.s.graph.objects[id]?.label || id.split('.').at(-1);
+const names = (id) => subject(id)?.label || id.split('.').at(-1);
 // Preserve an explicit question when several answers share one object. Older
 // templates record object-level evidence and have no per-question record ids.
 export function caseFacts(id, question = U.questionId) {
@@ -20,9 +21,9 @@ export function caseFacts(id, question = U.questionId) {
   return rows.filter(([, v]) => v.question === question);
 }
 export const availableCases = () =>
-  Object.entries(U.s.graph.objects)
+  Object.entries(flowData().nodes)
     .filter(([k]) => caseFacts(k, '').length)
-    .sort(([, a], [, b]) => Number(b.role === 'decision') - Number(a.role === 'decision'))
+    .sort(([a], [b]) => Number(isDecision(b)) - Number(isDecision(a)))
     .map(([k]) => [k, names(k)]);
 
 export function projectTools() {
@@ -73,7 +74,8 @@ export function instance(showValues = true) {
       ? historical
         ? visible.length + ' 处摘录'
         : visible.length + ' 项结果 · r' + U.s.rev
-      : Object.keys(U.s.graph.objects[id]?.properties || {}).length + ' 个属性',
+      : Object.keys(subject(id)?.properties || subject(id)?.results || {}).length +
+        (subject(id)?.results ? ' 个结果字段' : ' 个属性'),
   });
   const metrics = Array.from(incoming).filter((k) => facts()[k].kind === 'input');
   for (const k of metrics) {

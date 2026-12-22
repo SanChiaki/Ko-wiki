@@ -1,3 +1,4 @@
+import { subject, flowData } from './definitions.js';
 import {
   U,
   $,
@@ -55,9 +56,9 @@ const categories = {
   pending: '待确认',
 };
 const verdicts = { ok: '确认原文', fixed: '修正', removed: '排除原说法', added: '专家补充' };
-const nameOf = (id) => U.s.graph.objects[id]?.label || id;
+const nameOf = (id) => subject(id)?.label || id;
 const options = () =>
-  Object.entries(U.s.graph.objects)
+  Object.entries(flowData().nodes)
     .filter(([k]) => isDecision(k))
     .map(([k, v]) => [k, v.label || k]);
 const current = () => U.s.conversations.find((c) => c.id === U.thread);
@@ -99,8 +100,8 @@ function newThread(id, ev) {
     '发起专家访谈',
     `<form class="vform" data-form="beginInterview">
  ${id && !valid ? tip('当前选择为业务对象，请指定此次访谈关联的决策点。', 'warn') : ''}
- ${label('决策对象', `<select name="object" required>${opts([['', '选择决策对象'], ...ledger], valid ? id : ledger[0][0])}</select>`)}
- ${label('主题', '<input name="title" maxlength="120" placeholder="默认采用决策对象名">')}
+ ${label('决策事项', `<select name="object" required>${opts([['', '选择决策事项'], ...ledger], valid ? id : ledger[0][0])}</select>`)}
+ ${label('主题', '<input name="title" maxlength="120" placeholder="默认采用决策事项名">')}
  ${label('用于核对的原文', `<select id="interview-doc" name="ref">${opts([['', '从本体定义开始'], ...refs.map((d) => [d.ref, d.name + ' · ' + d.ref])], ref)}</select>`)}
  <div id="interview-location" ${ref ? '' : 'hidden'}>${label('位置', `<input name="location" value="${esc(ref ? ev.location : '')}" placeholder="例如 工作表!C2、slide:3 或 line:1">`)}</div>
  ${tip('系统按当前定义和原文列出待核草稿。专家逐条校正，未确认的内容暂存于访谈。')}
@@ -227,7 +228,9 @@ function reviewBlock(c) {
     else tools = tip('等待另一位有权限的审核人评审。');
   }
   if (c.status === 'approved')
-    tools = `${tip('业务方法已通过评审。采用后，项目会固定使用此版本，已有数值函数保持原样。')}${reviewer() ? btn('doraActivate', '采用到当前项目', 'check', 'primary', c.id) : ''}`;
+    tools = U.s.selection.ontology
+      ? tip('原项目保持当前发布版。请由专家在构建向导的新版草稿中复核这份方法，重新验收后发布。')
+      : `${tip('业务方法已通过评审。采用后，项目会固定使用此版本，已有数值函数保持原样。')}${reviewer() ? btn('doraActivate', '采用到当前项目', 'check', 'primary', c.id) : ''}`;
   if (c.status === 'active')
     tools = `${tip('项目已采用 v' + c.version + '，下次生成会带入已审核的业务方法。可在对话中询问“本次采用哪些业务方法”。', 'good')}<div class="actions">${btn('nav', '回到工作台', 'layout', '', 'work')}${btn('nav', '重新评测', 'score', '', 'report')}${btn('graphDefinition', '查看已选业务方法', 'book', '', 'method:' + c.release)}</div>`;
   return `<div class="dora-work vstack">

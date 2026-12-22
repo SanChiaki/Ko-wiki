@@ -15,6 +15,8 @@ import {
   linkName,
   linksOf,
   object as obj,
+  judgements,
+  subject,
   objectForPath,
   questionTarget,
   title,
@@ -55,12 +57,16 @@ const getA = () =>
     y: 0,
   });
 const types = {
-  ...concepts,
-  methods: decisionItems.methods,
+  goal: ['交付目标', 'target'],
   decisions: ['决策事项', 'target'],
-  goal: ['业务目标', 'target'],
+  objects: concepts.objects,
+  links: concepts.links,
+  ...decisionItems,
 };
-const treeOpen = (type) => type === 'objects' || (type === getA().tab && type !== 'goal');
+const treeOpen = (type) =>
+  type === 'objects' ||
+  (type === 'decisions' && projection().tasks.size <= 6) ||
+  (type === getA().tab && type !== 'goal');
 const short = (s, n) => cut(String(s || ''), n);
 const icon = (type, size = 15) => `<i class="ont-${type} at-icon">${ic(types[type][1], size)}</i>`;
 const kind = (type) => `<span class="ont-${type} at-kind">${icon(type)}${types[type][0]}</span>`;
@@ -124,12 +130,14 @@ function row(type, k, v) {
     ...fields,
     description(v),
     v.topic,
+    isTask && v.id,
+    ...(isTask ? Object.entries(subject(v.id)?.results || {}).flatMap(([id, f]) => [id, f.label]) : []),
     v.q?.question,
     v.q?.acceptance,
   ].join(' ');
   return `<button data-act="${action}" data-arg="${esc(arg)}" data-filter="${esc(match)}" title="${esc(name + ' · ' + (link ? hint : k))}" class="at-tree-btn ${chosen ? 'chosen' : ''}" aria-pressed="${chosen}">${icon(type, 14)}
  <span>${esc(name)}${link ? `<small>${esc(hint)}</small>` : ''}</span>
- ${U.graphHost?.marker(type, k) || ''}${hint && !link ? `<small>${esc(hint)}</small>` : isTask && running() ? chip(v.run.status) : ''}</button>`;
+ ${U.graphHost?.marker(type, isTask ? v.id : k) || ''}${hint && !link ? `<small>${esc(hint)}</small>` : isTask && running() ? chip(v.run.status) : ''}</button>`;
 }
 function tree(drawer = false) {
   const a = getA();
@@ -142,7 +150,8 @@ function tree(drawer = false) {
           : Object.entries(data()[type]);
     const sorted = new Map();
     for (const [k, v] of entries) {
-      const group = type === 'decisions' ? v.topic : '';
+      const group =
+        type === 'decisions' ? v.topic : type === 'objects' && entries.length > 9 ? k.split('.')[0] : '';
       if (!sorted.has(group)) sorted.set(group, []);
       sorted.get(group).push(row(type, k, v));
     }
@@ -180,7 +189,16 @@ function meta() {
  ${keys.map(([id, degree]) => `<button class="at-branch" data-act="atPick" data-arg="${esc(id)}">${icon('objects')}<span>${esc(label(id))}</span><small>${degree} 条关系</small>${ic('right', 14)}</button>`).join('')}</section>`
      : ''
  }
- ${items.length ? `<section><h3>${running() ? '本次结果' : '决策事项'}<small>${items.length}</small></h3>${items.map((t) => taskButton(t)).join('')}</section>` : ''}
+ ${
+   items.length
+     ? `<section><h3>${running() ? '本次结果' : '决策事项'}<small>${items.length}</small></h3>${items
+         .slice(0, 6)
+         .map((t) => taskButton(t))
+         .join(
+           ''
+         )}${items.length > 6 ? btn('atShelf', '查看全部决策', 'target', 'slim plain', 'decisions') : ''}</section>`
+     : ''
+ }
  ${running() ? `<section><h3>待核与冲突</h3>${issues.length ? factList(issues) : '<p>没有标为待核或冲突的结果。</p>'}</section>` : ''}
  ${origin('')}`;
 }
@@ -235,7 +253,7 @@ export function runFacts(task) {
  </section>`;
 }
 function taskDetail(t) {
-  const v = obj(t.id);
+  const v = subject(t.id);
   const impl = capabilities
     .filter((k) => t[k].length)
     .map(
@@ -246,7 +264,7 @@ function taskDetail(t) {
   return `<div class="at-ins-head"><div class="inline">${kind('decisions')}${running() ? chip(t.run.status) : t.topic ? pill(t.topic) : ''}</div><h2>${esc(t.name)}</h2>
  ${t.q ? `<div class="lp-question"><small>业务问题</small><b>${esc(t.q.question)}</b></div>` : ''}
  <div class="at-tools">${btn('openFlow', running() ? '查看本次决策' : '查看决策流', 'flow', 'slim primary', t.id)}${U.s.controls?.[t.id] ? btn('trial', '试算', 'swap', 'slim', t.id) : ''}${U.graphHost ? '' : btn('askObject', '发起访谈', 'interview', 'slim', t.id)}</div></div>
- ${U.graphHost?.tools('objects', t.id) || ''}
+ ${U.graphHost?.tools(obj(t.id) ? 'objects' : 'decisions', t.id) || ''}
  ${running() ? runFacts(t) : ''}
  ${t.q?.acceptance ? `<section><h3>验收要求</h3><p>${esc(t.q.acceptance)}</p></section>` : ''}
  ${v.description ? `<section><h3>判断依据</h3><p>${esc(v.description)}</p></section>` : ''}
@@ -254,7 +272,20 @@ function taskDetail(t) {
  ${impl}
  <section><h3>读取对象</h3><div class="at-tags">${listButtons(t.reads) || '<small>未声明</small>'}</div>
  <h3>影响对象</h3><div class="at-tags">${listButtons(t.writes) || '<small>未声明</small>'}</div>
- <h3>关联定义</h3><div class="at-tags">${listButtons([t.id])}</div></section>
+ ${obj(t.id) ? `<h3>关联对象</h3><div class="at-tags">${listButtons([t.id])}</div>` : ''}
+ ${t.upstream.length ? `<h3>前置决策</h3><div class="at-tags">${listButtons(t.upstream)}</div>` : ''}
+ ${t.downstream.length ? `<h3>后续决策</h3><div class="at-tags">${listButtons(t.downstream)}</div>` : ''}
+ </section>
+ ${
+   Object.keys(v.results || {}).length
+     ? `<section><h3>结果字段</h3>${Object.entries(v.results)
+         .map(
+           ([k, f]) =>
+             `<div class="at-field"><span>${esc(f.label || k)}</span><small>${esc(f.unit || f.type)}</small></div>`
+         )
+         .join('')}</section>`
+     : ''
+ }
  ${running() || U.graphHost?.noRun ? '' : btn('atRun', '查看本次运行', 'play', 'slim')}
  ${origin(t.id)}`;
 }
@@ -287,7 +318,7 @@ function features(id) {
 
   return `${affected.length ? `<button class="at-go" data-act="traceObject" data-arg="${esc(id)}">${ic('flow', 16)}影响 ${pageCount} 页 · ${affected.length} 个要素${ic('arrow', 14)}</button>` : ''}
  ${facts.length ? `<details ${facts.length <= 3 ? 'open' : ''}><summary>项目数据与判断 · ${facts.length}</summary>${facts.map(([k, f]) => `<button class="at-fact" data-act="openFact" data-arg="${esc(k)}"><small>${esc(short(f.label, 44))}</small><b>${esc(short(display(f.value) + (f.value != null ? f.unit || '' : ''), 76))}</b></button>`).join('')}</details>` : ''}
- ${declared.length ? `<details ${v.role !== 'decision' ? 'open' : ''}><summary>属性 · ${declared.length}</summary>${declared.map(([k, r]) => `<div class="at-field"><span title="${esc(k)}">${esc(r.label || k)}</span><small>${esc(r.unit || r.type || '未指定')}</small></div>`).join('')}</details>` : ''}
+ ${declared.length ? `<details open><summary>属性 · ${declared.length}</summary>${declared.map(([k, r]) => `<div class="at-field"><span title="${esc(k)}">${esc(r.label || k)}</span><small>${esc(r.unit || r.type || '未指定')}</small></div>`).join('')}</details>` : ''}
 `;
 }
 function fields(paths, source) {
@@ -299,7 +330,9 @@ function fields(paths, source) {
         owner === path
           ? label(path)
           : owner
-            ? label(owner) + ' · ' + (obj(owner).properties?.[key]?.label || key)
+            ? label(owner) +
+              ' · ' +
+              ((subject(owner).properties || subject(owner).results)?.[key]?.label || key)
             : path;
       return `<li title="${esc(path)}">${owner ? `<button class="lp-property" data-act="atPick" data-arg="${esc(owner)}">${esc(text)}</button>` : esc(text)}</li>`;
     })
@@ -313,7 +346,7 @@ function operationDetail(it) {
     : Object.keys(data().actions).filter((k) => data().actions[k].criteria?.includes(it.key));
   return `<div class="at-ins-head">${kind(it.tab)}
       <h2>${esc(title(v, it.key))}</h2><small>${esc(it.key)}</small>
-      <div class="at-tags">${it.owners.length ? listButtons(it.owners) : '<small>尚未绑定对象</small>'}</div>
+      <div class="at-tags">${it.owners.length ? listButtons(it.owners) : '<small>尚未关联对象或决策</small>'}</div>
     </div>
     ${U.graphHost?.tools(it.tab, it.key) || ''}
     ${capabilityRun(it)}
@@ -325,7 +358,7 @@ function operationDetail(it) {
     </section>
     <section class="at-rw">
       ${it.fields.length ? `<h3>读取属性${action && it.criteria.length ? '（含核验函数）' : ''}</h3>${fields(it.fields, it.key)}` : ''}
-      ${it.changed.length ? `<h3>${action ? '创建或写入' : '返回属性'}</h3>${fields(it.changed, it.key)}${!action ? '<p>函数返回计算值，写入应由动作声明。</p>' : ''}` : ''}
+      ${it.changed.length ? `<h3>${action ? '创建或写入' : it.writes.some((k) => judgements()[k]) ? '返回结果字段' : '返回属性'}</h3>${fields(it.changed, it.key)}${!action ? '<p>函数返回计算值，写入应由动作声明。</p>' : ''}` : ''}
       ${it.outputs.length ? `<h3>声明的输出名称</h3><div class="at-tags">${it.outputs.map((t) => pill(t, 'amber')).join('')}</div>` : ''}
       ${action && !it.changed.length ? '<p>此动作未声明创建或修改对象。</p>' : ''}
     </section>
@@ -376,7 +409,7 @@ function inspector(a, item) {
     })
     .join('');
   return `<div class="at-ins-head">
-     <div class="inline">${kind('objects')}${dec ? pill('承载决策', 'blue') : ''}</div>
+     <div class="inline">${kind('objects')}${dec ? pill('关联决策', 'blue') : ''}</div>
      <h2>${esc(label(id))}</h2><small>${esc(id)}</small>
      ${o.description ? `<p>${esc(o.description)}</p>` : ''}
      ${o.identity ? `<p>识别范围　${esc(o.identity)}</p>` : ''}
@@ -483,15 +516,17 @@ export function atlas() {
     return atlas();
   }
   const item = a.impl && resource(a.tab, a.impl);
+  const goal = U.s.agent?.goal || U.s.name;
+  const summary = goal.length > 32 ? goal.split(/[，。；]/)[0] : goal;
   return `<div class="atlas ${a.big ? 'is-wide' : ''}">
  ${tree()}<section class="at-center card">
  <div class="at-bar">
    ${ico('atBrowse', 'panel', '打开结构目录', '', 'at-browse')}
-   <b>${openTask(a) ? ic('target', 16) + '决策详情' : ic('graph', 16) + '对象与关系'}${running() ? ` · r${U.s.rev}` : ''}</b>
+   <b><button data-act="atGoal" class="lp-goal" title="${esc(U.s.agent?.goal || U.s.name)}">${ic('target', 17)}交付目标<span>${esc(summary)}</span></button></b>
    <div class="push"></div>
    ${a.big || U.graphHost ? scopeSwitch() : ''}
    ${current(a) ? btn('atDetails', '详情', '', 'slim at-details') + btn('atFocus', a.focus ? '显示全部' : '只看关联', 'filter', 'slim ' + (a.focus ? 'active' : '')) : ''}
-   ${openTask(a) ? btn('atReset', '返回全景', 'back', 'slim ob-back') : btn('atReset', '还原视角', 'refresh', 'slim plain')}
+   ${openTask(a) || a.cluster ? btn('atReset', '返回全景', 'back', 'slim ob-back') : btn('atReset', '还原视角', 'refresh', 'slim plain')}
    ${ico('atWide', a.big ? 'close' : 'zoom', a.big ? '退出大图' : '展开大图')}
  </div>
  <div class="at-stage">${ontologyMap(a)}</div>${legend(a)}
@@ -602,12 +637,13 @@ function select(id, tab = 'objects', key = '', question = '', focus = false) {
       ? key
       : question && projection().tasks.has(question)
         ? question
-        : previous && !previous.qid && previous[tab]?.includes(target)
+        : previous && !U.questionId && previous[tab]?.includes(target)
           ? previous.key
           : '';
-  const changed = focus !== a.focus || focus || !!context !== !!a.context;
+  const changed = focus !== a.focus || focus || context !== a.context || a.select !== id;
+  a.nearPage = a.edgePage = 0;
   Object.assign(a, {
-    select: obj(id) ? id : '',
+    select: subject(id) ? id : '',
     tab: id || target ? tab : 'goal',
     link: tab === 'links' ? key : '',
     impl: capabilities.includes(tab) ? key : '',
@@ -631,9 +667,16 @@ export function showAtlas(id, question = '') {
   a.z = 1;
   a.x = 0;
   a.y = 0;
-  const task = question ? projection().tasks.get(question) : null;
+  const task = question ? projection().tasks.get(question) : judgements()[id] ? taskFor(id) : null;
   if (task) return select(id, 'decisions', task.key, question);
+  if (judgements()[id]) return chooseDecision(id);
   select(id, 'objects', '', question);
+}
+function chooseDecision(id) {
+  const task = taskFor(id);
+  if (task) return U.handlers.atTask(task.key);
+  const options = [...projection().tasks.values()].filter((t) => t.id === id);
+  modal('选择决策事项', options.map((t) => taskButton(t)).join(''));
 }
 function contextFor(type, key) {
   const task = projection().tasks.get(U.questionId);
@@ -650,7 +693,46 @@ function unlock(tab, key) {
   return false;
 }
 act({
-  atGoal: () => select(''),
+  atGoal: () => U.handlers.atReset(),
+  atGroups: () => {
+    const a = getA();
+    a.cluster = '';
+    a.query = '';
+    fit();
+    select('');
+  },
+  atCluster: (key) => {
+    getA().cluster = key;
+    fit();
+    select('');
+  },
+  atEdges: (step) => {
+    const a = getA();
+    a.edgePage = Math.max(0, (a.edgePage || 0) + Number(step));
+    U.render();
+  },
+  atPage: (step) => {
+    const a = getA();
+    const key = !current(a) && !a.cluster && $('.lp-grouped') ? 'groupPage' : 'nearPage';
+    a[key] = Math.max(0, (a[key] || 0) + Number(step));
+    a.edgePage = 0;
+    fit();
+    U.render();
+  },
+  atShelf: (type) => {
+    const tree = $('.at-tree');
+    if (type === 'decisions' || !tree?.clientWidth) U.handlers.atBrowse();
+    const pane = $('#modal[open] .at-tree') || tree;
+    const section = pane?.querySelector(`[data-type="${type}"]`);
+    if (!section) return;
+    U.inputs['at-search']('');
+    if (type === 'decisions') {
+      for (const row of $$('.at-tree-section', pane)) row.open = false;
+    }
+    section.open = true;
+    section.scrollIntoView({ block: 'nearest' });
+    section.querySelector('button')?.focus({ preventScroll: true });
+  },
   atRun: () => U.handlers.gScope('run'),
   atTask: (key) => {
     const task = projection().tasks.get(key);
@@ -664,6 +746,7 @@ act({
   },
   atPick: (id) => {
     if (U.view !== 'graph') return showAtlas(id);
+    if (judgements()[id]) return chooseDecision(id);
     if (unlock('objects', id)) return;
     select(id, 'objects', '', contextFor('objects', id), !!id && getA().focus);
   },

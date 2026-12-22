@@ -40,7 +40,7 @@ const flag = (name, word, on) =>
 function describe(row) {
   if (row.op)
     return [row.page, reverse(get().ops, row.op), row.expected, row.unit].filter(Boolean).join(' · ');
-  const obj = keyOf(get().objects, row.object),
+  const obj = keyOf({ ...get().objects, ...get().decisions }, row.object),
     result = get().results.find((f) => f.id === row.result)?.label;
   return [
     kinds[row.kind] || '已有用例',
@@ -160,18 +160,20 @@ function scenario(result, row = {}) {
 }
 function probeFields(kind, row = {}) {
   const s = get(),
-    objects = listOf(s.objects);
+    objects = listOf(s.objects),
+    decisions = listOf(s.decisions),
+    targets = [...objects, ...decisions.map(([k, name]) => [k, '决策 · ' + name])];
   let more = '';
   if (kind === 'field') {
     more = `<div class="field-row"><div id="prop-choices">${select('field', '属性', [['', '请先选择对象']])}</div>${input('unit', '单位要求', '', '可选', 'maxlength="30"')}</div>`;
   } else if (kind === 'question') {
-    more = pick('question', '这个对象用于回答哪个问题？', listOf(s.questions));
+    more = pick('question', '对应哪个业务问题？', listOf(s.questions));
   } else if (kind === 'link') {
     more = `<div class="field-row">${
       select('role', '关系用途', [
         ['input', '读取输入'],
         ['output', '影响输出'],
-      ]) + pick('end', '关联对象', objects)
+      ]) + pick('end', '关联对象或决策', targets)
     }</div>`;
   } else if (kind === 'behavior') {
     more =
@@ -185,8 +187,8 @@ function probeFields(kind, row = {}) {
   return (
     pick(
       'testObject',
-      kind === 'link' ? '关系起点' : '对应对象',
-      kind === 'behavior' ? objects.filter(([k]) => s.objects[k].role === 'decision') : objects,
+      { link: '关系起点', behavior: '决策事项', question: '对应对象或决策' }[kind] || '对应对象',
+      kind === 'behavior' ? decisions : ['link', 'question'].includes(kind) ? targets : objects,
       row.object
     ) + more
   );
@@ -292,11 +294,7 @@ watch({
   testKind: (el) => ($('#capability').innerHTML = probeFields(el.value)),
   testObject: (el) => {
     if ($('#prop-choices'))
-      $('#prop-choices').innerHTML = pick(
-        'field',
-        '属性',
-        listOf(get().objects[el.value]?.properties || {})
-      );
+      $('#prop-choices').innerHTML = pick('field', '属性', listOf(get().objects[el.value]?.properties || {}));
   },
   result: (el) => {
     if ($('#scenario')) $('#scenario').innerHTML = scenario(el.value);

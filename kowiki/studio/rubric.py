@@ -10,7 +10,7 @@ from io import BytesIO
 
 from ..ontology import require
 from ..sources import same
-from .model import catalog, definition_views, facts, validate_value
+from .model import catalog, facts, reference_views, validate_value
 from .store import short
 
 COLUMNS = [
@@ -215,9 +215,7 @@ def workbook(rows, targets=None):
         guide.row_dimensions[guide.max_row].height = 30
     if targets is not None:
         guide.append(
-            [
-                "要素定位页用于查找受测件的内容和代号。请在要素表中独立填写预期与权重。表格单元格可用 #R行C列。"
-            ]
+            ["要素定位页用于查找受测件的内容和代号。请在要素表中独立填写预期与权重。表格单元格可用 #R行C列。"]
         )
         catalog = book.create_sheet("要素定位")
         catalog.append(
@@ -283,9 +281,7 @@ def _locations(rules, terms):
 
 def test_elements(rules, pages, traces):
     all_items = [x for p in pages for item in p["items"] for x in (item, *item.get("cells", []))]
-    by_page = {
-        p["number"]: [v for item in p["items"] for v in (item, *item.get("cells", []))] for p in pages
-    }
+    by_page = {p["number"]: [v for item in p["items"] for v in (item, *item.get("cells", []))] for p in pages}
     terms = {p["number"]: _page_terms(p) for p in pages}
     hits, groups = _locations(rules, terms)
     results = []
@@ -296,9 +292,7 @@ def test_elements(rules, pages, traces):
         pg = (
             [p for p in pages if p["number"] in candidates]
             if group
-            else [
-                p for p in pages if (str(p["number"]) == numstr if numstr.isdigit() else p["id"] == numstr)
-            ]
+            else [p for p in pages if (str(p["number"]) == numstr if numstr.isdigit() else p["id"] == numstr)]
         )
         matches = [
             el
@@ -465,7 +459,7 @@ class HeldOut:
 
 def run_probes(s, cases):
     cat = catalog(s)
-    _, agent = definition_views(s)
+    _, agent = reference_views(s)
     results = []
     for r in cases:
         t, obj = r["kind"], r.get("object")
@@ -549,7 +543,7 @@ def run_probes(s, cases):
                 )
                 require(
                     row.get("object") == obj and cat.objects[obj].get("role") == "decision",
-                    "行为与预期决策对象未绑定",
+                    "行为与预期决策事项未绑定",
                 )
                 from .model import ancestors
 

@@ -23,7 +23,7 @@ def find(s, key):
 
 def _draft(s, oid, evidence):
     """Suggest what to verify. A schema prompt is a guess, never a second expert."""
-    g, agent = model.definition_views(s)
+    g, agent = model.reference_views(s)
     obj = g["objects"][oid]
     labels = {k: v.get("label", k) for k, v in g["objects"].items()}
     qs = [
@@ -71,13 +71,13 @@ def _draft(s, oid, evidence):
 def start(store, s, body, actor):
     actor.check("expert")
     oid = short(body.get("object"), 140)
-    graph, agent = model.definition_views(s)
+    graph, agent = model.reference_views(s)
     obj = graph["objects"].get(oid)
     decision = any(
         q.get("decision") and model.question_object(key.split(".")[0], q) == oid
         for key, q in agent["questions"].items()
     )
-    require(obj and (obj.get("role") == "decision" or decision), "访谈须绑定已声明的决策事项或决策对象")
+    require(obj and (obj.get("role") == "decision" or decision), "访谈须绑定已声明的决策事项")
     title = short(body.get("title") or obj.get("label") or oid, 120)
     row = {
         "id": uid("interview"),
@@ -89,7 +89,7 @@ def start(store, s, body, actor):
         "answers": {},
         "log": [],
         "time": now(),
-        "base": fingerprint(s["modules"]),
+        "base": fingerprint(model.reference_modules(s)),
     }
     if body.get("ref"):
         require(
@@ -216,7 +216,7 @@ def update(store, s, body, actor):
             row["status"] = "returned"
             return "退回访谈提案"
         require(body.get("checked") is True, "请先检查业务范围、来源与脱敏")
-        require(row["base"] == fingerprint(s["modules"]), "本体已变，请重新确认适用范围")
+        require(row["base"] == fingerprint(model.reference_modules(s)), "本体已变，请重新确认适用范围")
         version = registry.version(body.get("version", "1.0.0"))
         md = row["proposal"]
         meta, content = registry.parse_document(md, True)
@@ -251,8 +251,11 @@ def update(store, s, body, actor):
         s["releases"].append(release)
         row.update(status="approved", release=key, version=version)
         return "审核通过 · 等待项目选版"
+    require(
+        not s["selection"].get("ontology"), "请将新方法提交到 Agent 新版复核。已发布版本不能在项目内改写。"
+    )
     require(op == "activate" and row["status"] == "approved", "只可采用已审核、尚未生效的业务方法")
-    require(row["base"] == fingerprint(s["modules"]), "适用定义已变，请重新评审")
+    require(row["base"] == fingerprint(model.reference_modules(s)), "适用定义已变，请重新评审")
     rel = next(r for r in s["releases"] if r["id"] == row["id"])
     key, m = rel["key"], rel["method"]
     require(fingerprint(m) == rel["sha"], "业务方法版本校验失败")

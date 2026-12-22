@@ -27,6 +27,8 @@ def signature(s):
             s["issues"],
             s["changes"],
             s["version"],
+            s.get("submission", {}).get("ontology"),
+            s.get("submission", {}).get("specHash"),
         ]
     )
 

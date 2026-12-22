@@ -1,3 +1,4 @@
+import { subject } from './definitions.js';
 import {
   U,
   $,
@@ -25,7 +26,7 @@ import { artwork, tokenItem } from './drawing.js';
 const traces = () => Object.values(U.s.trace);
 const fval = (v) => display(v.value) + (v.value == null ? '' : v.unit || '');
 const related = (k) => traces().filter((t) => t.path.includes(k));
-const objLabel = (k) => U.s.graph.objects[k]?.label || k;
+const objLabel = (k) => subject(k)?.label || k;
 const stateWord = (t) => (t.status === 'linked' ? '已关联' : words[t.status] || t.status);
 const rawTitle = (t) => t.value || t.endpoints.map((k) => U.s.trace[k]?.label).join(' → ') || t.label;
 function focus(t) {
@@ -121,7 +122,7 @@ function factPath(k) {
     v = f[k];
   const parents = v.parents?.map((x) => f[x]).filter(Boolean) || [];
   return `<article class="calc-step">
- <div class="pushrow"><div class="inline">${badge(v.kind)}<b>${esc(cut(v.label, 80))}</b></div>${v.object && U.s.graph.objects[v.object] ? btn('openObject', cut(objLabel(v.object), 18), 'graph', 'link slim', v.object) : ''}</div>
+ <div class="pushrow"><div class="inline">${badge(v.kind)}<b>${esc(cut(v.label, 80))}</b></div>${v.object && subject(v.object) ? btn('openObject', cut(objLabel(v.object), 18), 'graph', 'link slim', v.object) : ''}</div>
  ${parents.length ? `<div class="operand">${parents.map((p) => `<span>${esc(p.label)} <b>${esc(cut(fval(p), 35))}</b></span>`).join('')}</div>` : ''}
  ${v.formula ? `<div class="lp-formula">${esc(v.formula)}</div>` : ''}
  <p class="prose">${esc(v.logic || '按选定定义读取项目记录。')}</p>

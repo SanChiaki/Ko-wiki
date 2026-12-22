@@ -1,3 +1,4 @@
+import { pinText } from './version-center.js';
 import { delivery } from './build-delivery.js';
 import { U } from './ui.js';
 import { mountGraph, toGraph } from './build-graph.js';
@@ -58,7 +59,7 @@ const tint = (k) =>
   ({ decision: 'violet', method: 'green', function: 'green', option: 'amber' })[k] || 'blue';
 const cardTable = () => Object.values(space().items);
 const objects = () => cardTable().filter((x) => ['object', 'decision'].includes(x.kind));
-const targets = () => objects().map((x) => [x.key, x.title]);
+const targets = () => objects().map((x) => [x.key, x.kind === 'decision' ? '决策 · ' + x.title : x.title]);
 const objectName = (key) => finder(key)?.title || key || '没有关联对象';
 const kinds = () => Object.keys(names);
 const choiceText = (r) => r.options?.find(([v]) => v === r.value)?.[1] || r.value;
@@ -72,7 +73,7 @@ const described = (r) =>
       : r.target
         ? objectName(r.target)
         : r.properties?.length
-          ? r.properties.length + ' 项属性'
+          ? r.properties.length + (r.kind === 'decision' ? ' 个结果字段' : ' 项属性')
           : r.body || kindName(r.kind);
 const hintStatus = (h) =>
   !h.resolution
@@ -149,7 +150,7 @@ function detail(r, mini = false) {
  ${desc ? `<small>${e(desc.replace(' · undefined', ''))}</small>` : ''}
  ${r.kind === 'option' ? `<b class="choice">${e(choiceText(r))}</b>` : ''}
  <p class="prose">${e(r.body)}</p>
- ${props ? `<div class="scroll"><table class="props"><thead><tr><th>属性</th><th>类型与单位</th><th>说明</th></tr></thead><tbody>${props}</tbody></table></div>` : ''}
+ ${props ? `<div class="scroll"><table class="props"><thead><tr><th>${r.kind === 'decision' ? '结果字段' : '属性'}</th><th>类型与单位</th><th>说明</th></tr></thead><tbody>${props}</tbody></table></div>` : ''}
  ${r.reads?.length ? `<small>读取 ${e(r.reads.map((k) => attrName(r, k)).join('、'))}</small>` : ''}
  ${r.outputs?.length ? `<small>产出 ${e(r.outputs.join('、'))}</small>` : ''}
  ${!mini ? `<small>来自${r.origin === 'delivery' ? '交付组件' : '专家提炼'} · ${e(r.key)}</small>` : ''}</div>`;
@@ -311,7 +312,9 @@ function mapTodo() {
         .join('') +
       openInterviews() +
       line('eye', '待复核的修改', s.gates.changes + ' 项', small('k-tab', '查看修改', 'changes')) +
-      (s.selectable && expert() && B.index.offerings.length > 1 ? link('reselect', '重选交付组件') : '') +
+      (s.selectable && expert() && (B.index.offerings.length > 1 || publishedSets())
+        ? link('reselect', '重选交付组件')
+        : '') +
       (expert() && !r.done && s.gates.confirmable ? primary('k-confirm', '确认本版', '', 'check') : '')
   );
 }
@@ -323,12 +326,43 @@ function issueOnMap() {
   return B.step === 2 && B.tab === 'map' && issue && issue.status !== 'closed' ? B.mapIssue : '';
 }
 
+const availableSets = (kind) =>
+  B.index.releases.filter((r) => r.ontology && r.component === kind && r.team === space().team);
+function publishedSets() {
+  return B.index.offerings
+    .flatMap((a) =>
+      availableSets(a.id).map((r) =>
+        line(
+          'stack',
+          r.name + ' · Agent v' + r.version,
+          pinText(r.ontology),
+          btn('reference-set', '引用此版本', 'link', 'slim', r.id + '|' + r.version)
+        )
+      )
+    )
+    .join('');
+}
+function referenceSet(arg) {
+  const [id, version] = arg.split('|');
+  const r = B.index.releases.find((x) => x.id === id && x.version === version);
+  if (!r) return;
+  modal(
+    '引用本体版本',
+    notice(
+      '选用以下模块和计算选项。业务问题、决策、方法和交付定义由当前 Agent 单独核对，不会带入其他项目资料。'
+    ) +
+      `<h3>${e(r.name)} · v${e(version)}</h3><p>${e(pinText(r.ontology))}</p>
+  <p>引用后仍需试做和独立验收。修改模块将在发布时另存新版本。</p>
+  <div class="actions end">${btn('close', '取消')}${btn('reference-apply', '引用并核对', 'check', 'primary', arg)}</div>`
+  );
+}
 export function knowledge() {
   const s = space(),
     g = s.gates;
   if (!s.connector)
     return `<section class="card pad">${title('学习得到 ' + hints().length + ' 条候选', '先选用已接入的取数、计算和交付组件。系统会把组件自带定义与本次学习候选分开展示。')}
  ${B.index.offerings.map((a) => line('stack', a.label + ' · v' + a.version, a.description, expert() ? primary('connect', '选择组件', a.id, 'add') : '')).join('') || notice('宿主尚未注册可用的交付组件，请联系部署人员。', 'amber')}
+ ${expert() && publishedSets() ? `<h4>从本体中心复用</h4>${publishedSets()}` : ''}
  <h4>来自资料的候选</h4>${hints()
    .map((h) => line(names[h.kind], h.title, cut(h.body, 95), pill(kindName(h.kind), tint(h.kind))))
    .join('')}</section>`;
@@ -362,7 +396,8 @@ function propRow(p = {}) {
  }
  ${locked ? ic('lock', 15) : ico('prop-remove', 'trash', '移除属性')}</div>`;
 }
-const objectsSelect = (key, label, current) => select(key, label, [['', '选择对象'], ...targets()], current);
+const objectsSelect = (key, label, current) =>
+  select(key, label, [['', '选择对象或决策'], ...targets()], current);
 function relatedIssue(current) {
   const issues = Object.values(space().issues).filter((i) => i.status !== 'closed');
   return issues.length
@@ -386,6 +421,7 @@ function fields(kind, r = {}) {
   const l =
     {
       question: '验收条件',
+      decision: '判断依据与例外',
       method: '适用范围、判断依据与例外',
       guidance: '适用边界和例外',
       relation: '关系补充说明',
@@ -393,7 +429,8 @@ function fields(kind, r = {}) {
       function: '计算或核对逻辑',
     }[kind] || '业务含义';
   const isObj = ['object', 'decision'].includes(kind);
-  const target = kind === 'method' ? '适用对象' : kind === 'relation' ? '关联对象' : '关联到哪个对象？';
+  const target =
+    kind === 'method' ? '适用对象或决策' : kind === 'relation' ? '关联对象或决策' : '关联到哪个对象或决策？';
   return (
     input('title', t, r.title, '用专家熟悉的名称', 'required maxlength="180"') +
     (kind === 'relation'
@@ -421,8 +458,16 @@ function fields(kind, r = {}) {
       isObj || kind === 'relation' ? 'maxlength="5200"' : 'required maxlength="5200"'
     ) +
     (isObj
-      ? input('identity', '怎样区分两个实例？', r.identity, '例如，项目范围和对象编号', 'maxlength="280"') +
-        `<div class="headrow"><h3>属性</h3>${small('prop-add', '增加属性', '', 'add')}</div><div id="prop-list">${(r.properties || []).map(propRow).join('')}</div><small>锁图标表示交付组件已绑定该属性的类型与单位。</small>`
+      ? (kind === 'decision'
+          ? '<p>记录判断依据和要交付的结果。输入与影响通过关系关联。</p>'
+          : input(
+              'identity',
+              '怎样区分两个实例？',
+              r.identity,
+              '例如，项目范围和对象编号',
+              'maxlength="280"'
+            )) +
+        `<div class="headrow"><h3>${kind === 'decision' ? '结果字段' : '属性'}</h3>${small('prop-add', kind === 'decision' ? '增加结果字段' : '增加属性', '', 'add')}</div><div id="prop-list">${(r.properties || []).map(propRow).join('')}</div><small>锁图标表示交付组件已绑定该字段的类型与单位。</small>`
       : '') +
     (kind === 'action' && !r.key ? input('output', '动作产出', '', '本次产生的结果名称') : '') +
     (['function', 'action'].includes(kind)
@@ -658,10 +703,17 @@ handlers({
         'amber'
       ) +
         B.index.offerings
-          .filter((a) => a.id !== space().connector.id)
+          .filter((a) => a.id !== space().connector.id || space().ontologySource)
           .map((a) => line('stack', a.label, a.description, btn('connect', '换用此组件', 'swap', '', a.id)))
-          .join('')
+          .join('') +
+        publishedSets()
     ),
+  'reference-set': referenceSet,
+  'reference-apply': (arg) => {
+    const [id, version] = arg.split('|');
+    const r = B.index.releases.find((x) => x.id === id && x.version === version);
+    return update('connect', { kind: r.component, source: { id, version } }, () => toGraph());
+  },
   connect: (key) => update('connect', { kind: key }, () => toGraph()),
   'map-add': () => edit({ issue: issueOnMap() }),
   'map-todo': mapTodo,
