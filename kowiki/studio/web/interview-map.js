@@ -3,7 +3,8 @@
 import { U, act, btn, empty, esc, ic, modal, tabbar, tip } from './ui.js';
 import {
   graphData as data,
-  object as obj,
+  flowData,
+  subject as obj,
   label,
   title as getTitle,
   description,
@@ -16,7 +17,7 @@ function descriptor(a) {
   return { id: a.select, item: a.impl && implementation(a.tab, a.impl) };
 }
 const edges = () =>
-  Object.values(data().links)
+  Object.values(flowData().edges)
     .map((l) => ({
       a: l.role === 'input' ? l.to : l.from,
       b: l.role === 'input' ? l.from : l.to,
@@ -45,10 +46,9 @@ const shade = (k, links = edges()) =>
 // stays a separate label. No inferred edge is silently added to the ontology.
 function network(a) {
   const d = descriptor(a),
-    g = data(),
     list = edges(),
     item = d.item,
-    ids = Object.keys(g.objects);
+    ids = Object.keys(flowData().nodes);
   let nodes = ids.map((k) => ({ k, text: label(k), type: shade(k, list) })),
     paths = list;
   let focus = d.id;
@@ -301,7 +301,7 @@ act({
   localObject: (id) => {
     const v = obj(id);
     if (!v) return;
-    const fields = Object.entries(v.properties || {})
+    const fields = Object.entries(v.properties || v.results || {})
       .map(
         ([k, r]) =>
           `<div class="at-field"><span>${esc(r.label || k)}</span><small>${esc(r.unit || r.type || '')}</small></div>`

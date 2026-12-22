@@ -151,7 +151,10 @@ class Builder(unittest.TestCase):
         self.ready()
         v = self.view("graph")
         k = "decision-inventory.Recount"
-        self.assertEqual(v["itemIds"]["objects"]["inventory.Recount"], k)
+        self.assertEqual(v["itemIds"]["decisions"]["inventory.Recount"], k)
+        self.assertIn("inventory.Recount", v["agent"]["decisions"])
+        self.assertNotIn("inventory.Recount", v["graph"]["objects"])
+        self.assertNotIn("inventory.Recount", v["itemIds"]["objects"])
         rev = self.view()["rev"]
         self.save("checkItem", key=k, checked=True)
         self.save("checkItem", self.b, rev=rev, key=k, checked=True)
@@ -161,7 +164,7 @@ class Builder(unittest.TestCase):
         with self.assertRaises(Forbidden):
             self.save("checkItem", self.r, key=k, checked=True)
         self.assertEqual(self.view()["gates"]["done"], 4)
-        edge = next(iter(v["graph"]["links"].values()))
+        edge = next(iter(v["agent"]["dependencies"].values()))
         self.save(
             "change",
             kind="relation",
@@ -175,8 +178,9 @@ class Builder(unittest.TestCase):
         c = next(iter(self.view()["changes"].values()))
         self.save("review", self.b, key=c["id"], outcome="merge", why="核对范围")
         view = self.view("graph")
-        ids = view["itemIds"]["links"]
-        self.assertEqual(set(ids), set(view["graph"]["links"]))
+        ids = view["itemIds"]["dependencies"]
+        self.assertEqual(set(ids), set(view["agent"]["dependencies"]))
+        self.assertFalse(set(ids) & set(view["graph"]["links"]))
         self.assertEqual(len(ids), len(set(ids.values())))
         self.assertIn(c["item"], ids.values())
         self.assertNotIn(k, self.view()["itemChecks"])
@@ -429,9 +433,7 @@ class Builder(unittest.TestCase):
         ):
             self.save("learn", key=fresh, mode="model")
         reply = {
-            "suggestions": [
-                {"kind": "method", "title": "核对时间", "body": "检查截止时间", "evidence": [1]}
-            ]
+            "suggestions": [{"kind": "method", "title": "核对时间", "body": "检查截止时间", "evidence": [1]}]
         }
         with (
             patch.object(study, "enabled", return_value=True),

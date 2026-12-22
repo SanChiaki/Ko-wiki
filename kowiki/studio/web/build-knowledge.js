@@ -58,7 +58,7 @@ const tint = (k) =>
   ({ decision: 'violet', method: 'green', function: 'green', option: 'amber' })[k] || 'blue';
 const cardTable = () => Object.values(space().items);
 const objects = () => cardTable().filter((x) => ['object', 'decision'].includes(x.kind));
-const targets = () => objects().map((x) => [x.key, x.title]);
+const targets = () => objects().map((x) => [x.key, x.kind === 'decision' ? '决策 · ' + x.title : x.title]);
 const objectName = (key) => finder(key)?.title || key || '没有关联对象';
 const kinds = () => Object.keys(names);
 const choiceText = (r) => r.options?.find(([v]) => v === r.value)?.[1] || r.value;
@@ -72,7 +72,7 @@ const described = (r) =>
       : r.target
         ? objectName(r.target)
         : r.properties?.length
-          ? r.properties.length + ' 项属性'
+          ? r.properties.length + (r.kind === 'decision' ? ' 个结果字段' : ' 项属性')
           : r.body || kindName(r.kind);
 const hintStatus = (h) =>
   !h.resolution
@@ -149,7 +149,7 @@ function detail(r, mini = false) {
  ${desc ? `<small>${e(desc.replace(' · undefined', ''))}</small>` : ''}
  ${r.kind === 'option' ? `<b class="choice">${e(choiceText(r))}</b>` : ''}
  <p class="prose">${e(r.body)}</p>
- ${props ? `<div class="scroll"><table class="props"><thead><tr><th>属性</th><th>类型与单位</th><th>说明</th></tr></thead><tbody>${props}</tbody></table></div>` : ''}
+ ${props ? `<div class="scroll"><table class="props"><thead><tr><th>${r.kind === 'decision' ? '结果字段' : '属性'}</th><th>类型与单位</th><th>说明</th></tr></thead><tbody>${props}</tbody></table></div>` : ''}
  ${r.reads?.length ? `<small>读取 ${e(r.reads.map((k) => attrName(r, k)).join('、'))}</small>` : ''}
  ${r.outputs?.length ? `<small>产出 ${e(r.outputs.join('、'))}</small>` : ''}
  ${!mini ? `<small>来自${r.origin === 'delivery' ? '交付组件' : '专家提炼'} · ${e(r.key)}</small>` : ''}</div>`;
@@ -362,7 +362,8 @@ function propRow(p = {}) {
  }
  ${locked ? ic('lock', 15) : ico('prop-remove', 'trash', '移除属性')}</div>`;
 }
-const objectsSelect = (key, label, current) => select(key, label, [['', '选择对象'], ...targets()], current);
+const objectsSelect = (key, label, current) =>
+  select(key, label, [['', '选择对象或决策'], ...targets()], current);
 function relatedIssue(current) {
   const issues = Object.values(space().issues).filter((i) => i.status !== 'closed');
   return issues.length
@@ -386,6 +387,7 @@ function fields(kind, r = {}) {
   const l =
     {
       question: '验收条件',
+      decision: '判断依据与例外',
       method: '适用范围、判断依据与例外',
       guidance: '适用边界和例外',
       relation: '关系补充说明',
@@ -393,7 +395,8 @@ function fields(kind, r = {}) {
       function: '计算或核对逻辑',
     }[kind] || '业务含义';
   const isObj = ['object', 'decision'].includes(kind);
-  const target = kind === 'method' ? '适用对象' : kind === 'relation' ? '关联对象' : '关联到哪个对象？';
+  const target =
+    kind === 'method' ? '适用对象或决策' : kind === 'relation' ? '关联对象或决策' : '关联到哪个对象或决策？';
   return (
     input('title', t, r.title, '用专家熟悉的名称', 'required maxlength="180"') +
     (kind === 'relation'
@@ -421,8 +424,16 @@ function fields(kind, r = {}) {
       isObj || kind === 'relation' ? 'maxlength="5200"' : 'required maxlength="5200"'
     ) +
     (isObj
-      ? input('identity', '怎样区分两个实例？', r.identity, '例如，项目范围和对象编号', 'maxlength="280"') +
-        `<div class="headrow"><h3>属性</h3>${small('prop-add', '增加属性', '', 'add')}</div><div id="prop-list">${(r.properties || []).map(propRow).join('')}</div><small>锁图标表示交付组件已绑定该属性的类型与单位。</small>`
+      ? (kind === 'decision'
+          ? '<p>记录判断依据和要交付的结果。输入与影响通过关系关联。</p>'
+          : input(
+              'identity',
+              '怎样区分两个实例？',
+              r.identity,
+              '例如，项目范围和对象编号',
+              'maxlength="280"'
+            )) +
+        `<div class="headrow"><h3>${kind === 'decision' ? '结果字段' : '属性'}</h3>${small('prop-add', kind === 'decision' ? '增加结果字段' : '增加属性', '', 'add')}</div><div id="prop-list">${(r.properties || []).map(propRow).join('')}</div><small>锁图标表示交付组件已绑定该字段的类型与单位。</small>`
       : '') +
     (kind === 'action' && !r.key ? input('output', '动作产出', '', '本次产生的结果名称') : '') +
     (['function', 'action'].includes(kind)

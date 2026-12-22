@@ -228,7 +228,7 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         else ("incomplete" if used < 100 or overlap else "failed" if substandard else "pass")
     )
     probes = checks.get("probes", {}).get("rows", [])
-    graph = model.ontology(s)
+    graph = model.reference_views(s)[0]
     onto = ontology_report(s, probes, threshold, graph=graph)
     # Labels are presentation metadata. Never mix them with raw comparative scores.
     readings = {str(i): label for i, row in enumerate(onto["rows"]) if (label := _describe_probe(graph, row))}
@@ -252,7 +252,7 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         "targetRef": submission,
         "fileDigest": digest(raw),
         "selection": s["selection"],
-        "ontologyDigest": fingerprint([s["modules"], s["methods"]]),
+        "ontologyDigest": fingerprint([model.reference_modules(s), s["methods"]]),
         "threshold": threshold,
         "sources": contract,
         "demo": s["demo"],
@@ -402,7 +402,7 @@ def _describe_probe(graph, row):
 
 def ontology_report(s, probes, threshold, *, graph=None):
     if graph is None:
-        graph = model.ontology(s)
+        graph = model.reference_views(s)[0]
     rows = rubric.run_probes(s, probes)
     report = summary(rows)
     coverage = []
@@ -472,7 +472,7 @@ def ontology_report(s, probes, threshold, *, graph=None):
 def differential(s, data, elements, onto, trusted):
     """Give a falsifiable direction for inspection, never infer the model's hidden reasoning."""
     out = []
-    graph = model.ontology(s)
+    graph = model.reference_views(s)[0]
     for rule in elements:
         if rule["pass"] is not False:
             continue

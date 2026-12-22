@@ -168,7 +168,8 @@ def knowledge(s, visible):
             item = entries[key]
             status = item.get("basis", "")
             obj = item.get("object")
-            label = visible["graph"]["objects"].get(obj, {}).get("label", obj or "")
+            subject = visible["graph"]["objects"].get(obj) or visible["agent"]["decisions"].get(obj, {})
+            label = subject.get("label", obj or "")
             yes = "".join(_ev(v, docs) for v in item.get("evidence", []))
             no = "".join(_ev(v, docs) for v in item.get("counterevidence", []))
             rows.append(

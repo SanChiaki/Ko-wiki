@@ -39,7 +39,7 @@ from .deck import (
     wire,
 )
 from .deck import package as export_package
-from .model import bind, display, empty, facts, resolve
+from .model import bind, display, empty, facts, resolve, separate_decisions
 from .projects import new as create_project
 from .reports import readable as report_html
 from .rubric import COLUMNS, parse_probes, parse_rows
@@ -96,6 +96,7 @@ __all__ = [
     "report_html",
     "require",
     "resolve",
+    "separate_decisions",
     "rubric_workbook",
     "run",
     "score",

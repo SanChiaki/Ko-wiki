@@ -3,12 +3,13 @@ import { toolButtons } from './extensions.js';
 import { U, $, $$, act, btn, cut, empty, esc, ic, ico, navigate, pill, search, titlebar } from './ui.js';
 import {
   canTrace,
+  bindings,
   isDecision,
   concepts,
   graphData,
   label,
   neighborhood,
-  object,
+  subject,
   questions,
   questionTarget,
   distinct,
@@ -49,7 +50,7 @@ function question(id, q, index) {
       <div class="aq-bound">
         ${
           target
-            ? `<span class="aq-object" title="${state} · ${esc(target)}">${ic('cube', 15)}${esc(label(target))}</span>
+            ? `<span class="aq-object" title="${state} · ${esc(target)}">${ic(isDecision(target, id) ? 'target' : 'cube', 15)}${esc(label(target))}</span>
         <div class="aq-counts" aria-label="直接关联的定义">${Object.entries(concepts)
           .map(
             ([type, [name, icon]]) =>
@@ -75,7 +76,7 @@ function dependencies() {
     methods = Object.entries(g.methods);
   const sel = s.selection || {};
   const guidance = distinct([s.guidance, ...Object.values(s.agent?.guidance || g.guidance || {})]);
-  const controls = Object.keys(s.controls || {}).filter(object);
+  const controls = Object.keys(s.controls || {}).filter(subject);
   return `<aside class="agent-assets">
     <section class="card"><h2>${ic('stack', 18)}选用本体${ico('gModules', 'next', '查看项目选版')}</h2>
     ${modules.map(([k, v]) => `<div class="ag-version"><span>${esc(k)}</span>${pill(v, 'blue')}</div>`).join('') || '<p>项目尚未选择本体版本。</p>'}
@@ -88,7 +89,7 @@ function dependencies() {
       methods
         .map(
           ([id, m]) => `<button class="ag-method" data-act="graphDefinition" data-arg="method:${esc(id)}">
-    ${ic('file', 16)}<span>${esc(m.title || id)}<small>${esc([m.version, ...(m.applies_to || []).map(label)].filter(Boolean).join(' · '))}</small></span>${ic('right', 15)}</button>`
+    ${ic('file', 16)}<span>${esc(m.title || id)}<small>${esc([m.version, ...bindings(m).map(label)].filter(Boolean).join(' · '))}</small></span>${ic('right', 15)}</button>`
         )
         .join('') || (!guidance.length ? '<p>当前版本没有业务方法。</p>' : '')
     }

@@ -1,3 +1,4 @@
+import { subject } from './definitions.js';
 import {
   U,
   $,
@@ -34,7 +35,7 @@ function setup(id, interview = false, key = null) {
   key = key || choices[0][0];
   U.trial = { id, interview };
   modal(
-    '试改条件 · ' + U.s.graph.objects[id].label,
+    '试改条件 · ' + subject(id).label,
     `<form data-form="tryInput" class="vform">
  ${tip(interview ? '请先写下只改这一项时你会怎样判断，再比较系统给出的结果。试算不会更改输入和工作稿。' : '只改一个条件，检查计算、判断和交付页的变化。所有试算均在项目副本上进行。')}
  <div class="grid2">${label('变化的条件', `<select name="key" id="trial-key">${opts(choices, key)}</select>`)}<div id="trial-value">${control(key)}</div></div>

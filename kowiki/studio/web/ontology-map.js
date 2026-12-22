@@ -1,11 +1,18 @@
 // The diagram is a view. Only the gray catalog edges are formal ontology links.
 // A decision opens a scoped set of definitions. The object network can be panned independently.
-import { cardColumns, relationshipLabels, objectLayout, objectCard, cardPath } from './object-cards.js';
+import {
+  clusters,
+  pageSize,
+  relationshipLabels,
+  objectLayout,
+  objectCard,
+  cardPath,
+} from './object-cards.js';
 import { U, $, $$, esc, ic, cut } from './ui.js';
 import {
   decisionItems,
   graphData,
-  isDecision,
+  subject,
   label,
   linkName,
   object,
@@ -52,7 +59,7 @@ const badgeState = (kind, state) => {
 function taskRow(t, a) {
   const chosen = t.key === a.context;
   return `<button data-act="atTask" data-arg="${esc(t.key)}" class="lp-task at-node" data-type="decisions" data-id="${esc(t.key)}"
- aria-pressed="${chosen}" aria-label="${esc('查看决策 · ' + t.name)}" title="${esc(t.q?.question || t.name)}">
+ aria-pressed="${chosen}" aria-label="${esc('查看决策 · ' + t.name)}" title="${esc([t.name, t.q?.question].filter(Boolean).join(' · '))}">
    <b>${ic('target', 16)}<span>${esc(t.name)}</span>${badgeState('decisions', t.run.status)}</b>
  </button>`;
 }
@@ -63,11 +70,11 @@ function decisions(tasks, a) {
     if (!groups.has(t.topic)) groups.set(t.topic, []);
     groups.get(t.topic).push(t);
   }
-  if (!groups.size) return '';
+  if (!groups.size) return '<small class="lp-no-tasks">当前范围没有已声明的决策</small>';
   return `<div class="lp-groups scroll" data-scroll="lp-tasks" aria-label="决策事项">${[...groups]
     .map(
       ([name, items]) => `<section class="lp-topic" style="--count:${items.length}">
- <h3><span>${esc(name || '决策事项')}</span></h3><div class="lp-task-row">${items.map((t) => taskRow(t, a)).join('')}</div></section>`
+ <h3><span>${esc(name || '未分组')}</span></h3><div class="lp-task-row">${items.map((t) => taskRow(t, a)).join('')}</div></section>`
     )
     .join('')}</div>`;
 }
@@ -77,7 +84,7 @@ function shelf(type, keys, task, a) {
   const summary = running() ? done + ' / ' + entries.length : entries.length;
   return `<section class="lp-shelf ont-${type}" data-shelf="${type}">
  <h3>${ic(decisionItems[type][1], 16)}${decisionItems[type][0]}<small title="${running() ? '有明确引用、结果或选择的条目 / 当前范围的定义' : '当前范围的定义'}">${summary}</small></h3>
- <div class="lp-items scroll" data-scroll="lp-${type}">
+ <div class="lp-items scroll" data-scroll="lp-${type}">${entries.length ? '' : '<small class="lp-none">未绑定</small>'}
  ${entries
    .map(([k, v, state]) => {
      const name = title(v, k);
@@ -88,112 +95,176 @@ function shelf(type, keys, task, a) {
    .join('')}</div></section>`;
 }
 
-export function ontologyMap(a) {
-  const focus = currentFocus(a);
-  const scoped = a.focus && focus;
-  const task = openTask(a);
-  const tasks = [...projection().tasks.values()].filter((t) => !scoped || focus.decisions.includes(t.key));
-  const sections = [];
-  let rows = 0;
-  if (task) {
-    for (const t of capabilities) {
-      const keys = task[t].filter((k) => graphData()[t][k] && (!scoped || focus[t].includes(k)));
-      if (!keys.length) continue;
-      rows = Math.max(rows, Math.min(3, keys.length));
-      sections.push(shelf(t, keys, task, a));
-    }
-  }
-  const n = scoped ? focus.objects.length : Object.keys(graphData().objects).length;
-  const network = `<div class="lp-network"><div class="lp-graph-head"><span>${ic('cube', 14)}业务对象<small class="lp-object-count"></small></span><span class="lp-hover" aria-live="polite"></span></div>
-   <svg class="at-svg" id="lp-svg" role="group" aria-label="业务对象及其关系"></svg></div>`;
-  const chooser = task ? decisions(tasks, a) : '';
-  const layers = sections.length
-    ? `<div class="lp-shelves" style="--lanes:${sections.length}">${sections.join('')}</div>`
-    : '';
-  return `<div class="lp-board ${task ? 'lp-expanded' : 'lp-overview'} ${running() ? 'in-run' : ''}" id="at-graph" style="--rows:${rows};--card-rows:${Math.min(8, Math.ceil(n / 2))}">
-   ${chooser + layers + network}
-   ${sections.length ? '<svg class="lp-wires" aria-hidden="true"></svg>' : ''}
- </div>`;
+function summary(type) {
+  const n = Object.keys(graphData()[type]).length;
+  return `<button class="lp-summary ont-${type}" data-shelf="${type}" data-act="atShelf" data-arg="${type}" title="在目录中查看全部${decisionItems[type][0]}">
+  ${ic(decisionItems[type][1], 16)}${decisionItems[type][0]}<b>${n}</b></button>`;
 }
 
-// Sort by declared relations, then by the barycenter of neighbors. Stable ties retain
-// catalog order, so changing between the contract and observed run never shuffles nodes.
-function arrange(ids, edges, w, h, cards) {
-  const peers = new Map(ids.map((k) => [k, []]));
-  const sources = new Set(),
-    targets = new Set(),
-    reads = new Set(),
-    writes = new Set();
-  for (const [, l] of edges) {
-    peers.get(l.from).push(l.to);
-    peers.get(l.to).push(l.from);
-    if (l.role === 'input') reads.add(l.to);
-    if (l.role === 'output') writes.add(l.to);
-    if (l.role) {
-      const [a, b] = arc(l);
-      sources.add(a);
-      targets.add(b);
-    }
+function page(rows, index, limit, edges = false) {
+  const action = edges ? 'atEdges' : 'atPage';
+  const total = Math.ceil(rows.length / limit);
+  const i = Math.min(index || 0, Math.max(total - 1, 0));
+  const tools =
+    total > 1
+      ? `<div class="lp-pager"><button data-act="${action}" data-arg="-1" ${!i ? 'disabled' : ''}>${edges ? '上批关系' : '上一页'}</button><small>${i + 1} / ${total}</small><button data-act="${action}" data-arg="1" ${i + 1 === total ? 'disabled' : ''}>${edges ? '下批关系' : '下一页'}</button></div>`
+      : '';
+  return { rows: rows.slice(i * limit, (i + 1) * limit), tools };
+}
+function groupCards(list) {
+  return `<div class="lp-clusters" aria-label="按模块和相邻关系浏览">${list
+    .map(({ id, name, members, internal, external }) => {
+      const sample = members.map(label).join('、');
+      return `<button class="lp-cluster" data-act="atCluster" data-arg="${esc(id)}" title="${esc(name + ' · ' + sample)}">
+    <div>${ic('stack', 16)}<b>${esc(label(id))}${members.length > 1 ? '等' : ''}</b><small>${members.length} 对象</small></div>
+    <span>${esc(name)} · ${internal} 组内关系 · ${external} 跨组关系</span>
+    <small>${esc(sample)}</small>
+    </button>`;
+    })
+    .join('')}</div>`;
+}
+
+// Pick a readable window rather than shrinking hundreds of labels. A lookup
+// always reaches its own neighbours, including objects in another cluster.
+function networkScope(a, focus, task) {
+  const g = graphData(),
+    groups = clusters();
+  const all = Object.keys(g.objects);
+  const cluster = groups.find((c) => c.id === a.cluster);
+  const narrowed = focus && (a.focus || groups.length || Object.keys(g.links).length > 14);
+  const back =
+    groups.length && (activeKey(a) || cluster)
+      ? '<button class="lp-group-back" data-act="atGroups">全部分组</button>'
+      : '';
+  if (groups.length && !cluster && !activeKey(a)) {
+    const { rows, tools } = page(groups, a.groupPage, pageSize);
+    return {
+      ids: [],
+      edges: [],
+      cards: groupCards(rows),
+      nav: tools,
+      scope: groups.length + ' 组 · ' + all.length + ' 对象 · ' + Object.keys(g.links).length + ' 关系',
+    };
   }
-  const columns = Array.from({ length: 5 }, () => []);
-  const free = [];
-  for (const id of ids) {
-    if (isDecision(id)) columns[2].push(id);
-    else if (reads.has(id)) columns[1].push(id);
-    else if (writes.has(id) && !sources.has(id)) columns[4].push(id);
-    else if (targets.has(id)) columns[3].push(id);
-    else if (sources.has(id)) columns[1].push(id);
-    else free.push(id);
-  }
-  for (const k of free) {
-    const toRight = peers.get(k).some((other) => writes.has(other));
-    const col = toRight ? 4 : 0;
-    columns[col].push(k);
-  }
-  let cols = columns.filter((c) => c.length);
-  const portrait = w < 470;
-  const maxRows = Math.max(
-    3,
-    Math.ceil(ids.length / Math.max(1, Math.round(Math.sqrt((ids.length * w) / (2 * h)))))
+  const pin = narrowed && !task && a.tab === 'objects' && a.select;
+  const scope = task && !a.focus ? task.objects : narrowed ? focus.objects : cluster?.members || all;
+  const keys = pin && scope.includes(pin) ? scope.filter((k) => k !== pin) : scope;
+  const chunk = page(keys, a.nearPage, task ? 4 : pin ? pageSize - 1 : pageSize);
+  const ids = pin ? [pin, ...chunk.rows] : chunk.rows;
+  const set = new Set(ids);
+  const pairs = Object.entries(g.links).filter(
+    ([k, l]) =>
+      set.has(l.from) && set.has(l.to) && (!narrowed || (task && !a.focus) || focus.links.includes(k))
   );
-  if (cards) cols = cardColumns(cols, ids.length, w, h);
-  else if (
-    cols.length < Math.min(3, ids.length) ||
-    cols.some((c) => c.length > maxRows + 1) ||
-    portrait ||
-    cols.length * 100 > w
-  ) {
-    const count = Math.min(
-      ids.length,
-      portrait
-        ? ids.length <= 4
-          ? 2
-          : 3
-        : Math.min(Math.floor(w / 100), Math.max(3, Math.round(Math.sqrt((ids.length * w) / (1.9 * h)))))
-    );
-    const ordered = cols.flat();
-    cols = Array.from({ length: count }, (_, i) =>
-      ordered.slice(Math.round((i * ids.length) / count), Math.round(((i + 1) * ids.length) / count))
-    );
-  }
-  const ranks = new Map();
-  for (let i = 0; i < 6; i++) {
-    for (const c of cols) c.forEach((k, j) => ranks.set(k, (j + 0.5) / c.length));
-    const value = (k) =>
-      (ranks.get(k) + peers.get(k).reduce((t, x) => t + ranks.get(x), 0)) / (peers.get(k).length + 1);
-    for (const c of cols) c.sort((a, b) => value(a) - value(b));
-  }
-  if (cards) return objectLayout(cols, w, h, peers);
-  const width = Math.max(w, cols.length * 98 + 14);
-  const height = Math.max(h, Math.max(0, ...cols.map((c) => c.length)) * 56 + 16);
+  // A dense module can have more edges than the small set of visible nodes.
+  const paged = page(pairs, chunk.tools ? a.edgePage : a.nearPage, 14, !!chunk.tools);
+  const edges = paged.rows;
+  const used = running() ? ids.filter((k) => evidence('objects', k, task).rows.length).length : 0;
+  const stats =
+    (cluster && !activeKey(a) ? label(cluster.id) + '等 · ' : '') +
+    (running()
+      ? '有记录 ' + used + ' / ' + ids.length
+      : ids.length + (ids.length < scope.length ? ' / ' + scope.length : '') + ' 个') +
+    (task && task.dependencies.length ? ' · ' + task.dependencies.length + ' 条决策依赖' : '') +
+    (task && !pairs.length
+      ? ''
+      : ' · ' + edges.length + (edges.length < pairs.length ? ' / ' + pairs.length : '') + ' 条关系');
+  return { ids, edges, nav: back + chunk.tools + paged.tools, scope: stats };
+}
+
+export function ontologyMap(a) {
+  const focus = currentFocus(a),
+    scoped = a.focus && focus,
+    task = openTask(a);
+  const tasks = [...projection().tasks.values()].filter((t) => !scoped || focus.decisions.includes(t.key));
+  // Always keep the active item visible. The searchable directory provides
+  // direct access to every decision, without a horizontal strip of tiny labels.
+  const priority = (t) => (t.key === a.context ? 0 : focus?.decisions.includes(t.key) ? 1 : 2);
+  const visible =
+    tasks.length <= 3
+      ? tasks
+      : tasks
+          .slice()
+          .sort((a, b) => priority(a) - priority(b))
+          .slice(0, 3);
+  const view = networkScope(a, focus, task);
+  const sections = capabilities.map((t) => {
+    if (!task) return summary(t);
+    const keys = task[t].filter((k) => graphData()[t][k] && (!scoped || focus[t].includes(k)));
+    return shelf(t, keys, task, a);
+  });
+  const overview = `<div class="lp-task-band">
+   <div class="lp-band-label">${ic('target', 16)}决策事项<small>${tasks.length}</small></div>
+   ${decisions(visible, a)}
+   ${tasks.length > 3 ? `<button class="lp-all" data-act="atShelf" data-arg="decisions">全部 ${tasks.length} 项</button>` : ''}
+  </div>`;
+  const layers = `<div class="lp-shelves" style="--lanes:3">${sections.join('')}</div>`;
+  const item = a.impl && resource(a.tab, a.impl);
+  const output =
+    item?.tab === 'functions' &&
+    item.writes.includes(task?.id) &&
+    subject(task.id).results?.[item.def.returns?.split('.').at(-1)];
+  const result =
+    output &&
+    (!running() ||
+      evidence(item.tab, item.key, task).rows.some(
+        ([, f]) => f.object === task.id && f.value != null && !f.pending
+      ));
+  const inputs =
+    task && item?.tab === 'functions' && !running()
+      ? item.fields.flatMap((path) => {
+          const id = objectForPath(path, item.key),
+            field = path.split('.').at(-1);
+          if (!subject(id)?.results?.[field]) return [];
+          return [subject(id).results[field].label || field];
+        })
+      : [];
+  const port = (kind, ids) => {
+    const active = running()
+      ? ids.filter((k) => task.run.index.arcs.has((kind === 'read' ? [k, task.id] : [task.id, k]).join('→')))
+      : ids;
+    const n = active.length;
+    return `<span data-port="${kind}">${kind === 'read' ? '读取' : '影响'} ${n}${running() ? ' / ' + ids.length : ''}</span>`;
+  };
+  const network = `<div class="lp-network ${view.cards ? 'lp-grouped' : ''}"><div class="lp-graph-head">
+   <span>${ic('cube', 15)}业务对象<small class="lp-object-count">${view.scope}</small></span>
+   <span class="lp-hover" aria-live="polite"></span>${view.nav}</div>
+   ${
+     task
+       ? `<div class="lp-ports">${
+           item
+             ? `
+    ${inputs.length ? `<span data-port="input-field" title="${esc(inputs.join('、'))}">读取 · ${esc(inputs.join('、'))}</span>` : ''}
+    ${result ? `<span data-port="returns">返回 · ${esc(output.label || item.def.returns.split('.').at(-1))}</span>` : ''}`
+             : port('read', task.reads) + port('effect', task.writes)
+         }</div>`
+       : ''
+   }
+   ${view.cards || ''}<svg class="at-svg" id="lp-svg" role="group" aria-label="业务对象及其关系"></svg></div>`;
+  return `<div class="lp-board ${task ? 'lp-expanded' : 'lp-overview'} ${running() ? 'in-run' : ''}" id="at-graph" style="--rows:${task ? Math.min(3, Math.max(...capabilities.map((k) => task[k].length))) : 0}">
+   ${overview + layers + network}
+   ${task ? '<svg class="lp-wires" aria-hidden="true"></svg>' : ''}
+  </div>`;
+}
+
+function decisionLayout(ids, task, w, h) {
+  const order = (k) => (task.reads.includes(k) ? 0 : task.writes.includes(k) ? 2 : 1);
+  const sorted = ids.slice().sort((a, b) => order(a) - order(b));
+  const cols = Math.min(Math.max(1, ids.length), Math.max(2, Math.min(5, Math.floor(w / 118))));
+  const rows = Math.ceil(ids.length / cols);
+  const width = w,
+    height = Math.max(h, rows * 90 + 12);
   const positions = new Map();
-  const dx = (width - 14) / cols.length;
-  for (const [i, col] of cols.entries())
-    col.forEach((id, j) => {
-      const dy = (height - 17) / col.length;
-      const delta = col.length === 1 ? 0 : (i % 2 ? -1 : 1) * Math.min(7, (dy - 56) / 3);
-      positions.set(id, { x: Math.round(7 + dx * (i + 0.5)), y: Math.round((j + 0.5) * dy + delta), dx });
+  const rowHeight = height / rows;
+  for (let i = 0; i < sorted.length; i++) {
+    const row = Math.floor(i / cols);
+    const dx = width / Math.min(cols, ids.length - row * cols);
+    positions.set(sorted[i], {
+      x: Math.round(dx * ((i % cols) + 0.5)),
+      y: Math.round(rowHeight * (row + 0.53) - 4),
+      dx,
     });
+  }
   return { width, height, positions };
 }
 
@@ -221,18 +292,13 @@ function markers(prefix) {
 }
 
 function renderNetwork(a, svg) {
-  const g = graphData(),
-    focus = currentFocus(a);
-  const ids = Object.keys(g.objects).filter((k) => !a.focus || !focus || focus.objects.includes(k));
-  const present = new Set(ids);
-  const edges = Object.entries(g.links).filter(
-    ([k, l]) => present.has(l.from) && present.has(l.to) && (!a.focus || !focus || focus.links.includes(k))
-  );
+  const { ids, edges, cards } = networkScope(a, currentFocus(a), openTask(a));
+  if (cards) return;
   const box = svg.getBoundingClientRect();
   const w = Math.max(260, Math.round(box.width)),
     h = Math.max(150, Math.round(box.height));
   const selected = openTask(a);
-  const model = arrange(ids, edges, w, h, !selected);
+  const model = selected ? decisionLayout(ids, selected, w, h) : objectLayout(ids, edges, w, h);
   const { width, height, positions } = model;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   const counts = new Map(),
@@ -281,7 +347,7 @@ function attributeHint(item) {
   const name = (path) => {
     const id = objectForPath(path, item.key),
       key = path.split('.').at(-1);
-    return id === path ? label(id) : object(id)?.properties?.[key]?.label || key;
+    return id === path ? label(id) : (subject(id)?.properties || subject(id)?.results)?.[key]?.label || key;
   };
   const parts = [];
   if (item.fields.length) parts.push('读取 ' + item.fields.map(name).join('、'));
@@ -339,7 +405,7 @@ function highlight(board, a, type, key) {
       line.setAttribute('marker-end', flow === 'read' ? 'none' : 'url(#lp-' + flow + ')');
     }
   }
-  for (const group of $$('.lp-shelf', board)) {
+  for (const group of $$('.lp-shelf, .lp-summary', board)) {
     const match =
       !!focus &&
       focus[group.dataset.shelf]?.some(
@@ -347,11 +413,6 @@ function highlight(board, a, type, key) {
       );
     group.classList.toggle('lp-active', match);
   }
-  const count = $('.lp-object-count', board);
-  const listed = focus?.objects || Object.keys(graphData().objects);
-  const used = listed.filter((k) => evidence('objects', k, task).rows.length).length;
-  count.textContent = running() ? used + ' / ' + listed.length : listed.length;
-  count.title = running() ? '有实际记录的对象 / 当前范围内的对象' : '当前范围内的对象';
   const hint = $('.lp-hover', board);
   hint.textContent =
     type === 'links' && key
@@ -443,7 +504,36 @@ function wires(board, mode) {
       }
     }
   }
-  if (focus) {
+  // A declared influence belongs to the judgement. It is never an action
+  // write. In run mode only an evidenced parent-to-child dependency flows.
+  if (selected) {
+    for (const [kind, ids] of [
+      ['read', selected.reads],
+      ['effect', selected.writes],
+    ]) {
+      const port = $('[data-port="' + kind + '"]', board);
+      if (!port) continue;
+      for (const id of ids) {
+        const p = points.get(id);
+        if (!p) continue;
+        const read = kind === 'read';
+        const path = read ? [id, selected.id] : [selected.id, id];
+        if (running() && !selected.run.index.arcs.has(path.join('→'))) continue;
+        const end = { x: p.x, y: p.y - p.r - 3 };
+        const start = point(port, 'bottom');
+        if (read) join(end, start, kind, true);
+        else join(start, end, kind, true);
+      }
+    }
+  }
+  if (type === 'functions') {
+    const fn = $('[data-shelf="functions"]', board);
+    const result = $('[data-port="returns"]', board),
+      input = $('[data-port="input-field"]', board);
+    if (fn && result) join(point(fn, 'bottom'), point(result, 'top'), 'returns', true);
+    if (fn && input) join(point(input, 'top'), point(fn, 'bottom'), 'read', true);
+  }
+  if (focus && !selected) {
     for (const group of groups) {
       const which = group.dataset.shelf;
       const paths = new Set();

@@ -136,7 +136,7 @@ def connect(store, s, kind):
     require(kind in choices, "宿主未提供该组件")
     s["connector"] = choices[kind]
     app = provider(s)
-    p = app.init(store, s["id"], s["name"], demo=False)
+    p = model.editable_template(app.init(store, s["id"], s["name"], demo=False))
     s["items"] = _cards(p, app)
     s["intake"] = intake(p)
     s["componentHash"] = fingerprint([s["items"], s["intake"]])
@@ -220,7 +220,9 @@ def proposed(s, b, old=None):
         }
     if kind in ("object", "decision"):
         card.update(
-            identity=short(b.get("identity", ""), 280, empty=True),
+            identity=(old or {}).get("identity", "")
+            if kind == "decision"
+            else short(b.get("identity", ""), 280, empty=True),
             properties=_props(b.get("properties", []), (old or {}).get("properties", [])),
         )
     elif kind != "guidance":
@@ -243,7 +245,7 @@ def interview(s, b, actor):
     target = b["target"]
     require(
         any(x["kind"] == "decision" and x["key"] == target for x in s["items"].values()),
-        "访谈需要关联决策对象",
+        "访谈需要关联决策事项",
     )
     row = {
         "id": uid("interview"),
@@ -268,7 +270,7 @@ def choices(s):
 def assemble(store, s, pid, name):
     """Compile a fresh project from the reviewed business definition, never from a trial."""
     app = provider(s)
-    p = app.init(store, pid, name, demo=False)
+    p = model.editable_template(app.init(store, pid, name, demo=False))
     require(not p["docs"] and not p["checks"], "交付组件必须从空白业务项目起步")
     base = _cards(p, app)
     require(fingerprint([base, intake(p)]) == s["componentHash"], "交付组件内容改变，请加载原版本")
@@ -362,6 +364,7 @@ def assemble(store, s, pid, name):
     w = app.delivery.workshop
     if w.configure:
         w.configure(p, choices(s))
+    model.separate_decisions(p)
     model.catalog(p)
     p.update(demo=s["lab"], application=app.pin())
     p["selection"].update(

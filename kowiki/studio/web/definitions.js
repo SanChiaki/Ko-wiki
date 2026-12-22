@@ -5,7 +5,24 @@ import { U, cut, words } from './ui.js';
 export const graphData = () => U.s.graph;
 export const questions = () => (U.s.agent || graphData()).questions || {};
 export const object = (k) => graphData().objects[k];
-export const label = (k) => object(k)?.label || k?.split('.').at(-1) || '未命名';
+export const judgements = () => U.s.agent?.decisions || {};
+export const subject = (k) => object(k) || judgements()[k];
+export const bindings = (method) => [...(method.applies_to || []), ...(method.decisions || [])];
+// Flow and evidence can reference decisions and objects. This union is never
+// used to enumerate the ontology or count business objects and relationships.
+let flowSnapshot, flow;
+export function flowData() {
+  if (flowSnapshot !== U.s) {
+    const g = graphData();
+    flow = {
+      nodes: { ...g.objects, ...judgements() },
+      edges: { ...g.links, ...U.s.agent?.dependencies },
+    };
+    flowSnapshot = U.s;
+  }
+  return flow;
+}
+export const label = (k) => subject(k)?.label || k?.split('.').at(-1) || '未命名';
 export const distinct = (items) => [...new Set(items.filter(Boolean))];
 export const concepts = {
   objects: [words.object, 'cube'],
@@ -45,11 +62,12 @@ export function objectForPath(path, owner) {
   if (!path) return '';
   const key = path.slice(0, path.lastIndexOf('.'));
   const qualified = owner && owner.split('.')[0] + '.' + key;
-  return object(path) ? path : object(key) ? key : object(qualified) ? qualified : '';
+  return subject(path) ? path : subject(key) ? key : subject(qualified) ? qualified : '';
 }
 export function questionTarget(id) {
   const q = questions()[id];
   if (!q) return '';
+  if (q.decisionRef) return judgements()[q.decisionRef] ? q.decisionRef : '';
   if (q.object) return object(q.object) ? q.object : '';
   return objectForPath(q.query?.property, id);
 }
@@ -57,8 +75,8 @@ export function questionTarget(id) {
 // A mapped fact, a name match or an unbound question is not enough to create a card.
 let indexedQuestions, decisionsByTarget;
 export function isDecision(id, qid = '') {
-  if (!id || !object(id)) return false;
-  if (object(id).role === 'decision') return true;
+  if (!id || !subject(id)) return false;
+  if (judgements()[id]) return true;
   if (indexedQuestions !== U.s) {
     indexedQuestions = U.s;
     decisionsByTarget = new Map();
@@ -75,14 +93,14 @@ export function isDecision(id, qid = '') {
 // sibling sharing the same input do not by themselves imply a decision path.
 let indexed, traced;
 export function canTrace(id) {
-  const g = graphData();
+  const g = flowData();
   if (indexed !== U.s) {
     indexed = U.s;
     traced = new Set();
-    const decisions = Object.keys(g.objects).filter((k) => isDecision(k));
+    const decisions = Object.keys(g.nodes).filter((k) => isDecision(k));
     for (const index of [0, 1]) {
       const adjacent = new Map();
-      for (const l of Object.values(g.links).filter(isFlow)) {
+      for (const l of Object.values(g.edges).filter(isFlow)) {
         const pair = arc(l),
           k = pair[index];
         if (!adjacent.has(k)) adjacent.set(k, []);
@@ -97,22 +115,33 @@ export function canTrace(id) {
   }
   return traced.has(id);
 }
+export function dependenciesOf(id) {
+  return Object.entries(U.s.agent?.dependencies || {}).filter(([, l]) => l.from === id || l.to === id);
+}
 export function neighborhood(id) {
   const links = linksOf(id),
-    o = object(id);
+    o = subject(id);
+  const peers = judgements()[id] ? dependenciesOf(id) : links;
+  const objects = distinct([id, ...peers.flatMap(([, l]) => [l.from, l.to])]).filter(object);
   return {
-    objects: distinct([id, ...links.flatMap(([, l]) => [l.from, l.to])]),
-    links: links.map(([k]) => k),
+    objects,
+    links: judgements()[id] ? relationsWithin(objects) : links.map(([k]) => k),
     functions: distinct(o?.functions || []),
     actions: distinct(o?.actions || []),
   };
 }
 
+export function relationsWithin(ids) {
+  const scope = new Set(ids);
+  return Object.entries(graphData().links)
+    .filter(([, l]) => scope.has(l.from) && scope.has(l.to))
+    .map(([k]) => k);
+}
 export function implementation(tab, key) {
   const g = graphData(),
     def = g[tab]?.[key];
   if (!def) return null;
-  const owners = Object.keys(g.objects).filter((k) => object(k)[tab]?.includes(key));
+  const owners = Object.keys(flowData().nodes).filter((k) => subject(k)[tab]?.includes(key));
   const criteria = (def.criteria || []).filter((k) => g.functions[k]);
   const checks = criteria.map((k) => g.functions[k]);
   const fields = distinct([

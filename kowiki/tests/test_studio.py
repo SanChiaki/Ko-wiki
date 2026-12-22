@@ -82,6 +82,43 @@ class Workspace(unittest.TestCase):
 
 
 class TestProject(Workspace):
+    def test_judgement_and_managed_record_are_distinct_after_reopen(self):
+        from kowiki.studio import confirmation
+
+        s = self.make()
+        saved = self.db.get(self.pid)
+        decision = "inventory.Recount"
+        self.assertNotIn("Recount", saved["modules"]["inventory"]["objects"])
+        self.assertIn(decision, saved["decisions"])
+        graph, agent = model.definition_views(saved)
+        self.assertEqual(set(graph["objects"]), {"inventory.Batch", "inventory.ReviewNote"})
+        self.assertFalse(graph["links"])
+        self.assertEqual(agent["questions"]["inventory.review"]["decisionRef"], decision)
+        self.assertNotIn("object", agent["questions"]["inventory.review"])
+        self.assertEqual(set(agent["decisions"][decision]["results"]), {"variance", "decision"})
+        self.assertEqual(len(agent["dependencies"]), 2)
+        self.assertEqual(model.ontology(s), graph)
+        # A pinned v1 execution snapshot has the same audit digest and is never rewritten.
+        legacy = model.editable_template(deepcopy(saved))
+        before = deepcopy(legacy)
+        self.assertEqual(confirmation.snapshot(legacy), confirmation.snapshot(saved))
+        self.assertEqual(model.definition_views(legacy), (graph, agent))
+        self.assertEqual(legacy, before)
+        self.assertEqual(model.separate_decisions(legacy), saved)
+        self.assertEqual(model.separate_decisions(legacy), saved)
+
+    def test_decision_roles_are_bound_by_id_not_by_label(self):
+        s = self.make()
+        s["modules"]["inventory"]["objects"]["ReviewNote"]["label"] = "是否复盘"
+        s["questions"]["inventory.note"] = {"object": "inventory.ReviewNote", "question": "记录在哪里？"}
+        graph, agent = model.definition_views(s)
+        self.assertEqual(agent["questions"]["inventory.note"]["object"], "inventory.ReviewNote")
+        self.assertNotIn("inventory.ReviewNote", agent["decisions"])
+        self.assertIn("inventory.ReviewNote", graph["objects"])
+        s["questions"]["inventory.note"] = {"decisionRef": "inventory.Missing", "question": "还需复核吗？"}
+        with self.assertRaisesRegex(ValueError, "决策事项不存在"):
+            model.definition_views(s)
+
     def test_interview_can_follow_a_proposal_without_retyping_its_object(self):
         s = self.make("generic", False)
         oid = "business.Delivery"
@@ -248,9 +285,7 @@ class TestProject(Workspace):
         self.make()
         self.change("fields", values={"limit": 8})
         with self.assertRaises(Conflict):
-            service.modify(
-                self.db, self.pid, {"kind": "fields", "rev": 1, "values": {"limit": 0}}, self.user
-            )
+            service.modify(self.db, self.pid, {"kind": "fields", "rev": 1, "values": {"limit": 0}}, self.user)
         self.assertEqual(self.db.get(self.pid)["fields"]["limit"]["value"], 8)
         snap = self.change("restore", revision=1)
         self.assertEqual(snap["rev"], 3)
@@ -306,9 +341,7 @@ class TestAssessment(Workspace):
         self.assertEqual([r["match"] for r in rows], ["unmatched", "extra"])
         self.assertTrue(all(r["score"] == 0 for r in rows))
         self.assertEqual(fidelity.compare([left], [right], "index")[0]["match"], "index")
-        self.assertEqual(
-            fidelity.compare([left], [page("contract", "全部内容被改写")])[0]["match"], "anchor"
-        )
+        self.assertEqual(fidelity.compare([left], [page("contract", "全部内容被改写")])[0]["match"], "anchor")
 
     def test_separate_text_shapes_do_not_fabricate_one_number(self):
         rows = rubric.parse_rows({"tables": {"要素表": [rubric.COLUMNS, [1, "总量", "", "包含", "12 根"]]}})

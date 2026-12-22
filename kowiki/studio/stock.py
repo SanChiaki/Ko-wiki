@@ -23,17 +23,6 @@ def init(store, pid, name, demo=False):
                     "identity": "仓库、货位、物料号与截止时点",
                     "properties": props,
                 },
-                "Recount": {
-                    "label": "是否复盘",
-                    "role": "decision",
-                    "description": "同批次绝对差额超过允许差额时建议复盘。",
-                    "functions": ["variance"],
-                    "actions": ["request-review"],
-                    "properties": {
-                        "variance": {"type": "integer", "unit": "件", "label": "绝对差额"},
-                        "decision": {"type": "string", "label": "复核建议"},
-                    },
-                },
                 "ReviewNote": {"label": "盘点复核单", "properties": {}},
             },
             "links": [
@@ -73,19 +62,31 @@ def init(store, pid, name, demo=False):
             ],
         }
     }
+    s["decisions"] = {
+        DECISION: {
+            "label": "是否复盘",
+            "description": "同批次绝对差额超过允许差额时建议复盘。",
+            "functions": ["variance"],
+            "actions": ["request-review"],
+            "results": {
+                "variance": {"type": "integer", "unit": "件", "label": "绝对差额"},
+                "decision": {"type": "string", "label": "复核建议"},
+            },
+        },
+    }
+    model.separate_decisions(s)
     s["selection"] = {"template": "stock@1.0.0"}
     s["questions"] = {
         "inventory.review": {
             "topic": "库存核对",
             "decision": "是否复盘",
-            "object": DECISION,
+            "decisionRef": DECISION,
             "question": "同一批次是否需要重新盘点？",
             "acceptance": "给出账面数、实盘数、差额、允许范围及建议。",
         }
     }
     s["fields"] = {
-        k: {**v, "object": BATCH, "value": None, "min": 0, "group": "同一盘点批次"}
-        for k, v in props.items()
+        k: {**v, "object": BATCH, "value": None, "min": 0, "group": "同一盘点批次"} for k, v in props.items()
     }
     s["guidance"] = "同一批次的计量单位与截止时点要一致。复盘只是一项建议，不写入库存台账。"
     s["announcement"] = "绑定同一批次的账面件数、实盘件数及允许差额，检查复盘建议。"
@@ -96,12 +97,8 @@ def init(store, pid, name, demo=False):
         from . import assessment, bindings
 
         root = Path(__file__).parents[2] / "examples" / "studio-stock"
-        files.register(
-            store, s, "合成盘点.csv", (root / "batches.csv").read_bytes(), "input", "inventory@1"
-        )
-        bindings.apply(
-            store, s, json.loads((root / "bindings.json").read_text(encoding="utf-8")), "fixture"
-        )
+        files.register(store, s, "合成盘点.csv", (root / "batches.csv").read_bytes(), "input", "inventory@1")
+        bindings.apply(store, s, json.loads((root / "bindings.json").read_text(encoding="utf-8")), "fixture")
         for filename, role in (("elements.csv", "rubric"), ("probes.json", "probes")):
             d = files.register(store, s, filename, (root / filename).read_bytes(), role)
             assessment.install(store, s, d)

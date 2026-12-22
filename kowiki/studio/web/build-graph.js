@@ -38,7 +38,12 @@ import { evidenceLink } from './sources.js';
 import { source } from './build-study.js';
 
 const historical = () => U.s.kind === 'history';
-const idFor = (kind, key) => U.s.itemIds[kind]?.[key];
+const idFor = (kind, key) => {
+  const ids = U.s.itemIds;
+  if (kind === 'objects' && ids.decisions?.[key]) return ids.decisions[key];
+  if (kind === 'links' && ids.dependencies?.[key]) return ids.dependencies[key];
+  return ids[kind]?.[key];
+};
 const card = (kind, key) => space().items[idFor(kind, key)];
 const pending = () => Object.values(space().changes).filter((c) => c.status === 'pending');
 const openDrafts = () => Object.values(space().sessions || {}).filter((r) => r.status === 'open');
@@ -390,7 +395,7 @@ async function switchMode(mode) {
   const wasProject = U.gMode === 'project';
   U.gMode = mode;
   U.gTransform = null;
-  U.gFocus = false;
+  U.gFocus = mode === 'flow' && Boolean(U.questionId || U.s.agent?.decisions?.[object]);
   U.gLayer = '';
   if (mode === 'project') {
     U.gScope = 'run';
@@ -411,6 +416,8 @@ function focus(key) {
     if (item.kind === 'relation') {
       const k = Object.entries(U.s.itemIds.links).find(([, id]) => id === item.id)?.[0];
       if (k) return U.handlers.atLink(k);
+      const anchor = [item.start, item.target].find((id) => U.s.agent.decisions[id]);
+      if (anchor) return U.handlers.atExplore(anchor);
     }
     if (['method', 'function', 'action'].includes(item.kind)) {
       return U.handlers.atImpl(item.kind + 's:' + item.key);
@@ -418,7 +425,7 @@ function focus(key) {
     if (item.kind === 'question' && questionTarget(item.key)) return U.handlers.agentQuestion(item.key);
   }
   const id = item?.key || key;
-  if (!U.s.graph.objects[id]) return draw();
+  if (!U.s.graph.objects[id] && !U.s.agent?.decisions?.[id]) return draw();
   U.gSelected = id;
   if (U.gMode !== 'atlas') return draw();
   return U.handlers.atExplore(id);

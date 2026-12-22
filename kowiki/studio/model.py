@@ -46,23 +46,102 @@ def empty(pid, name, kind="generic", demo=False):
     }
 
 
+def separate_decisions(s):
+    """Normalize a *new* Studio project. Never migrate an existing signed revision.
+
+    An application can supply decisions and their result fields directly.
+    SDK v1 and imported candidates also accept the former role-based format.
+    Dependency positions preserve the addressing of existing relation cards.
+    """
+    if "dependencies" in s:
+        return s
+    decisions = s.setdefault("decisions", {})
+    for owner, module in s["modules"].items():
+        for name, obj in list(module["objects"].items()):
+            if obj.get("role") != "decision":
+                continue
+            ref = qualify(owner, name)
+            require(ref not in decisions, "决策标识重复")
+            item = module["objects"].pop(name)
+            item.pop("role")
+            if "properties" in item:
+                item["results"] = item.pop("properties")
+            decisions[ref] = item
+    if not decisions:
+        s.pop("decisions")
+        return s
+    dependencies = s["dependencies"] = {}
+    for owner, module in s["modules"].items():
+        retained = []
+        for index, edge in enumerate(module.get("links", [])):
+            if any(qualify(owner, edge[k]) in decisions for k in ("from", "to")):
+                dependencies.setdefault(owner, {})[str(index)] = edge
+            else:
+                retained.append(edge)
+        if owner in dependencies:
+            module["links"] = retained
+    for q in s["questions"].values():
+        if q.get("object") in decisions:
+            q["decisionRef"] = q.pop("object")
+    return s
+
+
+def reference_modules(s):
+    """Compile SDK v1 addresses on a copy for the existing validation/execution engine."""
+    modules = deepcopy(s["modules"])
+    for ref, item in s.get("decisions", {}).items():
+        owner, name = ref.split(".", 1)
+        require(
+            owner in modules and name not in modules[owner]["objects"], "决策与对象的标识冲突或模块不存在"
+        )
+        record = {**deepcopy(item), "role": "decision"}
+        if "results" in record:
+            record["properties"] = record.pop("results")
+        modules[owner]["objects"][name] = record
+    for owner, edges in s.get("dependencies", {}).items():
+        links = modules[owner].setdefault("links", [])
+        for index in sorted(edges, key=int):
+            links.insert(int(index), deepcopy(edges[index]))
+    return modules
+
+
+def reference_questions(s):
+    questions = deepcopy(s["questions"])
+    for q in questions.values():
+        if "decisionRef" in q:
+            ref = q.pop("decisionRef")
+            require(ref in s.get("decisions", {}), "决策事项不存在")
+            q["object"] = ref
+    return questions
+
+
+def editable_template(s):
+    """Unpack a fresh application template for the existing versioned card compiler."""
+    if s.get("decisions"):
+        s["modules"] = reference_modules(s)
+        s["questions"] = reference_questions(s)
+        s.pop("decisions")
+        s.pop("dependencies", None)
+    return s
+
+
 def catalog(s):
-    return Catalog(deepcopy(s["modules"]), deepcopy(s["methods"]))
+    return Catalog(reference_modules(s), deepcopy(s["methods"]))
 
 
 def question_object(module, question, query=None):
-    """Only an explicit object or the owner of a mapped property can anchor a question."""
+    """Resolve declared decision references, objects and mapped properties only."""
     spec = query or question.get("query") or {}
-    ref = question.get("object") or spec.get("property", "").rpartition(".")[0]
+    ref = question.get("decisionRef") or question.get("object") or spec.get("property", "").rpartition(".")[0]
     return qualify(module, ref) if ref else ""
 
 
-def definition_views(s):
-    """Derive the two Studio views from one version, without editing the release."""
+def reference_views(s):
+    """Resolve pinned catalog references for execution and historical signatures."""
     graph = viewer._definitions(catalog(s), s["selection"])
     questions = graph.pop("questions")
-    for key, question in s["questions"].items():
-        questions.setdefault(key, deepcopy(question))
+    for key, question in reference_questions(s).items():
+        questions.setdefault(key, question)
     # A proposal can make a judgement explicit without changing the object's role.
     # Bind it through the exact question and object, never a look-alike label or a fact.
     for row in s.get("records", {}).values():
@@ -82,6 +161,39 @@ def definition_views(s):
     }
     if s.get("selection", {}).get("agent") and s.get("guidance"):
         agent["guidance"]["agent"] = s["guidance"]
+    return graph, agent
+
+
+def definition_views(s):
+    """Expose business objects and Agent judgements in separate namespaces.
+
+    Released catalogs can encode a judgement as a role-bearing record. Its key
+    still identifies result fields in historical evidence, never a business
+    object in this view. Preserve edge ids for editing and reverse navigation.
+    """
+    graph, agent = reference_views(s)
+    decisions, dependencies = {}, {}
+    for key, item in list(graph["objects"].items()):
+        if item.get("role") != "decision":
+            continue
+        del graph["objects"][key]
+        decisions[key] = {
+            **{k: item[k] for k in ("label", "description", "aliases", "functions", "actions") if k in item},
+            "results": item["properties"],
+        }
+    for key, edge in list(graph["links"].items()):
+        if edge["from"] in decisions or edge["to"] in decisions:
+            dependencies[key] = graph["links"].pop(key)
+    for q in agent["questions"].values():
+        if q.get("object") in decisions:
+            q["decisionRef"] = q.pop("object")
+    for method in graph["methods"].values():
+        targets = method.get("applies_to", [])
+        bound = [k for k in targets if k in decisions]
+        if bound:
+            method["decisions"] = bound
+            method["applies_to"] = [k for k in targets if k not in decisions]
+    agent.update(decisions=decisions, dependencies=dependencies)
     return graph, agent
 
 
@@ -366,6 +478,6 @@ def lineage(s, rendered):
         "scope": s["name"],
         "facts": rendered["facts"],
         "elements": rendered["trace"],
-        "ontologyDigest": fingerprint([s["modules"], s["methods"]]),
+        "ontologyDigest": fingerprint([reference_modules(s), s["methods"]]),
         "sources": {k: d for k, d in s["docs"].items() if d["role"] in ("input", "reference")},
     }

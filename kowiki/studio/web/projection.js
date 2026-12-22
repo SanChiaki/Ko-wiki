@@ -3,6 +3,10 @@
 import { U, display } from './ui.js';
 import {
   arc,
+  bindings,
+  dependenciesOf,
+  judgements,
+  relationsWithin,
   distinct,
   decisionItems,
   graphData,
@@ -141,7 +145,7 @@ export function projection() {
               def: v,
               key: k,
               tab: type,
-              owners: v.applies_to || [],
+              owners: bindings(v),
               reads: [],
               writes: [],
               criteria: [],
@@ -149,7 +153,7 @@ export function projection() {
             }
           : implementation(type, k);
       const owners = distinct([...item.owners, ...item.reads, ...item.writes]);
-      resources.set(type + ':' + k, { ...item, name: title(v, k), objects: owners });
+      resources.set(type + ':' + k, { ...item, name: title(v, k), objects: owners.filter(object) });
     }
   const declared = Object.entries(questions()).map(([key, q]) => [key, questionTarget(key), q]);
   const shared = new Set(),
@@ -171,14 +175,15 @@ export function projection() {
   function add(key, id, q) {
     const qid = q ? key : '';
     const local = neighborhood(id);
-    const links = local.links.map((k) => g.links[k]).filter(isFlow);
+    const deps = dependenciesOf(id);
+    const links = [...linksOf(id), ...deps].map(([, l]) => l).filter(isFlow);
     const inputs = distinct(links.filter((l) => arc(l)[1] === id).map((l) => arc(l)[0]));
     const outputs = distinct(links.filter((l) => arc(l)[0] === id).map((l) => arc(l)[1]));
     const functions = distinct([
       ...local.functions,
       ...local.actions.flatMap((k) => g.actions[k]?.criteria || []),
     ]).filter((k) => g.functions[k]);
-    const methods = Object.keys(g.methods).filter((k) => g.methods[k].applies_to?.includes(id));
+    const methods = Object.keys(g.methods).filter((k) => bindings(g.methods[k]).includes(id));
     const items = { methods, functions, actions: local.actions };
     const bound = capabilities
       .flatMap((t) => items[t].map((k) => resources.get(t + ':' + k)))
@@ -186,11 +191,14 @@ export function projection() {
     const name = typeof q?.decision === 'string' ? q.decision : label(id);
     const topic = q?.topic || (Object.keys(g.modules).length > 1 ? id.split('.')[0] : '');
     const run = runFor(id, qid, model);
-    const reads = distinct([...inputs, ...bound.flatMap((b) => b.reads)]).filter((k) => k !== id);
+    const reads = distinct([...inputs, ...bound.flatMap((b) => b.reads)]).filter(
+      (k) => k !== id && object(k)
+    );
     const writes = distinct([
       ...outputs,
       ...bound.filter((b) => b.tab === 'actions').flatMap((b) => b.writes),
-    ]).filter((k) => k !== id);
+    ]).filter((k) => k !== id && object(k));
+    const objects = distinct([...local.objects, ...bound.flatMap((b) => b.objects)]);
     tasks.set(key, {
       key,
       id,
@@ -202,7 +210,11 @@ export function projection() {
       ...items,
       reads,
       writes,
-      objects: distinct([...local.objects, ...bound.flatMap((b) => b.objects)]),
+      objects,
+      links: relationsWithin(objects),
+      upstream: inputs.filter((k) => judgements()[k]),
+      downstream: outputs.filter((k) => judgements()[k]),
+      dependencies: deps.map(([k]) => k),
       run,
     });
     anchors.add(id);
@@ -210,7 +222,7 @@ export function projection() {
   for (const [key, id, q] of declared) {
     if (id && isDecision(id, key)) add(key, id, q);
   }
-  for (const id of Object.keys(g.objects)) if (!anchors.has(id) && isDecision(id)) add('@' + id, id, null);
+  for (const id of Object.keys(judgements())) if (!anchors.has(id)) add('@' + id, id, null);
   snapshot = U.s;
   cache = model;
   return model;

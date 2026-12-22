@@ -120,21 +120,23 @@ async function main() {
       );
   const detail = () => page.locator('.at-inspector').innerText();
   const tabs = () => page.locator('.titlebar [data-act=gMode]').allTextContents();
-  const shelves = () => page.locator('.lp-shelf').evaluateAll((ns) => ns.map((n) => n.dataset.shelf));
+  const shelves = () =>
+    page.locator('.lp-shelf:has(.lp-entry)').evaluateAll((ns) => ns.map((n) => n.dataset.shelf));
   const scope = (arg) => page.locator('.titlebar [data-act=gScope][data-arg="' + arg + '"]').click();
   await page.locator('button.proj').filter({ hasText: '盘点复核' }).waitFor();
   await nav('agent');
   assert.equal(await page.locator('.agent-question').count(), 1);
   await nav('graph');
   await page.locator('.at-bar [data-act=atReset]').click();
-  assert.deepEqual(await countTypes(), [3, 2, 0, 0]);
-  await atNode('inventory.Recount').press('Enter');
+  assert.deepEqual(await countTypes(), [2, 0, 0, 0]);
+  assert.equal(await atNode('inventory.Recount').count(), 0);
+  await atNode('inventory.review').press('Enter');
   assert.deepEqual(await shelves(), ['functions', 'actions']);
   assert.equal(await page.locator('.lp-entry[data-type=methods]').count(), 0);
   await nav('agent');
   await click('agentQuestion', 'inventory.review');
   await page.locator('#at-graph').waitFor();
-  assert.deepEqual(await countTypes(), [3, 2, 1, 1]);
+  assert.deepEqual(await countTypes(), [2, 0, 1, 1]);
   await click('gMode', 'flow');
   await page.locator('.g-node.sel').waitFor();
   assert.doesNotMatch(await page.locator('.io-flow').innerText(), /建议复盘/);
@@ -263,6 +265,8 @@ db.create(s)
     const { U } = await import('/ui.js');
     const s = structuredClone(U.s);
     s.agent.questions = {};
+    s.agent.decisions = {};
+    s.agent.dependencies = {};
     s.graph = { ...s.graph, objects: {}, actions: {}, methods: {}, functions: {}, links: {} };
     s.trace = {};
     s.facts = {};
@@ -299,10 +303,18 @@ db.create(s)
     U.s = s;
     U.render();
   });
+  assert.equal(await page.locator('.lp-cluster').count(), 6);
+  assert.equal(await page.locator('.lp-object').count(), 0);
+  await page.locator('.lp-cluster').first().press('Enter');
+  assert.equal(await page.locator('.lp-object').count(), 9);
+  await page.locator('.lp-group-back').click();
   await page.locator('#at-search').fill('test.q23');
   await page.locator('#at-search').press('Enter');
-  assert.equal(await page.locator('.lp-task').count(), 24);
-  assert.equal(await page.locator('.lp-object').count(), 48);
+  assert.equal(await page.locator('.lp-task').count(), 3);
+  assert.match(await page.locator('.lp-all').innerText(), /24/);
+  assert.equal(await page.locator('.at-tree [data-type="decisions"] [data-act="atTask"]').count(), 24);
+  assert.equal(await page.locator('.lp-object').count(), 2);
+  assert.equal(await atNode('test.B23').count(), 1);
   assert.equal(await page.locator('.lp-entry').count(), 1);
   assert.deepEqual(await shelves(), ['functions']);
   for (const selector of ['.lp-task.lp-picked', '.lp-entry.lp-related']) {
@@ -331,7 +343,15 @@ db.create(s)
     const s = structuredClone(U.s);
     s.agent.questions['test.copy'] = { ...s.agent.questions['test.q1'], decision: '备选处置' };
     delete s.agent.questions['test.q2'];
-    s.graph.objects['test.A2'].role = 'decision';
+    const record = s.graph.objects['test.A2'];
+    s.agent.decisions['test.A2'] = {
+      label: record.label,
+      functions: record.functions,
+      results: record.properties,
+    };
+    s.agent.dependencies.link2 = s.graph.links.link2;
+    delete s.graph.links.link2;
+    delete s.graph.objects['test.A2'];
     for (const i of [1, 2]) {
       const k = 'test.m' + i;
       s.graph.methods[k] = {
@@ -345,7 +365,8 @@ db.create(s)
     U.render();
   });
   assert.deepEqual(await shelves(), []);
-  await atNode('test.A1').press('Enter');
+  await page.locator('#at-search').fill('test.A1');
+  await page.locator('.at-tree [data-act=atPick][data-arg="test.A1"]').click();
   assert.deepEqual(await shelves(), []);
   assert.equal(await page.locator('.at-inspector .lp-task-link').count(), 2);
   await taskLink('test.copy').click();
@@ -357,7 +378,11 @@ db.create(s)
     ['test.m1']
   );
   await page.locator('.ob-back').click();
-  await atNode('test.A2').press('Enter');
+  await page.locator('.lp-all').click();
+  await page.locator('#at-finder').fill('复核规则不存在');
+  assert.equal(await page.locator('.at-side-browser .at-tree-btn:visible').count(), 0);
+  await page.locator('#at-finder').fill('@test.A2');
+  await page.locator('.at-side-browser [data-arg="@test.A2"]').press('Enter');
   await atNode('functions:test.f2').click();
   assert.equal(await page.locator('.question-context').count(), 0);
   assert.deepEqual(await shelves(), ['methods', 'functions']);

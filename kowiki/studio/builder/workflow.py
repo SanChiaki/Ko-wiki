@@ -196,7 +196,7 @@ def _session(s, b, actor):
         require(b["op"] == "saveInterview", "请选择访谈")
         target = b["target"]
         item = next((i for i in s["items"].values() if i["kind"] == "decision" and i["key"] == target), None)
-        require(item, "访谈需要关联决策对象")
+        require(item, "访谈需要关联决策事项")
         issue = b.get("issue") or ""
         require(
             not issue or issue in s["issues"] and s["issues"][issue]["status"] != "closed", "关联问题已变化"

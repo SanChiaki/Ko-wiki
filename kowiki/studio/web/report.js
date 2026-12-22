@@ -1,3 +1,4 @@
+import { subject, isDecision } from './definitions.js';
 import { layoutChecks } from './delivery-view.js';
 import {
   U,
@@ -319,7 +320,7 @@ function rowInfo(arg) {
  ${row.token ? `<code>${esc(row.token)}</code>` : ''}
  <div class="actions">
  ${tokenValid(row.token) ? btn('openTrace', '查看证据', 'flow', '', row.token) + btn('openSlide', '回到画布', 'edit', 'primary', row.token) : ''}
- ${out && U.s.graph.objects[out] ? btn('openObject', '查看当前定义', 'graph', '', out) : ''}
+ ${out && subject(out) ? btn('openObject', '查看当前定义', 'graph', '', out) : ''}
  ${g === 'elements' && row.pass === false ? btn('rTab', '联合诊断', 'target', '', 'diagnose') : ''}
  </div><details><summary>原始判定记录</summary><pre class="prose">${esc(JSON.stringify(row, null, 2))}</pre></details></div>`
   );
@@ -373,7 +374,7 @@ function ontology() {
   return (
     summary('ontology') +
     `<div class="card decision-tests"><div class="pushrow"><h3>决策测试覆盖</h3>${btn('diagList', '结构提醒 ' + o.diagnostics.length, 'info', 'slim')}</div>
- <div class="test-slices">${o.decisions.map((d) => `<article><div class="pushrow"><b>${esc(d.name)}</b>${ico('openObject', 'next', '查看当前定义', d.id)}</div>${bar(d.count ? (100 * d.passed) / d.count : 0, 'violet')}<small>${d.count ? d.passed + ' / ' + d.count + ' 回放通过 · ' + d.outcomes + ' 种期望结果' : '缺少决策回放'}</small>${d.pairs?.length ? btn('pairTests', '条件对照 · ' + d.pairs.length + ' 组', 'swap', 'slim', d.id) : ''}</article>`).join('') || '<small>未声明决策对象，核对独立映射或实例用例。</small>'}</div></div>
+ <div class="test-slices">${o.decisions.map((d) => `<article><div class="pushrow"><b>${esc(d.name)}</b>${ico('openObject', 'next', '查看当前定义', d.id)}</div>${bar(d.count ? (100 * d.passed) / d.count : 0, 'violet')}<small>${d.count ? d.passed + ' / ' + d.count + ' 回放通过 · ' + d.outcomes + ' 种期望结果' : '缺少决策回放'}</small>${d.pairs?.length ? btn('pairTests', '条件对照 · ' + d.pairs.length + ' 组', 'swap', 'slim', d.id) : ''}</article>`).join('') || '<small>未声明决策事项，核对独立映射或实例用例。</small>'}</div></div>
  <article class="card check-rows">${ruleTable('ontology')}</article>`
   );
 }
@@ -398,11 +399,11 @@ function diagnosis() {
      ) => `<article class="card diagnose-row"><div class="pushrow"><div class="inline">${pill(groups[q.group], q.group === 'schema' ? 'violet' : 'blue')}<h3>${esc(q.label)}</h3></div><small>要素表第 ${q.row} 行</small></div><p>${esc(q.why)}</p>
  <div class="actions">${tokenValid(q.token) ? btn('openTrace', '当前证据路径', 'flow', 'slim', q.token) : ''}
  ${q.objects
-   .filter((k) => U.s.graph.objects[k])
-   .map((k) => btn('openObject', U.s.graph.objects[k].label || k, 'graph', 'slim', k))
+   .filter((k) => subject(k))
+   .map((k) => btn('openObject', subject(k).label || k, 'graph', 'slim', k))
    .join('')}
  ${q.objects
-   .filter((k) => U.s.graph.objects[k]?.role === 'decision')
+   .filter((k) => isDecision(k))
    .slice(0, 1)
    .map((k) => btn('askObject', '访谈补证', 'interview', 'slim', k))
    .join('')}</div>
@@ -691,7 +692,7 @@ act({
    r()
      .ontology.diagnostics.map(
        (v) =>
-         `<div class="pushrow"><div><b>${esc(U.s.graph.objects[v.key]?.label || v.key)}</b><p>${esc(v.detail)}</p></div>${U.s.graph.objects[v.key] ? ico('openObject', 'graph', '查看当前对象', v.key) : ''}</div>`
+         `<div class="pushrow"><div><b>${esc(subject(v.key)?.label || v.key)}</b><p>${esc(v.detail)}</p></div>${subject(v.key) ? ico('openObject', 'graph', '查看当前对象', v.key) : ''}</div>`
      )
      .join('') || empty('没有结构提醒', '', 'check')
  }</div>`
