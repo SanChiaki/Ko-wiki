@@ -2,7 +2,7 @@
 // are navigation only: they add neither objects nor links to a definition.
 import { esc, ic } from './ui.js';
 import { object, label, graphData, linkName } from './definitions.js';
-import { running, statusLabel } from './projection.js';
+import { evidence, factText, running, statusLabel } from './projection.js';
 
 export const pageSize = 9;
 let source, index;
@@ -12,7 +12,7 @@ export function clusters() {
   const ids = Object.keys(graph.objects);
   const adjacent = new Map(ids.map((k) => [k, new Set()]));
   const links = Object.values(graph.links);
-  if (ids.length <= pageSize) return [];
+  if (ids.length <= pageSize * 2) return [];
   for (const l of links) {
     adjacent.get(l.from)?.add(l.to);
     adjacent.get(l.to)?.add(l.from);
@@ -63,116 +63,10 @@ export function clusters() {
   return index;
 }
 
-// The grid is bounded by pageSize. Prefer adjacent cells, with a small
-// directional penalty. Swaps never change data order outside the canvas.
-function cellsFor(ids, edges, cols, rows) {
-  const slots = Array.from({ length: cols * rows }, (_, i) => ({ col: i % cols, row: Math.floor(i / cols) }));
-  const links = edges.map(([, l]) => [ids.indexOf(l.from), ids.indexOf(l.to)]);
-  function cost(order) {
-    let sum = 0;
-    for (const [from, to] of links) {
-      const a = order[from],
-        b = order[to];
-      const dx = b.col - a.col,
-        dy = b.row - a.row;
-      sum += 5 * (dx * dx + dy * dy) + (dx && dy ? 5 : 0) + (dx < 0 || (!dx && dy < 0) ? 1 : 0);
-    }
-    return sum;
-  }
-  let best = slots,
-    score = Infinity;
-  for (let i = 0; i < Math.min(6, ids.length); i++) {
-    const current = slots.slice(i).concat(slots.slice(0, i));
-    let penalty = cost(current);
-    for (let n = 0; n < slots.length; n++) {
-      let changed = false;
-      for (let l = 0; l < ids.length; l++)
-        for (let r = l + 1; r < slots.length; r++) {
-          [current[l], current[r]] = [current[r], current[l]];
-          const next = cost(current);
-          if (next < penalty) {
-            penalty = next;
-            changed = true;
-          } else [current[l], current[r]] = [current[r], current[l]];
-        }
-      if (!changed) break;
-    }
-    if (penalty < score) {
-      score = penalty;
-      best = current;
-    }
-  }
-  return best;
-}
-export function objectLayout(ids, edges, w, h) {
-  const positions = new Map();
-  const n = ids.length;
-  const cols = Math.max(
-    1,
-    Math.min(n, n <= 4 && w < 720 ? 2 : n <= 6 && w < 460 ? 2 : n === 4 && w > 780 && h < 300 ? 4 : 3)
-  );
-  const rows = Math.max(1, Math.ceil(n / cols));
-  const width = Math.max(w, cols * 150 + 8),
-    height = Math.max(h, rows * 84 + 8);
-  const dx = (width - 12) / cols,
-    dy = (height - 6) / rows;
-  const cells = cellsFor(ids, edges, cols, rows);
-  const cardWidth = Math.floor(Math.min(192, dx - Math.max(24, dx * 0.25)));
-  ids.forEach((id, i) => {
-    const { col, row } = cells[i];
-    const props = Object.entries(object(id).properties || {}).map(([k, v]) => v.label || k);
-    positions.set(id, {
-      x: Math.round(6 + (col + 0.5) * dx),
-      y: Math.round(3 + (row + 0.5) * dy),
-      dx,
-      dy,
-      col,
-      row,
-      rows,
-      w: cardWidth,
-      h: 56,
-      props,
-      degree: edges.filter(([, l]) => l.from === id || l.to === id).length,
-    });
-  });
-  return { width, height, positions };
-}
-
-// Route parallel edges to distinct ports. Long spans leave the source column,
-// cross through a row gutter, then enter the target column.
-export function cardPath(a, b, sweep) {
-  const sx = Math.sign(b.x - a.x),
-    sy = Math.sign(b.y - a.y);
-  const offset = Math.max(-16, Math.min(16, sweep * 0.32)) * (sx || sy || 1);
-  if (!sx && !sy) return `M${a.x - 16} ${a.y - a.h / 2} c-26 -25 58 -25 32 -2`;
-  if (!sx) {
-    const y = a.y + (sy * a.h) / 2,
-      end = b.y - sy * (b.h / 2 + 2),
-      x = a.x + offset;
-    if (Math.abs(a.row - b.row) === 1) return `M${x} ${y} V${end}`;
-    const side = a.col ? -1 : 1;
-    const lane = a.x + side * (a.dx / 2 - 3) + offset * 0.5;
-    return `M${a.x + (side * a.w) / 2} ${a.y + offset} H${lane} V${b.y + offset} H${b.x + side * (b.w / 2 + 2)}`;
-  }
-  const x = a.x + (sx * a.w) / 2,
-    end = b.x - sx * (b.w / 2 + 2);
-  const y = a.y + sy * 12 + offset,
-    dest = b.y - sy * 12 + offset;
-  if (Math.abs(a.col - b.col) === 1) {
-    const mid = (x + end) / 2;
-    return `M${x} ${y} C${mid} ${y} ${mid} ${dest} ${end} ${dest}`;
-  }
-  const sign = sy || (a.row === a.rows - 1 ? -1 : 1);
-  const lane = a.y + (sign * a.dy) / 2 + offset * 0.4;
-  const l = a.x + sx * (a.dx / 2 - 3),
-    r = b.x - sx * (b.dx / 2 - 3);
-  return `M${x} ${y} Q${l} ${y} ${l} ${y + sign * 10} L${l} ${lane - sign * 9} Q${l} ${lane} ${l + sx * 9} ${lane} H${r - sx * 9} Q${r} ${lane} ${r} ${lane + Math.sign(dest - lane) * 9} L${r} ${dest - Math.sign(dest - lane) * 10} Q${r} ${dest} ${end} ${dest}`;
-}
-
 function symbol(name, size, x, y) {
   return ic(name, size).replace('<svg ', `<svg x="${x}" y="${y}" `);
 }
-const fit = (str, limit) => {
+export const fit = (str, limit) => {
   const chars = Array.from(str);
   const size = (ch) => (/^[\x00-\x7F·]$/.test(ch) ? 0.56 : 1);
   let used = 0,
@@ -185,26 +79,41 @@ const fit = (str, limit) => {
   return str;
 };
 
-export function objectCard(k, p, state, pressed) {
-  const { w, h, props, degree } = p;
-  const name = label(k);
-  const heading = fit(name, (w - 36) / (w >= 136 ? 14 : 13));
-  const summary = [name, props.length + ' 个属性', ...props, running() && statusLabel[state]]
+export function objectCard(k, p, task, pressed) {
+  const { w, h } = p;
+  const o = object(k),
+    name = label(k),
+    props = Object.entries(o.properties || {}).map(([k, r]) => r.label || k);
+  const { state, rows } = evidence('objects', k, task?.objects.includes(k) ? task : null);
+  const read = task?.reads.includes(k),
+    effect = task?.writes.includes(k);
+  const usage = read && effect ? '读取与影响' : read ? '决策输入' : effect ? '影响对象' : '';
+  const values = rows.filter(([, v]) => !['method', 'note'].includes(v.kind));
+  const caption = values.map(
+    ([, f]) =>
+      f.label +
+      ' ' +
+      (f.pending || f.conflict ? statusLabel[f.conflict ? 'conflict' : 'missing'] : factText(f))
+  );
+  const scopes = new Set(values.map(([, v]) => JSON.stringify(v.scope)).filter(Boolean));
+  const current = scopes.size > 1 ? scopes.size + ' 个范围 · ' + values.length + ' 项记录' : caption[0];
+  const hint = running()
+    ? current || (task?.objects.includes(k) ? '本次未见依赖' : '未记录取值')
+    : usage || props.slice(0, 2).join(' · ') || o.description || p.degree + ' 条关系';
+  const summary = [name, ...(running() ? caption : props), usage, running() && statusLabel[state]]
     .filter(Boolean)
     .join(' · ');
-  const hint = props.length ? props.length + ' 属性 · ' + props[0] : degree + ' 条关系';
-  const status = running() && ['manual', 'missing', 'conflict'].includes(state);
-  return `<g class="at-node lp-object ob-card ${w >= 136 ? 'ob-roomy' : ''}" data-type="objects" data-id="${esc(k)}"
-    data-act="atPick" data-arg="${esc(k)}" role="button" tabindex="0" transform="translate(${p.x} ${p.y})"
-    aria-pressed="${pressed}" aria-label="${esc('对象 · ' + summary)}">
-    <title>${esc(summary)}</title>
-    <g transform="translate(${-w / 2} ${-h / 2})">
-    <rect class="core" width="${w}" height="${h}" rx="9"/>
-    ${symbol('cube', 16, 10, 10)}
-    <text class="ob-name" x="31" y="23">${esc(heading)}</text>
-    <text class="ob-props" x="11" y="43">${esc(fit(hint, (w - 24) / 12))}</text>
-    ${status ? `<circle cx="${w - 3}" cy="3" r="5" class="lp-dot is-${state}"/>` : ''}
-    </g></g>`;
+  const roomy = w >= 143,
+    start = roomy ? 50 : 12;
+  const tone = running() && ['manual', 'missing', 'conflict'].includes(state);
+  return `<g class="at-node lp-object ob-card band-${p.band}" data-type="objects" data-id="${esc(k)}" data-act="atPick" data-arg="${esc(k)}" role="button" tabindex="0" transform="translate(${p.x} ${p.y})" aria-pressed="${pressed}" aria-label="${esc('对象 · ' + summary)}">
+ <title>${esc(summary)}</title><g transform="translate(${-w / 2} ${-h / 2})">
+ <rect class="core" width="${w}" height="${h}" rx="10"/>
+ ${roomy ? `<rect class="ob-icon" x="11" y="13" width="32" height="32" rx="8"/>${symbol(['cube', 'form', 'layout', 'file'][p.band], 18, 18, 20)}` : ''}
+ <text class="ob-name" x="${start}" y="24">${esc(fit(name, (w - start - 8) / 14))}</text>
+ <text class="ob-props" x="${start}" y="44">${esc(fit(hint, (w - start - 8) / 12))}</text>
+ ${tone ? `<circle cx="${w - 3}" cy="3" r="5" class="lp-dot is-${state}"/>` : ''}
+ </g></g>`;
 }
 
 // Label a relationship only when there is room along the line. The full
@@ -212,7 +121,7 @@ export function objectCard(k, p, state, pressed) {
 export function relationshipLabels(svg, model) {
   const { positions, width, height } = model;
   const connectors = [...svg.querySelectorAll('.at-connector')];
-  if (positions.size > 50 || connectors.length > 100) return;
+  if (model.boxes.length > 50 || connectors.length > 100) return;
   // Sample the other routes too, so a label cannot obscure a crossing.
   const samples = [];
   for (const edge of connectors) {
@@ -223,12 +132,12 @@ export function relationshipLabels(svg, model) {
       samples.push({ edge, x, y });
     }
   }
-  const taken = [...positions.values()].map(({ x, y, w, h }) => ({ x, y, w, h }));
+  const taken = (model.boxes || [...positions.values()]).map(({ x, y, w, h }) => ({ x, y, w, h }));
   for (const group of connectors) {
     const line = group.querySelector('.at-line');
     const length = line.getTotalLength();
-    if (length < 68) continue;
-    const name = linkName(graphData().links[group.dataset.id]);
+    if (length < 38) continue;
+    const name = group.dataset.caption || linkName(graphData().links[group.dataset.id]);
     if (!name || name.length > 10) continue;
     const w = name.length * 12 + 10,
       h = 20;

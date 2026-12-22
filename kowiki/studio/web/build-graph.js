@@ -73,6 +73,7 @@ export function resetGraph() {
     graphHost: null,
     atlas: null,
     gMode: 'atlas',
+    gEvidenceMap: false,
     gScope: 'definition',
     gLayer: '',
     gFocus: false,
@@ -97,6 +98,7 @@ export function toGraph(key = '', mode = 'atlas', ref = '', issue = '') {
   B.mapIssue = issue;
   B.graphRef = ref;
   U.gMode = mode;
+  U.gEvidenceMap = false;
   U.gScope = mode === 'project' ? 'run' : 'definition';
   U.questionId = '';
   U.gFocus = false;
@@ -399,6 +401,7 @@ async function switchMode(mode) {
   if (U.gMode === mode) return;
   const object = U.gSelected;
   const wasProject = U.gMode === 'project';
+  U.gEvidenceMap = false;
   U.gMode = mode;
   U.gTransform = null;
   U.gFocus = mode === 'flow' && Boolean(U.questionId || U.s.agent?.decisions?.[object]);
@@ -529,6 +532,16 @@ async function refreshGraph() {
 // Route only common graph gestures. The builder supplies its own review, source and document actions.
 const shared = [
   'atPick',
+  'atLabels',
+  'atFold',
+  'atFoldAll',
+  'atRelations',
+  'atGroups',
+  'atCluster',
+  'atEdges',
+  'atPage',
+  'atShelf',
+  'gEvidenceMap',
   'atTask',
   'atExplore',
   'atImpl',

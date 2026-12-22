@@ -134,6 +134,7 @@ function resetView() {
     sliceImpl: '',
     gSelected: '',
     gMode: '',
+    gEvidenceMap: false,
     gScope: 'definition',
     gTransform: null,
     gLayer: '',

@@ -22,9 +22,9 @@ import {
 } from './ui.js';
 import { projectVersion } from './version-workspace.js';
 import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
-import { atlas, afterAtlas, showAtlas, scopeSwitch } from './atlas.js';
+import { atlas, afterAtlas, showAtlas, scopeSwitch, syncInstance } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
-import { running } from './projection.js';
+import { running, projection } from './projection.js';
 import { questionContext } from './agent.js';
 import {
   arc,
@@ -599,7 +599,7 @@ function edgeDetail(ix) {
 // The same SVG controls are interactive in the workbench and the builder.
 export function graphKey(e) {
   if (e.defaultPrevented || U.view !== 'graph' || $('#modal').open) return false;
-  if (e.key === 'Escape' && U.gMode === 'atlas' && U.atlas?.big) {
+  if (e.key === 'Escape' && !U.gMap && U.atlas?.big) {
     e.preventDefault();
     U.handlers.atWide();
     return true;
@@ -613,12 +613,24 @@ export function graphKey(e) {
   return false;
 }
 
+function instanceOverview() {
+  return (
+    U.gMode === 'project' &&
+    !U.graphHost?.historical &&
+    !U.graphHost?.noRun &&
+    projection().tasks.size > 0 &&
+    Object.keys(ag().objects).length > 0 &&
+    Object.keys(U.s.facts).length > 0
+  );
+}
 export function graph() {
   if (!U.gMode) U.gMode = 'atlas';
   if (U.questionId && !questionTarget(U.questionId)) U.questionId = '';
   const g = ag(),
     project = U.gMode === 'project',
-    m = (U.gMap = U.gMode === 'atlas' ? null : layout(build()));
+    layered = U.gMode === 'atlas' || (instanceOverview() && !U.gEvidenceMap);
+  if (project && layered) syncInstance(U.gSelected);
+  const m = (U.gMap = layered ? null : layout(build()));
   const modes = tabbar(
     'gMode',
     [
@@ -630,8 +642,8 @@ export function graph() {
   );
   const heading = U.graphHost
     ? U.graphHost.toolbar(modes)
-    : `<div class="titlebar"><div><h1>本体图谱</h1><p>${U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : ''}${Object.keys(g.objects).length} 个对象　${Object.keys(g.links).length} 条关系　${Object.keys(g.functions).length} 个函数　${Object.keys(g.actions).length} 个动作</p></div>
- <div class="actions">${modes} ${scopeSwitch()}${btn('gModules', '项目选版', 'stack')}</div></div>`;
+    : `<div class="titlebar"><div><h1>本体图谱</h1><p>${U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : ''}${Object.keys(g.objects).length} 类对象　${Object.keys(g.links).length} 条关系　${projection().tasks.size} 项决策</p></div>
+ <div class="actions">${modes} ${project && layered ? pill('当前修订 r' + U.s.rev, 'green') : scopeSwitch()}${btn('gModules', '项目选版', 'stack')}</div></div>`;
   return `${heading}
  ${questionContext()}
  ${
@@ -639,6 +651,7 @@ export function graph() {
      ? atlas()
      : `<section class="graph-grid ${m.portrait ? 'portrait' : ''}">
  <div class="g-canvas card"><div class="g-tools">
+ ${instanceOverview() ? btn('gEvidenceMap', '返回实例图谱', 'back', 'slim') : ''}
  ${U.graphHost ? (project ? U.graphHost.casePicker() : scopeSwitch()) : ''}
  ${
    project
@@ -689,7 +702,7 @@ function setupSearch() {
 }
 export function afterGraph() {
   setupSearch();
-  if (U.gMode === 'atlas') return afterAtlas();
+  if (!U.gMap) return afterAtlas();
   const svg = $('#graph-svg');
   if (!svg) return;
   transform();
@@ -738,6 +751,9 @@ function change(k, v) {
 
 function show(mode, id, question = '') {
   if (!['atlas', 'flow', 'project'].includes(mode)) return;
+  U.gEvidenceMap = false;
+  if (mode === 'project') U.gScope = 'run';
+  else if (U.gMode === 'project' && mode === 'atlas') U.gScope = 'definition';
   if (mode === 'atlas') return showAtlas(id, question);
   U.gSelected = id;
   U.gMode = mode;
@@ -764,6 +780,14 @@ act({
     U.gScope = scope;
     U.gTransform = null;
     if (U.gMode === 'flow' && scope === 'run') U.gLayer = '';
+    U.render();
+  },
+  gEvidenceMap: () => {
+    if (!instanceOverview()) return;
+    U.gEvidenceMap = !U.gEvidenceMap;
+    U.gScope = 'run';
+    U.gTransform = null;
+    if (U.atlas) U.atlas.big = false;
     U.render();
   },
   gMode: (mode) => {
