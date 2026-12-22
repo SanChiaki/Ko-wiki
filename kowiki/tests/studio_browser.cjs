@@ -138,7 +138,25 @@ async function main() {
   await page.locator('.ob-stack').first().press('Enter');
   assert.equal(await page.locator('.lp-object').count(), 1);
   await click('atFoldAll');
+  const businessState = () =>
+    page.evaluate(async () => {
+      const { U } = await import('/ui.js');
+      return JSON.stringify([U.s.rev, U.s.agent, U.s.graph, U.s.facts]);
+    });
+  const initial = await businessState();
+  await click('atLayers');
+  assert.equal(await page.locator('.ob-band').count(), 0);
+  assert.equal(await page.locator('.lp-object').count(), 2);
   await atNode('inventory.Batch').click();
+  await page.locator('#at-layer').selectOption('0');
+  assert.match(await atNode('inventory.Batch').getAttribute('class'), /band-0/);
+  await page.reload();
+  await atNode('inventory.Batch').waitFor();
+  assert.match(await atNode('inventory.Batch').getAttribute('class'), /band-0/);
+  await atNode('inventory.Batch').click();
+  await click('atRestoreLayers');
+  assert.match(await atNode('inventory.Batch').getAttribute('class'), /band-1/);
+  assert.equal(await businessState(), initial);
   assert.equal(await taskLink('inventory.review').count(), 1);
   assert.deepEqual(await shelves(), []);
   await taskLink('inventory.review').press('Enter');
@@ -329,6 +347,10 @@ db.create(s)
     U.render();
   });
   assert.equal(await page.locator('.lp-cluster').count(), 6);
+  await click('atLayers');
+  assert.equal(await page.locator('.ob-band').count(), 0);
+  assert.equal(await page.locator('.ob-stack').count(), 6);
+  await click('atLayers');
   assert.equal(await page.locator('.lp-object').count(), 0);
   assert.equal(await page.locator('.ob-stack').count(), 2);
   assert.equal(await page.locator('.ob-caption text').textContent(), '24 条关系');
@@ -344,16 +366,26 @@ db.create(s)
   await page.locator('.lp-cluster').first().press('Enter');
   assert.equal(await page.locator('.lp-object').count(), 9);
   await page.locator('.lp-group-back').click();
-  await page.locator('#at-search').fill('test.q23');
-  await page.locator('#at-search').press('Enter');
-  assert.equal(await page.locator('.lp-task').count(), 3);
-  assert.match(await page.locator('.lp-all').innerText(), /24/);
+  assert.equal(await page.locator('.dn-row').count(), 24);
+  assert.equal(await page.locator('.dn-list details').count(), 5);
+  await page.locator('[data-dn-fold]').click();
+  assert.equal(await page.locator('.dn-row:visible').count(), 0);
+  await page.locator('[data-dn-fold]').click();
+  await page.locator('#dn-query').fill('输入 23');
+  assert.equal(await page.locator('.dn-row:visible').count(), 1);
+  await page.locator('#dn-query').press('Enter');
+  await page.locator('#dn-query').press('Escape');
+  assert.equal(await page.locator('.dn-row:visible').count(), 24);
+  await click('dnToggle');
+  assert.equal(await page.locator('.dn-panel').count(), 0);
+  await click('dnToggle');
+  assert.equal(await page.locator('.dn-row[aria-pressed=true]').getAttribute('data-id'), 'test.q23');
   assert.equal(await page.locator('.at-tree [data-type="decisions"] [data-act="atTask"]').count(), 24);
   assert.equal(await page.locator('.lp-object').count(), 2);
   assert.equal(await atNode('test.B23').count(), 1);
   assert.equal(await page.locator('.lp-entry').count(), 1);
   assert.deepEqual(await shelves(), ['functions']);
-  for (const selector of ['.lp-task.lp-picked', '.lp-entry.lp-related']) {
+  for (const selector of ['.dn-row[aria-pressed=true]', '.lp-entry.lp-related']) {
     assert.ok(
       await page.locator(selector).evaluate((el) => {
         const b = el.getBoundingClientRect(),
@@ -371,6 +403,16 @@ db.create(s)
   assert.equal(await page.locator('.lp-wires .read').count(), 0);
   await click('atFocus');
   assert.deepEqual(await countTypes(), [2, 1, 1, 0]);
+  await scope('definition');
+  await click('gMode', 'flow');
+  assert.equal(await act('gFlowRange', 'direct').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.g-node').count(), 2);
+  await click('gFlowRange', 'all');
+  assert.equal(await page.locator('.g-node').count(), 48);
+  assert.ok(await page.locator('.g-locator').isVisible());
+  await click('gFlowRange', 'chain');
+  assert.equal(await page.locator('.g-node').count(), 2);
+  await click('gMode', 'atlas');
   // Sharing an object must not silently select the first question. A
   // decision without a question also keeps its scope when opening a function.
   await page.locator('.ob-back').click();
@@ -415,7 +457,7 @@ db.create(s)
     ['test.m1']
   );
   await page.locator('.ob-back').click();
-  await page.locator('.lp-all').click();
+  await click('atBrowse');
   await page.locator('#at-finder').fill('复核规则不存在');
   assert.equal(await page.locator('.at-side-browser .at-tree-btn:visible').count(), 0);
   await page.locator('#at-finder').fill('@test.A2');

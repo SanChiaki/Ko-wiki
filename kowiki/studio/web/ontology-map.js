@@ -1,7 +1,9 @@
 // The diagram is a view. Only the gray catalog edges are formal ontology links.
 // A decision opens a scoped set of definitions. The object network can be panned independently.
+import { manyTasks } from './decision-directory.js';
 import { clusters, pageSize, relationshipLabels, fit, objectCard } from './object-cards.js';
-import { objectBands, layerLayout, cardPath } from './atlas-layout.js';
+import { layerButton, settings, visibleBands } from './graph-settings.js';
+import { relationLayout, layerLayout, cardPath } from './atlas-layout.js';
 import { U, $, $$, esc, ic, btn } from './ui.js';
 import {
   decisionItems,
@@ -171,6 +173,7 @@ function networkScope(a, focus, task) {
       ids: all,
       edges: Object.entries(g.links),
       cards: groupCards(rows),
+      groups: rows,
       nav: tools,
       scope: groups.length + ' 组 · ' + all.length + ' 对象 · ' + Object.keys(g.links).length + ' 关系',
     };
@@ -206,31 +209,23 @@ function networkScope(a, focus, task) {
   return { ids, edges, nav: back + chunk.tools + paged.tools, scope: stats };
 }
 
-export function ontologyMap(a, directory, tools) {
+export function ontologyMap(a, searchBox, tools, directory) {
   const focus = currentFocus(a),
     scoped = a.focus && focus,
     task = openTask(a);
   const tasks = [...projection().tasks.values()].filter((t) => !scoped || focus.decisions.includes(t.key));
-  // Always keep the active item visible. The searchable directory provides
-  // direct access to every decision, without a horizontal strip of tiny labels.
-  const priority = (t) => (t.key === a.context ? 0 : focus?.decisions.includes(t.key) ? 1 : 2);
-  const visible =
-    tasks.length <= 3
-      ? tasks
-      : tasks
-          .slice()
-          .sort((a, b) => priority(a) - priority(b))
-          .slice(0, 3);
+  const quick = !directory.panel && !manyTasks() && tasks.length > 0;
   const view = networkScope(a, focus, task);
   const layers = decisionNotes(task, scoped, a);
   const overview = `<div class="lp-task-band at-bar">
-   ${directory}
-   ${tasks.length ? `<span class="lp-band-label">追踪决策</span>${decisions(visible, a)}${tasks.length > 3 ? `<button class="lp-all" data-act="atShelf" data-arg="decisions">全部 ${tasks.length} 项</button>` : ''}` : '<span class="lp-band-label">对象及关系</span>'}
-   <div class="push"></div>
+   ${searchBox}
+   ${quick ? `<button data-act="dnToggle" class="lp-band-label" title="打开决策目录">追踪决策</button>${decisions(tasks, a)}` : directory.toggle}
+   ${!quick && task ? `<span class="dn-context" title="${esc(task.name)}">${ic('target', 15)}${esc(task.name)}</span>` : ''}
+   <div class="push"></div>${layerButton()}
    ${
      !view.cards
        ? `<button class="ob-option" data-act="atLabels" aria-pressed="${!a.noLabels}">${ic('link', 15)}关系名称</button>
-   ${!task ? btn('atFoldAll', a.folded?.length ? '全部展开' : '按层聚合', 'stack', 'slim plain') : ''}`
+   ${!task && !settings().plain ? btn('atFoldAll', a.folded?.length ? '全部展开' : '按层聚合', 'stack', 'slim plain') : ''}`
        : ''
    }
    ${tools}
@@ -242,7 +237,7 @@ export function ontologyMap(a, directory, tools) {
   return `<div class="lp-board ${task ? 'lp-expanded' : 'lp-overview'} ${running() ? 'in-run' : ''}" id="at-graph">
   ${overview}
   <div class="lp-network ${view.cards ? 'lp-grouped' : ''}">
-  ${view.cards || ''}<svg class="at-svg" id="lp-svg" role="group" aria-label="分层业务对象及其关系"></svg>
+  ${view.cards || ''}<svg class="at-svg" id="lp-svg" role="group" aria-label="业务对象及其关系"></svg>
   </div>
   ${layers}${controls}
  </div>`;
@@ -313,10 +308,13 @@ function decisionOverlay(model, task, a) {
   const limit = Math.max(14, (w - 60) / 13.5);
   const status = running() && !detail ? ' · ' + statusLabel[state] : '';
   const recorded = (a, b) => !running() || task.run.index.arcs.has(a + '→' + b);
-  const adjacent = [
-    ...task.upstream.filter((k) => recorded(k, task.id)).map((k) => '上游 · ' + label(k)),
-    ...task.downstream.filter((k) => recorded(task.id, k)).map((k) => '下游 · ' + label(k)),
-  ];
+  const adjacent = [];
+  for (const [name, ids] of [
+    ['前置', task.upstream.filter((k) => recorded(k, task.id))],
+    ['后续', task.downstream.filter((k) => recorded(task.id, k))],
+  ]) {
+    if (ids.length) adjacent.push(name + ' · ' + (ids.length === 1 ? label(ids[0]) : ids.length + ' 项决策'));
+  }
   const heading = [title + status, ...(item ? [] : adjacent)].join('　  /　  ');
   let arcs = '';
   function trace(k, kind, inbound) {
@@ -366,13 +364,48 @@ function decisionOverlay(model, task, a) {
  </g>`;
 }
 
+// Aggregate the visible page by neighbouring objects if role bands are off.
+function groupLayout(groups, edges, width, height) {
+  const members = new Map(groups.flatMap((g) => g.members.map((id) => [id, g.id])));
+  const pairs = edges.map(([k, l]) => [k, { from: members.get(l.from), to: members.get(l.to) }]);
+  const model = relationLayout(
+    groups.map((g) => g.id),
+    pairs,
+    width,
+    height,
+    null
+  );
+  const positions = new Map();
+  let headings = '';
+  for (const g of groups) {
+    const p = model.positions.get(g.id);
+    p.band = g.id;
+    p.closed = true;
+    for (const id of g.members) positions.set(id, p);
+    const text = label(g.id) + (g.members.length > 1 ? ' 等' : '');
+    headings += `<g class="at-node ob-stack band-0" data-act="atCluster" data-arg="${esc(g.id)}" role="button" tabindex="0" transform="translate(${p.x} ${p.y})"><title>${esc(g.members.map(label).join('、'))}</title>
+    <rect x="${-p.w / 2}" y="${-p.h / 2}" width="${p.w}" height="${p.h}" rx="8"/>
+    <text text-anchor="middle" y="-4">${esc(fit(text, (p.w - 14) / 13))}</text>
+    <text text-anchor="middle" y="14">${g.members.length} 类对象</text></g>`;
+  }
+  return { ...model, positions, headings };
+}
 function renderNetwork(a, svg) {
-  const task = openTask(a);
-  const { ids, edges, cards } = networkScope(a, currentFocus(a), task);
-  const bands = objectBands(graphData(), projection().tasks.values());
-  const width = Math.max(485, svg.clientWidth);
-  const closed = cards ? bands.map((b) => b.index) : task ? [] : a.folded || [];
-  const model = layerLayout(bands, ids, closed, width, Math.max(200, svg.clientHeight), !!task);
+  const task = openTask(a),
+    view = networkScope(a, currentFocus(a), task);
+  const { ids, edges, cards } = view;
+  const width = Math.max(485, svg.clientWidth),
+    available = Math.max(200, svg.clientHeight);
+  let model;
+  if (settings().plain) {
+    model = cards
+      ? groupLayout(view.groups, edges, width, available)
+      : relationLayout(ids, edges, width, available, task);
+  } else {
+    const bands = visibleBands();
+    const closed = cards ? bands.map((b) => b.index) : task ? [] : a.folded || [];
+    model = layerLayout(bands, ids, closed, width, available, !!task);
+  }
   const { height, positions } = model;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   const grouped = new Map();
@@ -409,14 +442,14 @@ function renderNetwork(a, svg) {
   const nodes = ids
     .map((k) => {
       const p = positions.get(k);
-      if (p.closed) return '';
+      if (!p || p.closed) return '';
       p.degree = edges.filter(([, l]) => l.from === k || l.to === k).length;
       return objectCard(k, p, task, a.tab === 'objects' && a.select === k);
     })
     .join('');
   svg.innerHTML =
     markers('lp-') +
-    `<g class="at-viewport">${bandRows(model, task, !!cards)}${lines.join('')}${decisionOverlay(model, task, a)}${nodes}</g>`;
+    `<g class="at-viewport">${settings().plain ? model.headings || '' : bandRows(model, task, !!cards)}${lines.join('')}${decisionOverlay(model, task, a)}${nodes}</g>`;
   if (cards || !a.noLabels) relationshipLabels(svg, model);
   if (!ids.length && !task)
     svg.innerHTML =
@@ -517,10 +550,14 @@ export function mountMap(a, onReady) {
     svg = $('#lp-svg');
   if (!board || !svg) return;
   resize?.disconnect();
+  // During a workspace or identity change the previous DOM can still receive
+  // a focus or pointer event while its snapshot is already gone.
+  const snapshot = U.s;
+  const current = () => board.isConnected && U.s === snapshot && U.view === 'graph';
   const lock = () => highlight(board, a, a.tab, activeKey(a));
   let size;
   const redraw = () => {
-    if (!board.isConnected) return;
+    if (!current()) return;
     // An observer also fires on initial layout. Avoid replacing a focused
     // SVG node between keydown and activation when nothing has resized.
     const shape = svg.clientWidth + '/' + svg.clientHeight;
@@ -535,19 +572,19 @@ export function mountMap(a, onReady) {
         .find((n) => n.dataset.type === active.type && n.dataset.id === active.id)
         ?.focus({ preventScroll: true });
   };
-  const previewNode = (e) => e.target.closest('.at-node[data-type], .lp-task-link');
+  const previewNode = (e) => e.target.closest('.at-node[data-type], .lp-task-link, .dn-row');
   function preview(e) {
-    if (activeKey(a) || e.pointerType === 'touch') return;
+    if (!current() || activeKey(a) || e.pointerType === 'touch') return;
     const node = previewNode(e);
     if (!node || node.contains(e.relatedTarget)) return;
     highlight(board, a, node.dataset.type, node.dataset.id);
   }
   function clear(e) {
-    if (activeKey(a)) return;
+    if (!current() || activeKey(a)) return;
     const node = previewNode(e);
     if (node && !node.contains(e.relatedTarget)) lock();
   }
-  for (const area of [board, $('.at-inspector')].filter(Boolean)) {
+  for (const area of [board, $('.at-inspector'), $('.dn-panel')].filter(Boolean)) {
     area.addEventListener('pointerover', preview);
     area.addEventListener('pointerout', clear);
     area.addEventListener('focusin', preview);

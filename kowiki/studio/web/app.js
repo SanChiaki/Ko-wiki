@@ -135,6 +135,8 @@ function resetView() {
     gSelected: '',
     gMode: '',
     gEvidenceMap: false,
+    gDirectory: null,
+    gFlowRange: null,
     gScope: 'definition',
     gTransform: null,
     gLayer: '',

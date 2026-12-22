@@ -74,6 +74,8 @@ export function resetGraph() {
     atlas: null,
     gMode: 'atlas',
     gEvidenceMap: false,
+    gDirectory: null,
+    gFlowRange: null,
     gScope: 'definition',
     gLayer: '',
     gFocus: false,
@@ -98,6 +100,7 @@ export function toGraph(key = '', mode = 'atlas', ref = '', issue = '') {
   B.mapIssue = issue;
   B.graphRef = ref;
   U.gMode = mode;
+  U.gFlowRange = null;
   U.gEvidenceMap = false;
   U.gScope = mode === 'project' ? 'run' : 'definition';
   U.questionId = '';
@@ -403,6 +406,7 @@ async function switchMode(mode) {
   const wasProject = U.gMode === 'project';
   U.gEvidenceMap = false;
   U.gMode = mode;
+  if (mode === 'flow') U.gFlowRange = null;
   U.gTransform = null;
   U.gFocus = mode === 'flow' && Boolean(U.questionId || U.s.agent?.decisions?.[object]);
   U.gLayer = '';
@@ -496,6 +500,7 @@ async function snapshot() {
 export async function mountGraph(toolbar) {
   if (!$('#builder-graph')) return;
   U.graphHost = {
+    user: mine(),
     toolbar,
     tools,
     marker,
@@ -531,8 +536,14 @@ async function refreshGraph() {
 
 // Route only common graph gestures. The builder supplies its own review, source and document actions.
 const shared = [
+  'dnChoose',
+  'dnToggle',
+  'dnRelated',
+  'gFlowRange',
   'atPick',
   'atLabels',
+  'atLayers',
+  'atRestoreLayers',
   'atFold',
   'atFoldAll',
   'atRelations',
@@ -566,7 +577,6 @@ const shared = [
   'openFlow',
   'gEdge',
   'graphDefinition',
-  'gFocus',
   'gZoom',
   'gReset',
   'gEvidence',

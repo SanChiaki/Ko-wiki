@@ -591,7 +591,6 @@
 }
 
 .lp-group-back,
-.lp-all,
 .lp-pager button {
   color: #285cd4;
   font-size: 13px;
@@ -1047,8 +1046,21 @@
   animation: at-drive 1.25s linear infinite;
   stroke-linecap: round;
 }
-@container (max-width:1190px) {
+@container (max-width:1380px) {
   .lp-task-band .lp-task .lp-status {
+    display: none;
+  }
+}
+@container (max-width:1230px) {
+  .lp-task-band .btn svg,
+  .lp-task-band .ob-option svg {
+    display: none;
+  }
+  .lp-task-band .btn,
+  .lp-task-band .ob-option {
+    padding-inline: 6px;
+  }
+  .ob-option small {
     display: none;
   }
 }
@@ -1072,7 +1084,7 @@
     padding-inline: 6px;
   }
 }
-@container (max-width:900px) {
+@container (max-width:950px) {
   .lp-band-label,
   .lp-task-band .btn svg,
   .lp-task-band .ob-option svg {
@@ -1089,15 +1101,22 @@
     max-width: 90px;
   }
 }
+@container (max-width:790px) {
+  .lp-task-band .lp-groups {
+    display: none;
+  }
+  .lp-task-band button.lp-band-label {
+    display: flex;
+    align-items: center;
+    padding: 5px 7px;
+    border-radius: 6px;
+    background: #f3efff;
+    color: #6548bb;
+  }
+}
 @container (max-width:760px) {
   .atlas .at-bar .ob-directory {
     flex-basis: 136px;
-  }
-  .lp-task-band .lp-groups {
-    max-width: calc(100% - 148px);
-  }
-  .lp-task-band > .push {
-    display: none;
   }
   .at-legend .lp-hover {
     visibility: hidden;
@@ -1173,4 +1192,46 @@
   .lp-clusters {
     grid-template-columns: 1fr;
   }
+}
+.at-inspector .ob-position {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 10px;
+}
+.ob-position label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: #435876;
+}
+.ob-position select {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  height: 31px;
+  padding: 3px 7px;
+  border: 1px solid #d5deef;
+  background: white;
+  color: #203d65;
+  border-radius: 6px;
+}
+.ob-position small,
+.ob-position button {
+  grid-column: 1/-1;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: left;
+  color: #647891;
+}
+.ob-position button {
+  color: var(--primary);
+}
+.ob-position button:hover {
+  text-decoration: underline;
+}
+.ob-option small {
+  font-size: 11px;
 }

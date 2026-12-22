@@ -34,7 +34,8 @@ import {
 } from './projection.js';
 import { ontologyMap, activeKey as current, mountMap, openTask } from './ontology-map.js';
 
-import { objectBands } from './atlas-layout.js';
+import { decisionDirectory } from './decision-directory.js';
+import { visibleBands, placement, mountPlacement } from './graph-settings.js';
 
 const narrow = window.matchMedia('(max-width:760px)');
 narrow.addEventListener('change', () => {
@@ -177,7 +178,7 @@ function tree(drawer = false) {
     <div class="at-section-list">${items || '<small class="at-none">暂无定义</small>'}</div></details>`;
   });
   return `<aside class="at-tree ${drawer ? 'card' : 'ob-directory'}">
- <div class="at-search">${search(drawer ? 'at-finder' : 'at-search', '搜索对象、关系或决策', a.query)}</div>
+ <div class="at-search">${search(drawer ? 'at-finder' : 'at-search', drawer ? '搜索对象、关系或决策' : '查找本体定义', a.query)}</div>
  <div class="at-tree-body scroll" data-scroll="at-tree-${current(a) ? 'selected' : 'overview'}">${sections.join('')}<small class="at-no-match" hidden>没有匹配的内容</small></div></aside>`;
 }
 const taskButton = (
@@ -219,7 +220,7 @@ function meta() {
 function taskRefs(type, key) {
   const refs = ownersOf(type, key);
   return refs.length
-    ? `<section><h3>关联决策 <small>${refs.length}</small></h3>${refs.map((t) => taskButton(t)).join('')}</section>`
+    ? `<section><h3>关联决策 <small>${refs.length}</small></h3>${(type === 'objects' ? refs.slice(0, 3) : refs).map((t) => taskButton(t)).join('')}${type === 'objects' && refs.length > 3 ? btn('dnRelated', '查看全部 ' + refs.length + ' 项关联决策', 'panel', 'slim plain') : ''}</section>`
     : '';
 }
 function factList(rows) {
@@ -441,6 +442,7 @@ function inspector(a, item) {
      ${dec && !U.graphHost ? btn('askObject', '发起访谈', 'interview', 'slim', id) : ''}</div>
     </div>
     ${U.graphHost?.tools('objects', id) || ''}
+    ${placement(id)}
     ${features(id)}
     ${taskRefs('objects', id)}
     ${links.length ? `<details open><summary>${icon('links')}关系 · ${links.length}</summary>${links.map(([k, l]) => linkItem(id, k, l)).join('')}</details>` : ''}
@@ -542,15 +544,16 @@ export function atlas() {
   const item = a.impl && resource(a.tab, a.impl);
   const inspect = (current(a) || a.goal) && !a.hide;
   const project = U.gMode === 'project';
+  const directory = decisionDirectory(a.context, a.tab === 'objects' ? a.select : '');
   const tools = `${project ? btn('gEvidenceMap', '依据与引用', 'flow', 'slim') : a.big || U.graphHost ? scopeSwitch() : ''}
    ${current(a) ? btn('atFocus', a.focus ? '显示全部' : '只看关联', 'filter', 'slim ' + (a.focus ? 'active' : '')) : ''}
    ${a.hide && current(a) ? btn('atDetails', '详情', 'panel', 'slim') : ''}
    ${current(a) || a.cluster || a.goal || a.folded.length ? btn('atReset', '返回全景', 'back', 'slim ob-back') : ico('atReset', 'refresh', '还原视角')}
    ${ico('atWide', a.big ? 'close' : 'zoom', a.big ? '退出大图' : '展开大图')}`;
-  return `<div class="atlas ob-atlas ${a.big ? 'is-wide' : ''} ${inspect ? 'has-details' : ''}">
-   <section class="at-center card">
+  return `<div class="atlas ob-atlas ${directory.panel ? 'with-decisions' : ''} ${a.big ? 'is-wide' : ''} ${inspect ? 'has-details' : ''}">
+   ${directory.panel}<section class="at-center card">
    ${project && U.graphHost ? `<div class="ob-case">${U.graphHost.casePicker()}</div>` : ''}
-   <div class="at-stage">${ontologyMap(a, tree(), tools)}</div>${legend(a, item)}</section>
+   <div class="at-stage">${ontologyMap(a, tree(), tools, directory)}</div>${legend(a, item)}</section>
    ${
      inspect
        ? `<aside class="at-inspector card scroll" data-scroll="at-info-${running()}-${a.tab}-${esc(current(a))}">
@@ -616,6 +619,7 @@ export function afterAtlas() {
     input.addEventListener('keydown', searchKey);
   }
   if (!el) return;
+  mountPlacement();
   mountMap(a, pan);
   const selected = current(a) && $('.at-tree-btn.chosen');
   if (selected && !selected.hidden && selected.offsetParent && !narrow.matches)
@@ -753,7 +757,7 @@ act({
   },
   atFoldAll: () => {
     const a = getA();
-    a.folded = a.folded.length ? [] : objectBands(data(), projection().tasks.values()).map((b) => b.index);
+    a.folded = a.folded.length ? [] : visibleBands().map((b) => b.index);
     fit();
     U.render();
   },
@@ -761,7 +765,7 @@ act({
     const a = getA(),
       n = Number(key);
     if ($('.lp-grouped')) {
-      const band = objectBands(data(), projection().tasks.values())[n];
+      const band = visibleBands()[n];
       if (!band) return;
       const keys = new Set(band.ids);
       const internal = Object.entries(data().links)
@@ -777,7 +781,7 @@ act({
     fit();
     U.render();
   },
-  atRelations: (keys) => modal('层间关系', relationButtons(JSON.parse(keys))),
+  atRelations: (keys) => modal('汇总关系', relationButtons(JSON.parse(keys))),
   atGroups: () => {
     const a = getA();
     a.cluster = '';

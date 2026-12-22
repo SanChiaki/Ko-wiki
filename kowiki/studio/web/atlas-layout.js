@@ -7,7 +7,7 @@ const meanings = [
   '接收结果，也被读取',
   '接收结果，未被其他环节读取',
 ];
-export function objectBands(graph, tasks) {
+export function objectBands(graph, tasks, placements = new Map()) {
   const ids = Object.keys(graph.objects),
     links = Object.values(graph.links);
   const incoming = new Set(),
@@ -29,7 +29,7 @@ export function objectBands(graph, tasks) {
   const bands = names.map((title, index) => ({ title, index, meaning: meanings[index], ids: [] }));
   for (const id of ids) {
     const i = incoming.has(id) ? (outgoing.has(id) ? 2 : 3) : outgoing.has(id) ? 1 : 0;
-    bands[i].ids.push(id);
+    bands[placements.get(id) ?? i].ids.push(id);
   }
   // Keep neighbours close while retaining stable positions across selections.
   const order = new Map();
@@ -44,8 +44,8 @@ export function objectBands(graph, tasks) {
   return bands;
 }
 
-export function layerLayout(bands, ids, folded, width, height, decision) {
-  const left = width < 670 ? 84 : 108,
+export function layerLayout(bands, ids, folded, width, height, decision, plain = false) {
+  const left = plain ? 18 : width < 670 ? 84 : 108,
     right = 18,
     gutter = width - left - right;
   const chosen = new Set(ids),
@@ -119,6 +119,68 @@ export function layerLayout(bands, ids, folded, width, height, decision) {
     });
   }
   return { positions, rows, boxes, collapsed, width, height, left, right, lens };
+}
+
+// A label-free grid is an alternative to assigning business roles. Only the
+// topology influences placement. Nearby slots keep directly connected cards
+// close, with the current decision's inputs and effects beside its band.
+export function relationLayout(ids, edges, width, height, task) {
+  const columns = Math.min(
+    5,
+    Math.max(2, Math.round(Math.sqrt(ids.length)), Math.ceil(ids.length / 4)),
+    Math.max(2, Math.floor((width - 36) / 155))
+  );
+  const n = Math.ceil(ids.length / columns);
+  const cut = Math.ceil(n / 2);
+  const bands = Array.from({ length: n }, (_, i) => ({
+    index: i - cut + 2,
+    ids: ids.slice(i * columns, (i + 1) * columns),
+  }));
+  const model = layerLayout(bands, ids, [], width, height, !!task, true);
+  const pos = model.positions;
+  const pairs = edges.map(([, l]) => [l.from, l.to]).filter(([a, b]) => pos.has(a) && pos.has(b));
+  const reads = new Set(task?.reads),
+    writes = new Set(task?.writes);
+  const score = () => {
+    let cost = 0;
+    for (const [a, b] of pairs) {
+      const p = pos.get(a),
+        q = pos.get(b);
+      cost += ((p.x - q.x) / width) ** 2 + ((p.y - q.y) / model.height) ** 2;
+    }
+    if (task)
+      for (const [id, p] of pos) {
+        const y = (p.y - model.lens.y) / model.height;
+        if (reads.has(id)) cost += Math.abs(y) * 3 + (y > 0 ? 1 : 0);
+        if (writes.has(id)) cost += Math.abs(y) * 3 + (y < 0 ? 1 : 0);
+      }
+    return cost;
+  };
+  // Local search is bounded by the same 18-object/9-group display limits as
+  // the layered view; it never runs over the entire definition catalogue.
+  const swap = (a, b) => {
+    const p = pos.get(a);
+    pos.set(a, pos.get(b));
+    pos.set(b, p);
+  };
+  let best = score();
+  for (let round = 0; round < 5; round++) {
+    let improvement = false;
+    for (let i = 0; i < ids.length; i++)
+      for (let j = i + 1; j < ids.length; j++) {
+        const a = ids[i],
+          b = ids[j];
+        swap(a, b);
+        const value = score();
+        if (value + 0.0001 < best) {
+          best = value;
+          improvement = true;
+        } else swap(a, b);
+      }
+    if (!improvement) break;
+  }
+  for (const p of pos.values()) p.band = 0;
+  return model;
 }
 
 const bound = (n, lo, hi) => Math.min(hi, Math.max(lo, n));

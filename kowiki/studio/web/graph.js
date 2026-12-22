@@ -1,7 +1,6 @@
 import {
   U,
   $,
-  $$,
   ic,
   ico,
   btn,
@@ -24,7 +23,8 @@ import { projectVersion } from './version-workspace.js';
 import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
 import { atlas, afterAtlas, showAtlas, scopeSwitch, syncInstance } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
-import { running, projection } from './projection.js';
+import { running, projection, taskFor } from './projection.js';
+import { decisionDirectory, mountDirectory, manyTasks } from './decision-directory.js';
 import { questionContext } from './agent.js';
 import {
   arc,
@@ -103,14 +103,19 @@ function related(selected, edges) {
   const seen = new Set([selected]),
     routes = new Set();
   for (const out of [true, false]) {
+    const adjacent = new Map();
+    for (const edge of edges) {
+      const key = out ? edge.a : edge.b;
+      if (!adjacent.has(key)) adjacent.set(key, []);
+      adjacent.get(key).push(edge);
+    }
     const visited = new Set(),
       q = [selected];
     for (let i = 0; i < q.length; i++) {
       const here = q[i];
       if (visited.has(here)) continue;
       visited.add(here);
-      for (const e of edges) {
-        if ((out ? e.a : e.b) !== here) continue;
+      for (const e of adjacent.get(here) || []) {
         routes.add(e);
         const next = out ? e.b : e.a;
         seen.add(next);
@@ -130,17 +135,27 @@ function build() {
   );
   const keep = new Set(nodes.map((n) => n.id));
   edges = edges.filter((e) => keep.has(e.a) && keep.has(e.b));
-  if (!U.gSelected || (U.gLayer && !keep.has(U.gSelected)))
-    U.gSelected = nodes.find((n) => n.type === 'decision')?.id || '';
+  const crowded = manyTasks() || nodes.length > 18;
+  if (!U.gSelected || (U.gLayer && !keep.has(U.gSelected))) {
+    const first = [...projection().tasks.values()].find((t) => keep.has(t.id));
+    U.gSelected = first?.id || nodes.find((n) => n.type === 'decision')?.id || '';
+  }
+  const range = U.gFlowRange || (crowded ? 'direct' : U.gFocus ? 'chain' : 'all');
   const reach = related(U.gSelected, edges);
   if (!nodes.some((n) => n.type === 'decision' && reach.seen.has(n.id))) {
-    return { nodes: [], edges: [], ...reach };
+    return { nodes: [], edges: [], ...reach, range };
   }
-  if (U.gFocus) {
+  // Direct links keep the input → decision → impact path legible, even on a
+  // large connected graph. The chain view follows transitive dependencies.
+  if (range === 'direct') {
+    edges = edges.filter((e) => e.a === U.gSelected || e.b === U.gSelected);
+    const ids = new Set([U.gSelected, ...edges.flatMap((e) => [e.a, e.b])]);
+    nodes = nodes.filter((n) => ids.has(n.id));
+  } else if (range === 'chain') {
     nodes = nodes.filter((n) => reach.seen.has(n.id));
     edges = edges.filter((e) => reach.routes.has(e));
   }
-  return { nodes, edges, ...reach };
+  return { nodes, edges, ...reach, range };
 }
 // Rank the actual directed subgraph. Links within a cycle remain visible at the same depth.
 function rank(items, edges) {
@@ -350,14 +365,17 @@ function node(n, m) {
     sel = U.gSelected === n.id,
     dim = !m.seen.has(n.id);
   const act = n.open || 'gPick';
+  const wrapped = n.type === 'decision' && !n.open && shortLabel(n.label, 14.8) !== n.label;
+  const first = wrapped ? shortLabel(n.label, 14.8).slice(0, -1) : n.label;
+  const split = wrapped && n.label.length - first.length <= 2 ? Math.ceil(n.label.length / 2) : first.length;
   const iconSVG = ic(icon, 17).replace('<svg ', '<svg x="12" y="14" ');
   return `<g transform="translate(${n.x} ${n.y})" role="button" tabindex="0" data-act="${act}" data-arg="${esc(n.arg || n.id)}" class="g-node ${n.flag === '约束冲突' ? 'has-conflict' : n.flag === '待核' ? 'has-missing' : n.flag ? 'is-manual' : ''} ${sel ? 'sel' : ''} ${dim ? 'dim' : ''}" aria-label="${esc(n.label + '，' + type)}" style="--node:${color};--light:${bg}">
  <title>${esc(n.label + ' · ' + n.sub)}</title>
  <rect x="0" y="0" width="${n.w}" height="${n.h}" rx="12" class="node-card"/>
  <rect x="7" y="9" width="27" height="27" rx="8" fill="${sel ? '#ffffff2b' : bg}"/>
  ${iconSVG}
- <text x="41" y="28" class="node-title">${esc(shortLabel(n.label, 14.8))}</text>
- <text class="sub" x="14" y="58">${esc(shortLabel(n.sub, 20))}</text>
+ <text x="41" y="28" class="node-title">${esc(shortLabel(first.slice(0, split), 14.8))}</text>
+ <text class="${wrapped ? 'node-wrap' : 'sub'}" x="14" y="56">${esc(shortLabel(wrapped ? n.label.slice(split) : n.sub, wrapped ? 18 : 20))}</text>
  </g>`;
 }
 function shortLabel(label, w) {
@@ -604,7 +622,7 @@ export function graphKey(e) {
     U.handlers.atWide();
     return true;
   }
-  const node = e.target.closest('svg .at-node[data-act]');
+  const node = e.target.closest('svg .at-node[data-act],svg .g-node[data-act],svg .g-edge[data-act]');
   if (node && ['Enter', ' '].includes(e.key)) {
     e.preventDefault();
     node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -631,6 +649,13 @@ export function graph() {
     layered = U.gMode === 'atlas' || (instanceOverview() && !U.gEvidenceMap);
   if (project && layered) syncInstance(U.gSelected);
   const m = (U.gMap = layered ? null : layout(build()));
+  const dir =
+    U.gMode === 'flow'
+      ? decisionDirectory(
+          m.task?.key || taskFor(U.gSelected)?.key,
+          decisionObject(U.gSelected) ? '' : U.gSelected
+        )
+      : null;
   const modes = tabbar(
     'gMode',
     [
@@ -640,17 +665,25 @@ export function graph() {
     ],
     U.gMode
   );
+  const intro =
+    U.gMode === 'flow'
+      ? running()
+        ? '按记录回看输入值、计算和判断结果'
+        : '沿箭头追踪前置判断和下游影响'
+      : project
+        ? '核对本次取值、原始依据和稿件引用'
+        : '';
   const heading = U.graphHost
     ? U.graphHost.toolbar(modes)
-    : `<div class="titlebar"><div><h1>本体图谱</h1><p>${U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : ''}${Object.keys(g.objects).length} 类对象　${Object.keys(g.links).length} 条关系　${projection().tasks.size} 项决策</p></div>
+    : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 类对象　' + Object.keys(g.links).length + ' 条关系　' + projection().tasks.size + ' 项决策'}</p></div>
  <div class="actions">${modes} ${project && layered ? pill('当前修订 r' + U.s.rev, 'green') : scopeSwitch()}${btn('gModules', '项目选版', 'stack')}</div></div>`;
   return `${heading}
  ${questionContext()}
  ${
    !m
      ? atlas()
-     : `<section class="graph-grid ${m.portrait ? 'portrait' : ''}">
- <div class="g-canvas card"><div class="g-tools">
+     : `<section class="graph-grid ${dir?.panel ? 'with-decisions' : ''} ${m.portrait ? 'portrait' : ''}">
+ ${dir?.panel || ''}<div class="g-canvas card"><div class="g-tools">${dir?.toggle || ''}
  ${instanceOverview() ? btn('gEvidenceMap', '返回实例图谱', 'back', 'slim') : ''}
  ${U.graphHost ? (project ? U.graphHost.casePicker() : scopeSwitch()) : ''}
  ${
@@ -660,13 +693,84 @@ export function graph() {
        ? observedTools(m)
        : `<div class="g-search-wrap">${search('graph-query', '查找对象、属性或业务方法')}<div class="matches" hidden></div></div>
  <select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, (g.selection?.ontology?.modules[k]?.name || k) + ' · ' + v])], U.gLayer)}</select>
- ${btn('gFocus', U.gFocus ? '显示全部' : '只看关联', 'filter', 'slim ' + (U.gFocus ? 'active' : ''), '', m.nodes.length ? '' : 'disabled')}`
+ ${tabbar(
+   'gFlowRange',
+   [
+     ['direct', '直接关联'],
+     ['chain', '上下游'],
+     ['all', '全图'],
+   ],
+   m.range
+ )}`
  }${project && U.graphHost ? scopeSwitch() : ''}</div>
- <div class="graph-stage">${scene(m)}
+ <div class="graph-stage">${scene(m)}${flowLocator(m)}
  ${m.nodes.length ? `<div class="zoom-group">${ico('gZoom', 'minus', '缩小', '0.84')}<button data-act="gReset" aria-label="恢复适应大小" id="zoom-state">100%</button>${ico('gZoom', 'add', '放大', '1.2')}${ico('gReset', 'zoom', '适应窗口')}</div>` : ''}</div>
  <div class="g-caption">${project ? (U.graphHost?.historical ? '<span class="enter">原始文件</span><span class="leave">已关联摘录</span>' : '<span class="enter">项目依据</span><span class="leave">结果与引用</span>') : m.observed ? '<span class="enter">项目事实</span><span class="leave">关联结果</span>' : '<span class="enter">上游输入</span><span class="dec">决策事项</span><span class="leave">下游影响</span>'}<div class="push"></div><small>${m.nodes.length} 个节点 · 滚轮缩放，拖动平移</small></div></div>
  <aside class="g-detail card scroll" data-scroll="g-${U.gMode}-${esc(U.gSelected)}">${detail()}</aside></section>`
  }`;
+}
+// A small locator keeps distant branches discoverable at reading scale.
+// Its window accounts for the empty margins from SVG preserveAspectRatio.
+function flowLocator(m) {
+  if (U.gMode !== 'flow' || !m.nodes.length || m.portrait) return '';
+  const routes = m.edges
+    .map(
+      (e) =>
+        `<path d="${e.d}" stroke="${m.routes.has(e) ? '#96a5d8' : '#d8dfea'}" stroke-width="4" fill="none"/>`
+    )
+    .join('');
+  const cards = m.nodes
+    .map(
+      (n) =>
+        `<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="15" fill="${n.id === U.gSelected ? '#6244d5' : m.seen.has(n.id) ? '#7394d4' : '#d3dded'}"/>`
+    )
+    .join('');
+  return `<button class="g-locator" hidden aria-label="定位到图中选定区域" title="点击缩略图移动视野，按回车回到选中项">
+ <svg viewBox="0 0 ${m.width} ${m.height}" aria-hidden="true">${routes}${cards}
+ <rect id="g-window" fill="#4271f1" fill-opacity=".09" stroke="#365ad0" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg></button>`;
+}
+function syncLocator(v) {
+  const mini = $('.g-locator');
+  if (!mini) return;
+  const m = U.gMap,
+    svg = $('#graph-svg'),
+    scale = svgScale();
+  const w = svg.clientWidth / scale,
+    h = svg.clientHeight / scale;
+  const x = ((m.width - w) / 2 - v.x) / v.z,
+    y = ((m.height - h) / 2 - v.y) / v.z;
+  mini.hidden = v.z < 1.08;
+  if (mini.hidden) return;
+  const box = $('#g-window');
+  for (const [k, n] of Object.entries({ x, y, width: w / v.z, height: h / v.z })) box.setAttribute(k, n);
+  mini.onclick = (e) => {
+    if (!e.detail) {
+      U.gTransform = null;
+      centerSelection();
+      transform();
+      return;
+    }
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform($('svg', mini).getScreenCTM().inverse());
+    const center = (n, l) => l / 2 - Math.min(l, Math.max(0, n)) * v.z;
+    U.gTransform = { x: center(p.x, m.width), y: center(p.y, m.height), z: v.z };
+    transform();
+  };
+}
+function svgScale() {
+  return $('#graph-svg')?.getScreenCTM()?.a || 1;
+}
+function centerSelection() {
+  const m = U.gMap;
+  if (U.gMode !== 'flow' || U.gTransform || m.portrait) return;
+  const z = 0.94 / svgScale();
+  if (z < 1.12) return;
+  const focus =
+    m.loc.get(U.gSelected) ||
+    m.nodes.find((n) => n.type === 'decision') ||
+    m.nodes.at(Math.floor(m.nodes.length / 2));
+  if (!focus) return;
+  const shift = (extent, p) => Math.max(extent * (1 - z), Math.min(0, extent / 2 - p * z));
+  U.gTransform = { x: shift(m.width, focus.x + focus.w / 2), y: shift(m.height, focus.y + focus.h / 2), z };
 }
 function transform() {
   let el = $('#viewport');
@@ -676,11 +780,12 @@ function transform() {
   $('#graph-svg').classList.toggle('magnified', v.z !== 1);
   el.setAttribute('transform', `translate(${v.x} ${v.y}) scale(${v.z})`);
   $('#zoom-state').textContent = Math.round(v.z * 100) + '%';
+  syncLocator(v);
 }
 function zoom(k, p) {
   const v = U.gTransform;
   if (!v) return;
-  const z = Math.min(5, Math.max(0.5, v.z * k));
+  const z = Math.min(Math.max(5, 2 / svgScale()), Math.max(0.5, v.z * k));
   const x = p?.x ?? U.gMap.width / 2,
     y = p?.y ?? U.gMap.height / 2;
   U.gTransform = { x: x - ((x - v.x) * z) / v.z, y: y - ((y - v.y) * z) / v.z, z };
@@ -701,11 +806,20 @@ function setupSearch() {
     }, 180);
 }
 export function afterGraph() {
+  mountDirectory();
   setupSearch();
   if (!U.gMap) return afterAtlas();
   const svg = $('#graph-svg');
   if (!svg) return;
+  centerSelection();
   transform();
+  if ($('.g-locator')) {
+    const observer = new ResizeObserver(() => {
+      if (svg.isConnected && U.gTransform) syncLocator(U.gTransform);
+      else observer.disconnect();
+    });
+    observer.observe(svg);
+  }
   const position = (e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
   svg.addEventListener(
     'wheel',
@@ -756,6 +870,7 @@ function show(mode, id, question = '') {
   else if (U.gMode === 'project' && mode === 'atlas') U.gScope = 'definition';
   if (mode === 'atlas') return showAtlas(id, question);
   U.gSelected = id;
+  if (mode === 'flow' && (U.gMode !== mode || question)) U.gFlowRange = null;
   U.gMode = mode;
   U.gLayer = '';
   U.gTransform = null;
@@ -805,7 +920,7 @@ act({
       U.gFocus = false;
       U.questionId = '';
     }
-    if (U.gFocus || U.gMode === 'project') U.gTransform = null;
+    U.gTransform = null;
     U.gSelected = id;
     U.render();
   },
@@ -813,7 +928,11 @@ act({
   openFlow: (id) => show('flow', id, U.questionId && questionTarget(U.questionId) === id ? U.questionId : ''),
   gEdge: edgeDetail,
   graphDefinition: graphDef,
-  gFocus: () => change('gFocus', !U.gFocus),
+  gFlowRange: (range) => {
+    if (!['direct', 'chain', 'all'].includes(range)) return;
+    U.gFocus = range !== 'all';
+    change('gFlowRange', range);
+  },
   gZoom: (k) => zoom(+k),
   gReset: () => {
     U.gTransform = null;
