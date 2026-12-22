@@ -15,7 +15,7 @@ from .. import dsh, model
 from ..builder import definitions, study
 from ..builder import materials as docs
 from ..store import now, short
-from . import author, cases, interview, pages, pipeline, review
+from . import author, interview, pages, pipeline, review
 from .session import Session, save
 
 _mutex = threading.Lock()
@@ -95,13 +95,45 @@ def _session(store, s):
 
 
 def intake(session):
-    result = []
+    """Deduplicate repeated project workbooks without folding sheets of one project together."""
+    layouts = {}
+    groups = session.manifest.get("groups", {})
     for f in session.manifest["files"]:
         if f["role"] != "input":
             continue
         sheets = list(session.source.get(f["ref"], runtime=True)[1]["tables"])
-        result.append({"alias": f["ref"].split("@")[0], "sheets": sheets, "fields": [], "scope": ""})
+        layouts.setdefault(groups.get(f["ref"], {}).get("case", ""), []).append(sheets)
+    seen = set()
+    result = []
+    for rows in layouts.values():
+        identity = tuple(sorted(tuple(sorted(sheets)) for sheets in rows))
+        if identity in seen:
+            continue
+        seen.add(identity)
+        for sheets in rows:
+            result.append(
+                {
+                    "alias": "in" + str(len(result) + 1),
+                    "sheets": sheets,
+                    "fields": [],
+                    "scope": "",
+                    "layout": len(seen),
+                }
+            )
+    if len(seen) <= 1:
+        for item in result:
+            item.pop("layout")
     return result
+
+
+def accepts(expected, actual):
+    def schema(group):
+        return sorted(tuple(sorted(item["sheets"])) for item in group)
+
+    patterns = {}
+    for item in expected:
+        patterns.setdefault(item.get("layout", 1), []).append(item)
+    return any(schema(group) == schema(actual) for group in patterns.values())
 
 
 def template_project(s, pid, name):
@@ -116,7 +148,17 @@ def package(s, session, status, actor):
     pending = status["next"] is not None
     status["references"] = {}
     for entry in session.manifest["files"]:
-        doc = next((v for v in docs.pick(s, docs.TRAIN) if v["sha"] == entry["sha256"]), None)
+        scope = session.manifest.get("groups", {}).get(entry["ref"], {})
+        doc = next(
+            (
+                v
+                for v in docs.pick(s, docs.TRAIN)
+                if v["sha"] == entry["sha256"]
+                and ("case" not in scope or scope["case"] == v["case"])
+                and v["name"] == entry["name"]
+            ),
+            None,
+        )
         if doc:
             status["references"][entry["ref"]] = doc["id"]
     result = {"growth": status}
@@ -224,6 +266,7 @@ def reset(s, b, actor):
     why = short(b.get("why"), 400)
     for key in (
         "learned",
+        "capabilityPins",
         "growth",
         "intake",
         "componentHash",
@@ -242,20 +285,27 @@ def generate(store, definition, p, files_in, scope):
     require(enabled(definition), "当前团队未启用 dsh Flash，无法用模型试做")
     require(files_in, "请提供当前项目的输入表")
     base = store.root / "deliveries" / identifier(definition["id"])
-    key = fingerprint([definition, scope, [(name, digest(raw)) for name, raw in files_in]])
+    key = fingerprint(
+        ["shared-judgments/3", definition, scope, [(name, digest(raw)) for name, raw in files_in]]
+    )
     with exclusive((base, key)):
         base.mkdir(parents=True, mode=0o700, exist_ok=True)
         session = author.inputs_only(base / key, definition["contract"]["deliver"], files_in)
-        expected = [tuple(sorted(r["sheets"])) for r in definition["intake"]]
-        actual = [tuple(sorted(r["sheets"])) for r in intake(session)]
         require(
-            sorted(expected) == sorted(actual), "请核对本次工作簿与定义中的工作表。不能忽略或添加未识别的输入"
+            accepts(definition["intake"], intake(session)),
+            "请提供同一套完整输入，工作簿和工作表应匹配一种已学习的输入组合",
         )
         author.produce(session, p, scope=scope)
         pages.attach(store, p, session)
         session.put("project", {"selection": p["selection"]})
+        p["bindingProfile"] = {
+            "scope": scope,
+            "inputs": {d["ref"].split("@")[0]: d["ref"] for d in session.manifest["files"]},
+        }
         p["growthRun"] = key
-        p["caseReview"] = cases.coverage(session)
+        from . import case_audit
+
+        case_audit.register(store, p, session)
     return p
 
 
@@ -303,16 +353,19 @@ def feedback(store, s, actor):
         and not s.get("proof"),
         "有协作修改或验证记录，请从图谱发起访谈",
     )
+    chosen = {d["case"] for d in trial["inputs"]}
     require(
-        {v["id"] for v in trial["inputs"]} == {v["id"] for v in docs.pick(s, {"pastIn"})},
-        "请只用获准学习的原输入复盘",
+        len(chosen) == 1
+        and {v["id"] for v in trial["inputs"]}
+        == {v["id"] for v in docs.pick(s, {"pastIn"}) if v["case"] in chosen},
+        "请只用一个获准学习的历史项目的完整原输入复盘",
     )
     with exclusive((store.root, s["id"])):
         session = _session(store, s)
         key = trial["growthRun"]
         require(len(key) == 64 and all(c in "0123456789abcdef" for c in key), "试做记录无效")
         run = Session(store.root / "deliveries" / identifier(s["id"]) / key)
-        review.challenge(session, run, expected=trial["growthSelection"])
+        review.challenge(session, run, expected=trial["growthSelection"], case=next(iter(chosen)))
         status = supplement(s["growth"], session, completed=False)
         status.update(by=actor.name, time=now())
         return {"growth": status}

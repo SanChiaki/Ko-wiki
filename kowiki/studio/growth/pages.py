@@ -66,6 +66,11 @@ def attach(store, p, s):
             "evidence": evidence,
             "queryId": key,
         }
+    from . import execution, planning
+
+    book = s.get("decisionBook")
+    execution.attach(p, book, ids)
+    p["mappingReview"] = s.get("mappingReview")
     content = s.get("content")
     outline = s.get("turns/outline")
     index = keyed(s.inputs, s.get("turns/survey")["match"])
@@ -91,7 +96,7 @@ def attach(store, p, s):
     p["pages"].append(cover)
     for n, (spec, page) in enumerate(zip(outline["pages"], content["pages"], strict=True), 1):
         evidence = []
-        entity = str(spec["entity"])
+        entity = str(spec["entity"] or "")
         for table, nums in index.get(entity, {}).items():
             info = s.inputs.profile[table]
             doc = p["docs"][info["ref"]]
@@ -112,14 +117,16 @@ def attach(store, p, s):
             p["records"][k] = {
                 "label": r["label"],
                 "kind": "decision" if r["decision"] else "proposal",
-                "parents": list(dict.fromkeys(ids[q] for q in r["queries"])),
+                "parents": list(dict.fromkeys(ids[q] for q in r["queries"]))
+                + ([r["judgment"]] if r.get("judgment") else []),
                 "object": r["decision"] or None,
                 "value": clean(r["result"]),
                 "scope": page["scope"],
+                "entity": entity or p["name"],
                 "pending": r["state"] == "pending",
                 "verified": False,
                 "logic": r["why"],
-                "evidence": evidence,
+                "evidence": evidence if not r.get("judgment") else [],
                 "origin": "model",
                 "claim": r["state"],
             }
@@ -127,6 +134,7 @@ def attach(store, p, s):
         _layout(p, page, spec, n, keys)
     p["announcement"] = "候选试做。可查看每行依据、修改评审稿和复核判断。"
     view = model.resolve(p)
+    planning.link_pages(p, view)
     for page in p["pages"]:
         for item in page["items"]:
             deck.validate_item(item, view["facts"])
@@ -136,7 +144,8 @@ def attach(store, p, s):
 def _layout(p, pg, spec, n, keys):
     """Measure every line before pagination. Keep each judgement and its conditions together."""
     widths = [174, 435, 563]
-    rows = pg["rows"]
+    states = {"pending": "待核", "proposal": "建议", "fact": "记录"}
+    rows = [{**r, "label": states[r["state"]] + " · " + r["label"]} for r in pg["rows"]]
     lines = pg.get("connections", [])
 
     def height(r, font):
@@ -163,8 +172,9 @@ def _layout(p, pg, spec, n, keys):
     for pos, segment in enumerate(parts):
         title = pg["title"].rstrip("。.") + (f"（{pos + 1}/{len(parts)}）" if len(parts) > 1 else "")
         page = deck.page(f"part{n}-{pos + 1}", title)
+        page["entity"] = str(spec.get("entity") or "")
         p["pages"].append(page)
-        _head(page, len(p["pages"]), spec["section"], title, pg["summary"], keys)
+        _head(page, len(p["pages"]), spec["section"], title, pg["summary"], [keys[i] for i in segment])
         for col, label in enumerate(
             ("设计项" if spec["type"] == "case" else "核对项", "建议与结果", "依据与适用条件")
         ):
@@ -216,6 +226,7 @@ def _layout(p, pg, spec, n, keys):
     if lines:
         title = pg["title"].rstrip("。.").split("（")[0] + "的关联示意"
         page = deck.page(f"diagram{n}", title)
+        page["entity"] = str(spec.get("entity") or "")
         p["pages"].append(page)
         _head(page, len(p["pages"]), spec["section"], title, pg["summary"], keys)
         for j, (a, b, c) in enumerate(lines):

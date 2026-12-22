@@ -526,5 +526,25 @@ def lineage(s, rendered):
         "facts": rendered["facts"],
         "elements": rendered["trace"],
         "ontologyDigest": fingerprint([reference_modules(s), s["methods"]]),
+        **(
+            {
+                "adoptedResults": {
+                    k: {
+                        field: t[field]
+                        for field in ("card", "receipt", "scope", "review", "snapshot", "digest")
+                    }
+                    for k, t in s["artifacts"].items()
+                    if t["status"] == "adopted"
+                }
+            }
+            if s.get("artifacts")
+            else {}
+        ),
+        **(
+            {"revisions": [p for p in s["impactPlans"] if p["state"] == "adopted"]}
+            if s.get("impactPlans")
+            else {}
+        ),
+        **({"mappingReview": s["mappingReview"]} if s.get("mappingReview") else {}),
         "sources": {k: d for k, d in s["docs"].items() if d["role"] in ("input", "reference")},
     }

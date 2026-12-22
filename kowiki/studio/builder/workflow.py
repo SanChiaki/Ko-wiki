@@ -143,6 +143,10 @@ def prepare(store, s, b, actor, reusable=None):
     """Run long tasks against an isolated read snapshot, outside the SQLite writer lock."""
     _role(s, b, actor)
     op = b["op"]
+    if op == "bindCapability":
+        from ..tasks import binding
+
+        return binding.configure(store, s, b)
     if op == "reflectGrowth":
         from ..growth.bridge import feedback
 
@@ -528,6 +532,9 @@ def apply(db, s, b, actor, prepared):
         s["participants"].append(actor.name)
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
+    if op == "bindCapability":
+        s["capabilityPins"] = prepared
+        return "核对交付成果、来源映射和工具版本"
     if op in ("replyGrowth", "resetGrowth"):
         from ..growth import bridge
 

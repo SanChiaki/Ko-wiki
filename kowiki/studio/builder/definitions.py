@@ -374,7 +374,7 @@ def assemble(store, s, pid, name):
         owner, k = key.split(".", 1)
         target = card["target"]
         if kind == "question" and not target and s.get("mode") == "grow":
-            p["questions"][key] = dict(question=title, acceptance=body)
+            p["questions"][key] = {"question": title, "acceptance": body}
             continue
         require(target in objects, "关联对象不存在")
         if kind == "question":
@@ -435,6 +435,9 @@ def assemble(store, s, pid, name):
         methods={k: v["version"] for k, v in p["methods"].items()},
         options=choices(s),
     )
+    from ..tasks import binding
+
+    binding.activate(s, p)
     publication.activate(p, s.get("delivery"))
     with store.connection() as db:
         lock = center.plan(db, s, p, template)

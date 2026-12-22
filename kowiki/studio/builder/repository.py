@@ -200,7 +200,8 @@ def directory(db, actor, lab):
         rows = db.execute(
             """SELECT id,version,team,actor,time,hash,json_extract(data,'$.name') name,
                     json_extract(data,'$.contract') contract,json_extract(data,'$.intake') intake,
-                    json_extract(data,'$.ontologyLock') ontology, json_extract(data,'$.connector.id') component
+                    json_extract(data,'$.ontologyLock') ontology, json_extract(data,'$.connector.id') component,
+                    json_extract(data,'$.mode') mode
                     FROM editions WHERE team=? AND lab=? ORDER BY rowid DESC""",
             (team, lab),
         )

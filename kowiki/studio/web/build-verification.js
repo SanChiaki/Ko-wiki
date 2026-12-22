@@ -1,3 +1,4 @@
+import { caseReview, caseResult, sourceReview } from './requirements.js';
 import {
   B,
   $,
@@ -33,6 +34,7 @@ import {
   forms,
   watch,
   fetchData,
+  send,
   update,
   reason,
   progress,
@@ -75,12 +77,22 @@ function trialInput() {
     growth = s.mode === 'grow',
     fallback = growth && !rows.length,
     scope = s.intake?.[0]?.scope || '范围编号';
+  const historyCases = [...new Set(documents('pastIn').map((d) => d.case))];
+  const choice =
+    fallback && historyCases.length > 1
+      ? select(
+          'historicalCase',
+          '选择试做项目',
+          [['', '请选择'], ...historyCases.map((c) => [c, c])],
+          latest()?.historicalCase || ''
+        )
+      : '';
   const summary = s.intake.map((r) => r.sheets.join('、')).join('、');
   if (growth)
-    return `<div class="trial-input">${title('生成完整试做稿', fallback ? '沿用本次学习的历史输入，原交付件和访谈原文不会交给出稿模型。' : '只使用本次上传的输入表和当前候选定义。', expert() ? btn('upload', '选择其他输入', 'upload', '', 'trial') : '')}
+    return `<div class="trial-input">${title('生成完整试做稿', fallback ? '使用一个项目的历史输入，原交付件和访谈原文不会交给出稿模型。' : '只使用本次上传的输入表和当前候选定义。', expert() ? btn('upload', '选择其他输入', 'upload', '', 'trial') : '')}
   ${docList(fallback ? ['pastIn'] : ['trial'], expert() && !fallback)}
   ${s.simulationOnly ? notice('含模拟答复，仅可试做，发布已关闭。', 'amber') : ''}
-  ${ready() ? form('trial', input('scope', '交付范围', latest()?.scope || '当前输入覆盖的全部范围', '交付范围或场景') + check('consent', '允许 dsh Flash 读取本次输入和候选定义。'), latest() ? '重新生成并复验' : '生成试做稿') : ''}</div>`;
+  ${ready() ? form('trial', choice + input('scope', '交付范围', latest()?.scope || '当前输入覆盖的全部范围', '交付范围或场景') + check('consent', '允许 dsh Flash 读取本次输入和候选定义。'), latest() ? '重新生成并复验' : '生成试做稿') : ''}</div>`;
   return `<div class="trial-input">${title('用一套输入试做', '按工作表名称匹配。需要 ' + summary + '。', expert() ? btn('upload', '添加输入表', 'upload', '', 'trial') : '')}
  ${docList(['trial'], expert())}
  <details><summary>查看需要的列和单位</summary>${s.intake.map((r) => line('form', r.sheets.join('、'), [...new Set([r.scope, ...r.fields])].filter(Boolean).join('、'))).join('')}</details>
@@ -165,12 +177,21 @@ function incidentRows() {
     ? `<section class="card pad">${title('问题回流', '每个原案例都会随新版一同回放。') + issues.map(issueRow).join('')}</section>`
     : '';
 }
-function caseSelection(data) {
+function caseSelection(data, attempt) {
   if (!data?.pool?.length) return '';
   const rows = [...data.pool].sort((a, b) => Number(!!b.topics.length) - Number(!!a.topics.length));
   return `<details class="case-audit card pad"><summary>典型案例怎么选的　${data.pool.length} 个候选 · ${data.picked} 个入稿</summary>
+   ${caseReview(data, attempt)}
    <p>对 ${data.total} 个原始标识按 ${data.dimensions.length} 个维度选例。标识可能重复指向同一对象。以下是确定大纲时的观测，分组行数仅用于选样，空白与错误值均显示为缺失。</p>
    <p>${e(data.rationale)}</p>
+   ${
+     data.audit?.criteria?.length
+       ? `<details><summary>业务方法与分组条件　${Number(data.audit.groupHits)} / ${Number(data.audit.groupTotal)} 组有案例</summary>
+     <p>按 ${e(data.audit.primary.join('、') || '已识别的列')} 复核。${Number(data.audit.unclassified)} 个标识缺少主分组信息。组合按原始读数统计。下方只展示前 36 组，预览中较长的字段会被缩短。</p>
+     ${data.audit.criteria.map((v) => `<p><b>${e(v.label)}</b>　${e(v.role === 'missing' ? '缺少依据' : v.table + ' · ' + v.column)}　“${e(v.quote)}”　${e(v.reason)}</p>`).join('')}
+     ${data.audit.groups.map((g) => `<p>${g.picked.length ? pill('入稿', 'blue') : pill('未覆盖', 'amber')}　${e(g.values.join(' / '))}　${e(g.picked.join('、') || '示例 ' + g.entity)}　共 ${Number(g.count)} 个标识</p>`).join('')}</details>`
+       : ''
+   }
    <div class="case-criteria">${data.dimensions.map((d) => `<small title="${e(d.sources.join(' / '))}">${e(d.label)}</small>`).join('')}</div>
    ${rows
      .map(
@@ -213,7 +234,10 @@ export function trial() {
   const latestOK = valid && ok(t) && !s.gates.unresolved;
   return (
     intake +
-    caseSelection(t.caseReview) +
+    caseSelection(t.caseReview, t.id) +
+    (t.mappingReview
+      ? `<article class="card pad"><details><summary>查看交付要求、决策依赖与字段映射</summary>${sourceReview(t.mappingReview, { name: (k) => s.items['decision-' + k]?.title || k })}</details></article>`
+      : '') +
     `<article class="card pad deck">
  ${title('试做稿 · ' + t.scope, '点击要素查看来源和处理过程。', (reflect ? small('inspectTrial', '复盘并补访', '', 'chat') : '') + small('map-trial', '查看项目实例', fileKey, 'graph') + small('file', '下载 PPT', 'deck|' + fileKey, 'download') + small('file', '血缘', 'lineage|' + fileKey, 'flow'))}
  <div class="headrow">${variants}<select name="attempt" aria-label="试做记录">${opts(
@@ -450,6 +474,59 @@ const reportButtons = () =>
   btn('report', '判读报告', 'score') +
   btn('file', '报告', 'download', '', 'report') +
   btn('file', '验收稿', 'download', '', 'checked');
+function validationConsent() {
+  return space().mode === 'grow'
+    ? check('consent', '允许交给模型处理本次独立项目输入和方法回放的输入。参考稿、评分规则和期望结果将隔离。')
+    : '';
+}
+function proofPanel(sources, editable) {
+  if (!sources.length) return '';
+  return (
+    '<h3>逐页核对来源</h3><p>对照原始资料，检查每个结论是否有依据。签认仅计入来源分，仍待确认的条件和缺失的关键项会继续保留。</p>' +
+    sources
+      .map(([, v], n) => {
+        const allowed = v.items.every((x) => x.eligible);
+        const digest = v.items
+          .map(
+            (it) =>
+              `<article class="proof-item"><b>${e(it.label)}</b><p>${e(it.value)}</p><small>${e([it.status === 'pending' ? '仍待核' : '稿件改写', it.sources.length ? '来源 ' + it.sources.join('、') : '缺少来源', it.why.length ? '判断 ' + it.why.join('、') : ''].filter(Boolean).join(' · '))}</small></article>`
+          )
+          .join('');
+        const refs = v.sources
+          .map((x) => {
+            const fields = [
+              x.header,
+              x.column,
+              x.columns?.join('、'),
+              x.rows?.length ? '第 ' + x.rows.join('、') + ' 行' : '',
+              'value' in x ? '原值 ' + (x.value ?? '空值') : '',
+            ].filter((a) => a !== undefined && a !== null && a !== '');
+            return `<li>${e([x.name, x.location, ...fields].join(' · '))}</li>`;
+          })
+          .join('');
+        return `<details class="proof-page"><summary>第 ${v.page} 页 · ${e(v.title)}  ${pill(v.review ? '已核对' : allowed ? '待核对' : '缺少可核依据', v.review ? 'green' : 'amber')}</summary>
+    ${digest}<h4>来源</h4><ol>${refs || '<li>缺少当前输入。</li>'}</ol>
+    ${v.logic.length ? '<h4>判断与处理</h4><ol>' + v.logic.map((a) => '<li>' + e(a) + '</li>').join('') + '</ol>' : ''}
+    ${v.review ? notice(v.review.by + ' 已核对 · ' + v.review.reason, 'green', 'check') : ''}
+    ${editable && allowed ? check('verified' + n, '我已逐项核对结论与资料，确认稿件列出了尚缺的条件。', false) + input('basis' + n, '核对理由', '', '勾选上项后请说明关键证据及边界', 'maxlength="720"') : ''}</details>`;
+      })
+      .join('')
+  );
+}
+
+function replayText(x) {
+  const m = x.methodReplay;
+  if (!m || m.error) return x.pass ? '符合预期' : x.why || x.note || x.hint || '请核对证据';
+  const versions = (m.methodRefs || []).map((a) => 'v' + a.version).join('、');
+  return [
+    '实际 ' + (x.actual ?? '待核') + '，期望 ' + (x.expected ?? '待核'),
+    versions && '方法 ' + versions,
+    m.reason,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 export function acceptance() {
   const s = space(),
     r = s.validation,
@@ -491,7 +568,8 @@ export function acceptance() {
      ? form(
          'validate',
          input('scope', scope, documents('blind')[0]?.case || r?.scope || '', '范围须与独立输入相同') +
-           check('independent', '已核实资料来源。该项目未参与学习、试做和规则修订，参考稿独立于生成件。'),
+           check('independent', '已核实资料来源。该项目未参与学习、试做和规则修订，参考稿独立于生成件。') +
+           validationConsent(),
          r ? '重新独立验收' : '开始独立验收'
        )
      : ''
@@ -505,7 +583,7 @@ export function acceptance() {
  ${metrics(r)}
  ${variantResults(r.delivery.variants)}
  ${s.witness && live ? notice(s.witness.by + ' 已签认 · ' + s.witness.why, 'green', 'check') : ''}
- ${edit && live ? `<div class="actions footer">${btn('feedback', '回流问题', 'chat') + (r.passed && !s.witness ? primary('attest', '签认两项结果', '', 'check') : r.delivery.awaiting ? primary('report', '完成人工判读', '', 'eye') : '')}</div>` : ''}
+ ${edit && live ? `<div class="actions footer">${btn('feedback', '回流问题', 'chat') + (r.passed && !s.witness ? primary('attest', '签认两项结果', '', 'check') : r.delivery.awaiting || r.delivery.unreviewed ? primary('report', '核对依据与判读', '', 'eye') : '')}</div>` : ''}
  </section>`
      : ''
  }`;
@@ -514,6 +592,9 @@ async function report() {
   const r = await fetchData('report');
   const d = r.delivery,
     o = r.ontology;
+  const sources = Object.entries(r.sourceReview || {}).sort((a, b) => a[1].page - b[1].page);
+  B.reportSources = sources;
+  B.reportId = r.id;
   const pending = d.elements.rows.filter((v) => v.op === 'judge');
   const failures = [...d.blockers, ...o.missing, ...o.critical, ...(d.below || []), ...(o.below || [])];
   const rows = (arr) =>
@@ -522,14 +603,14 @@ async function report() {
         line(
           x.pass ? 'check' : 'alert',
           x.label,
-          x.pass ? '符合预期' : x.why || x.note || x.hint || '请核对证据',
+          replayText(x),
           pill(x.pass ? '通过' : x.pass === null ? '待判读' : '未通过', x.pass ? 'green' : 'amber'),
           x.pass ? 'green' : 'amber'
         )
       )
       .join('');
   const votes =
-    reviewer() && pending.length
+    reviewer() && space().gates.validation && (pending.length || sources.length)
       ? form(
           'votes',
           pending
@@ -544,10 +625,12 @@ async function report() {
                 ]) +
                 area('reason' + x.row, '判断理由', '', '引用实际证据，说明差异。', 2)
             )
-            .join(''),
+            .join('') +
+            proofPanel(sources, true) +
+            validationConsent(),
           '保存判读并重算'
         )
-      : '';
+      : proofPanel(sources, false);
   B.reportPending = pending.map((v) => v.row);
   modal(
     '独立验收报告',
@@ -706,13 +789,26 @@ handlers({
   },
 });
 forms({
+  'case-evidence': async ({ key, entity }, f) =>
+    caseResult(await send({ op: 'caseEvidence', id: space().id, key, entity }), f),
   validate: (v) => {
     progress('正在生成独立稿，逐页比对并执行本体用例…');
     return update('validate', v);
   },
   votes: (d) => {
     const r = space().validation;
+    if (r.id !== B.reportId) throw Error('请重新打开最新报告');
+    const support = {};
+    B.reportSources.forEach(([pg, v], n) => {
+      if (!d['verified' + n]) return;
+      const reason = d['basis' + n]?.trim();
+      if (!reason) throw Error('请说明第 ' + v.page + ' 页的核对依据');
+      support[pg] = { hash: v.hash, checked: true, reason };
+    });
+    progress('正在按同一份独立稿重算…');
     return update('validate', {
+      support,
+      consent: d.consent,
       scope: r.scope,
       independent: true,
       validation: r.id,

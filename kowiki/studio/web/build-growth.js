@@ -22,11 +22,14 @@ import {
   forms,
   progress,
   current,
+  fetchData,
+  watch,
   send,
   update,
   toast,
 } from './build-base.js';
 import { documentRow } from './build-study.js';
+import { capabilityInfo } from './requirements.js';
 import { toGraph } from './build-graph.js';
 
 const stages = ['定义任务', '学习与试做', '验证能力', '发布版本'];
@@ -220,12 +223,104 @@ function history(s, g) {
  </section>`;
 }
 
+function enableTools(s) {
+  const pins = s.capabilityPins || {},
+    offered = s.capabilityOffers || [];
+  const selected = Object.keys(pins);
+  const all = [...new Set([...selected, ...offered.map((c) => c.capability)])];
+  if (!all.length) return '';
+  return `<section class="card pad"><h3>交付成果与工具 · ${selected.length} 项已关联</h3>
+ <p>企业已登记的能力可按需关联。选定版本后，每个新项目仍须按实际权限取数和复核。</p>
+ ${all
+   .map((key) => {
+     const spec = offered.find((x) => x.capability === key),
+       p = pins[key],
+       c = spec?.mappings?.find((x) => x.pin === p?.pin) || spec;
+     return `<details class="kw-group"><summary>${e(c?.result || p.result)}　${p ? pill(c?.pin === p.pin ? '已关联' : '需重新核对', c?.pin === p.pin ? 'green' : 'amber') : pill('未关联')}</summary>
+   ${c ? capabilityInfo(c) : notice('原实现不可用，原项目仍保留已采用记录。', 'amber')}
+   ${
+     p
+       ? `<p>${e(s.items['question-' + p.question]?.title || p.question)}　·　${e(s.items['object-' + p.object]?.title || p.object)}</p>
+   <p>${e(p.reason)}</p>`
+       : ''
+   }
+   ${expert() ? `<div class="actions">${c ? small('work-bind', '核对并关联', key, 'link') : ''}${p ? link('work-unbind', '移除关联', key) : ''}</div>` : ''}
+   </details>`;
+   })
+   .join('')}</section>`;
+}
+function samples({ card, projects, total }) {
+  const eligible = projects.some((p) => p.identities);
+  return (
+    capabilityInfo(card) +
+    notice(
+      eligible
+        ? '在 ' +
+            total +
+            ' 个历史项目中，' +
+            projects.length +
+            ' 个项目找到唯一的工作表和所需列。新项目将按列名重新定位。'
+        : '没有匹配全套字段与标识的历史输入，请核对来源或选择其他映射。',
+      eligible ? 'blue' : 'amber'
+    ) +
+    projects
+      .map(
+        (p, n) => `<details ${n === 0 ? 'open' : ''}><summary>${e(p.case)} · ${p.identities} 个标识</summary>
+ <p>缺少标识 ${p.missing} 行，${p.multiple} 个标识对应多行。${!card.source.many && p.multiple ? '多行标识需先消除歧义。' : ''}</p>
+ <small>首个可识别标识的记录</small>${Object.entries(p.sample)
+   .map(([k, v]) => '<p>' + e(v.address + '　' + k + '　' + (v.value ?? '缺失')) + '</p>')
+   .join('')}</details>`
+      )
+      .join('')
+  );
+}
+async function pickTool(key) {
+  const s = space(),
+    card = s.capabilityOffers.find((x) => x.capability === key),
+    p = s.capabilityPins?.[key];
+  const choices = card.mappings || [card];
+  const c = choices.find((x) => x.pin === p?.pin) || choices[0];
+  const sample = await fetchData('sourceOptions', { key, pin: c.pin });
+  const list = (kind) => [
+    ['', '请选择'],
+    ...Object.values(s.items)
+      .filter((x) => x.kind === kind)
+      .map((x) => [x.id, x.title]),
+  ];
+  modal(
+    '核对交付成果 · ' + c.result,
+    form(
+      'work-binding',
+      hidden('key', key) +
+        (choices.length === 1
+          ? hidden('pin', c.pin)
+          : select(
+              'sourceVariant',
+              '选择已登记的输入格式',
+              choices.map((x, i) => [
+                x.pin,
+                i + 1 + ' · ' + x.source.sheet + ' · ' + Object.values(x.source.identity).join(' / '),
+              ]),
+              c.pin
+            )) +
+        '<div class="kw-prereq" data-samples>' +
+        samples(sample) +
+        '</div>' +
+        select('question', '解决哪项交付要求', list('question'), p ? 'question-' + p.question : '') +
+        select('object', '对应哪个对象', list('object'), p ? 'object-' + p.object : '') +
+        input('why', '适用依据和边界', p?.reason || '', '哪些情况可直接使用，哪些还需判断') +
+        check('confirmed', '已检查标识、来源字段、单位和返回类型。更改后需重新试做和验收。'),
+      '保存关联'
+    )
+  );
+}
+
 export function learning() {
   const s = space(),
     g = s.growth;
   return `<div class="growth-grid growth"><section class="growth-content">
  ${s.simulationOnly ? notice('本候选含模拟专家答复，仅供试做。需由真实专家重新评审，当前记录不能用于生产发布。', 'amber') : ''}
- ${g ? sessions(s, g) + history(s, g) : ''}${sources(s)}
+ ${g ? sessions(s, g) + history(s, g) : ''}${enableTools(s)}${sources(s)}
  </section>${timeline(s)}</div>`;
 }
 
@@ -275,6 +370,17 @@ function doraGrowth(key) {
   );
 }
 handlers({
+  'work-bind': pickTool,
+  'work-unbind': (key) =>
+    modal(
+      '移除成果关联',
+      form(
+        'work-unbind',
+        hidden('key', key) + notice('本版将不再提供此能力，原项目与历史记录保持不变。'),
+        '确认移除'
+      ),
+      'small-dialog'
+    ),
   growthStages,
   askGrowth,
   inspectTrial: () =>
@@ -303,7 +409,31 @@ handlers({
       'small-dialog'
     ),
 });
+watch({
+  sourceVariant: async (el) => {
+    const pin = el.value,
+      f = el.form,
+      key = f.elements.key.value;
+    f.elements.confirmed.checked = false;
+    const node = f.querySelector('[data-samples]');
+    node.innerHTML = notice('正在核对各项目中的表头与样本…');
+    const submit = f.querySelector('[type=submit]');
+    submit.disabled = true;
+    try {
+      const res = await fetchData('sourceOptions', { key, pin });
+      if (el.isConnected && el.value === pin) {
+        node.innerHTML = samples(res);
+        submit.disabled = false;
+      }
+    } catch (err) {
+      if (el.isConnected && el.value === pin) node.innerHTML = notice(err.message, 'amber');
+    }
+  },
+});
 forms({
+  'work-binding': ({ sourceVariant, pin, ...v }) =>
+    update('bindCapability', { ...v, pin: sourceVariant || pin }),
+  'work-unbind': (v) => update('bindCapability', { ...v, remove: true }),
   continueGrowth,
   reflectGrowth: (v) => update('reflectGrowth', v, () => B.go(1)),
   replyGrowth: ({ key, ...fields }) => update('replyGrowth', { key, fields }),

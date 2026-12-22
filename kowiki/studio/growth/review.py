@@ -15,7 +15,7 @@ def workspace(s):
     return rect
 
 
-def challenge(s, run, *, expected=None):
+def challenge(s, run, *, expected=None, case=None):
     expected = expected or s.get("context-revised")["selection"]
     require(expected == run.get("project")["selection"], "请对照同一候选的试做")
     original = s.get("revised")
@@ -33,9 +33,21 @@ def challenge(s, run, *, expected=None):
             }
         )
     sections = s.get("families")
+    groups = s.manifest.get("groups", {})
+    selected = {ref for ref, row in groups.items() if row.get("case") == case}
+    input_cases = {groups.get(f["ref"], {}).get("case") for f in s.manifest["files"] if f["role"] == "input"}
+    multiple = len(input_cases) > 1
+    if multiple:
+        require(case in input_cases, "需明确复盘的历史项目")
+        # The learned definition stays available. Compare only the paired original,
+        # never a different project's figures or examples sharing the same row key.
+        sections = {k: v for k, v in s.history.items() if k.partition("/")[0] in selected}
+        require(sections, "缺少这组输入的历史交付件")
     answered = {r["decision"] for r in s.get("responses")} if (s.path / "responses.json").exists() else set()
     known = {d["id"] for d in original["decisions"]} - answered
     rect = workspace(s)
+    if multiple:
+        rect.manifest = {**rect.manifest, "groups": {k: v for k, v in groups.items() if k in selected}}
     rect.put("initial", original)
     rect.put("turns/discover", s.get("turns/discover"))
 
@@ -73,7 +85,7 @@ def challenge(s, run, *, expected=None):
             "outputs": examples,
             "sampling": picked,
             "comparisons": sections,
-            "headers": s.inputs.profile,
+            "headers": run.inputs.profile if multiple else s.inputs.profile,
             "evidence": compact_results(run.get("facts"), 3),
         },
         check=check,

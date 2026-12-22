@@ -140,6 +140,56 @@ class Fake:
                 "addFields": [{"object": "loan", "key": "due", "spec": ["期限", "string", ""]}],
                 "unresolved": [],
             }
+        if "从交付要求反查实际" in p:
+            return {
+                "needs": {
+                    "business.need-1": {
+                        "result": "待查项",
+                        "form": "清单",
+                        "objects": ["business.loan"],
+                        "decisions": ["business.chase"],
+                        "missing": ["未到期"],
+                    }
+                },
+                "fields": [
+                    {
+                        "property": "business.loan.qty",
+                        "table": "T1",
+                        "column": "B",
+                        "grain": "逐租约",
+                        "unit": "件",
+                        "facet": False,
+                    }
+                ],
+            }
+        if "你对本次真实实例逐项" in p:
+            return {
+                "results": {
+                    "business.chase": {
+                        "outcome": "三件",
+                        "premises": "到期未明",
+                        "status": "conditional",
+                        "effect": "先核实",
+                        "checks": [],
+                        "evidence": [{"table": "T1", "row": 2, "column": "B"}],
+                    }
+                }
+            }
+        if "你在出稿前独立检查" in p:
+            return {
+                "corrections": [
+                    {
+                        "decision": "business.chase",
+                        "problem": "缺日期",
+                        "outcome": "三件待核",
+                        "premises": "是否到期未知",
+                        "status": "unknown",
+                        "effect": "核实",
+                        "checks": [],
+                        "evidence": [{"table": "T1", "row": 2, "column": "C"}],
+                    }
+                ]
+            }
         if "仅用本次输入与候选" in p:
             return {"queries": [QUERY], "match": {"T1": "A"}}
         if "真实案例。有必要" in p:
@@ -150,6 +200,14 @@ class Fake:
                 "dimensions": [{"table": "T1", "column": "B", "label": "借出"}],
                 "examples": 1,
             }
+        if "先从现有方法中摘出" in p:
+            return {
+                "axes": [
+                    {"basis": "business.chase", "term": "核对日期", "role": "primary", "reason": "先确定期限"}
+                ]
+            }
+        if "独立审查选例条件" in p:
+            return {"mapping": {"1": {"table": "T1", "column": "B", "why": "按租约核对"}}}
         if "先规划各页" in p:
             return {
                 "title": "租借核对",
@@ -238,6 +296,14 @@ class Growth(unittest.TestCase):
         clean, p = author.replay(s, "revised")
         author.produce(clean, p)
         self.assertEqual(clean.source.refs(), ["in1@1"])
+        book = clean.get("decisionBook")
+        self.assertEqual(len(book), 1)
+        decision = next(iter(book.values()))
+        self.assertEqual(decision["status"], "unknown")
+        self.assertEqual(decision["cells"][0]["address"], "C2")
+        self.assertEqual(decision["cells"][0]["value"], "5")
+        self.assertEqual(clean.get("content")["pages"][0]["rows"][0]["state"], "pending")
+        self.assertEqual(clean.get("mappingReview")["fields"][0]["maxRows"], 1)
         selection = cases.coverage(clean)
         self.assertEqual(selection["picked"], 1)
         self.assertEqual([x["entity"] for x in selection["pool"] if x["topics"]], ["R1"])
@@ -277,6 +343,55 @@ class Growth(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 judgments.arithmetic({**row, **invalid})
+
+    def test_sample_window_is_not_a_missing_row(self):
+        from kowiki.studio.growth.execution import sample_warnings
+
+        s = self.session()
+        match = {"T1": "A"}
+        table = s.inputs.tables["T1"]
+        table[1:] = [[" R1 ", n, 1] for n in range(31)]
+
+        def extent():
+            return author.scope_details(s.inputs, author.keyed(s.inputs, match), "R1")["T1"]
+
+        complete = extent()
+        self.assertEqual(len(complete["rows"]), 31)
+        self.assertIn("32", complete["rows"])
+        self.assertFalse(sample_warnings(s, match, "R1"))
+        table.extend([["R1", n, 0] for n in range(1000)])
+        window = extent()
+        self.assertEqual(window["count"], 1031)
+        self.assertEqual(window["shown"] + window["omitted"], 1031)
+        self.assertTrue(window["truncated"])
+        self.assertIn("1031", sample_warnings(s, match, "R1")[0])
+
+    def test_coverage_uses_complete_values_even_when_previews_match(self):
+        from kowiki.studio.growth import criteria
+
+        s = self.session()
+        match = {"T1": "A"}
+        table = s.inputs.tables["T1"]
+        table[1:] = [
+            ["r1", None, 0],
+            ["r1", "", 0],
+            ["r1", "#N/A", 0],
+            *[["r1", n, 0] for n in "ABCDE"],
+            *[["r2", n, 0] for n in "ABCDF"],
+            *[["r3", n, 0] for n in "EDCBA"],
+        ]
+        spec = {
+            "dimensions": [{"table": "T1", "column": "B", "criterion": "primary", "label": "属性"}],
+            "core": ["T1"],
+        }
+        rows = list(cases.project_rows(s.inputs, author.keyed(s.inputs, match), spec, audit=True))
+        self.assertEqual(rows[0]["features"], rows[1]["features"])
+        self.assertEqual(rows[0]["locations"][0], [5, 6, 7])
+        review = criteria.report(spec, {"r3": True}, rows)
+        self.assertEqual((review["groupTotal"], review["groupHits"]), (2, 1))
+        selected = next(g for g in review["groups"] if g["picked"])
+        self.assertEqual(selected["count"], 2)
+        self.assertEqual(selected["picked"], ["r3"])
 
     def test_only_reads_and_real_addresses(self):
         s = self.session()

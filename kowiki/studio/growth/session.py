@@ -74,7 +74,7 @@ class Session:
             require(all(d[k] == v for k, v in meta.items()), "资料角色或版本已改变")
         self.goal = self.manifest["goal"]
         self.invoke = invoke or dsh.run
-        self.inputs = Inputs(self.source)
+        self.inputs = Inputs(self.source, self.manifest.get("groups"))
 
     @property
     def history(self):
@@ -90,7 +90,7 @@ class Session:
     def call(self, tag, instruction, data, *, check=None, attempts=3):
         if self.manifest.get("groups"):
             data = {"scopeBySource": self.manifest["groups"], "evidence": data}
-            instruction += "\n只在同一项目内关联同一主体，不跨项目拼接。通用资料按其范围引用。"
+            instruction += "\n只在同一项目内关联同一主体，不跨项目拼接。通用资料按其范围引用。每条查询只能读取一个项目的表，跨项目比较应使用各项目独立查询结果。"
         base = f"{POLICY}\n交付目标\n{self.goal}\n{instruction}\n材料\n{encode(data)}"
         prompt = base
         for attempt in range(1, attempts + 1):

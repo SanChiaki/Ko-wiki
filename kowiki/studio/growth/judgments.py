@@ -30,8 +30,10 @@ def arithmetic(row):
         raise ValueError("算式仅接受有限数值") from exc
 
 
-def resolve(s, p, identity, match):
+def resolve(s, p, identity, match, *, active=None):
     brief = probes.context(s, p)
+    if active is not None:
+        brief["decisions"] = {k: brief["decisions"][k] for k in active}
     source = author.scope_details(s.inputs, author.keyed(s.inputs, match), identity)
     require(source, "请提供可核实的实例标识")
     if not brief["decisions"]:
@@ -48,6 +50,7 @@ def resolve(s, p, identity, match):
         },
         "decisions": brief["decisions"],
         "guidance": brief["guidance"],
+        "sequence": list(brief["decisions"]),
     }
     expected = set(brief["decisions"])
 
@@ -74,7 +77,7 @@ def resolve(s, p, identity, match):
     return s.call(
         "apply-" + fingerprint([match, identity])[:12],
         """
-你对本次真实实例逐项执行给定的决策方法。此轮不写幻灯片，避免为压缩篇幅遗漏关键步骤。
+你对本次真实实例逐项执行给定的决策方法。按 sequence 先处理上游，再沿 depends 推导后果，不同口径保留分支。此轮不写幻灯片，避免为压缩篇幅遗漏关键步骤。
 从每项业务方法中找出真正要选择的结果及影响，给每项明确的可落地结论。先查同一实体的目标、实际状况、同一用途的适配性和证据边界；某字段空缺时查其他来源。
 条件化试算是此次评审的一部分。凡方法允许，使用已知数值逐个条件演算，特别要明确数量从哪里来、哪些属于其他用途、现有总量和合格量有何区别、后果如何变化。来源不一时按口径分支，不得只写“待核”或抽象公式。不按历史成品倒推事实。已确认事实与测算严格分开。
 不把上游推测当成已批准，下游按分支分别计算。对不适用项解释边界。没有可查证的结果不得虚构。每个判断最多引用四个关键单元格；引用须为本次实例给出的真实表号、行号和列字母。
@@ -95,7 +98,10 @@ def verify(s, match, identity, result):
             key = ref["table"]
             values = s.inputs.tables[key][int(ref["row"]) - 1]
             pos = column_index_from_string(ref["column"]) - 1
-            require(str(values[column_index_from_string(match[key]) - 1]) == identity, "单元格主体已改变")
+            require(1 < int(ref["row"]) <= len(s.inputs.tables[key]) and pos >= 0, "源行列无效")
+            require(
+                str(values[column_index_from_string(match[key]) - 1]).strip() == identity, "单元格主体已改变"
+            )
             meta = s.inputs.profile[key]
             evidence.append(
                 {
@@ -106,13 +112,22 @@ def verify(s, match, identity, result):
                     "value": values[pos] if pos < len(values) else None,
                 }
             )
-        out.append({**row, "decision": name, "cells": evidence})
+        safe = {
+            k: row[k]
+            for k in ("status", "outcome", "premises", "effect", "evidence", "checks", "problem")
+            if k in row
+        }
+        for rule in safe["checks"]:
+            arithmetic(rule)
+        out.append({**safe, "decision": name, "cells": evidence})
     return out
 
 
 def reconcile(s, p, match, identity, rows):
     """Ask Flash to challenge any cross-scope inference before presenting the decision record."""
     brief = probes.context(s, p)
+    require(len(rows) == len({r["decision"] for r in rows}), "重复的项目判断")
+    brief["decisions"] = {r["decision"]: brief["decisions"][r["decision"]] for r in rows}
     source = author.scope_details(s.inputs, author.keyed(s.inputs, match), identity)
     data = {
         "draft": rows,

@@ -65,6 +65,7 @@ export async function showProjectVersion(details) {
     }
     const choices = versions.map((v) => [v, 'Agent v' + v]);
     slot.innerHTML = `<label>比较版本 <select id="vc-target">${opts(choices, versions[0])}</select></label>
+      ${index.releases.some((r) => r.id === sel.agent && versions.includes(r.version) && r.mode === 'grow') ? '<small>比较时会用原项目输入和所选版本调用 dsh Flash 重新试做。</small>' : ''}
       ${btn('vcCompare', '比较升级', 'swap', 'primary slim')}`;
   } catch (error) {
     slot.textContent = '无法检查新版。' + error.message;

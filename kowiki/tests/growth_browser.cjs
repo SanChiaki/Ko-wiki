@@ -91,6 +91,15 @@ async function main() {
   await submit('trial');
   await done();
   await page.locator('#art svg').first().waitFor();
+  await page.locator('.case-audit > summary').click();
+  await field('entity', 'R2');
+  await submit('case-evidence');
+  await page.locator('.kw-case-detail').filter({ hasText: 'B3' }).waitFor();
+  assert.ok((await page.locator('.kw-case-detail').innerText()).includes('R2'));
+  await field('entity', 'R1');
+  await submit('case-evidence');
+  await page.locator('.kw-case-detail').filter({ hasText: 'B2' }).waitFor();
+  await page.locator('.case-audit > summary').click();
   const download = page.waitForEvent('download');
   await click('file', '[data-arg^="deck|"]');
   assert.match((await download).suggestedFilename(), /\.pptx$/i);

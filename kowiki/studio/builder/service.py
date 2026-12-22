@@ -5,6 +5,7 @@ from __future__ import annotations
 from ...ontology import require
 from .. import assistant, fidelity, reports, rubric
 from ..store import Forbidden
+from ..tasks import catalog as capabilities
 from . import criteria, delivery, gates, graph, runs, study, workflow
 from . import definitions as defs
 from . import materials as docs
@@ -25,12 +26,15 @@ def detail(db, s, actor):
         not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned")
     }
     public["docs"] = {k: d for k, d in s["docs"].items() if assessor or d["use"] not in docs.SEALED}
+    if s.get("mode") == "grow" and s.get("items") and not s.get("growth", {}).get("next"):
+        public["capabilityOffers"] = capabilities.offers(s["team"])
     public["sealedCount"] = len(docs.pick(s, docs.SEALED))
     public["attempts"] = [
         {
             k: v
             for k, v in t.items()
-            if k not in ("rendered", "inputs", "lineage", "outputs", "growthRun", "growthSelection")
+            if k
+            not in ("rendered", "inputs", "lineage", "outputs", "growthRun", "growthSelection", "caseIndex")
         }
         for t in s["attempts"]
     ]
@@ -119,6 +123,15 @@ def get(store, b, actor, lab):
         doc = s["docs"][b["key"]]
         require(doc["use"] in docs.TRAIN or doc["use"] == "trial", "这里只能查阅授权学习和试做资料")
         return docs.inspect(store, s, doc, b.get("query", ""), b.get("start", 0))
+    if op == "sourceOptions":
+        actor.check("expert")
+        from ..tasks import binding
+
+        return binding.evidence(store, s, b["key"], b["pin"])
+    if op == "caseEvidence":
+        from ..growth import case_audit
+
+        return case_audit.find(store, s["id"], _attempt(s, b).get("caseIndex"), b.get("entity"))
     if op == "attempt":
         return runs.get_json(store, s, runs.output(_attempt(s, b), b.get("variant"))["rendered"])
     if op == "criteria" and assessor:

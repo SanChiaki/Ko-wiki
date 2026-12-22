@@ -457,11 +457,12 @@ class HeldOut:
         return ({"ref": ref}, {"tables": self.table})
 
 
-def run_probes(s, cases):
+def run_probes(s, cases, *, replays=None):
     cat = catalog(s)
     _, agent = reference_views(s)
     results = []
-    for r in cases:
+    question_paths = {}
+    for n, r in enumerate(cases):
         t, obj = r["kind"], r.get("object")
         key = r.get("key")
         actual, want, passed, note = "", "", False, ""
@@ -492,6 +493,17 @@ def run_probes(s, cases):
                 field = "object" if t == "question" else "mapping"
                 want = r[field]
                 actual = agent["questions"].get(r["question"], {}).get(field)
+                if t == "question" and not actual and s.get("growthRun"):
+                    from .growth.planning import trace_question
+
+                    if r["question"] not in question_paths:
+                        question_paths[r["question"]] = trace_question(s, r["question"])
+                    paths = question_paths[r["question"]]
+                    if want in paths:
+                        actual = want
+                        note = "试稿关联页 " + "、".join(str(i) for i in paths[want]) + "。仅检查引用路径。"
+                    else:
+                        note = "没有在试稿中找到从该要求到所选对象或决策的实际引用"
                 passed = actual == want
             elif t == "record_case":
                 from ..ontology import values_match
@@ -524,6 +536,12 @@ def run_probes(s, cases):
                 want = r["expected"]
                 passed = same(actual, want) and ("unit" not in r or result["unit"] == r["unit"])
                 note = f"独立输入命中 {len(result['rows'])} 行，缺失 {len(result['missing'])} 行"
+            elif t == "behavior" and replays is not None:
+                checked = replays[n]
+                require("error" not in checked, checked.get("error", "不支持独立回放"))
+                actual, want = checked["value"], r["expected"]
+                note = checked["reason"]
+                passed = same(actual, want)
             elif t == "behavior":
                 # No live values may silently complete an incomplete hold-out case.
                 trial = {
@@ -567,6 +585,7 @@ def run_probes(s, cases):
         results.append(
             {
                 **r,
+                **({"methodReplay": replays[n]} if replays and n in replays else {}),
                 "pass": passed,
                 "actual": actual,
                 "expected": want,

@@ -412,6 +412,18 @@ function linkDetail(v) {
     ${taskRefs('links', getA().link)}
     ${fields.length ? `<section><h3>关联属性 · ${fields.length}</h3>${fields.map(([k, u]) => `<div class="at-field"><span title="${esc(k)}">${esc(obj(v.to)?.properties?.[k]?.label || k)}</span><small>${esc(u || '')}</small></div>`).join('')}</section>` : ''}`;
 }
+function linkedResults(id) {
+  if (U.graphHost) return '';
+  const rows = Object.entries(U.s.selection?.capabilities || {}).filter(([, c]) => c.object === id);
+  if (!rows.length) return '';
+  const card = ([key, c]) => {
+    const allowed = U.s.capabilities?.some((t) => t.capability === key);
+    return `<p>${esc(c.result)} · ${esc(c.sheet)}</p><small>${esc(c.reason)}</small>
+      ${allowed ? btn('work-goal', '查看取数与执行', 'play', 'slim', c.question) : '<p>当前未授权或绑定版本不可用</p>'}`;
+  };
+  return `<section><h3>关联交付成果</h3>${rows.map(card).join('')}</section>`;
+}
+
 function inspector(a, item) {
   if (a.task) return taskDetail(projection().tasks.get(a.task));
   if (item) return capabilityDetail(item);
@@ -443,6 +455,7 @@ function inspector(a, item) {
     </div>
     ${U.graphHost?.tools('objects', id) || ''}
     ${placement(id)}
+    ${linkedResults(id)}
     ${features(id)}
     ${taskRefs('objects', id)}
     ${links.length ? `<details open><summary>${icon('links')}关系 · ${links.length}</summary>${links.map(([k, l]) => linkItem(id, k, l)).join('')}</details>` : ''}

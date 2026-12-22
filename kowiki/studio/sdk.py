@@ -47,6 +47,8 @@ from .rubric import workbook as rubric_workbook
 from .service import modify as update_project
 from .service import state as project_state
 from .store import Actor, Store
+from .tasks.catalog import Capability, SourceMapping
+from .tasks.material import verify_export as verify_results
 from .tooling import preview as preview_tool
 from .tooling import receipt as tool_receipt
 
@@ -66,6 +68,8 @@ __all__ = [
     "Actor",
     "Application",
     "Catalog",
+    "Capability",
+    "SourceMapping",
     "Check",
     "Delivery",
     "Export",
@@ -106,6 +110,7 @@ __all__ = [
     "tool_receipt",
     "update_project",
     "validate_item",
+    "verify_results",
     "wire",
 ]
 

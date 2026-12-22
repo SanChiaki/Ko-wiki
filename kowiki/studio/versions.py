@@ -51,6 +51,7 @@ class _Replay:
     """Keep candidate assets in memory until a separately confirmed replay is committed."""
 
     def __init__(self, store):
+        self.root = store.root
         self.connection = store.connection
         self.blobs = {}
 
@@ -93,6 +94,8 @@ def _agent_changes(before, after):
             )
     if before["selection"].get("options") != after["selection"].get("options"):
         updates.append("调整组件计算选项")
+    if before["selection"].get("capabilities", {}) != after["selection"].get("capabilities", {}):
+        updates.append("调整成果、来源映射或工具版本")
     return updates
 
 

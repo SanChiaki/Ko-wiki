@@ -70,7 +70,47 @@ def dimensions(s, brief, index, match):
     )
 
 
-def project_rows(inputs, index, plan):
+def field_sample(inputs, source, t, pos):
+    """Return a compact preview, a full multiset key, and actual supporting source rows."""
+    rows = source.get(t, [])
+    if not rows:
+        return None, None, []
+    if pos is None:
+        return len(rows), len(rows), rows[:3]
+    table = inputs.tables[t]
+    counts = Counter()
+    raw = {}
+    proof = {}
+    for n in rows:
+        row = table[n - 1]
+        value = row[pos] if pos < len(row) else None
+        if value is None or str(value).strip().upper() in {
+            "",
+            "#N/A",
+            "#REF!",
+            "#VALUE!",
+            "#DIV/0!",
+            "#NAME?",
+            "#NUM!",
+            "#NULL!",
+        }:
+            continue
+        # Do not merge numbers, strings and boolean spreadsheet cells.
+        k = (type(value).__name__, str(value))
+        counts[k] += 1
+        raw[k] = value
+        proof.setdefault(k, []).append(n)
+    if not counts:
+        return None, None, rows[:3]
+    common = counts.most_common(4)
+    preview = " / ".join(str(shorten(raw[v], 38)) + (f" × {n}" if n > 1 else "") for v, n in common)
+    examples = [proof[v][0] for v, _ in common]
+    if len(examples) < 3:
+        examples.extend(n for v, _ in common for n in proof[v][1:3])
+    return preview, tuple(sorted(counts.items())), examples[:3]
+
+
+def project_rows(inputs, index, plan, *, audit=False):
     def resolve(d):
         t, col = d["table"], d["column"]
         pos = None if col == "#" else next(i for i in range(len(inputs.tables[t][0])) if column(i + 1) == col)
@@ -81,35 +121,21 @@ def project_rows(inputs, index, plan):
     for k, source in index.items():
         features = []
 
-        def get_value(t, pos, source=source):
-            if t not in source:
-                return None
-            if pos is None:
-                return len(source[t])
-            table = inputs.tables[t]
-            vals = Counter(
-                table[n - 1][pos]
-                for n in source[t]
-                if pos < len(table[n - 1])
-                and table[n - 1][pos] is not None
-                and str(table[n - 1][pos]).strip().upper()
-                not in {"", "#N/A", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#NUM!", "#NULL!"}
-            )
-            return (
-                " / ".join(str(shorten(v, 38)) + (f" × {n}" if n > 1 else "") for v, n in vals.most_common(4))
-                or None
-            )
-
+        verified, locations = [], []
         for primary, alt in coords:
-            value = get_value(*primary)
+            value, exact, anchors = field_sample(inputs, source, *primary)
+            if audit:
+                verified.append(exact)
+                locations.append(anchors)
             if alt:
-                other = get_value(*alt)
+                other, _, _ = field_sample(inputs, source, *alt)
                 if other is not None and other != value:
                     value = (str(value) + " | " if value is not None else "") + alt[0] + "=" + str(other)
             features.append(value)
         yield {
             "entity": k,
             "features": features,
+            **({"verified": verified, "locations": locations} if audit else {}),
             "coverage": len(source),
             "overlap": len(core & source.keys()),
             "rows": {t: nums[:3] for t, nums in source.items() if t in core},
@@ -128,7 +154,7 @@ def selected(rows, n):
         ]
 
     def feats(r):
-        return [(i, v) for i, v in enumerate(r["features"]) if v is not None]
+        return [(i, v) for i, v in enumerate(r.get("verified", r["features"])) if v is not None]
 
     codes = Counter(pair for r in pool for pair in feats(r))
     total = len(pool)
@@ -175,10 +201,15 @@ def selected(rows, n):
 def propose(s, brief, index, match):
     if not index:
         return {}
-    plan = dimensions(s, brief, index, match)
+    from . import criteria
+    from .planning import facets
+
+    plan = facets(brief.get("intent", {}), match, dimensions(s, brief, index, match))
     if not plan["needed"]:
         return {}
-    rows = list(project_rows(s.inputs, index, plan))
+    plan = criteria.augment(plan, criteria.inspect(s, brief, plan, match))
+    criteria.same_headers(plan, s.inputs.profile, match)
+    rows = list(project_rows(s.inputs, index, plan, audit=True))
     suggestions = plan["examples"] if isinstance(plan["examples"], list) else []
     count = len(suggestions) or plan["examples"]
     examples = selected(rows, min(60, max(20, count * 6)))
@@ -194,17 +225,20 @@ def propose(s, brief, index, match):
     if not examples:
         return {}
     result = {
+        **criteria.supplement(rows, plan, examples),
         "dimensions": plan["dimensions"],
         "rationale": plan["reason"],
         "suggested": min(count, len(examples)),
         "total": len(rows),
-        "pool": [{k: v for k, v in r.items() if k != "rows"} for r in examples],
+        "pool": [
+            {k: v for k, v in r.items() if k not in ("rows", "verified", "locations")} for r in examples
+        ],
     }
     s.put("pool", result)
     return result
 
 
-def coverage(s):
+def coverage(s, *, lookup=None):
     """Trace the actual shortlist and outline without re-running a changing sampler."""
     path = s.path / "pool.json"
     if not path.exists() or not (s.path / "turns/dimensions.json").exists():
@@ -219,6 +253,10 @@ def coverage(s):
         if page["type"] == "case" and page.get("entity"):
             chosen.setdefault(str(page["entity"]), []).append(page["topic"])
     require(set(chosen) <= {str(v["entity"]) for v in pool["pool"]}, "案例不在当次候选范围")
+    from . import case_audit
+
+    audit, distribution = case_audit.measure(s, pool, chosen, lookup)
+
     fields = []
     for d in pool["dimensions"]:
         readings = []
@@ -229,12 +267,21 @@ def coverage(s):
             c = f["column"]
             label = "分组行数" if c == "#" else c + " · " + meta["columns"][c][0]
             readings.append(f["table"] + " " + meta["sheet"] + " · " + label)
-        fields.append({"label": d["label"], "sources": readings})
+        fields.append(
+            {
+                "label": d["label"],
+                "sources": readings,
+                "comparison": d.get("comparison"),
+                "compareTo": d.get("compareTo"),
+            }
+        )
     return {
         "total": pool["total"],
         "rationale": pool["rationale"],
         "dimensions": fields,
         "picked": len(chosen),
+        "audit": audit,
+        "distribution": distribution,
         "pool": [
             {
                 "entity": row["entity"],

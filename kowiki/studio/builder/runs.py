@@ -37,6 +37,8 @@ CAUSES = {
 def definition(s):
     keys = ("id", "version", "contract", "connector", "items", "componentHash")
     values = [s.get(k) for k in keys]
+    if s.get("capabilityPins"):
+        values.append(s["capabilityPins"])
     if s.get("delivery"):
         values.append(s["delivery"])
     return fingerprint(values)
@@ -99,6 +101,8 @@ def snapshot(s):
         payload.update(
             mode="grow", learned=deepcopy(s["learned"]), simulationOnly=s.get("simulationOnly", False)
         )
+    if s.get("capabilityPins"):
+        payload["capabilityPins"] = deepcopy(s["capabilityPins"])
     if s.get("delivery"):
         payload["delivery"] = deepcopy(s["delivery"])
     if s.get("ontologySource"):
@@ -120,10 +124,12 @@ def _inputs(store, s, src):
     return [(d["name"], store.blob(s["id"], d["sha"])) for d in src]
 
 
-def generate(store, definition, scope, files_in, actor, name=None):
+def generate(store, definition, scope, files_in, actor, name=None, *, sealed_id=None):
     """The execution boundary accepts only a frozen definition and this run's user inputs."""
     scope = short(scope, 120)
-    p = defs.assemble(store, definition, uid("project"), name or definition["name"] + " · " + scope[:28])
+    p = defs.assemble(
+        store, definition, sealed_id or uid("project"), name or definition["name"] + " · " + scope[:28]
+    )
     if definition.get("mode") == "grow":
         from ..growth.bridge import generate as write
 
@@ -172,7 +178,13 @@ def output(attempt, variant=None):
 def trial(store, s, b, actor):
     inputs = docs.pick(s, {"trial"})
     if not inputs and s.get("mode") == "grow":
-        inputs = docs.pick(s, {"pastIn"})
+        history = docs.pick(s, {"pastIn"})
+        ids = {d["case"] for d in history}
+        selected = b.get("historicalCase") or (next(iter(ids)) if len(ids) == 1 else None)
+        require(selected in ids, "请选择一个历史项目，试做会使用这组原始输入")
+        inputs = [v for v in history if v["case"] == selected]
+    elif s.get("mode") == "grow":
+        require(len({v.get("case") for v in inputs}) <= 1, "试做只接受同一项目的一组输入")
     require(inputs, "先选择试做输入表")
     scope = short(b.get("scope"), 120)
     require(not docs.reserved(s, scope), "请换一个未用于验收的试做范围")
@@ -226,6 +238,7 @@ def trial(store, s, b, actor):
         "time": now(),
         "by": actor.name,
         "scope": scope,
+        **({"historicalCase": inputs[0]["case"]} if inputs[0]["use"] == "pastIn" else {}),
         "inputs": inputs,
         "checks": results,
         "presentations": presentations,
@@ -234,7 +247,17 @@ def trial(store, s, b, actor):
         "replays": replays,
         "definition": definition(s),
         **(
-            {"growthRun": p["growthRun"], "growthSelection": p["selection"], "caseReview": p["caseReview"]}
+            {
+                "growthRun": p["growthRun"],
+                "growthSelection": p["selection"],
+                "caseReview": p["caseReview"],
+                **(
+                    {"caseIndex": store.put(s["id"], store.blob(p["id"], p["caseIndex"]))}
+                    if p.get("caseIndex")
+                    else {}
+                ),
+                "mappingReview": p["mappingReview"],
+            }
             if p.get("growthRun")
             else {}
         ),
@@ -293,6 +316,12 @@ def probe_from_sheet(p, source):
     qs = {k: v["question"] for k, v in agent["questions"].items()}
     fields = {k: v["label"] for k, v in p["fields"].items()}
     results = _facts(p)
+    from ..growth.validation import describe
+
+    given, answers = describe(p)
+    if answers:
+        fields = {k: v["label"] for k, v in given.items()}
+        results = {k: v["label"] for k, v in answers.items()}
     rows = source["tables"]
     cases = []
     for sheet, table in rows.items():
@@ -354,13 +383,20 @@ def probe_template(p):
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
 
+    from ..growth.validation import describe
+
+    given, answers = describe(p)
+    inputs = given if answers else p["fields"]
+    result_fields = answers or {k: {"label": v} for k, v in _facts(p).items()}
+    labels = [f["label"] for f in inputs.values()]
+    headers = [k if labels.count(v["label"]) > 1 else v["label"] for k, v in inputs.items()]
     book = Workbook()
     book.remove(book.active)
     for name, header in [
         ("定义", ["用例", "对象", "属性", "单位"]),
         ("关系", ["用例", "对象或决策", "用途", "关联对象或决策"]),
         ("业务问题", ["用例", "对象或决策", "问题"]),
-        ("行为回放", ["用例", "决策事项", "结果项", "期望", *[f["label"] for f in p["fields"].values()]]),
+        ("行为回放", ["用例", "决策事项", "结果项", "期望", *headers]),
         ("填写说明", ["内容", "名称", "代号"]),
     ]:
         sheet = book.create_sheet(name)
@@ -374,12 +410,16 @@ def probe_template(p):
     sheet.append(["关系", "决策事项为起点，用途填输入或输出"])
     sheet.append(["回放", "为每个决策提供一组只改一个输入的对照"])
     sheet.append(["回放", "无关留空，刻意缺失填空值，期望未知填待核"])
+    if answers:
+        sheet.append(
+            ["方法回放", "判断状态填写有依据、有条件、待补证或不适用。只填写当前决策可读取的业务输入。"]
+        )
     graph, agent = model.definition_views(p)
     for tag, values in (
         ("对象", graph["objects"]),
         ("决策事项", agent["decisions"]),
         ("问题", agent["questions"]),
-        ("结果", {k: {"label": v} for k, v in _facts(p).items()}),
+        ("结果", result_fields),
     ):
         for key, value in values.items():
             sheet.append([tag, value.get("label") or value.get("question"), key])
@@ -405,7 +445,10 @@ def _sealed_inputs(store, s, scope, actor):
                         not any(docs.normal(x) == docs.normal(scope) for x in row if x is not None),
                         "独立项目编号已出现在历史输入中，请换一个项目",
                     )
-    return generate(store, snapshot(s), scope, _inputs(store, s, inputs), actor)
+    # PPTX core properties and notes embed the project id. Rechecking one sealed
+    # submission must resolve to the same exact bytes, including the notes.
+    sealed_id = "assessment-" + fingerprint([s["id"], validation_key(s), scope])[:28]
+    return generate(store, snapshot(s), scope, _inputs(store, s, inputs), actor, sealed_id=sealed_id)
 
 
 def validate(store, s, b, actor):
@@ -413,6 +456,9 @@ def validate(store, s, b, actor):
     scope = short(b.get("scope"), 120)
     require(b.get("independent") is True, "请核实此案例未参与学习或试做")
     require({v["use"] for v in docs.pick(s, docs.SEALED)} == set(docs.SEALED), "独立验收的四类资料尚未备齐")
+    learned = s.get("mode") == "grow"
+    if learned:
+        require(b.get("consent") is True, "请允许本次独立输入和回放用例的输入项交由模型处理")
     p = _sealed_inputs(store, s, scope, actor)
     generated = deck.powerpoint(p)
     for d in docs.pick(s, {"rubric", "gold", "probes"}):
@@ -443,7 +489,19 @@ def validate(store, s, b, actor):
                 "actor": actor.name,
                 "time": now(),
             }
-    report = assessment.score(store, p, alignment="content", threshold=85, reviews=votes)
+    replays = None
+    evidence = None
+    if learned:
+        from ..growth import validation
+
+        sources = validation.support(p)
+        evidence = validation.sign(store, s, b, actor, generated, sources)
+        replays = validation.replay(store, s, p, p["checks"]["probes"]["rows"])
+    report = assessment.score(
+        store, p, alignment="content", threshold=85, reviews=votes, replays=replays, evidence_reviews=evidence
+    )
+    if learned:
+        report["sourceReview"] = sources
     variants = composition.suite(p)
     report["variants"] = variants
     for variant in variants:
@@ -473,6 +531,7 @@ def validate(store, s, b, actor):
             "passed": delivery["elements"]["passed"],
             "factors": delivery["factors"],
             "awaiting": delivery["elements"]["awaiting"],
+            **({"unreviewed": sum("review" not in v for v in sources.values())} if learned else {}),
         },
         "ontology": {
             "score": onto["score"],

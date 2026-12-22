@@ -30,6 +30,7 @@ import {
 } from './ui.js';
 import { deliverySummary, deliveryPrompt, planList, proposalActions } from './delivery.js';
 import { extensionPanel, toolButtons } from './extensions.js';
+import { workButton } from './work-orders.js';
 import { artwork, tokenItem } from './drawing.js';
 
 function previewProposal(p) {
@@ -178,7 +179,7 @@ export function editor() {
   return `<div class="editor ${U.fold ? 'folded' : ''}">${chat()}<section class="workpane"><div class="editor-top">
  ${ico('openChat', 'panel', '展开对话', '', 'chat-open')}
  ${tabbar('viewEdit', tabs, U.sub)}
- <div class="actions end no-mobile">${U.s.publication && canWrite() ? btn('dv-open', '交付设置', 'layout', 'slim') : `<span class="autosave">${ic('check', 14)} 已保存</span>`}${canWrite() ? btn('generate', '生成方案', 'spark', 'tint') : ''}</div></div>
+ <div class="actions end no-mobile">${workButton()}${U.s.publication && canWrite() ? btn('dv-open', '交付设置', 'layout', 'slim') : `<span class="autosave">${ic('check', 14)} 已保存</span>`}${canWrite() ? btn('generate', '生成方案', 'spark', 'tint') : ''}</div></div>
  ${U.sub === 'form' ? formEditor() : U.sub === 'extension' ? extensionPanel() : slides()}</section></div>`;
 }
 

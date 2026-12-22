@@ -37,7 +37,8 @@ def describe(rows):
 class Inputs:
     """Read runtime inputs only. Never put project answers or prior queries in this database."""
 
-    def __init__(self, sources):
+    def __init__(self, sources, groups=None):
+        self.groups = groups or {}
         self.tables = {}
         self.profile = {}
         for ref in sources.refs():
@@ -169,6 +170,11 @@ class Inputs:
                     db.set_progress_handler(lambda end=end: int(time.monotonic() > end), 5000)
                     self.reads.clear()
                     cur = db.execute(sql)
+                    require(
+                        len({self.groups.get(self.profile[t]["ref"], {}).get("case") for t, _ in self.reads})
+                        <= 1,
+                        "不能拼接不同项目的输入，请各项目分别查询再对比",
+                    )
                     names = [c[0] for c in cur.description]
                     rows = []
                     for r in cur:

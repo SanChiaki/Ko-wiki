@@ -530,6 +530,12 @@ function team() {
 function newProject(key) {
   const [id, version] = key.split('|');
   const r = B.index.releases.find((a) => a.id === id && a.version === version);
+  const layouts = new Map();
+  for (const entry of r.intake) {
+    const key = entry.layout || 1;
+    layouts.set(key, [...(layouts.get(key) || []), entry.sheets.join('、')]);
+  }
+  const expected = [...layouts.values()].map((set) => set.join(' ＋ ')).join(' 或 ');
   modal(
     '用已发布版本新建项目',
     form(
@@ -537,12 +543,20 @@ function newProject(key) {
       hidden('id', id) +
         hidden('version', version) +
         notice(r.name + ' v' + version + '　' + r.contract.boundary) +
+        (r.mode === 'grow'
+          ? notice('本次输入和已发布定义将交给 dsh Flash 生成工作稿。请核对资料使用范围。', 'blue', 'lock')
+          : '') +
         input('name', '工作稿名称', '', '项目名称', 'maxlength="96" required') +
-        input('scope', '输入中的' + (r.intake[0]?.scope || '范围标识'), '', '逐字匹配本项目') +
+        input(
+          'scope',
+          r.mode === 'grow' ? '本次项目范围' : '输入中的' + (r.intake[0]?.scope || '范围标识'),
+          '',
+          r.mode === 'grow' ? '填写项目或批次名称' : '逐字匹配本项目'
+        ) +
         `<label class="field"><span>选择全部输入表</span><input type="file" required multiple name="files" accept=".xlsx,.csv"></label>
-  <small>按工作表名称识别，需包含 ${e(r.intake.flatMap((t) => t.sheets).join('、'))}，总大小限 24 MB。</small>
+  <small>按工作表名称识别，请提供一套完整输入，合计不超过 24 MB。<br>${e(expected)}</small>
   <details><summary>核对列名与单位</summary>${r.intake.map((t) => line('form', t.sheets.join('、'), [...new Set([t.scope, ...t.fields])].filter(Boolean).join('、'))).join('')}</details>`,
-      '生成并进入工作台'
+      r.mode === 'grow' ? '用 Flash 生成并进入工作台' : '生成并进入工作台'
     )
   );
 }

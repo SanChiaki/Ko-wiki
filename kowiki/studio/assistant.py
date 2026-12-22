@@ -17,11 +17,23 @@ from . import deck, dsh, model, narrative, projects
 from .store import encode, now, short, uid
 
 
+def permitted_release(agent, version):
+    """Only exact, administratively listed published Agent versions; no broad wildcard."""
+    selected = {v.strip() for v in os.getenv("KOWIKI_DSH_RELEASES", "").split(",") if v.strip()}
+    return bool(agent and version and f"{agent}@{version}" in selected)
+
+
 def available(s=None):
     if dsh.configured():
         if s is not None:
             permitted = {p.strip() for p in os.getenv("KOWIKI_DSH_PROJECTS", "").split(",") if p.strip()}
-            if s["demo"] or s["id"] not in permitted:
+            pin = s.get("selection", {})
+            by_release = (
+                pin.get("releaseHash")
+                and pin.get("ontology")
+                and permitted_release(pin.get("agent"), pin.get("version"))
+            )
+            if s["demo"] or (s["id"] not in permitted and not by_release):
                 return False
         return dsh.available()
     return not os.getenv("KOWIKI_MODEL_PROVIDER") and bool(
