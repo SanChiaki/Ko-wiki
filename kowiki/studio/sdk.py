@@ -50,7 +50,10 @@ from .store import Actor, Store
 from .tooling import preview as preview_tool
 from .tooling import receipt as tool_receipt
 
+GROWTH_API = 1
+
 __all__ = [
+    "GROWTH_API",
     "API",
     "BLUE",
     "COLUMNS",

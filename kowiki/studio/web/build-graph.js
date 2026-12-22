@@ -138,14 +138,17 @@ function tools(type, key) {
   );
   const direct = review.find((c) => c.item === row?.id);
   const drafts = openDrafts().filter((t) => any || (decision && t.target === key));
-  const citations = hints().filter((h) => row && h.resolution?.item === row.id);
+  const citations = row ? cited(row) : [];
+  const origin = decisionKey(row);
+  const interview =
+    origin?.startsWith('business.') && s.growth?.answers?.some((a) => 'business.' + a.decision === origin);
   const issue = s.issues[B.mapIssue];
   const readOnly = !expert();
   const marks = nameList(s.itemChecks).length;
   let buttons = '';
   if (any) {
     buttons += `<div class="map-count"><b>${marks}</b> 项已核对</div>
-    <small>${s.gates.steps[2].done ? '本版已确认。' : '选中对象、关系、函数或动作，核对依据或提交修改。单项标记用于分工，整版确认在上方完成。'}</small>`;
+    <small>${s.mode === 'grow' ? '这是归纳出的候选。选中判断可查原文和访谈，修改须经独立复核。' : s.gates.steps[2].done ? '本版已确认。' : '选中对象、关系、函数或动作，核对依据或提交修改。单项标记用于分工，整版确认在上方完成。'}</small>`;
     if (!readOnly) buttons += small('map-add', '新增定义', '', 'add');
     buttons += small('gModules', '组件与版本', '', 'stack');
   } else {
@@ -163,6 +166,7 @@ function tools(type, key) {
         );
     }
     if (!readOnly || reviewer()) buttons += who(row.id, '分工');
+    if (interview) buttons += small('doraGrowth', '查看问答', origin.slice(9), 'chat');
     if (citations.length) buttons += small('map-proof', '证据 ' + citations.length, row.id, 'book');
     if (checks.length) buttons += `<small class="checked-by">${e(checks.join('、'))} 已核对</small>`;
     if (!readOnly && s.impacts?.[row.id] && !s.impacts[row.id].why)
@@ -290,9 +294,34 @@ function showQuestions() {
       (s.guidance ? `<h3>适用范围</h3><p class="prose">${e(s.guidance)}</p>` : '')
   );
 }
+function decisionKey(row) {
+  return row?.kind === 'decision' ? row.key : row?.kind === 'method' ? row.target : null;
+}
+function cited(row) {
+  const s = space(),
+    key = decisionKey(row);
+  const entries = hints().filter((h) => h.resolution?.item === row.id);
+  const refs = key && s.growth?.evidence?.[key];
+  if (!refs?.length) return entries;
+  for (const ref of refs) {
+    const [alias, loc] = ref.source.split('/');
+    const id = s.growth.references?.[alias];
+    const [kind, n] = (loc || '').split(':');
+    const unit = { slide: '页', page: '页', line: '行', paragraph: '段' }[kind];
+    if (!id || !s.docs[id] || !unit || !/^\d+$/.test(n)) continue;
+    const where = '第 ' + n + ' ' + unit;
+    entries.push({
+      title: '历史依据 · ' + where,
+      resolution: { why: '该片段支持判断的提出，适用范围及因果关系仍需复核。' },
+      evidence: [{ doc: id, where, quote: ref.quote }],
+    });
+  }
+  return entries;
+}
+
 function showCitations(id) {
   const row = space().items[id];
-  const sources = hints().filter((h) => h.resolution?.item === id);
+  const sources = cited(row);
   modal(
     row.title + ' · 采用的证据',
     sources

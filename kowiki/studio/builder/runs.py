@@ -95,6 +95,10 @@ def snapshot(s):
             "intake",
         )
     }
+    if s.get("mode") == "grow":
+        payload.update(
+            mode="grow", learned=deepcopy(s["learned"]), simulationOnly=s.get("simulationOnly", False)
+        )
     if s.get("delivery"):
         payload["delivery"] = deepcopy(s["delivery"])
     if s.get("ontologySource"):
@@ -120,6 +124,10 @@ def generate(store, definition, scope, files_in, actor, name=None):
     """The execution boundary accepts only a frozen definition and this run's user inputs."""
     scope = short(scope, 120)
     p = defs.assemble(store, definition, uid("project"), name or definition["name"] + " · " + scope[:28])
+    if definition.get("mode") == "grow":
+        from ..growth.bridge import generate as write
+
+        return write(store, definition, p, files_in, scope)
     profile = bindings.template(p)
     profile["scope"] = scope
     inputs = []
@@ -163,14 +171,16 @@ def output(attempt, variant=None):
 
 def trial(store, s, b, actor):
     inputs = docs.pick(s, {"trial"})
+    if not inputs and s.get("mode") == "grow":
+        inputs = docs.pick(s, {"pastIn"})
     require(inputs, "先选择试做输入表")
     scope = short(b.get("scope"), 120)
     require(not docs.reserved(s, scope), "请换一个未用于验收的试做范围")
     payload = snapshot(s)
     p = generate(store, payload, scope, _inputs(store, s, inputs), actor)
     data = model.resolve(p)
-    config = defs.provider(s).delivery.workshop
-    checks = config.checks(deepcopy(data["facts"]), defs.choices(s)) if config.checks else []
+    config = None if s.get("mode") == "grow" else defs.provider(s).delivery.workshop
+    checks = config.checks(deepcopy(data["facts"]), defs.choices(s)) if config and config.checks else []
     require(all(isinstance(c, applications.Check) for c in checks), "组件复验结果无效")
     results = [{"label": c.label, "passed": c.passed is True, "reason": c.reason} for c in checks]
     for page in data["pages"]:
@@ -223,6 +233,11 @@ def trial(store, s, b, actor):
         "outputs": outputs if current else {},
         "replays": replays,
         "definition": definition(s),
+        **(
+            {"growthRun": p["growthRun"], "growthSelection": p["selection"], "caseReview": p["caseReview"]}
+            if p.get("growthRun")
+            else {}
+        ),
         **outputs[current],
         "pages": len(data["pages"]),
     }

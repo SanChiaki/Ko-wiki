@@ -42,6 +42,7 @@ import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
 import { knowledge, mountKnowledge } from './build-knowledge.js';
 import { trial, acceptance, release, hydrate } from './build-verification.js';
 
+import { growthContract, learning, modePicker, growthPicker, growthStages } from './build-growth.js';
 const steps = [contract, materials, knowledge, trial, acceptance, release];
 const taskKeys = ['scope', 'sources', 'definition', 'trial', 'validation', 'release'];
 const icons = ['target', 'project', 'cube', 'ppt', 'score', 'lock'];
@@ -78,6 +79,7 @@ function logoHead() {
   <button class="person" data-act="login" aria-label="${e(mine())}，切换身份">${avatar(mine())}<span>${e(mine())}<small>${e(B.index.roles[role()])}</small></span>${ic('down', 15)}</button></header>`;
 }
 function stepPicker() {
+  if (space().mode === 'grow') return growthPicker();
   const g = space().gates;
   const title = g.steps[B.step].title;
   return `<button class="step-trigger" data-current="${B.step}" data-act="steps" aria-haspopup="dialog" aria-label="构建步骤，当前${e(title)}，已完成 ${g.done} / 6 步">
@@ -149,7 +151,7 @@ function login(message = '') {
   $('#root').innerHTML = `<header>${logo}</header><main class="landing"><section class="intro">
  <div class="eyebrow">KO-WIKI STUDIO</div><h1>从业务经验到<br>可验证的 Agent</h1>
  <p>把产品资料、历史案例和专家判断连到交付件上。先试做，和同事一起核对，再向团队发布。</p>
- <div class="journey">${['明确交付', '整理资料', '核对理解', '试做纠错', '独立验收', '审核发布'].map((x, i) => `<span>${ic(icons[i])}${x}</span>`).join('')}</div>
+ <div class="journey">${['定义任务', '学习与试做', '验证能力', '发布版本'].map((x, i) => `<span>${ic(icons[i])}${x}</span>`).join('')}</div>
  </section><article class="card signin"><h2>${Object.keys(B.labUsers).length ? '选择演练身份' : '登录团队空间'}</h2>${message ? notice(message, 'amber') : ''}${loginPanel()}</article></main>`;
 }
 async function loadIndex() {
@@ -170,7 +172,7 @@ function showHome() {
   const releaseCard = (
     a
   ) => `<article class="card agent-card"><div class="headrow">${iconTile('play', 'green')}${pill('v' + a.version, 'green')}</div><h2>${e(a.name)}</h2><p>${e(a.contract.deliver)}</p>
- <small>${e(a.contract.boundary)}</small>${versionStrip(a.ontology,'引用本体')}<div class="actions between"><small>${e(a.team)} · ${date(a.time)}</small>${use ? (a.ontology ? primary('use', '新建工作稿', a.id + '|' + a.version, 'add') : pill('历史版，请重新发布','amber')) : link('edition', '查看定版记录', a.id + '|' + a.version)}</div></article>`;
+ <small>${e(a.contract.boundary)}</small>${versionStrip(a.ontology, '引用本体')}<div class="actions between"><small>${e(a.team)} · ${date(a.time)}</small>${use ? (a.ontology ? primary('use', '新建工作稿', a.id + '|' + a.version, 'add') : pill('历史版，请重新发布', 'amber')) : link('edition', '查看定版记录', a.id + '|' + a.version)}</div></article>`;
   $('#root').innerHTML =
     logoHead() +
     `<main class="center">
@@ -351,7 +353,11 @@ async function go(step, keep = false) {
   const redirect = step > g.step && !r.done && !(step === 3 && s.attempts.length) && step !== 5;
   const body = redirect
     ? `<div class="card pad">${notice('前一步还有事项要完成。' + g.steps[g.step].missing[0], 'amber', 'lock') + primary('step', '前往' + g.steps[g.step].title, g.step)}</div>`
-    : steps[step]();
+    : s.mode === 'grow' && step < 2
+      ? step === 0
+        ? growthContract()
+        : learning()
+      : steps[step]();
   const pane = step === 2 && !redirect && s.connector;
   const isGraph = pane && B.tab === 'map';
   suspendGraph();
@@ -363,12 +369,12 @@ async function go(step, keep = false) {
     ${
       pane
         ? ''
-        : `<div class="top-title"><h1>${e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}<span>${e(r.criterion)}</span>
+        : `<div class="top-title"><h1>${e(r.title)}</h1>${s.mode === 'grow' && step === 1 && r.done && g.done < 4 ? pill('候选已生成', 'blue') : r.done ? pill('已完成', 'green') : ''}<span>${e(r.criterion)}</span>
        ${step !== g.step && !r.done ? link('step', '回到当前任务', g.step) : ''}</div>`
     }
     ${s.status !== 'draft' && step !== 5 && !isGraph ? notice('该版本已固定，可查看记录。若需修改，请到审核与发布查看后续操作。', 'blue', 'lock') : ''}
     ${body}
-    ${r.done && step < 5 && !pane ? `<div class="end-row">${primary('step', '继续 · ' + g.steps[step + 1].title, step + 1)}</div>` : ''}
+    ${r.done && step < 5 && !pane && !(s.mode === 'grow' && step === 1) ? `<div class="end-row">${primary('step', '继续 · ' + g.steps[step + 1].title, step + 1)}</div>` : ''}
     </main>`;
   showPresence();
   if (isGraph) await mountKnowledge();
@@ -394,6 +400,7 @@ async function presence() {
   }
 }
 function how() {
+  if (space().mode === 'grow') return growthStages();
   const s = space(),
     step = s.gates.steps[B.step];
   const tips = [
@@ -491,7 +498,7 @@ function checklist() {
   modal(
     '进度与待办',
     right() +
-      `<div class="checklist"><h3>发布检查清单</h3><div class="headrow"><h2>已完成 ${g.done} / 6 步</h2>${pill(g.label, 'blue')}</div>${g.steps.map((v, i) => line(v.done ? 'check' : icons[i], v.title, v.done ? v.criterion : v.missing.join('。'), link('step', v.done ? '查看' : '去处理', i), v.done ? 'green' : i === g.step ? 'amber' : 'gray')).join('')}</div>`,
+      `<div class="checklist"><h3>发布检查清单</h3><div class="headrow"><h2>${space().mode === 'grow' ? '已完成 ' + [0, 1, 1, 1, 2, 3, 4][g.done] + ' / 4 步' : '已完成 ' + g.done + ' / 6 步'}</h2>${pill(g.label, 'blue')}</div>${g.steps.map((v, i) => line(v.done ? 'check' : icons[i], v.title, v.done ? v.criterion : v.missing.join('。'), link('step', v.done ? '查看' : '去处理', i), v.done ? 'green' : i === g.step ? 'amber' : 'gray')).join('')}</div>`,
     'progress-drawer'
   );
 }
@@ -580,12 +587,14 @@ handlers({
       form(
         'create',
         notice('新 Agent 初始没有业务定义。资料和变更只对本团队的授权成员开放。') +
-          input('name', 'Agent 名称', '', '例如，站点方案智能体', 'required maxlength="64"') +
+          input('name', 'Agent 名称', '', '例如，项目评审助手', 'required maxlength="64"') +
           select(
             'team',
             '协作团队',
-            B.index.teams.map((t) => [t, t])
-          ),
+            B.index.teams.map((t) => [t, t]),
+            B.index.growthTeams?.[0] || ''
+          ) +
+          modePicker(),
         '开始构建'
       ),
       'small-dialog'
@@ -621,6 +630,8 @@ handlers({
 forms({
   login: ({ token }) => setSession(token.trim()),
   create: async (data) => {
+    if (data.mode === 'grow' && !B.index.growthTeams.includes(data.team))
+      throw Error('所选团队未开通 dsh Flash，请联系管理员或选择已开通团队');
     const result = await send({ op: 'create', ...data });
     close();
     await open(result.id);

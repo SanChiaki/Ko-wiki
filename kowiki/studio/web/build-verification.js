@@ -72,8 +72,15 @@ const scores = (t) =>
 function trialInput() {
   const s = space(),
     rows = documents('trial'),
+    growth = s.mode === 'grow',
+    fallback = growth && !rows.length,
     scope = s.intake?.[0]?.scope || '范围编号';
   const summary = s.intake.map((r) => r.sheets.join('、')).join('、');
+  if (growth)
+    return `<div class="trial-input">${title('生成完整试做稿', fallback ? '沿用本次学习的历史输入，原交付件和访谈原文不会交给出稿模型。' : '只使用本次上传的输入表和当前候选定义。', expert() ? btn('upload', '选择其他输入', 'upload', '', 'trial') : '')}
+  ${docList(fallback ? ['pastIn'] : ['trial'], expert() && !fallback)}
+  ${s.simulationOnly ? notice('含模拟答复，仅可试做，发布已关闭。', 'amber') : ''}
+  ${ready() ? form('trial', input('scope', '交付范围', latest()?.scope || '当前输入覆盖的全部范围', '交付范围或场景') + check('consent', '允许 dsh Flash 读取本次输入和候选定义。'), latest() ? '重新生成并复验' : '生成试做稿') : ''}</div>`;
   return `<div class="trial-input">${title('用一套输入试做', '按工作表名称匹配。需要 ' + summary + '。', expert() ? btn('upload', '添加输入表', 'upload', '', 'trial') : '')}
  ${docList(['trial'], expert())}
  <details><summary>查看需要的列和单位</summary>${s.intake.map((r) => line('form', r.sheets.join('、'), [...new Set([r.scope, ...r.fields])].filter(Boolean).join('、'))).join('')}</details>
@@ -158,11 +165,29 @@ function incidentRows() {
     ? `<section class="card pad">${title('问题回流', '每个原案例都会随新版一同回放。') + issues.map(issueRow).join('')}</section>`
     : '';
 }
+function caseSelection(data) {
+  if (!data?.pool?.length) return '';
+  const rows = [...data.pool].sort((a, b) => Number(!!b.topics.length) - Number(!!a.topics.length));
+  return `<details class="case-audit card pad"><summary>典型案例怎么选的　${data.pool.length} 个候选 · ${data.picked} 个入稿</summary>
+   <p>对 ${data.total} 个原始标识按 ${data.dimensions.length} 个维度选例。标识可能重复指向同一对象。以下是确定大纲时的观测，分组行数仅用于选样，空白与错误值均显示为缺失。</p>
+   <p>${e(data.rationale)}</p>
+   <div class="case-criteria">${data.dimensions.map((d) => `<small title="${e(d.sources.join(' / '))}">${e(d.label)}</small>`).join('')}</div>
+   ${rows
+     .map(
+       (
+         r
+       ) => `<details><summary>${r.topics.length ? pill('入稿', 'blue') : pill('未选入')} ${e(r.entity)}　${e(r.topics.join('、'))}</summary>
+   <dl>${data.dimensions.map((d, i) => `<dt>${e(d.label)}<small>${e(d.sources.join(' / '))}</small></dt><dd>${e(r.features[i] ?? '缺失')}</dd>`).join('')}</dl></details>`
+     )
+     .join('')}
+  </details>`;
+}
+
 export function trial() {
   const s = space(),
     t = getTrial();
   const can = ready();
-  const intake = `<article class="card pad">${t ? `<details ${!s.gates.trial ? 'open' : ''}><summary>${ic('form')}试做输入 · ${documents('trial').length} 份</summary>${trialInput()}</details>` : trialInput()}</article>`;
+  const intake = `<article class="card pad">${t ? `<details ${!s.gates.trial ? 'open' : ''}><summary>${ic('form')}试做输入 · ${documents('trial').length || (s.mode === 'grow' ? documents('pastIn').length : 0)} 份</summary>${trialInput()}</details>` : trialInput()}</article>`;
   if (!t) return intake + incidentRows();
   const valid = currentTrial();
   const fileKey = t.id + (edition(t) && edition(t) !== t.variant ? '|' + edition(t) : '');
@@ -175,20 +200,31 @@ export function trial() {
         edition(t)
       )}</select>`
     : '';
+  const reflect =
+    valid &&
+    s.mode === 'grow' &&
+    s.growth?.version === 'revised' &&
+    !s.growth.next &&
+    expert() &&
+    !s.simulationOnly &&
+    !s.proof &&
+    !documents('trial').length &&
+    [s.changes, s.sessions, s.issues].every((v) => !Object.keys(v || {}).length);
   const latestOK = valid && ok(t) && !s.gates.unresolved;
   return (
     intake +
+    caseSelection(t.caseReview) +
     `<article class="card pad deck">
- ${title('试做稿 · ' + t.scope, '点击要素查看来源和处理过程。', small('map-trial', '查看项目实例', fileKey, 'graph') + small('file', '下载 PPT', 'deck|' + fileKey, 'download') + small('file', '血缘', 'lineage|' + fileKey, 'flow'))}
+ ${title('试做稿 · ' + t.scope, '点击要素查看来源和处理过程。', (reflect ? small('inspectTrial', '复盘并补访', '', 'chat') : '') + small('map-trial', '查看项目实例', fileKey, 'graph') + small('file', '下载 PPT', 'deck|' + fileKey, 'download') + small('file', '血缘', 'lineage|' + fileKey, 'flow'))}
  <div class="headrow">${variants}<select name="attempt" aria-label="试做记录">${opts(
    [...s.attempts].reverse().map((r) => [r.id, 'r' + r.rev + ' · ' + date(r.time) + ' · ' + r.by]),
    t.id
  )}</select>${pill(valid ? '本版' : '历史稿', valid ? 'green' : 'amber')}</div>
  <div id="art">${seen() ? art() : '正在读取要素和原始血缘…'}</div></article>
  ${incidentRows()}
- <article class="card pad">${title('防错检查与复验', '这些检查用于发现回归，独立验收另行进行。', pill(ok(t) ? '全部通过' : '有未通过项', ok(t) ? 'green' : 'red'))}
+ <article class="card pad">${title('防错检查与复验', '这些检查用于发现回归，独立验收另行进行。', s.mode === 'grow' && !t.checks.length && !Object.keys(t.replays).length ? pill('待业务核对', 'amber') : pill(ok(t) ? '全部通过' : '有未通过项', ok(t) ? 'green' : 'red'))}
  ${variantResults(t.presentations)}
- ${scores(t) || '<p>组件未指定额外的防错用例。</p>'}
+ ${scores(t) || (s.mode === 'grow' ? '<p>模型给出的业务判断仍需核实。选中出错的内容标记问题，复验将检查修改后的结果。</p>' : '<p>组件未指定额外的防错用例。</p>')}
  ${!ok(t) && can ? notice('请从试做稿标记问题，或核对计算选项、输入口径和适用范围。', 'amber') + link('k-tab', '检查业务定义', 'definition') : ''}
  ${can && valid && !s.gates.steps[3].done ? `<div class="end-row">${primary('proof', '确认试做结果', '', 'check', latestOK ? '' : 'disabled')}</div>` : ''}
  ${s.proof?.id === t.id ? notice(s.proof.by + ' 已确认 · ' + s.proof.why, 'green', 'check') : ''}

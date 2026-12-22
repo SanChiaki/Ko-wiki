@@ -21,12 +21,17 @@ def detail(db, s, actor):
     public = {
         k: v
         for k, v in s.items()
-        if k not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks")
+        if k
+        not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned")
     }
     public["docs"] = {k: d for k, d in s["docs"].items() if assessor or d["use"] not in docs.SEALED}
     public["sealedCount"] = len(docs.pick(s, docs.SEALED))
     public["attempts"] = [
-        {k: v for k, v in t.items() if k not in ("rendered", "inputs", "lineage", "outputs")}
+        {
+            k: v
+            for k, v in t.items()
+            if k not in ("rendered", "inputs", "lineage", "outputs", "growthRun", "growthSelection")
+        }
         for t in s["attempts"]
     ]
     public["groups"] = [
@@ -82,11 +87,14 @@ def get(store, b, actor, lab):
     op = b.get("op", "list")
     with store.connection() as db:
         if op == "list":
+            from ..growth.bridge import enabled
+
             actor.check(*repo.ROLES)
             return {
                 **repo.directory(db, actor, lab),
                 "roles": repo.ROLES,
                 "offerings": defs.offerings(),
+                "growthTeams": [team for team in repo.teams(actor) if enabled({"team": team})],
                 "types": study.TYPES,
                 "uses": docs.USES,
                 "causes": runs.CAUSES,
@@ -155,6 +163,10 @@ def write(store, b, actor, lab, reauthorize):
     repo.initialize(store)
     op = b["op"]
     if op == "create":
+        if b.get("mode") == "grow":
+            from ..growth.bridge import enabled
+
+            require(enabled({"team": b["team"]}), "当前团队未启用 dsh Flash")
         with store.connection(write=True) as db:
             if reauthorize() != actor:
                 raise Forbidden("凭证或团队授权已变化，请重新登录")

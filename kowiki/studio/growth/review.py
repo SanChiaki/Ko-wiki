@@ -1,0 +1,99 @@
+"""Optional review of a completed replay. Do not feed assessment answers into the learner."""
+
+from copy import copy, deepcopy
+
+from ...ontology import require, text
+from ...sources import fingerprint
+from . import induction, interview
+from .trial import compact_results
+
+
+def workspace(s):
+    """A separate DORA transcript; never overwrite the first assessment or its decisions."""
+    rect = copy(s)
+    rect.path = s.path / "feedback"
+    return rect
+
+
+def challenge(s, run, *, expected=None):
+    expected = expected or s.get("context-revised")["selection"]
+    require(expected == run.get("project")["selection"], "请对照同一候选的试做")
+    original = s.get("revised")
+    plan = run.get("turns/outline")
+    draft = run.get("content")
+    examples = []
+    for spec, page in zip(plan["pages"], draft["pages"], strict=True):
+        examples.append(
+            {
+                "type": spec["type"],
+                "goal": spec["goal"],
+                "title": page["title"],
+                "summary": page["summary"],
+                "items": [[r["label"], r["result"], r["why"]] for r in page["rows"]],
+            }
+        )
+    sections = s.get("families")
+    answered = {r["decision"] for r in s.get("responses")} if (s.path / "responses.json").exists() else set()
+    known = {d["id"] for d in original["decisions"]} - answered
+    rect = workspace(s)
+    rect.put("initial", original)
+    rect.put("turns/discover", s.get("turns/discover"))
+
+    def check(resp):
+        require(isinstance(resp["gaps"], list) and len(resp["sessions"]) <= 3, "最多三组影响结果的追问")
+        interviews = set()
+        for item in resp["sessions"]:
+            require(
+                item["decision"] in known - interviews and text(item["case"]) and text(item["impact"]),
+                "每组追问须指向不同的已有判断",
+            )
+            require(all(text(item["questions"][k]) for k in "DORA"), "D、O、R、A 各一句")
+            interviews.add(item["decision"])
+        require(text(resp["guidance"]), "应说明实际交付时应如何补救")
+        require(
+            all(text(gap["miss"]) and text(gap["cause"]) and text(gap["check"]) for gap in resp["gaps"]),
+            "须说明遗漏、原因和验证方式",
+        )
+
+    picked = run.get("turns/dimensions") if (run.path / "turns/dimensions.json").exists() else {}
+    return rect.call(
+        "interview",
+        """
+你正在审阅一份由候选方法实际生成的试做稿。重点核对历史中反复出现的成组方案能否按同一粒度生成。忽略排版和页数。
+逐个对照真实选择的案例、选例维度、原始表头、历史中的组合和反例。哪些关键前提或低频组合被选择机制排除了？哪些字段在一个来源空缺，但另一来源有可追溯的观测？哪些处置仅写了原则，没给基于真实数量的条件分支和上下游影响？哪些推测被错写成事实？区分源数据确实不够、已学未用、方法缺口。
+已经访谈过的决策不再提问。其余问题限定在可以实际改变成组案例交付的判断上。只可从 remaining 中选择。若材料已能解释的条件分支没有展开，请写进 guidance。
+请针对真正影响多个结果的未解问题发起至多三组新 DORA，只问前次专家确实没讲清楚的取舍。用同一例子的具体数量或动作差异来问。聚焦从实际输入能推到哪一步、缺条件时怎样给出可以核算的条件方案以及反例，避免重复问全局统计问题。不允许为复现某一页事后编造业务规则。实测、规划、假设和未核实分开。
+只输出 {"gaps":[{"miss":"历史证据与新稿例子的具体差异","cause":"缺口在哪","check":"如何复验"}],"guidance":"新项目的通用选例与交付方法，约400字，含低频场景、跨来源回补与成组选项如何举证，禁止项目、原案、特定数值、型号、地名、编号、表名和页号","sessions":[{"decision":"已有判断id","case":"原始证据、冲突、初步假设","impact":"影响什么","questions":{"D":"需要决定什么","O":"依据哪些对象与字段","R":"依赖条件与例外","A":"如何联动"}}],"pending":["还缺哪些证据"]}。""",
+        {
+            "remaining": sorted(known),
+            "previous": [{"decision": r["decision"], "answer": r["answer"]} for r in s.get("responses")]
+            if (s.path / "responses.json").exists()
+            else [],
+            "candidate": original,
+            "outputs": examples,
+            "sampling": picked,
+            "comparisons": sections,
+            "headers": s.inputs.profile,
+            "evidence": compact_results(run.get("facts"), 3),
+        },
+        check=check,
+    )
+
+
+def finish(s):
+    rect = workspace(s)
+    result = deepcopy(interview.refine(rect))
+    plan = rect.get("turns/interview")
+    result["guidance"] += "\n" + plan["guidance"]
+    result["simulated"] = bool(result.get("simulated") or s.get("revised").get("simulated"))
+    s.put("reviewed", result)
+    context = induction.freeze(s, result, "reviewed")
+    rect.put(
+        "receipt",
+        {
+            "parent": s.get("context-revised")["selection"],
+            "child": context["selection"],
+            "plan": fingerprint(plan),
+        },
+    )
+    return result

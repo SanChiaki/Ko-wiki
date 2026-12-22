@@ -1,0 +1,396 @@
+"""Synthetic cross-domain regression tests for empty builds. No external process or private data."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import unittest
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from pptx import Presentation
+
+from kowiki import registry
+from kowiki.studio import applications, dsh
+from kowiki.studio.builder import service
+from kowiki.studio.growth import (
+    author,
+    cases,
+    exhibit,
+    families,
+    interview,
+    judgments,
+    pipeline,
+)
+from kowiki.studio.growth.session import Session, start
+from kowiki.studio.store import Actor, Store
+
+TABLE = "租约,借出,归还\nR1,8,5\nR2,3,3\n"
+HISTORY = "历史承诺R1尚有三件未归还，标待核。\n封存金标R2无需跟进。"
+QUERY = {"id": "summary", "purpose": "核对租约", "sql": "SELECT [A],[B]-[C],_row FROM T1 ORDER BY _row"}
+LOC = "out1@1/line:1"
+TEAM = "team-test"
+
+
+class Fake:
+    """A strict transcript double to test the transport and contracts, not the model's accuracy."""
+
+    def __init__(self):
+        self.prompts = []
+
+    def __call__(self, prompt, *, timeout):
+        self.prompts.append(prompt)
+        directive = prompt.split("\n材料\n")[0]
+        raw = json.dumps(self.answer(directive), ensure_ascii=False)
+        return raw, {
+            "driver": "fake",
+            "model": "synthetic",
+            "input_sha256": registry.digest(prompt.encode()),
+            "output_sha256": registry.digest(raw.encode()),
+        }
+
+    def answer(self, p):
+        if "你从空白开始" in p:
+            return {
+                "requirements": [{"title": "对账", "acceptance": "逐约说明缺口", "sources": [LOC]}],
+                "queries": [QUERY],
+                "observations": [],
+            }
+        if "你是出稿人" in p:
+            return {"queries": [QUERY]}
+        if "还没有任何本体" in p:
+            return {
+                "sections": [{"id": "need-1", "scope": "全部", "draft": "缺口待核", "queries": ["summary"]}],
+                "examples": [],
+                "limits": [],
+            }
+        if "评审第一次试做" in p:
+            return {
+                "contrasts": [{"difference": "历史曾经要求跟进", "sources": [LOC], "next": "问原因"}],
+                "queries": [QUERY],
+            }
+        if "你已试做" in p:
+            return {
+                "objects": [
+                    {
+                        "id": "loan",
+                        "label": "租约",
+                        "description": "借出记录",
+                        "identity": "编号",
+                        "fields": {"qty": ["数量", "integer", "件"]},
+                    },
+                    {
+                        "id": "memo",
+                        "label": "核对单",
+                        "description": "复核结果",
+                        "identity": "单号",
+                        "fields": {},
+                    },
+                ],
+                "relations": [["memo", "关联", "loan"]],
+            }
+        if "归纳需要业务权衡" in p:
+            return {
+                "decisions": [
+                    {
+                        "id": "chase",
+                        "label": "是否追查",
+                        "goal": "判定实物缺口",
+                        "fields": {},
+                        "inputs": ["loan"],
+                        "outputs": ["memo"],
+                        "depends": [],
+                        "method": "证据不足时待核。",
+                        "functions": [
+                            {"label": "核量", "kind": "check", "statement": "数量非负", "reads": ["loan.qty"]}
+                        ],
+                        "actions": [{"label": "标记", "does": "标记疑似缺口", "outputs": ["核对单"]}],
+                        "evidence": [{"source": LOC, "quote": "三件未归还"}],
+                    }
+                ],
+                "guidance": "不更改合同",
+            }
+        if "你正在审阅一份" in p:
+            return {
+                "gaps": [{"miss": "缺口", "cause": "期限口径", "check": "补充到期时点"}],
+                "guidance": "同一时点对照各项状态。",
+                "sessions": [],
+                "pending": [],
+            }
+        if "你负责向专家请教" in p:
+            return {
+                "sessions": [
+                    {
+                        "decision": "chase",
+                        "case": "数量不一",
+                        "impact": "跟进",
+                        "questions": {"D": "决定？", "O": "依据？", "R": "条件？", "A": "结果？"},
+                    }
+                ],
+                "pending": [],
+            }
+        if "仅将本次 DORA" in p:
+            return {
+                "patches": [
+                    {"id": "chase", "method": "核对日期及实物，未到期不能视为逾期。", "change": "补充日期"}
+                ],
+                "addFields": [{"object": "loan", "key": "due", "spec": ["期限", "string", ""]}],
+                "unresolved": [],
+            }
+        if "仅用本次输入与候选" in p:
+            return {"queries": [QUERY], "match": {"T1": "A"}}
+        if "真实案例。有必要" in p:
+            return {
+                "needed": True,
+                "reason": "实物有差异",
+                "core": ["T1"],
+                "dimensions": [{"table": "T1", "column": "B", "label": "借出"}],
+                "examples": 1,
+            }
+        if "先规划各页" in p:
+            return {
+                "title": "租借核对",
+                "subtitle": "实物复核",
+                "pages": [
+                    {
+                        "section": "分项",
+                        "topic": "租约",
+                        "goal": "查数",
+                        "type": "case",
+                        "entity": "R1",
+                        "queries": ["summary"],
+                        "decisions": ["business.chase"],
+                    }
+                ],
+            }
+        item = {
+            "label": "剩余",
+            "result": "三件",
+            "why": "核实实物",
+            "state": "proposal",
+            "queries": ["summary"],
+            "decision": "business.chase",
+        }
+        if "逐页完成分配" in p:
+            return {
+                "pages": {
+                    "1": {
+                        "title": "租借实物复核",
+                        "scope": "R1",
+                        "summary": "需要补证",
+                        "rows": [item],
+                        "connections": [["借方", "归还", "库房"]],
+                    }
+                }
+            }
+        if "按给定编号的全部原始输入" in p:
+            edge = {"start": "库房", "via": "移交", "end": "借方", "rows": [1]}
+            return {
+                "title": "租约变化",
+                "scope": "R1",
+                "summary": "去向待核",
+                "rows": [{**item, "sources": [{"table": "T1", "row": 2}]}],
+                "before": [edge],
+                "after": [edge],
+                "limits": ["期限未核实"],
+            }
+        raise AssertionError(p[:300])
+
+
+class Growth(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.fake = Fake()
+
+    def session(self):
+        x = self.root / "intake.csv"
+        x.write_text(TABLE, encoding="utf8")
+        h = self.root / "history.txt"
+        h.write_text(HISTORY, encoding="utf8")
+        base = self.root / "learn"
+        start(base, "租借实物复核", [x], [h], hold=["out1@1/line:2"])
+        return Session(base, invoke=self.fake)
+
+    def test_empty_trial_before_dora_and_isolated_replay(self):
+        s = self.session()
+        self.assertEqual(s.manifest["preset"], 0)
+        status = pipeline.advance(s)
+        self.assertEqual(status["next"], "distill")
+        self.assertEqual(status["counts"]["initial"]["objects"], 2)
+        self.assertEqual(len(status["waiting"]), 4)
+        self.assertTrue(all("封存金标" not in x for x in self.fake.prompts))
+        self.assertNotIn("三件未归还", next(x for x in self.fake.prompts if "还没有任何本体" in x))
+        with self.assertRaises(ValueError):
+            interview.record(s, "chase", "A", "跳步", by="甲", simulated=True)
+        for c in "DORA":
+            interview.record(s, "chase", c, "内部访谈原文", by="模拟甲", simulated=True)
+        old = s.get("initial")
+        self.assertIsNone(pipeline.advance(s)["next"])
+        self.assertTrue(s.get("revised")["simulated"])
+        self.assertNotIn("due", old["base"]["objects"][0]["fields"])
+        self.assertEqual(s.get("initial"), old)
+        before = len(self.fake.prompts)
+        clean, p = author.replay(s, "revised")
+        author.produce(clean, p)
+        self.assertEqual(clean.source.refs(), ["in1@1"])
+        selection = cases.coverage(clean)
+        self.assertEqual(selection["picked"], 1)
+        self.assertEqual([x["entity"] for x in selection["pool"] if x["topics"]], ["R1"])
+        self.assertIn("借出", selection["dimensions"][0]["sources"][0])
+        self.assertEqual(set(p["decisions"]), {"business.chase"})
+        brief = author.project(p)
+        self.assertEqual(len(brief["objects"]), 2)
+        self.assertIn("未到期", brief["decisions"]["business.chase"]["methods"][0])
+        check = exhibit.explain(clean, p, "R1", {"T1": "A"}, "变化")
+        delivery = exhibit.attach(Store(self.root / "studio"), p, clean, "R1", {"T1": "A"}, check)
+        self.assertEqual(len(delivery["pages"]), 3)
+        self.assertIn("contrast/item0c1", delivery["trace"])
+        self.assertGreater(len(self.fake.prompts), before)
+        for prompt in self.fake.prompts[before:]:
+            for private in ["历史承诺", "封存金标", "内部访谈原文", "out1@1"]:
+                self.assertNotIn(private, prompt)
+        n = len(self.fake.prompts)
+        clean2, p2 = author.replay(s, "revised")
+        author.produce(clean2, p2)
+        self.assertEqual(len(self.fake.prompts), n)
+        ctx = s.get("context-revised")
+        ctx["methods"]["business.chase-method"]["applies_to"] = ["business.loan"]
+        s.put("context-revised", ctx)
+        with self.assertRaises(ValueError):
+            author.replay(s, "revised")
+
+    def test_checked_arithmetic(self):
+        row = {"meaning": "数量", "unit": "件", "a": 7, "b": 3, "op": "-", "value": 4}
+        judgments.arithmetic(row)
+        for invalid in [
+            {"op": "eval"},
+            {"value": 0},
+            {"b": "NaN"},
+            {"a": "1e40000"},
+            {"a": "非法"},
+            {"unit": ""},
+        ]:
+            with self.assertRaises(ValueError):
+                judgments.arithmetic({**row, **invalid})
+
+    def test_only_reads_and_real_addresses(self):
+        s = self.session()
+        for bad in (
+            "DELETE FROM T1",
+            "SELECT 1",
+            "SELECT * FROM sqlite_master",
+            "SELECT load_extension(A) FROM T1",
+            "SELECT [A] FROM T1; UPDATE T1 SET [A]='x'",
+            "SELECT * FROM T1 JOIN pragma_table_info('T1')",
+        ):
+            self.assertIn("error", s.inputs.run([{**QUERY, "sql": bad}])["summary"])
+        results = s.inputs.run([{**QUERY, "sql": 'SELECT "租约",_row FROM T1'}])["summary"]
+        self.assertEqual(results["rows"][0], ["R1", 2])
+        self.assertTrue(results["reads"])
+        self.assertEqual(s.inputs.run([QUERY])["summary"]["rows"][0], ["R1", 3, 2])
+        match = {"T1": "A"}
+        index = author.keyed(s.inputs, match)
+        rows = list(
+            cases.project_rows(
+                s.inputs, index, {"dimensions": [{"table": "T1", "column": "#"}], "core": ["T1"]}
+            )
+        )
+        self.assertEqual(cases.selected(rows, 1)[0]["features"], [1])
+        self.assertNotIn("out1@1/line:2", s.history)
+        shared = "每月出具实物清单，核对借出的数量和回收状态，差异需要提出复核。" * 4
+        repeated = {"d/slide:1": shared + "甲", "d/slide:2": shared + "乙", "d/slide:3": "单独"}
+        self.assertEqual(list(families.groups(repeated)), [["d/slide:1", "d/slide:2"]])
+
+    def test_studio_no_registry_no_approval_no_answers_in_runtime(self):
+        store = Store(self.root / "studio")
+        one = Actor("甲", "expert", (TEAM,))
+        two = Actor("乙", "expert", (TEAM,))
+        self.enterContext(applications.Registry(examples=False).activate())
+        self.enterContext(
+            patch.dict(os.environ, {"KOWIKI_MODEL_PROVIDER": "dsh", "KOWIKI_BUILDER_MODEL_TEAMS": TEAM})
+        )
+        self.enterContext(patch.object(dsh, "available", return_value=True))
+        self.enterContext(patch.object(dsh, "run", self.fake))
+
+        def post(b, who=one):
+            return service.write(store, b, who, False, lambda: who)
+
+        base = {"op": "create", "mode": "grow", "name": "归还复核", "team": TEAM}
+        with (
+            patch.dict(os.environ, {"KOWIKI_BUILDER_MODEL_TEAMS": "team-other"}),
+            self.assertRaises(ValueError),
+        ):
+            post(base)
+        meta = post(base)
+
+        def update(op, who=one, **payload):
+            result = post({"op": op, "id": meta["id"], "rev": meta["rev"], **payload}, who)
+            meta.update(result)
+
+        def get(op="detail"):
+            return service.get(store, {"op": op, "id": meta["id"]}, one, False)
+
+        self.assertFalse(get()["items"])
+        update("contract", deliver="租借核对")
+        with self.assertRaises(ValueError):
+            update("grow", authorized=True)
+        for name, use, raw in [
+            ("表.csv", "pastIn", TABLE),
+            ("交付.txt", "pastOut", HISTORY),
+            ("手册.txt", "guide", "通用手册内容"),
+        ]:
+            update(
+                "upload",
+                name=name,
+                use=use,
+                case="S1",
+                scope="通用",
+                authorized=True,
+                edition="v1",
+                data=base64.b64encode(raw.encode()).decode(),
+            )
+        for forbidden in ("connect", "learn", "resolve", "grow"):
+            with self.assertRaises(ValueError):
+                update(forbidden)
+        for _ in range(7):
+            update("grow", authorized=True)
+        self.assertTrue(get()["growth"]["waiting"])
+        self.assertTrue(any("通用手册内容" in p for p in self.fake.prompts))
+        with self.assertRaises(ValueError):
+            update("grow", authorized=True)
+        update("replyGrowth", two, key="chase", fields={x: "审阅记录原文" for x in "DORA"})
+        update("grow", authorized=True)
+        detail = get()
+        self.assertFalse(detail["simulationOnly"])
+        self.assertNotIn("learned", detail)
+        self.assertEqual(detail["gates"]["step"], 3)
+        graph = get("graph")
+        self.assertEqual(len(graph["graph"]["objects"]), 2)
+        self.assertIn("business.chase", graph["agent"]["decisions"])
+        with self.assertRaises(ValueError):
+            update("trial", scope="范围")
+        update("trial", scope="范围", consent=True)
+        result = get()
+        self.assertTrue(result["attempts"])
+        self.assertNotIn("审阅记录原文", self.fake.prompts[-1])
+        data = service.download(
+            store, {"id": meta["id"], "what": "deck", "key": result["attempts"][0]["id"]}, one, False
+        )
+        self.assertTrue(any(isinstance(x, bytes) and len(Presentation(BytesIO(x)).slides) == 3 for x in data))
+        with self.assertRaises(ValueError):
+            update("submit")
+        with self.assertRaises(ValueError):
+            update("reflectGrowth")
+        update("reflectGrowth", authorized=True)
+        self.assertEqual(get()["growth"]["next"], "improve")
+        update("grow", authorized=True)
+        self.assertEqual(get()["growth"]["version"], "reviewed")
+        self.assertFalse(get()["gates"]["trial"])
+        self.assertEqual(get()["attempts"][0]["id"], result["attempts"][0]["id"])
+        with self.assertRaises(ValueError):
+            update("reflectGrowth", authorized=True)

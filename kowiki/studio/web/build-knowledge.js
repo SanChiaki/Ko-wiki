@@ -153,7 +153,7 @@ function detail(r, mini = false) {
  ${props ? `<div class="scroll"><table class="props"><thead><tr><th>${r.kind === 'decision' ? '结果字段' : '属性'}</th><th>类型与单位</th><th>说明</th></tr></thead><tbody>${props}</tbody></table></div>` : ''}
  ${r.reads?.length ? `<small>读取 ${e(r.reads.map((k) => attrName(r, k)).join('、'))}</small>` : ''}
  ${r.outputs?.length ? `<small>产出 ${e(r.outputs.join('、'))}</small>` : ''}
- ${!mini ? `<small>来自${r.origin === 'delivery' ? '交付组件' : '专家提炼'} · ${e(r.key)}</small>` : ''}</div>`;
+ ${!mini ? `<small>来自${r.origin === 'delivery' ? '交付组件' : r.origin === 'learned' ? '试做归纳' : '专家提炼'} · ${e(r.key)}</small>` : ''}</div>`;
 }
 function attrName(r, k) {
   const vals = k.split('.'),
@@ -272,11 +272,11 @@ function definitionTools(modes = '') {
     )
     .join('');
   return `<div class="definition-tools">
-   ${modes || btn('map-show', '本体图谱', 'graph', 'slim')}
+   ${modes || btn('map-show', '本体图谱', 'graph', 'slim')}${s.mode === 'grow' ? small('step', '学习记录', 1, 'book') : ''}
    <div class="subnav">${subnav}</div>
    <div class="push"></div>
    <div class="map-actions">
-    ${archive ? pill('旧版试做 · v' + U.s.version + ' · 只读', 'amber') : `${modes && expert() ? ico('map-add', 'add', '新增定义') : ''}${step.done ? pill('已确认', 'green') : ''}${ico('map-todo', 'guide', '本体核对清单')}`}
+    ${archive ? pill('旧版试做 · v' + U.s.version + ' · 只读', 'amber') : `${modes && expert() ? ico('map-add', 'add', '新增定义') : ''}${step.done ? (s.mode === 'grow' ? pill('学习候选', 'blue') : pill('已确认', 'green')) : ''}${ico('map-todo', 'guide', '本体核对清单')}`}
     ${sign}
    </div></div>`;
 }
@@ -289,7 +289,14 @@ function mapTodo() {
     stale = Object.entries(s.impacts || {}).filter(([, m]) => !m.why);
   modal(
     '本体核对清单',
-    notice(r.done ? '本版已确认。' : r.missing.join('。'), r.done ? 'green' : 'blue') +
+    notice(
+      r.done
+        ? s.mode === 'grow'
+          ? '候选已生成，仍需试做、独立验证和审核。'
+          : '本版已确认。'
+        : r.missing.join('。'),
+      r.done ? 'green' : 'blue'
+    ) +
       (s.publication
         ? line(
             'ppt',
@@ -302,7 +309,11 @@ function mapTodo() {
       line(
         'graph',
         '定义与来源',
-        '已核对 ' + Object.keys(s.itemChecks || {}).length + ' 项。单项标记用于分工，整版确认需单独完成。',
+        '已核对 ' +
+          Object.keys(s.itemChecks || {}).length +
+          (s.mode === 'grow'
+            ? ' 项。单项标记用于分工，发布以独立验证和审核为准。'
+            : ' 项。单项标记用于分工，整版确认需单独完成。'),
         small('k-tab', '定义清单', 'definition')
       ) +
       stale
@@ -359,6 +370,8 @@ function referenceSet(arg) {
 export function knowledge() {
   const s = space(),
     g = s.gates;
+  if (!s.connector && s.mode === 'grow')
+    return notice('请先用历史交付完成一次试做。') + primary('step', '学习与试做', 1);
   if (!s.connector)
     return `<section class="card pad">${title('学习得到 ' + hints().length + ' 条候选', '先选用已接入的取数、计算和交付组件。系统会把组件自带定义与本次学习候选分开展示。')}
  ${B.index.offerings.map((a) => line('stack', a.label + ' · v' + a.version, a.description, expert() ? primary('connect', '选择组件', a.id, 'add') : '')).join('') || notice('宿主尚未注册可用的交付组件，请联系部署人员。', 'amber')}
@@ -373,7 +386,7 @@ export function knowledge() {
   return `${definitionTools()}<section class="card work-card">
   ${stale.map(([key, d]) => line('alert', s.items[key].title, d.doc + ' 的依据已撤下', link('k-item', '复核影响', key), 'amber')).join('')}
   <div class="work-body">${B.tab === 'definition' ? definitions() : B.tab === 'changes' ? openInterviews() + reviewRows() : candidates()}</div>
-  <div class="work-foot">${g.steps[2].done ? pill('定义已确认', 'green') : `<span>${e(g.steps[2].missing[0])}</span>`} ${link('map-show', '回到本体图谱', '', 'graph')}</div></section>`;
+  <div class="work-foot">${g.steps[2].done ? (s.mode === 'grow' ? pill('学习候选', 'blue') : pill('定义已确认', 'green')) : `<span>${e(g.steps[2].missing[0])}</span>`} ${link('map-show', '回到本体图谱', '', 'graph')}</div></section>`;
 }
 
 const typeOptions = [

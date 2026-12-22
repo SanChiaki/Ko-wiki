@@ -32,6 +32,30 @@ def _member(roster, name, roles):
 
 def _role(s, b, actor):
     op = b["op"]
+    if op in ("grow", "reflectGrowth", "replyGrowth", "resetGrowth"):
+        require(s.get("mode") == "grow", "请使用从零学习的构建任务")
+    if s.get("mode") == "grow":
+        if s.get("growth"):
+            changed = (
+                op == "contract"
+                or op in ("upload", "reuse")
+                and (op == "reuse" or b.get("use") in docs.TRAIN)
+            )
+            changed = changed or op == "retire" and s["docs"].get(b.get("key"), {}).get("use") in docs.TRAIN
+            require(not changed, "如需更换任务和学习材料，请先选择重新学习")
+            if s["growth"]["next"]:
+                require(
+                    op not in ("propose", "saveInterview", "review", "confirm", "checkItem"),
+                    "待模型完成本轮学习后再编辑候选",
+                )
+        require(
+            op not in ("connect", "learn", "resolve", "delivery") and b.get("use") != "template",
+            "空白学习不加载业务预置或插件选项",
+        )
+        if op == "upload" and b.get("use") in docs.TRAIN:
+            require(
+                b["use"] != "pastIn" or b["name"].lower().endswith((".csv", ".xlsx")), "历史输入请选择数据表"
+            )
     if (
         op in ("validate", "attest", "feedback", "approve", "return", "criteria")
         or (op == "upload" and b.get("use") in docs.SEALED)
@@ -119,6 +143,17 @@ def prepare(store, s, b, actor, reusable=None):
     """Run long tasks against an isolated read snapshot, outside the SQLite writer lock."""
     _role(s, b, actor)
     op = b["op"]
+    if op == "reflectGrowth":
+        from ..growth.bridge import feedback
+
+        require(b.get("authorized") is True, "请确认本次模型复盘授权")
+        return feedback(store, s, actor)
+    if op == "grow":
+        from ..growth.bridge import build
+
+        require(s.get("mode") == "grow" and s["contract"], "先创建空白学习任务并填写目标")
+        require(b.get("authorized") is True, "请确认授权 dsh Flash 分析本次资料")
+        return build(store, s, actor)
     if op in ("submit", "approve", "publish"):
         gates.previous(s, 5)
         plan = defs.assemble(store, s, s["id"], s["name"])
@@ -175,6 +210,8 @@ def prepare(store, s, b, actor, reusable=None):
         gates.can_ack(s)
         return defs.intake(defs.assemble(store, s, uid("preview"), s["name"]))
     if op == "trial":
+        if s.get("mode") == "grow":
+            require(b.get("consent") is True, "请允许 dsh Flash 分析试做输入和候选定义")
         gates.previous(s, 3)
         return runs.trial(store, s, b, actor)
     if op == "issue":
@@ -491,8 +528,26 @@ def apply(db, s, b, actor, prepared):
         s["participants"].append(actor.name)
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
+    if op in ("replyGrowth", "resetGrowth"):
+        from ..growth import bridge
+
+        return (bridge.reply if op == "replyGrowth" else bridge.reset)(s, b, actor)
+    if op in ("grow", "reflectGrowth"):
+        s.update(prepared)
+        return "从空白试做 · " + prepared["growth"]["label"]
     if op == "contract":
-        contract = {k: short(b.get(k), 800) for k in ("users", "deliver", "boundary", "criteria")}
+        defaults = (
+            {
+                "users": "业务评审人",
+                "boundary": "仅生成待复核的交付稿",
+                "criteria": "关键结论可追溯，缺失和冲突显式保留",
+            }
+            if s.get("mode") == "grow"
+            else {}
+        )
+        contract = {
+            k: short(b.get(k) or defaults.get(k), 800) for k in ("users", "deliver", "boundary", "criteria")
+        }
         require(contract != s["contract"], "约定没有变化")
         s.update(contract=contract, contractRev=s["rev"] + 1)
         return "确认交付范围与验收标准"

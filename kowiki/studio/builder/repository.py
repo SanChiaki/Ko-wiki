@@ -251,6 +251,8 @@ def create(db, b, actor, lab):
         "retired": [],
         "contractRev": 0,
     }
+    if b.get("mode") == "grow":
+        s["mode"] = "grow"
     save(db, s, actor, "创建空白 Agent")
     return s
 

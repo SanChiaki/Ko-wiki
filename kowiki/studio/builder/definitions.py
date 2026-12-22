@@ -57,7 +57,13 @@ def _cards(p, app):
         token = kind + "-" + key
         require(token not in items, "定义标识重复")
         items[token] = dict(
-            id=token, kind=kind, key=key, title=title, body=body or "", origin="delivery", **extra
+            id=token,
+            kind=kind,
+            key=key,
+            title=title,
+            body=body or "",
+            origin="delivery" if app else "learned",
+            **extra,
         )
 
     labels = {
@@ -115,7 +121,7 @@ def _cards(p, app):
         add("method", oid, m["title"], m["body"], target=m["applies_to"][0])
     if p.get("guidance"):
         add("guidance", "default", "使用边界", p["guidance"])
-    for key, label, help_text, choices in app.delivery.workshop.options:
+    for key, label, help_text, choices in app.delivery.workshop.options if app else ():
         add("option", key, label, help_text, value=choices[0][0], options=[list(row) for row in choices])
     return items
 
@@ -181,6 +187,8 @@ def reference(store, draft, release):
 
 
 def intake(p):
+    if "inferredInputs" in p:
+        return deepcopy(p["inferredInputs"])
     profile = bindings.template(p)
     labels = {}
     for rule in profile["rules"]:
@@ -240,7 +248,10 @@ def proposed(s, b, old=None):
     target = b.get("target", "")
     targets = {r["key"] for r in s["items"].values() if r["kind"] in ("object", "decision")}
     if kind in ("question", "method", "action", "function", "relation"):
-        require(target in targets, "请先选择关联的业务对象")
+        require(
+            target in targets or (s.get("mode") == "grow" and kind == "question" and not target),
+            "请先选择关联的业务对象",
+        )
     if old:
         card = {**old, "title": title, "body": body}
     else:
@@ -262,7 +273,7 @@ def proposed(s, b, old=None):
             properties=_props(b.get("properties", []), (old or {}).get("properties", [])),
         )
     elif kind != "guidance":
-        if old and old["origin"] == "delivery" and kind in ("action", "function"):
+        if old and old["origin"] in ("delivery", "learned") and kind in ("action", "function"):
             require(target == old["target"], "已绑定计算的对象需由交付组件同步调整")
         card.update(target=target)
         if kind == "relation":
@@ -305,9 +316,16 @@ def choices(s):
 
 def assemble(store, s, pid, name):
     """Compile a fresh project from the reviewed business definition, never from a trial."""
-    app = provider(s)
-    p = model.separate_decisions(app.init(store, pid, name, demo=False))
-    template = deepcopy(p["modules"])
+    if s.get("mode") == "grow":
+        from ..growth.bridge import template_project
+
+        app = None
+        p = template_project(s, pid, name)
+        template = {}
+    else:
+        app = provider(s)
+        p = model.separate_decisions(app.init(store, pid, name, demo=False))
+        template = deepcopy(p["modules"])
     model.editable_template(p)
     require(not p["docs"] and not p["checks"], "交付组件必须从空白业务项目起步")
     base = _cards(p, app)
@@ -355,6 +373,9 @@ def assemble(store, s, pid, name):
             continue
         owner, k = key.split(".", 1)
         target = card["target"]
+        if kind == "question" and not target and s.get("mode") == "grow":
+            p["questions"][key] = dict(question=title, acceptance=body)
+            continue
         require(target in objects, "关联对象不存在")
         if kind == "question":
             q = p["questions"].setdefault(key, {})
@@ -399,16 +420,18 @@ def assemble(store, s, pid, name):
             item["statement" if kind == "function" else "does"] = body
     p["guidance"] = "\n\n".join(guidance)
     p["goal"] = s["contract"]["deliver"]
-    w = app.delivery.workshop
-    if w.configure:
+    w = app.delivery.workshop if app else None
+    if w and w.configure:
         w.configure(p, choices(s))
     model.separate_decisions(p)
-    p.update(demo=s["lab"], application=app.pin())
+    p["demo"] = s["lab"]
+    if app:
+        p["application"] = app.pin()
     p["selection"].update(
         agent=s["id"],
         version=s["version"],
         definition=fingerprint(s["items"]),
-        workshop=w.version,
+        workshop=w.version if w else s["connector"]["version"],
         methods={k: v["version"] for k, v in p["methods"].items()},
         options=choices(s),
     )
