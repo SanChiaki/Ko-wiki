@@ -425,16 +425,15 @@
 .lp-detail-cap .at-branch {
   padding-inline: 4px;
 }
-.lp-method {
+.fn-logic {
   white-space: pre-line;
   font-size: 14px;
   line-height: 1.65;
   color: #415474;
-  max-height: 240px;
-  overflow: auto;
+  overflow-wrap: anywhere;
   padding-right: 6px;
 }
-.lp-method b {
+.fn-logic b {
   color: #273858;
 }
 .lp-impl-tools {
@@ -1240,4 +1239,108 @@
 }
 .ob-option small {
   font-size: 11px;
+}
+
+/* Keep one row per function. Operation prerequisites are references. */
+.ob-atlas .lp-items {
+  height: calc(var(--fn-rows) * 32px);
+  max-height: 96px;
+}
+.ob-atlas .lp-shelf h3 {
+  display: flex;
+  align-items: baseline;
+  font-size: 14px;
+  color: #344966;
+}
+.ob-atlas .lp-entry {
+  font-size: 14px;
+  height: 30px;
+  min-height: 30px;
+}
+.ob-atlas .lp-entry b {
+  font-size: 12px;
+}
+.fn-condition {
+  color: #22538a;
+  background: #f1f6fc;
+  min-width: 0;
+  border-radius: 6px;
+  padding: 5px 7px;
+  font-size: 13px;
+  text-align: left;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fn-condition svg {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+.fn-condition:hover,
+.fn-condition:focus-visible {
+  background: #dbeafe;
+  color: #163e92;
+}
+.fn-spec {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.fn-spec .fn-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fn-spec h3 {
+  margin: 14px 0 6px;
+  font-size: 15px;
+}
+.fn-spec .fn-note {
+  border-left: 3px solid #92adea;
+  background: #f3f7ff;
+  color: #354f74;
+  padding: 7px 10px;
+}
+.fn-spec > small {
+  display: block;
+  margin-top: 12px;
+  color: #526783;
+}
+
+.ontology-terms {
+  display: grid;
+  gap: 12px;
+  color: #384e6b;
+  line-height: 1.6;
+}
+.ontology-terms h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.ontology-terms h3 [lang] {
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+.ontology-terms p {
+  margin: 5px 0 0;
+}
+.ontology-terms small {
+  color: #526783;
+  overflow-wrap: anywhere;
+}
+.ontology-terms section + section {
+  border-top: 1px solid var(--line2);
+  padding-top: 12px;
+}
+.ontology-terms footer {
+  padding: 10px 12px;
+  background: #f6f4ff;
+  border-radius: 8px;
+}
+.ontology-terms footer b {
+  color: #6641ba;
 }

@@ -23,9 +23,9 @@ import {
 
 const titles = { rubric: '交付要素表', probes: '本体验收用例' };
 const kinds = {
-  object: '对象存在',
-  field: '对象属性',
-  link: '输入或输出关系',
+  object: '对象类型存在',
+  field: '对象类型的属性',
+  link: '输入或输出依赖',
   question: '业务问题',
   behavior: '决策回放',
 };
@@ -175,7 +175,7 @@ function probeFields(kind, row = {}) {
     more = pick('question', '对应哪个业务问题？', listOf(s.questions));
   } else if (kind === 'link') {
     more = `<div class="field-row">${
-      select('role', '关系用途', [
+      select('role', '依赖用途', [
         ['input', '读取输入'],
         ['output', '影响输出'],
       ]) + pick('end', '关联对象或决策', targets)
@@ -192,7 +192,7 @@ function probeFields(kind, row = {}) {
   return (
     pick(
       'testObject',
-      { link: '关系起点', behavior: '决策事项', question: '对应对象或决策' }[kind] || '对应对象',
+      { link: '依赖起点', behavior: '决策事项', question: '对应对象或决策' }[kind] || '对应对象',
       kind === 'behavior' ? decisions : ['link', 'question'].includes(kind) ? targets : objects,
       row.object
     ) + more

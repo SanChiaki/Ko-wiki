@@ -7,7 +7,13 @@ export const questions = () => (U.s.agent || graphData()).questions || {};
 export const object = (k) => graphData().objects[k];
 export const judgements = () => U.s.agent?.decisions || {};
 export const subject = (k) => object(k) || judgements()[k];
-export const bindings = (method) => [...(method.applies_to || []), ...(method.decisions || [])];
+export const functionType = (v) => ({ logic: '判断', check: '校验', calculation: '计算' })[v.kind] || '函数';
+
+// Text has an immutable source/version. A citation never resolves by label or
+// by a same-named native function, nor through a different released revision.
+export function sourceFunction(ref, version) {
+  return Object.entries(graphData().functions).find(([, v]) => v.sourceRef === ref && v.version === version);
+}
 // Flow and evidence can reference decisions and objects. This union is never
 // used to enumerate the ontology or count business objects and relationships.
 let flowSnapshot, flow;
@@ -30,9 +36,7 @@ export const concepts = {
   functions: [words.function, 'fn'],
   actions: [words.action, 'bolt'],
 };
-// Methods are versioned knowledge, not an additional ontology primitive.
 export const decisionItems = {
-  methods: [words.method, 'book'],
   functions: concepts.functions,
   actions: concepts.actions,
 };

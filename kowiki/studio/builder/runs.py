@@ -25,9 +25,9 @@ from . import study
 
 CAUSES = {
     "data": "取数与单位",
-    "ontology": "对象与关系",
-    "method": "业务方法",
-    "function": "计算方式",
+    "ontology": "对象类型与链接类型",
+    "method": "函数逻辑",
+    "function": "函数实现",
     "tool": "工具与接口",
     "delivery": "交付页与措辞",
     "test": "验收口径",
@@ -325,7 +325,8 @@ def probe_from_sheet(p, source):
     rows = source["tables"]
     cases = []
     for sheet, table in rows.items():
-        if sheet not in ("定义", "关系", "业务问题", "行为回放"):
+        # Existing assessment workbooks keep their original sheet names.
+        if sheet not in ("定义", "决策依赖", "关系", "业务问题", "行为回放"):
             continue
         require(table and len(table[0]) == len(set(table[0])), "请核对能力表的列名")
         for cells in table[1:]:
@@ -345,8 +346,8 @@ def probe_from_sheet(p, source):
                     )
                     if r.get("单位"):
                         case["unit"] = r["单位"]
-            if sheet == "关系":
-                require(r["用途"] in ("输入", "输出"), "关系用途请填输入或输出")
+            if sheet in ("决策依赖", "关系"):
+                require(r["用途"] in ("输入", "输出"), "依赖用途请填输入或输出")
                 case.update(
                     kind="link",
                     start=case["object"],
@@ -394,7 +395,7 @@ def probe_template(p):
     book.remove(book.active)
     for name, header in [
         ("定义", ["用例", "对象", "属性", "单位"]),
-        ("关系", ["用例", "对象或决策", "用途", "关联对象或决策"]),
+        ("决策依赖", ["用例", "决策事项", "用途", "关联对象或决策"]),
         ("业务问题", ["用例", "对象或决策", "问题"]),
         ("行为回放", ["用例", "决策事项", "结果项", "期望", *headers]),
         ("填写说明", ["内容", "名称", "代号"]),
@@ -407,16 +408,16 @@ def probe_template(p):
             c.fill = PatternFill("solid", fgColor="204F9C")
             c.font = Font(bold=True, color="FFFFFF")
             sheet.column_dimensions[get_column_letter(i)].width = 34 if i < 4 else 20
-    sheet.append(["关系", "决策事项为起点，用途填输入或输出"])
+    sheet.append(["决策依赖", "决策事项为起点，用途填输入或输出"])
     sheet.append(["回放", "为每个决策提供一组只改一个输入的对照"])
     sheet.append(["回放", "无关留空，刻意缺失填空值，期望未知填待核"])
     if answers:
         sheet.append(
-            ["方法回放", "判断状态填写有依据、有条件、待补证或不适用。只填写当前决策可读取的业务输入。"]
+            ["函数回放", "判断状态填写有依据、有条件、待补证或不适用。只填写当前决策可读取的业务输入。"]
         )
     graph, agent = model.definition_views(p)
     for tag, values in (
-        ("对象", graph["objects"]),
+        ("对象类型", graph["objects"]),
         ("决策事项", agent["decisions"]),
         ("问题", agent["questions"]),
         ("结果", result_fields),

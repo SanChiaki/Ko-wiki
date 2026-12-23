@@ -177,7 +177,7 @@ function showHome() {
     logoHead() +
     `<main class="center">
  <div class="welcome"><div><div class="eyebrow">${use ? '使用 AGENT' : '开发 AGENT'}</div><h1>${use ? '选择已发布的版本' : '团队构建空间'}</h1>
- <p>${use ? '按版本创建项目，已有项目保持原来的定义和方法。' : '从交付目标出发，与同事一起整理知识、验证结果、发布版本。'}</p></div>
+ <p>${use ? '按版本创建项目，已有项目保持原来的本体和函数。' : '从交付目标出发，与同事一起整理知识、验证结果、发布版本。'}</p></div>
  <div class="actions">${use ? '<a class="btn" href="/">已有项目</a>' : ''}${create}${ico('home', 'refresh', '刷新')}</div></div>
  ${!s.teams.length ? notice('当前凭证没有团队权限。请让工作区管理员将个人账号加入同一团队。', 'amber') : ''}
  ${s.lab ? notice('本机演练与正式版本分开保存。可开多个标签页，分别选择不同的演练身份。', 'blue', 'info') : ''}
@@ -279,8 +279,8 @@ async function edition(arg) {
   ${line('play', r.release.by + ' 发布', r.release.why)}
   <details><summary>合入的修改 · ${r.changes.length}</summary>
   ${r.changes.map((c) => line(c.interview ? 'interview' : 'edit', c.title, c.by + ' 提交，' + c.checked + ' 复核 · ' + c.why)).join('')}</details>
-  <details><summary>定版定义与业务方法 · ${items.length}</summary>
-  ${items.map((v) => line(v.kind === 'method' ? 'book' : 'cube', v.title, detail(v), pill(B.index.types[v.kind] || '计算选项'))).join('')}</details>
+  <details><summary>定版定义 · ${items.length}</summary>
+  ${items.map((v) => line(v.kind === 'function' ? 'fn' : 'cube', v.title, detail(v), pill(B.index.types[v.kind] || '计算选项'))).join('')}</details>
   <small class="hash">版本摘要　${e(r.release.hash)}</small>`,
     'wide-dialog'
   );
@@ -431,11 +431,11 @@ function how() {
       ],
       [
         '在图谱上核对',
-        '选择对象核对属性，点击关系、函数或动作提出修改。在决策上发起 DORA 访谈，保存后可共同续答。用“项目实例”查历史摘录和试做取值。',
+        '选择对象类型核对属性，点击链接类型、函数或操作类型提出修改。在决策上发起 DORA 访谈，保存后可共同续答。用“项目实例”查历史摘录和试做取值。',
       ],
       [
         '写清楚，再验证',
-        '修改说明和业务方法会更新知识。运行方式由交付组件执行，已有选项可在“业务定义 → 计算选项”调整。改动须由未参与该项编写的人复核。',
+        '修改函数定义会更新判断依据。运行方式由交付组件执行，已有选项可在“业务定义 → 计算选项”调整。改动须由未参与该项编写的人复核。',
       ],
     ],
     [
@@ -457,7 +457,7 @@ function how() {
       ],
       [
         '核对两类结果',
-        '交付稿看要素、页面对应与来源。本体看对象、关系、问题与行为回放。准备同一条件只变化一项的对照用例。',
+        '交付稿看要素、页面对应与来源。本体看对象类型、链接类型、业务问题与行为回放。准备同一条件只变化一项的对照用例。',
       ],
       [
         '处理不确定项',

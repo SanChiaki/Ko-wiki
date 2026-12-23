@@ -1,4 +1,4 @@
-import { subject } from './definitions.js';
+import { functionType, subject } from './definitions.js';
 import {
   U,
   $,
@@ -34,7 +34,7 @@ const category = {
   hypothesis: '待验证假设',
   open: '未决问题',
   fact: '输入事实',
-  method: '已选业务方法',
+  function: '函数定义',
   record: '决定记录',
   interview: '访谈记录',
   mapping: '映射统计',
@@ -44,7 +44,7 @@ const typeLabel = (t) =>
     category[t] || t,
     ['fact', 'record', 'observed'].includes(t)
       ? 'green'
-      : ['method', 'interview'].includes(t)
+      : ['function', 'interview'].includes(t)
         ? 'violet'
         : ['open', 'pending', 'hypothesis'].includes(t)
           ? 'amber'
@@ -52,7 +52,7 @@ const typeLabel = (t) =>
   );
 const lib = () => U.s.knowledge;
 const title = (k) =>
-  ({ methods: '已选业务方法', interviews: '专家访谈', all: '全部资料', orphan: '未绑定原件' })[k] ||
+  ({ functions: '已选函数定义', interviews: '专家访谈', all: '全部资料', orphan: '未绑定原件' })[k] ||
   sourceName(k);
 const allRefs = () =>
   Object.keys(lib().index).sort(
@@ -92,14 +92,14 @@ const objName = (k) => subject(k)?.label || k;
 function docCard(ref) {
   const d = U.s.docs[ref],
     n = items(ref).filter(visible).length;
-  const kind = d?.ext?.slice(1) || (ref === 'methods' ? 'method' : ref === 'interviews' ? 'interview' : '');
-  return `<button class="flink ${ref === U.doc ? 'current' : ''}" data-act="libDoc" data-arg="${esc(ref)}"><span class="doc-icon ${kind}">${ic(ref === 'methods' ? 'book' : ref === 'interviews' ? 'interview' : ref === 'all' ? 'stack' : 'file', 18)}</span><div><b>${esc(title(ref))}</b><small>${d ? esc(words[d.role] + ' · ' + ref) : esc(ref === 'all' ? '按记录去重' : '项目知识')}</small></div>${pill(n, ref === U.doc ? 'blue' : '')}</button>`;
+  const kind = d?.ext?.slice(1) || (ref === 'functions' ? 'method' : ref === 'interviews' ? 'interview' : '');
+  return `<button class="flink ${ref === U.doc ? 'current' : ''}" data-act="libDoc" data-arg="${esc(ref)}"><span class="doc-icon ${kind}">${ic(ref === 'functions' ? 'book' : ref === 'interviews' ? 'interview' : ref === 'all' ? 'stack' : 'file', 18)}</span><div><b>${esc(title(ref))}</b><small>${d ? esc(words[d.role] + ' · ' + ref) : esc(ref === 'all' ? '按记录去重' : '项目知识')}</small></div>${pill(n, ref === U.doc ? 'blue' : '')}</button>`;
 }
 function docList() {
   const refs = allRefs(),
     groups = [
       ['原始文档', refs.filter((k) => U.s.docs[k])],
-      ['业务方法与记录', refs.filter((k) => !U.s.docs[k])],
+      ['函数与记录', refs.filter((k) => !U.s.docs[k])],
     ];
   if (items('orphan').length) groups[1][1].push('orphan');
   return `${docCard('all')}${groups.map(([t, refs]) => (refs.length ? `<div class="lib-cat">${t}</div>${refs.map(docCard).join('')}` : '')).join('')}`;
@@ -124,25 +124,25 @@ function entryList() {
 }
 function article() {
   const e = lib().entries[U.entry];
-  if (!e) return empty('选择一条记录', '可以从原始文档、业务方法或访谈开始。', 'book');
+  if (!e) return empty('选择一条记录', '可以从原始文档、函数定义或访谈开始。', 'book');
   const evid = e.evidence || [],
     counter = e.counterevidence || [],
     o = e.object,
-    method = e.basis === 'method',
+    isFunction = e.basis === 'function',
     interview = e.basis === 'interview';
   const fact = U.s.facts[e.fact];
   const limits = interview ? words[U.s.conversations.find((c) => c.id === e.id)?.status] : e.limits;
   const similar = entries().filter((x) => o && x.object === o && x.id !== e.id);
-  return `<article class="library-article"><div class="actions">${typeLabel(e.basis)}${e.version ? pill('v' + e.version) : ''}${e.author ? pill(e.author) : ''}${e.basis === 'hypothesis' || e.basis === 'open' ? pill('未采纳', 'amber') : ''}</div>
+  return `<article class="library-article"><div class="actions">${typeLabel(e.basis)}${isFunction && e.functionKind ? pill(functionType({ kind: e.functionKind })) : ''}${e.version ? pill('v' + e.version) : ''}${e.author ? pill(e.author) : ''}${e.basis === 'hypothesis' || e.basis === 'open' ? pill('未采纳', 'amber') : ''}</div>
  <h2>${esc(e.title)}</h2>
  ${e.question && e.question !== e.title ? `<p class="question">${esc((U.s.agent || U.s.graph).questions[e.question]?.question || e.question)}</p>` : ''}
  ${o && subject(o) ? btn('openObject', objName(o), 'graph', 'link slim', o) : ''}
- <section><h4>${method ? '采用的业务方法' : interview ? '访谈摘要' : fact ? '项目记录' : '从材料中学到的内容'}</h4>
- <div class="prose ${method ? 'method-note' : ''}">${esc(display(e.answer))
+ <section><h4>${isFunction ? '采用的函数定义' : interview ? '访谈摘要' : fact ? '项目记录' : '从材料中学到的内容'}</h4>
+ <div class="prose ${isFunction ? 'method-note' : ''}">${esc(display(e.answer))
    .trim()
    .replace(/^#+ (.+)$/gm, '<b>$1</b>')}</div></section>
  ${limits ? `<section><h4>${interview ? '评审状态' : '依据与适用边界'}</h4><p class="prose">${esc(display(limits))}</p></section>` : ''}
- ${evid.length ? `<section><h4>原始依据　${evid.length}</h4>${evid.map(evidenceLink).join('')}</section>` : !method && !interview ? tip('没有可以直接打开的原文位置，请结合项目记录复核。', 'warn') : ''}
+ ${evid.length ? `<section><h4>原始依据　${evid.length}</h4>${evid.map(evidenceLink).join('')}</section>` : !isFunction && !interview ? tip('没有可以直接打开的原文位置，请结合项目记录复核。', 'warn') : ''}
  ${counter.length ? `<section><h4>反例与冲突　${counter.length}</h4>${counter.map(evidenceLink).join('')}</section>` : ''}
  <div class="actions">${fact ? btn('openFact', '查看影响', 'flow', '', e.fact) : ''}${interview ? btn('doraThread', '打开访谈', 'interview', '', e.id) : ''}
  ${!interview && o ? btn('askEntry', '就此访谈', 'interview', '', e.id) : ''}
@@ -162,14 +162,14 @@ function article() {
 }
 export function knowledge() {
   if (!lib())
-    return `${titlebar('知识总览', '当前身份可查看项目采用的定义与业务方法。', btn('nav', '去本体图谱', 'graph', '', 'graph'))}
- <div class="scroll vstack" style="padding:0 var(--pad) var(--pad)"><div>${tip('历史原件与学习记录限定专家、审核人访问。下方只展示项目已采用的业务方法。')}</div>${
-   Object.entries(U.s.graph.methods)
+    return `${titlebar('知识总览', '当前身份可查看项目采用的本体和函数。', btn('nav', '去本体图谱', 'graph', '', 'graph'))}
+ <div class="scroll vstack" style="padding:0 var(--pad) var(--pad)"><div>${tip('历史原件与学习记录限定专家、审核人访问。下方只展示项目已选用的函数定义。')}</div>${
+   Object.entries(U.s.graph.functions)
      .map(
        ([k, m]) =>
-         `<article class="card boxed"><div class="pushrow"><h3>${esc(m.title)}</h3>${pill(m.version)}</div><hr><div class="prose">${esc(m.body)}</div></article>`
+         `<article class="card boxed"><div class="pushrow"><h3>${esc(m.label || k)}</h3>${pill(functionType(m))}${m.version ? pill('v' + m.version) : ''}</div><hr><div class="prose">${esc(m.statement)}</div></article>`
      )
-     .join('') || empty('当前项目没有已采用的业务方法')
+     .join('') || empty('当前项目没有已采用的函数定义')
  }</div>`;
   if (![...allRefs(), 'orphan', 'all'].includes(U.doc)) U.doc = allRefs()[0] || 'all';
   const n = allRefs().filter((k) => U.s.docs[k]).length;
@@ -237,7 +237,7 @@ function noteSource(arg) {
  )}
  ${label('关联对象', `<select name="object">${opts([['', '暂不关联'], ...objects.map(([k, v]) => [k, v.label || k])])}</select>`)}</div>
  ${label('边界、反例或待核条件', '<textarea name="limits" maxlength="500" rows="2"></textarea>')}
- <small>只写入本项目学习记录。要让智能体采用新的业务方法，请先完成访谈和人工评审。</small>${submit('保存项目记录')}</form>`
+ <small>只写入本项目学习记录。要让智能体采用新的函数定义，请先完成访谈和人工评审。</small>${submit('保存项目记录')}</form>`
   );
 }
 const clear = () => {

@@ -3,7 +3,8 @@ import { toolButtons } from './extensions.js';
 import { U, $, $$, act, btn, cut, empty, esc, ic, ico, navigate, pill, search, titlebar } from './ui.js';
 import {
   canTrace,
-  bindings,
+  implementation,
+  functionType,
   isDecision,
   concepts,
   graphData,
@@ -73,25 +74,25 @@ function dependencies() {
   const g = graphData(),
     s = U.s,
     modules = Object.entries(g.modules),
-    methods = Object.entries(g.methods);
+    functions = Object.entries(g.functions);
   const sel = s.selection || {};
   const guidance = distinct([s.guidance, ...Object.values(s.agent?.guidance || g.guidance || {})]);
   const controls = Object.keys(s.controls || {}).filter(subject);
   return `<aside class="agent-assets">
     <section class="card"><h2>${ic('stack', 18)}选用本体${btn('gModules', '项目选版', 'stack', 'slim plain')}</h2>
-    ${modules.map(([k, v]) => `<div class="ag-version"><span title="${esc(k)}">${esc(sel.ontology?.modules[k]?.name||k)}</span>${pill(v, 'blue')}</div>`).join('') || '<p>项目尚未选择本体版本。</p>'}
+    ${modules.map(([k, v]) => `<div class="ag-version"><span title="${esc(k)}">${esc(sel.ontology?.modules[k]?.name || k)}</span>${pill(v, 'blue')}</div>`).join('') || '<p>项目尚未选择本体版本。</p>'}
     ${sel.ontology ? `<small>${esc(sel.agentName)} · v${esc(sel.version)} · 项目已锁定</small>` : sel.candidate || sel.lock || sel.template ? `<small>${esc(sel.candidate ? '候选 · ' + sel.candidate : sel.lock ? '版本锁 · ' + sel.lock : '模板 · ' + sel.template)}</small>` : ''}
     </section>
     ${reviewCard()}
-    <section class="card"><h2>${ic('book', 18)}业务方法</h2>
-    ${guidance.map((text) => `<p class="prose">${esc(text)}</p>`).join('')}
+    ${guidance.length ? `<section class="card"><h2>${ic('info', 18)}适用约束</h2>${guidance.map((text) => `<p class="prose">${esc(text)}</p>`).join('')}</section>` : ''}
+    <section class="card"><h2>${ic('fn', 18)}函数</h2>
     ${
-      methods
+      functions
         .map(
-          ([id, m]) => `<button class="ag-method" data-act="graphDefinition" data-arg="method:${esc(id)}">
-    ${ic('file', 16)}<span>${esc(m.title || id)}<small>${esc([m.version, ...bindings(m).map(label)].filter(Boolean).join(' · '))}</small></span>${ic('right', 15)}</button>`
+          ([id, m]) => `<button class="ag-method" data-act="graphDefinition" data-arg="fn:${esc(id)}">
+    ${ic('fn', 16)}<span>${esc(m.label || id)}<small>${esc([functionType(m), m.version && 'v' + m.version, ...implementation('functions', id).owners.map(label)].filter(Boolean).join(' · '))}</small></span>${ic('right', 15)}</button>`
         )
-        .join('') || (!guidance.length ? '<p>当前版本没有业务方法。</p>' : '')
+        .join('') || '<p>当前版本没有函数。</p>'
     }
     </section>
     <section class="card"><h2>${ic('swap', 18)}工具与试算</h2>
@@ -116,7 +117,7 @@ export function agent() {
     entries = Object.entries(questions()),
     goal = s.agent?.goal || s.name;
   const linked = entries.filter(([k]) => questionTarget(k)).length;
-  return `${titlebar('Agent 定义', s.selection.ontology?s.selection.agentName+' · v'+s.selection.version+'　项目使用已发布的定义和业务方法。':'查看交付目标、业务问题和当前版本依据。', btn('agentMap', '浏览本体', 'graph') + btn('nav', '进入工作台', 'layout', 'primary', 'work'))}
+  return `${titlebar('Agent 定义', s.selection.ontology ? s.selection.agentName + ' · v' + s.selection.version + '　项目使用已发布的本体与函数。' : '查看交付目标、业务问题和当前版本依据。', btn('agentMap', '浏览本体', 'graph') + btn('nav', '进入工作台', 'layout', 'primary', 'work'))}
     <div class="agent-scroll scroll" data-scroll="agent"><div class="agent-content">
       <header class="agent-goal">
         <div><b>${ic('target', 17)}交付目标</b><h2>${esc(goal)}</h2></div>

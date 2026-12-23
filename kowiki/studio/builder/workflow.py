@@ -297,7 +297,7 @@ def _propose(s, b, actor):
         require(h and not h.get("resolution"), "候选已处理或已失效")
     interview = None
     if b["op"] == "interview":
-        require(not old, "访谈只能提出新的业务方法")
+        require(not old, "访谈只能提出新的函数定义")
         if b.get("session"):
             session = s["sessions"][b["session"]]
             require(

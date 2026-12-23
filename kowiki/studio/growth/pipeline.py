@@ -13,7 +13,7 @@ STAGES = {
     "compare": "对照原件，查找反例",
     "induce": "从差异提炼对象和决策",
     "families": "逐例比较重复内容",
-    "reconcile": "修订方法和依赖",
+    "reconcile": "修订判断逻辑和依赖",
     "interview": "生成必要的 DORA 问题",
     "distill": "按答复形成新版本",
 }
@@ -120,8 +120,8 @@ def counts(b):
         "objects": len(b["base"]["objects"]),
         "relations": len(b["base"]["relations"]),
         "decisions": len(rows),
-        "methods": len(rows),
-        "functions": sum(len(d["functions"]) for d in rows),
+        # Each decision contributes its natural-language logic alongside its checks and calculations.
+        "functions": len(rows) + sum(len(d["functions"]) for d in rows),
         "actions": sum(len(d["actions"]) for d in rows),
         "dependencies": sum(
             len(set(d["inputs"])) + len(set(d["outputs"])) + len(set(d["depends"])) for d in rows

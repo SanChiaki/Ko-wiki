@@ -128,7 +128,7 @@ def reference_modules(s):
         for ref, fields in items.items():
             owner, name = ref.split(".", 1)
             record = next((r for r in modules[owner][section] if r["id"] == name), None)
-            require(record is not None, "找不到决策引用的函数或动作")
+            require(record is not None, "找不到决策引用的函数或操作类型")
             for field, values in fields.items():
                 if field == "returns":
                     record[field] = values
@@ -211,7 +211,7 @@ def reference_views(s):
     return graph, agent
 
 
-def definition_views(s):
+def versioned_views(s):
     """Expose business objects and Agent judgements in separate namespaces.
 
     Released catalogs can encode a judgement as a role-bearing record. Its key
@@ -242,6 +242,59 @@ def definition_views(s):
             method["applies_to"] = [k for k in targets if k not in decisions]
     agent.update(decisions=decisions, dependencies=dependencies)
     return graph, agent
+
+
+def definition_views(s):
+    """One Function directory for Studio, including reviewed natural-language logic.
+
+    Keep release pins and the v1 replay payload intact. A logic definition has a
+    declared scope, NOT a receipt, a registered tool, or inferred property reads.
+    The versioned source identifies exactly which text can be cited by a result.
+    """
+    graph, agent = versioned_views(s)
+    functions = graph["functions"]
+    for key, fn in functions.items():
+        fn["version"] = graph["modules"].get(key.partition(".")[0])
+    # An existing registry can legally give a function and a document the same
+    # local name. Preserve both, and never route a document to the executable.
+    subjects = {**graph["objects"], **agent["decisions"]}
+    for ref, page in graph.pop("methods").items():
+        key = ref if ref not in functions else ref + "~logic"
+        require(key not in functions, "函数定义标识冲突，请核对版本")
+        anchors = list(dict.fromkeys([*page.get("decisions", []), *page.get("applies_to", [])]))
+        functions[key] = {
+            "label": page["title"],
+            "kind": "logic",
+            "statement": page["body"],
+            "version": page["version"],
+            "sourceRef": ref,
+            "reads": [],
+        }
+        for target in anchors:
+            subjects[target].setdefault("functions", []).append(key)
+    return graph, agent
+
+
+FUNCTION_NAMES = {"logic": "判断", "check": "校验", "calculation": "计算"}
+
+
+def scoped_functions(graph, definition):
+    """Include an operation's checks once, even if also bound directly."""
+    keys = list(definition.get("functions", []))
+    for action in definition.get("actions", []):
+        keys.extend(graph["actions"][action].get("criteria", []))
+    return list(dict.fromkeys(keys))
+
+
+def function_citations(row):
+    """Exact source/version references, excluding merely applicable guidance."""
+    for entry in (row, row.get("judgment") or {}):
+        refs = entry.get("methodRefs") or []
+        for ref in refs if isinstance(refs, list) else [refs]:
+            if isinstance(ref, str):
+                yield ref
+            elif isinstance(ref, dict) and ref.get("key") and ref.get("version"):
+                yield f"{ref['key']}@{ref['version']}"
 
 
 def ontology(s):

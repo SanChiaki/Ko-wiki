@@ -24,7 +24,7 @@ function searchable(t) {
     t.q?.acceptance,
     ...t.objects.map(label),
     ...Object.values(subject(t.id)?.results || {}).map((v) => v.label),
-    ...['methods', 'functions', 'actions'].flatMap((type) => t[type].map((k) => resource(type, k)?.name)),
+    ...['functions', 'actions'].flatMap((type) => t[type].map((k) => resource(type, k)?.name)),
   ]
     .join(' ')
     .toLowerCase();

@@ -17,6 +17,34 @@ def _manager(s, actor):
     return actor.role == "reviewer" and actor.name not in s["participants"]
 
 
+def _public_cards(record):
+    """Preserve the opaque card ids and the historical review hashes."""
+    decisions = {v["key"] for v in record["items"].values() if v["kind"] == "decision"}
+
+    def expose(row):
+        if (
+            row
+            and row["kind"] == "relation"
+            and decisions.intersection((row.get("start"), row.get("target")))
+        ):
+            return {**row, "kind": "dependency"}
+        return defs.public_card(row)
+
+    public = {**record, "items": {k: expose(v) for k, v in record["items"].items()}}
+    if isinstance(record.get("changes"), dict):
+        public["changes"] = {
+            k: {**v, "before": expose(v["before"]), "after": expose(v["after"])}
+            for k, v in record["changes"].items()
+        }
+    return public
+
+
+def _public_study(study):
+    if not study:
+        return study
+    return {**study, "suggestions": [defs.public_card(row) for row in study["suggestions"]]}
+
+
 def detail(db, s, actor):
     assessor = _manager(s, actor)
     public = {
@@ -42,7 +70,7 @@ def detail(db, s, actor):
         {
             "key": key,
             "docs": [d["id"] for d in group],
-            "study": s["studies"].get(study.source_key(s, group)),
+            "study": _public_study(s["studies"].get(study.source_key(s, group))),
         }
         for key, group in docs.groups(s).items()
     ]
@@ -61,7 +89,7 @@ def detail(db, s, actor):
         assessor=assessor,
         model=assistant.model_name() if study.enabled(s) else None,
     )
-    return public
+    return _public_cards(public)
 
 
 def _library(db, s, actor):
@@ -99,14 +127,14 @@ def get(store, b, actor, lab):
                 "roles": repo.ROLES,
                 "offerings": defs.offerings(),
                 "growthTeams": [team for team in repo.teams(actor) if enabled({"team": team})],
-                "types": study.TYPES,
+                "types": {**study.TYPES, "dependency": "决策依赖"},
                 "uses": docs.USES,
                 "causes": runs.CAUSES,
             }
         s = repo.load(db, b["id"], actor, lab)
         assessor = _manager(s, actor)
         if op == "edition":
-            return repo.published_record(db, actor, lab, b["id"], b["version"])
+            return _public_cards(repo.published_record(db, actor, lab, b["id"], b["version"]))
         if op == "detail":
             result = detail(db, s, actor)
             if s["status"] == "draft" and result["gates"]["step"] == 5:

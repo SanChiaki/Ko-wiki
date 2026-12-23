@@ -25,6 +25,7 @@ import { atlas, afterAtlas, showAtlas, syncInstance } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
 import { enterGraphView, running, projection, taskFor, factText } from './projection.js';
 import { decisionDirectory, mountDirectory, manyTasks } from './decision-directory.js';
+import { functionDescription } from './function-detail.js';
 import { questionContext } from './agent.js';
 import {
   arc,
@@ -32,7 +33,7 @@ import {
   explanation,
   graphData as ag,
   flowData,
-  bindings,
+  functionType,
   subject,
   isFlow,
   isDecision as decisionObject,
@@ -50,13 +51,12 @@ phone.addEventListener('change', () => {
 });
 const palette = {
   source: ['#2365a8', '#ebf5ff', 'file', '项目原件'],
-  decision: ['#6a46d2', '#f2edff', 'target', '决策点'],
-  object: ['#2760d7', '#e9f1ff', 'cube', '业务对象'],
+  decision: ['#6a46d2', '#f2edff', 'target', '决策'],
+  object: ['#2760d7', '#e9f1ff', 'cube', '对象类型'],
   result: ['#007e74', '#def7f0', 'stack', '工程结果'],
   deliver: ['#12716b', '#d9f4ee', 'ppt', '交付件'],
-  method: ['#965510', '#fff1d9', 'book', words.method],
   fn: ['#a15915', '#fff2da', 'fn', '函数'],
-  action: ['#b44a65', '#ffeaf0', 'bolt', '动作'],
+  action: ['#b44a65', '#ffeaf0', 'bolt', '操作类型'],
 };
 const names = () => Object.entries(flowData().nodes);
 const sources = () => Object.values(flowData().edges);
@@ -83,7 +83,7 @@ function base() {
     const cnt = Object.keys(o.properties || o.results || {}).length;
     const declarations = [
       o.functions?.length && o.functions.length + ' 个函数',
-      o.actions?.length && o.actions.length + ' 个动作',
+      o.actions?.length && o.actions.length + ' 种操作',
     ]
       .filter(Boolean)
       .join(' · ');
@@ -412,7 +412,7 @@ function scene(m) {
         ? '可以选择其他有事实的对象，或在工作台补充数据。'
         : m.observed
           ? '切回「决策逻辑」查看定义，或选择一项有记录的决策。'
-          : '选择其他对象或模块，或在本体全景中查看对象的全部关系。',
+          : '选择其他对象或模块，或在本体全景中查看对象的全部链接。',
       project ? 'file' : 'flow'
     );
   }
@@ -461,8 +461,9 @@ function definitionList(id, o) {
   const g = ag(),
     props = Object.entries(o.properties || o.results || {}),
     types = { integer: '整数', string: '文本', number: '数值', boolean: '布尔', date: '日期' };
-  const functions = o.functions || [],
-    actions = o.actions || [];
+  // The decision stages already list these, including checks used by operations.
+  const functions = o.results ? [] : o.functions || [],
+    actions = o.results ? [] : o.actions || [];
   const relationships = sources().filter((l) => l.from === id || l.to === id);
   const block = (title, list, fn) =>
     list.length
@@ -474,7 +475,7 @@ function definitionList(id, o) {
  ${block(o.results ? '结果字段' : '属性', props, ([k, v]) => `<div class="def-line"><div><b>${esc(v.label || k)}</b><small>${esc(k)}</small></div>${pill([types[v.type] || v.type, v.unit, v.required ? '必填' : ''].filter(Boolean).join(' · '))}</div>`)}
  ${block(o.results ? '决策依赖' : words.link, relationships, (l) => `<button class="def-line" data-act="gPick" data-arg="${esc(l.from === id ? l.to : l.from)}"><div><b>${esc(nameOf(l.from === id ? l.to : l.from))}</b><small>${esc(linkName(l))} · ${l.role === 'input' ? '输入' : l.role === 'output' ? '输出' : '关联'}</small></div>${ic('right', 14)}</button>`)}
  ${block('函数', functions, (k) => defButton('fn', k, g.functions[k]?.label || k))}
- ${block('动作', actions, (k) => defButton('action', k, g.actions[k]?.does || k))}
+ ${block('操作类型', actions, (k) => defButton('action', k, g.actions[k]?.does || k))}
  </div>`;
 }
 const defButton = (type, key, label) =>
@@ -499,11 +500,10 @@ function detail() {
   const id = U.gSelected,
     o = subject(id);
   if (!o || !U.gMap.nodes.length)
-    return `${empty(o ? nameOf(id) : '没有选中的对象', U.gMode === 'project' ? '这里只展示当前修订中实际存在的记录。' : '输入和输出关系由本体显式声明。', 'cube')}<div class="actions">${btn('gMode', '返回本体全景', 'graph', 'slim', 'atlas')}</div>`;
+    return `${empty(o ? nameOf(id) : '没有选中的对象', U.gMode === 'project' ? '这里只展示当前修订中实际存在的记录。' : '输入和输出依赖由本体显式声明。', 'cube')}<div class="actions">${btn('gMode', '返回本体全景', 'graph', 'slim', 'atlas')}</div>`;
   const n = U.gMap.nodes.find((n) => n.id === id);
   const isDecision = decisionObject(id);
   const project = U.gMode === 'project';
-  const methods = project ? [] : Object.entries(ag().methods).filter(([, m]) => bindings(m).includes(id));
   const stage = (n, title, data, c = '') =>
     `<section class="io-step ${c}"><div class="io-title"><i>${n}</i><b>${title}</b></div>${data}</section>`;
   const inList = project ? inputLinks(U.gMap) : neighbors(id, 'in'),
@@ -531,19 +531,22 @@ function detail() {
      ? instanceDetail(id, inList)
      : isDecision
        ? `<div class="io-flow">
- ${stage('1', '输入', `<div class="actions">${inList || '<small>未声明输入关系</small>'}</div>`)}
+ ${stage('1', '输入', `<div class="actions">${inList || '<small>未声明输入依赖</small>'}</div>`)}
  ${stage(
    '2',
-   '判断依据',
-   `${!methods.length && !o.functions?.length ? '<p>尚未声明函数或业务方法。</p>' : ''}
- ${methods.map(([k, v]) => `<button class="method-link" data-act="graphDefinition" data-arg="${esc('method:' + k)}">${ic('book', 15)}<span>${esc(cut(v.title, 34))} · v${esc(v.version)}</span>${ic('right', 14)}</button>`).join('')}
- ${(o.functions || []).map((k) => defButton('fn', k, ag().functions[k]?.label || k)).join('')}`,
+   '函数',
+   (taskFor(id)?.functions || o.functions || [])
+     .map((k) => {
+       const f = ag().functions[k];
+       return defButton('fn', k, functionType(f) + ' · ' + title(f, k));
+     })
+     .join('') || '<p>尚未声明函数。</p>',
    'logic'
  )}
- ${stage('3', '输出与影响', `<div class="actions">${outList || '<small>未声明输出关系</small>'}</div>${(o.actions || []).map((k) => defButton('action', k, title(ag().actions[k], k))).join('')}`, 'out')}
+ ${stage('3', '输出与影响', `<div class="actions">${outList || '<small>未声明输出依赖</small>'}</div>${o.actions?.length ? '<h4>操作类型</h4>' + o.actions.map((k) => defButton('action', k, title(ag().actions[k], k))).join('') : ''}`, 'out')}
  </div>`
        : `<div class="g-values"><h3>关联定义</h3>
- <div class="actions">${inList}${outList}</div>${methods.map(([k, v]) => defButton('method', k, v.title)).join('')}</div>`
+ <div class="actions">${inList}${outList}</div></div>`
  }
  ${project ? '' : definitionList(id, o)}
  ${U.graphHost ? '' : `<div class="actions">${isDecision ? btn('askObject', '访谈此决策', 'interview', 'slim', id) : ''}${btn('libraryObject', '相关知识', 'book', 'slim', id)}</div>`}
@@ -553,23 +556,20 @@ function graphDef(arg) {
   const t = arg.split(':')[0],
     key = arg.slice(t.length + 1),
     g = ag();
-  const v = g[{ fn: 'functions', action: 'actions', method: 'methods' }[t]]?.[key];
+  const v = g[{ fn: 'functions', action: 'actions' }[t]]?.[key];
   if (!v) return;
   const fields = {
-    statement: '函数逻辑',
     returns: '结果定义',
     reads: '读取属性',
-    does: '动作内容',
-    criteria: '核验函数',
-    applies_when: '适用条件',
-    exceptions: '例外',
+    does: '操作内容',
+    criteria: '校验函数',
+    ...(t === 'action' ? { applies_when: '适用条件', exceptions: '例外' } : {}),
     uses: '使用',
     outputs: '输出',
     creates: '创建',
     edits: '编辑',
     applies_to: '适用对象',
     decisions: '适用决策',
-    version: '版本',
   };
   const lines = Object.entries(fields)
     .filter(([k]) => v[k] != null && v[k] !== '' && (!Array.isArray(v[k]) || v[k].length))
@@ -580,7 +580,7 @@ function graphDef(arg) {
     .join('');
   modal(
     palette[t][3],
-    `<h2>${esc(v.title || v.label || v.does || key)}</h2><small>${esc(key)}</small>${U.graphHost?.tools({ fn: 'functions', action: 'actions', method: 'methods' }[t], key) || ''}${lines}${v.body ? `<article class="method-note">${esc(v.body.trim()).replace(/^#+ (.+)$/gm, '<b>$1</b>')}</article>` : ''}`
+    `<h2>${esc(v.title || v.label || v.does || key)}</h2><small>${esc(key)}</small>${U.graphHost?.tools({ fn: 'functions', action: 'actions' }[t], key) || ''}${t === 'fn' ? functionDescription(key) : ''}${lines}`
   );
 }
 function edgeDetail(ix) {
@@ -588,12 +588,12 @@ function edgeDetail(ix) {
     a = nameOf(e.a),
     b = nameOf(e.b);
   modal(
-    '关系定义',
+    '链接与决策依赖',
     `<h2>${esc(a)} → ${esc(b)}</h2>${e.links
       .map(
         (
           l
-        ) => `<div class="def-info"><b>${esc(linkName(l))}</b><p>${esc(l.name)} · ${l.role === 'input' ? '输入关系，图中按信息流方向展示' : l.role === 'output' ? '输出关系' : '对象关联'}</p><small>定义方向　${esc(nameOf(l.from) + ' → ' + nameOf(l.to))}</small>
+        ) => `<div class="def-info"><b>${esc(linkName(l))}</b><p>${esc(l.name)} · ${l.role === 'input' ? '输入依赖，图中按信息流方向展示' : l.role === 'output' ? '输出依赖' : '对象链接'}</p><small>定义方向　${esc(nameOf(l.from) + ' → ' + nameOf(l.to))}</small>
  ${
    U.graphHost?.tools(
      'links',
@@ -680,7 +680,7 @@ export function graph() {
         : '';
   const heading = U.graphHost
     ? U.graphHost.toolbar(modes)
-    : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 类对象　' + Object.keys(g.links).length + ' 条关系　' + projection().tasks.size + ' 项决策'}</p></div>
+    : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 个对象类型　' + Object.keys(g.links).length + ' 个链接类型　' + Object.keys(g.functions).length + ' 个函数　' + Object.keys(g.actions).length + ' 个操作类型　' + projection().tasks.size + ' 项决策'}</p></div>
  <div class="actions">${modes} ${project ? pill('当前修订 r' + U.s.rev, 'green') : ''}${btn('gModules', '项目选版', 'stack')}</div></div>`;
   return `${heading}
  ${questionContext()}
@@ -949,8 +949,8 @@ act({
         : Object.entries(ag().modules)
             .map(([key, version]) => `<div class="pushrow"><b>${esc(key)}</b>${pill(version, 'blue')}</div>`)
             .join('')) +
-        Object.entries(ag().methods)
-          .map(([k, v]) => defButton('method', k, v.title + ' · ' + v.version))
+        Object.entries(ag().functions)
+          .map(([k, v]) => defButton('fn', k, title(v, k) + (v.version ? ' · v' + v.version : '')))
           .join('') +
         tip(U.s.guidance || '项目通过 Ko-wiki 候选或锁定版本加载。')
     ),
@@ -965,13 +965,7 @@ U.inputs['graph-query'] = (t) => {
   const matches = names().filter(
     ([k, v]) =>
       canTrace(k) &&
-      (
-        k +
-        JSON.stringify(v) +
-        Object.values(ag().methods)
-          .filter((m) => bindings(m).includes(k))
-          .map((m) => m.title)
-      )
+      (k + JSON.stringify(v) + (v.functions || []).map((id) => ag().functions[id]?.label))
         .toLowerCase()
         .includes(needle)
   );

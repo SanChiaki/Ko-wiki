@@ -131,7 +131,9 @@ def state(store, s, actor):
         public["conversations"] = [
             c for c in s["conversations"] if admin or c["author"] == actor.name or c["status"] == "active"
         ]
-        public["knowledge"] = projects.bundle_findings({**s, "conversations": public["conversations"]})
+        public["knowledge"] = projects.bundle_findings(
+            {**s, "conversations": public["conversations"]}, graph, agent
+        )
     else:
         public["conversations"] = []
     if admin:
@@ -485,7 +487,7 @@ def download(store, s, actor, params):
         row = interviews.find(s, params["id"])
         require(
             not s["demo"] and not row.get("simulation_only") and row["status"] in ("approved", "active"),
-            "仅可导出真实审核通过的业务方法",
+            "仅可导出真实审核通过的函数定义",
         )
         from .. import registry
 

@@ -9,6 +9,7 @@ import {
   arc,
   decisionItems,
   graphData,
+  functionType,
   subject,
   label,
   linkName,
@@ -22,9 +23,9 @@ import { running, projection, evidence, focusOf, resource, statusLabel, factText
 const relation = {
   read: '读取',
   effect: '影响',
-  scope: '业务方法适用范围',
+  scope: '适用范围',
   returns: '函数返回',
-  write: '动作写入',
+  write: '操作写入',
 };
 const colors = {
   read: '#2567db',
@@ -36,8 +37,7 @@ const colors = {
 };
 export const activeKey = (a) => a.task || a.link || a.impl || a.select;
 export const openTask = (a) => projection().tasks.get(a.context);
-// A method may be bound only to the decision itself. Keep that decision's
-// neighbourhood in view without inventing direct method-to-object links.
+// A scoped function can be attached to a decision without declaring reads.
 function mappedFocus(type, key, task) {
   const focus = focusOf(type, key);
   if (task && focus && !focus.objects.length && resource(type, key)) {
@@ -81,51 +81,42 @@ function decisions(tasks, a) {
     )
     .join('')}</div>`;
 }
-// Only a declared criterion belongs to an action. Decision-wide methods and
-// calculations stay with the decision, even when several actions may follow.
+// List each function once. An operation can point to shared checks by reference.
 function decisionNotes(task, focus, a) {
   if (!task) return '';
   const visible = (type) =>
     task[type].filter((k) => graphData()[type][k] && (!focus || focus[type].includes(k)));
   const actions = visible('actions').map((k) => resource('actions', k));
   const functions = visible('functions');
-  const bound = new Set(actions.flatMap((it) => it.criteria));
+  // Keep a decision's object positions when opening the same item in project
+  // records, even when only a subset of functions was actually used.
+  const lanes = Math.min(3, Math.max(functions.length, actions.length));
   const item = (type, key) => {
     const def = graphData()[type][key];
     const state = evidence(type, key, task).state;
     const [kind, icon] = decisionItems[type];
-    const tag =
-      type === 'functions'
-        ? def.kind === 'calculation'
-          ? '计算'
-          : def.kind === 'check'
-            ? '核验'
-            : kind
-        : kind;
+    const tag = type === 'functions' ? functionType(def) : '操作';
     const name = title(def, key);
-    const version = type === 'methods' && def.version ? 'v' + def.version : '';
+    const version = type === 'functions' && def.version ? 'v' + def.version : '';
     return `<button class="at-node lp-entry ont-${type}" data-type="${type}" data-id="${esc(key)}" data-act="atImpl" data-arg="${esc(type + ':' + key)}"
      title="${esc([kind, name, version].filter(Boolean).join(' · '))}" aria-pressed="${a.tab === type && a.impl === key}">
      <b>${ic(icon, 14)}${tag}</b><span>${esc(name)}</span>${running() ? badgeState(type, state) : version ? `<small>${esc(version)}</small>` : ''}</button>`;
   };
-  const why = [
-    ...visible('methods').map((k) => item('methods', k)),
-    ...functions.filter((k) => !bound.has(k)).map((k) => item('functions', k)),
-  ];
+  const why = functions.map((k) => item('functions', k));
   const rows = actions.map((it) => {
     const checks = it.criteria.filter((k) => functions.includes(k));
     const before = checks.length
-      ? `<div class="ob-checks">${checks.map((k) => item('functions', k)).join('')}</div>${ic('arrow', 15)}`
+      ? `<div class="ob-checks">${checks.map((k) => `<button class="fn-condition" title="${esc('提交前校验 · ' + title(graphData().functions[k], k))}" data-act="atImpl" data-arg="${esc('functions:' + k)}">${ic('check', 14)}${esc(title(graphData().functions[k], k))}</button>`).join('')}</div>${ic('arrow', 15)}`
       : '';
     return `<div class="ob-step">${before}${item('actions', it.key)}</div>`;
   });
   const section = (title, style, lines) =>
     lines.length
       ? `<section class="lp-shelf ${style}" aria-label="${title}">
-  <h3>${title}<small>${lines.length} 项</small></h3><div class="lp-items scroll" data-scroll="${style}-${esc(task.key)}">${lines.join('')}</div></section>`
+  <h3>${title}<small>${lines.length} 项</small></h3><div class="lp-items scroll" style="--fn-rows:${lanes}" data-scroll="${style}-${esc(task.key)}">${lines.join('')}</div></section>`
       : '';
   if (running()) {
-    const records = ['methods', 'functions', 'actions'].flatMap((type) =>
+    const records = ['functions', 'actions'].flatMap((type) =>
       visible(type)
         .filter((k) => evidence(type, k, task).state !== 'absent')
         .map((k) => item(type, k))
@@ -134,10 +125,9 @@ function decisionNotes(task, focus, a) {
       ? `<div class="lp-shelves" style="--lanes:1">${section('关联记录', 'ob-records', records)}</div>`
       : '';
   }
-  const sections = [
-    section('判断依据', 'ob-basis', why),
-    section('动作与核验条件', 'ob-effects', rows),
-  ].filter(Boolean);
+  const sections = [section('函数', 'ob-basis', why), section('操作类型', 'ob-effects', rows)].filter(
+    Boolean
+  );
   return sections.length
     ? `<div class="lp-shelves" style="--lanes:${sections.length}">${sections.join('')}</div>`
     : '';
@@ -149,17 +139,17 @@ function page(rows, index, limit, edges = false) {
   const i = Math.min(index || 0, Math.max(total - 1, 0));
   const tools =
     total > 1
-      ? `<div class="lp-pager"><button data-act="${action}" data-arg="-1" ${!i ? 'disabled' : ''}>${edges ? '上批关系' : '上一页'}</button><small>${i + 1} / ${total}</small><button data-act="${action}" data-arg="1" ${i + 1 === total ? 'disabled' : ''}>${edges ? '下批关系' : '下一页'}</button></div>`
+      ? `<div class="lp-pager"><button data-act="${action}" data-arg="-1" ${!i ? 'disabled' : ''}>${edges ? '上批链接' : '上一页'}</button><small>${i + 1} / ${total}</small><button data-act="${action}" data-arg="1" ${i + 1 === total ? 'disabled' : ''}>${edges ? '下批链接' : '下一页'}</button></div>`
       : '';
   return { rows: rows.slice(i * limit, (i + 1) * limit), tools };
 }
 function groupCards(list) {
-  return `<div class="lp-clusters" aria-label="按模块和相邻关系浏览">${list
+  return `<div class="lp-clusters" aria-label="按模块和相邻链接浏览">${list
     .map(({ id, name, members, internal, external }) => {
       const sample = members.map(label).join('、');
       return `<button class="lp-cluster" data-act="atCluster" data-arg="${esc(id)}" title="${esc(name + ' · ' + sample)}">
     <div>${ic('stack', 16)}<b>${esc(label(id))}${members.length > 1 ? '等' : ''}</b><small>${members.length} 对象</small></div>
-    <span>${esc(name)} · ${running() ? members.filter((k) => evidence('objects', k).rows.length).length + ' 个对象有记录' : internal + ' 组内关系 · ' + external + ' 跨组关系'}</span>
+    <span>${esc(name)} · ${running() ? members.filter((k) => evidence('objects', k).rows.length).length + ' 个对象有记录' : internal + ' 组内链接 · ' + external + ' 跨组链接'}</span>
     <small>${esc(sample)}</small>
     </button>`;
     })
@@ -202,7 +192,7 @@ function networkScope(a, focus, task) {
         all.length +
         ' 对象 · ' +
         links.length +
-        (running() ? ' 条实际依赖' : ' 条关系'),
+        (running() ? ' 条实际依赖' : ' 条链接'),
     };
   }
   const pin = narrowed && !task && a.tab === 'objects' && a.select;
@@ -232,7 +222,7 @@ function networkScope(a, focus, task) {
     (!running() && task && task.dependencies.length ? ' · ' + task.dependencies.length + ' 条决策依赖' : '') +
     (task && !pairs.length
       ? ''
-      : ' · ' + edges.length + (edges.length < pairs.length ? ' / ' + pairs.length : '') + ' 条关系');
+      : ' · ' + edges.length + (edges.length < pairs.length ? ' / ' + pairs.length : '') + ' 条链接');
   return { ids, edges, nav: back + chunk.tools + paged.tools, scope: stats };
 }
 
@@ -251,7 +241,7 @@ export function ontologyMap(a, searchBox, tools, directory) {
    <div class="push"></div>${layerButton()}
    ${
      !view.cards
-       ? `${running() ? '' : `<button class="ob-option" data-act="atLabels" aria-pressed="${!a.noLabels}">${ic('link', 15)}关系名称</button>`}
+       ? `${running() ? '' : `<button class="ob-option" data-act="atLabels" aria-pressed="${!a.noLabels}">${ic('link', 15)}链接名称</button>`}
    ${!task && !settings().plain ? btn('atFoldAll', a.folded?.length ? '全部展开' : '按层聚合', 'stack', 'slim plain') : ''}`
        : ''
    }
@@ -264,7 +254,7 @@ export function ontologyMap(a, searchBox, tools, directory) {
   return `<div class="lp-board ${task ? 'lp-expanded' : 'lp-overview'} ${running() ? 'in-run' : ''}" id="at-graph">
   ${overview}
   <div class="lp-network ${view.cards ? 'lp-grouped' : ''}">
-  ${view.cards || ''}<svg class="at-svg" id="lp-svg" role="group" aria-label="${running() ? '项目取值与引用' : '业务对象及其关系'}"></svg>
+  ${view.cards || ''}<svg class="at-svg" id="lp-svg" role="group" aria-label="${running() ? '项目取值与引用' : '对象类型及其链接类型'}"></svg>
   </div>
   ${layers}${controls}
  </div>`;
@@ -290,7 +280,7 @@ function bandRows(model, task, grouped) {
         ? ''
         : ` data-act="atFold" data-arg="${b.index}" role="button" tabindex="0" ${grouped ? '' : 'aria-expanded="' + !b.closed + '"'} aria-label="${title}"`;
       const members = b.ids.slice(0, 12).map(label).join('、') + (b.ids.length > 12 ? '…' : '');
-      const own = p?.internal ? ' · ' + p.internal + ' 条层内关系' : '';
+      const own = p?.internal ? ' · ' + p.internal + ' 条层内链接' : '';
       return `<g class="ob-band band-${b.index}">
  <rect class="ob-tint" x="9" y="${b.y - b.h / 2}" width="${model.width - 18}" height="${b.h}" rx="11"/>
  <g class="at-node ob-band-head" transform="translate(0 ${b.y})"${trigger}>
@@ -342,7 +332,7 @@ function decisionOverlay(model, task, a) {
   ]) {
     if (ids.length) adjacent.push(name + ' · ' + (ids.length === 1 ? label(ids[0]) : ids.length + ' 项决策'));
   }
-  const heading = [title + status, ...(item ? [] : adjacent)].join('　  /　  ');
+  const heading = [title + status, ...(detail ? [] : adjacent)].join('　  /　  ');
   let arcs = '';
   function trace(k, kind, inbound) {
     const p = model.positions.get(k);
@@ -371,7 +361,7 @@ function decisionOverlay(model, task, a) {
     const text = relation[kind] + ' · ' + label(k);
     arcs += `<g data-target="${esc(k)}"><title>${esc(text)}</title><path class="lp-wire ${kind} at-line dependency" data-relation="${kind}" stroke="${colors[kind]}" d="${d}" marker-end="url(#lp-${kind})"/><path class="lp-pulse" stroke="${colors[kind]}" d="${d}"/></g>`;
   }
-  if (item?.tab === 'methods') {
+  if (item?.def.sourceRef) {
     for (const id of item.owners) if (object(id)) trace(id, 'scope', true);
   } else {
     for (const k of item ? item.reads : task.reads) trace(k, 'read', true);
@@ -457,12 +447,12 @@ function renderNetwork(a, svg) {
       const route = cardPath(p, q, collapsed ? 0 : (i - (pairs.length - 1) / 2) * 38, model);
       const multi = collapsed && pairs.length > 1;
       const txt = multi
-        ? pairs.length + ' 条关系'
+        ? pairs.length + ' 条链接'
         : label(l.from) + ' → ' + linkName(l) + ' → ' + label(l.to);
       const target = multi
         ? `data-act="atRelations" data-arg="${esc(JSON.stringify(pairs.map(([k]) => k)))}" data-caption="${txt}"`
         : `data-act="atLink" data-arg="${esc(key)}" data-type="links" data-id="${esc(key)}"`;
-      lines.push(`<g ${target} role="button" tabindex="0" class="at-connector at-node" aria-label="${esc('关系 · ' + txt)}" aria-pressed="${key === a.link}">
+      lines.push(`<g ${target} role="button" tabindex="0" class="at-connector at-node" aria-label="${esc('链接类型 · ' + txt)}" aria-pressed="${key === a.link}">
        <title>${esc(txt)}</title><path d="${route}" class="at-hit"/><path class="at-line" d="${route}" marker-end="url(#lp-link)"/></g>`);
     }
   }
@@ -484,6 +474,10 @@ function renderNetwork(a, svg) {
 }
 
 function attributeHint(item) {
+  if (item.def.sourceRef) {
+    const intro = (item.def.statement || '').split('\n').find((s) => s.trim() && !s.trim().startsWith('#'));
+    return '判断 · ' + (intro?.trim() || '自然语言定义');
+  }
   const name = (path) => {
     const id = objectForPath(path, item.key),
       key = path.split('.').at(-1);
@@ -507,9 +501,10 @@ function attributeHint(item) {
 }
 
 function taskHint(task) {
-  if (!task) return projection().tasks.size ? '点对象看关系 · 点决策追踪路径' : '点对象查看属性和关系';
+  if (!task)
+    return projection().tasks.size ? '点对象看链接类型 · 点决策追踪路径' : '点对象类型查看属性和链接';
   if (!running())
-    return task.name + ' · ' + task.reads.length + ' 项输入 · ' + task.actions.length + ' 个动作';
+    return task.name + ' · ' + task.reads.length + ' 项输入 · ' + task.actions.length + ' 种操作';
   const reads = task.reads.filter((key) => task.run.index.arcs.has(key + '→' + task.id));
   const writes = task.writes.filter((key) => task.run.index.arcs.has(task.id + '→' + key));
   return (
@@ -564,7 +559,7 @@ function highlight(board, a, type, key) {
           label(graphData().links[key].to),
         ].join(' → ')
       : type === 'objects'
-        ? label(key) + ' · ' + focus.links.length + ' 条关系'
+        ? label(key) + ' · ' + focus.links.length + ' 条链接'
         : item
           ? attributeHint(item)
           : taskHint(selected);

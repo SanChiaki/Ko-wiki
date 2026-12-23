@@ -35,7 +35,7 @@ export async function showProjectVersion(details) {
         : ''
     }
     ${source ? `<p>升级自 Agent v${e(source.version)} · 原稿 r${source.rev} ${btn('vcProject', '查看原工作稿', 'history', 'slim', source.project)}</p>` : ''}
-    <p>本项目固定使用以下定义与业务方法。后续评审不会自动替换当前选版。</p>
+    <p>本项目固定使用以下本体与函数。后续评审不会自动替换当前选版。</p>
     ${mayUpgrade ? '<div class="actions vc-upgrade" role="status">正在检查可用的新版…</div>' : ''}
     <div class="vstack">${details}</div>
     ${U.view === 'agent' ? '' : btn('nav', '查看 Agent 定义', 'target', 'slim plain', 'agent')}`
@@ -102,7 +102,7 @@ async function compareRelease(version) {
       )
       .join('')}
     ${result.agentChanges.map((t) => `<p class="vc-change">${ic('edit', 15)}${e(t)}</p>`).join('')}
-    <small>${missing ? '本体版本保持不变。' : ''}${result.agentChanges.length ? '' : '业务问题、决策和方法内容不变。'}业务方法 ${result.methods.join(' → ')} 项　·　交付页数 ${result.pages.join(' → ')} 页　·　${result.deliveryChanged ? '交付定义已变化' : '沿用交付定义'}</small>
+    <small>${missing ? '本体版本保持不变。' : ''}${result.agentChanges.length ? '' : '业务问题、决策和函数定义不变。'}函数 ${result.functions.join(' → ')} 项　·　交付页数 ${result.pages.join(' → ')} 页　·　${result.deliveryChanged ? '交付定义已变化' : '沿用交付定义'}</small>
     <h3>原始输入试算　${pill(deltas.length ? deltas.length + ' 项值有变化' : lines.length + ' 项值一致', deltas.length ? 'amber' : 'green')}</h3>
     ${visible.length ? table(visible) : ''}
     ${other.length ? `<details><summary>展开其余 ${other.length} 项</summary>${table(other)}</details>` : ''}

@@ -35,6 +35,7 @@ import {
 } from './projection.js';
 import { ontologyMap, activeKey as current, mountMap, openTask } from './ontology-map.js';
 
+import { functionDescription } from './function-detail.js';
 import { decisionDirectory } from './decision-directory.js';
 import { visibleBands, placement, mountPlacement } from './graph-settings.js';
 
@@ -75,7 +76,8 @@ const treeOpen = (type) =>
   (type === getA().tab && type !== 'goal');
 const short = (s, n) => cut(String(s || ''), n);
 const icon = (type, size = 15) => `<i class="ont-${type} at-icon">${ic(types[type][1], size)}</i>`;
-const kind = (type) => `<span class="ont-${type} at-kind">${icon(type)}${types[type][0]}</span>`;
+const kind = (type) =>
+  `<span class="ont-${type} at-kind">${icon(type)}${running() && type === 'objects' ? '对象' : types[type][0]}</span>`;
 const listButtons = (ids) =>
   distinct(ids)
     .map(
@@ -109,8 +111,8 @@ const rec = (t, k, task) => {
       : state === 'absent'
         ? t === 'actions'
           ? '未记录执行'
-          : t === 'methods'
-            ? '未记录采用'
+          : data().functions[k]?.sourceRef
+            ? '未记录引用'
             : '无结果'
         : state === 'used'
           ? '有结果'
@@ -134,7 +136,7 @@ function row(type, k, v) {
       ? running()
         ? evidence('objects', k).rows.length + ' 项记录'
         : Object.keys(v.properties || {}).length + ' 属性'
-      : type === 'methods'
+      : type === 'functions' && v.version
         ? 'v' + v.version
         : '';
   const fields = Object.entries(v.properties || {}).flatMap(([p, s]) => [p, s.label]);
@@ -159,9 +161,9 @@ function row(type, k, v) {
 }
 function tree(drawer = false) {
   const a = getA();
-  const entriesByType = Object.entries(types).filter(
-    ([type]) => !running() || ['objects', 'decisions'].includes(type)
-  );
+  const entriesByType = Object.entries(types)
+    .map(([type, pair]) => [type, running() && type === 'objects' ? ['对象'] : pair])
+    .filter(([type]) => !running() || ['objects', 'decisions'].includes(type));
   const sections = entriesByType.map(([type, [name]]) => {
     const entries =
       type === 'goal'
@@ -184,7 +186,7 @@ function tree(drawer = false) {
     <div class="at-section-list">${items || '<small class="at-none">暂无定义</small>'}</div></details>`;
   });
   return `<aside class="at-tree ${drawer ? 'card' : 'ob-directory'}">
- <div class="at-search">${search(drawer ? 'at-finder' : 'at-search', running() ? '查找对象或决策' : drawer ? '搜索对象、关系或决策' : '查找本体定义', a.query)}</div>
+ <div class="at-search">${search(drawer ? 'at-finder' : 'at-search', running() ? '查找对象或决策' : drawer ? '搜索对象类型、链接类型或决策' : '查找本体定义', a.query)}</div>
  <div class="at-tree-body scroll" data-scroll="at-tree-${current(a) ? 'selected' : 'overview'}">${sections.join('')}<small class="at-no-match" hidden>没有匹配的内容</small></div></aside>`;
 }
 const taskButton = (
@@ -202,12 +204,12 @@ function meta() {
   }
   const keys = [...degrees].sort((a, b) => b[1] - a[1]).slice(0, 4);
   return `<div class="at-ins-head">${kind('goal')}<h2>${esc(U.s.agent?.goal || U.s.name)}</h2>
- <p>${running() ? `修订 r${U.s.rev} · 查看有依据的结果和仍需核实的记录。` : '点选对象查看属性和关系。展开一项决策，查看它关联的业务方法、函数和动作。'}</p>
+ <p>${running() ? `修订 r${U.s.rev} · 查看有依据的结果和仍需核实的记录。` : '点选对象类型查看属性与链接类型。选择决策查看函数和操作类型。'}</p>
  ${btn('nav', '查看 Agent 定义', 'target', 'slim', 'agent')}</div>${U.graphHost?.tools('goal', '') || ''}
  ${
    !running() && keys.length
-     ? `<section class="ob-hubs"><h3>主要对象<small>按关系数量</small></h3>
- ${keys.map(([id, degree]) => `<button class="at-branch" data-act="atPick" data-arg="${esc(id)}">${icon('objects')}<span>${esc(label(id))}</span><small>${degree} 条关系</small>${ic('right', 14)}</button>`).join('')}</section>`
+     ? `<section class="ob-hubs"><h3>主要对象<small>按链接数量</small></h3>
+ ${keys.map(([id, degree]) => `<button class="at-branch" data-act="atPick" data-arg="${esc(id)}">${icon('objects')}<span>${esc(label(id))}</span><small>${degree} 条链接</small>${ic('right', 14)}</button>`).join('')}</section>`
      : ''
  }
  ${
@@ -286,12 +288,12 @@ function taskDetail(t) {
     .map((k) => resource('actions', k))
     .filter((it) => it && (it.criteria.length || it.def.applies_when || it.outputs.length));
   const impl = conditions.length
-    ? `<section class="ob-actions"><h3>动作与条件</h3>
+    ? `<section class="ob-actions"><h3>操作类型与提交条件</h3>
   ${conditions
     .map(
       (it) => `<div>${implButton('actions', it.key, t)}
   ${it.def.applies_when ? `<p>${esc(explanation(it.def.applies_when))}</p>` : ''}
-  ${it.criteria.length ? `<div class="at-tags"><small>先核验</small>${it.criteria.map((k) => implButton('functions', k, t)).join('')}</div>` : ''}
+  ${it.criteria.length ? `<div class="at-tags"><small>先校验</small>${it.criteria.map((k) => implButton('functions', k, t)).join('')}</div>` : ''}
   ${it.outputs.length ? `<p>输出　${esc(it.outputs.join('、'))}</p>` : ''}</div>`
     )
     .join('')}</section>`
@@ -386,17 +388,22 @@ function operationDetail(it) {
       <div class="at-tags">${it.owners.length ? listButtons(it.owners) : '<small>尚未关联对象或决策</small>'}</div>
     </div>
     ${U.graphHost?.tools(it.tab, it.key) || ''}
-    <section><h3>${action ? '动作说明' : v.kind === 'calculation' ? '计算逻辑' : '核验逻辑'}</h3>
+    ${
+      action
+        ? `<section><h3>操作说明</h3>
       <p>${esc(description(v) || '没有补充说明')}</p>
       ${v.applies_when ? `<p>适用条件　${esc(explanation(v.applies_when))}</p>` : ''}
-      ${v.exceptions?.length ? `<p>例外　${esc(explanation(v.exceptions))}</p>` : ''}
-      ${targets.length ? `<h4>${action ? '核验函数' : '用于动作'}</h4>${targets.map((k) => implButton(action ? 'functions' : 'actions', k)).join('')}` : ''}
+      ${v.exceptions?.length ? `<p>例外　${esc(explanation(v.exceptions))}</p>` : ''}</section>`
+        : functionDescription(it.key, { showOwners: false })
+    }
+    <section>
+      ${targets.length ? `<h4>${action ? '校验函数' : '用于操作类型'}</h4>${targets.map((k) => implButton(action ? 'functions' : 'actions', k)).join('')}` : ''}
     </section>
     <section class="at-rw">
-      ${it.fields.length ? `<h3>读取属性${action && it.criteria.length ? '（含核验函数）' : ''}</h3>${fields(it.fields, it.key)}` : ''}
-      ${it.changed.length ? `<h3>${action ? '创建或写入' : it.writes.some((k) => judgements()[k]) ? '返回结果字段' : '返回属性'}</h3>${fields(it.changed, it.key)}${!action ? '<p>函数返回计算值，写入应由动作声明。</p>' : ''}` : ''}
+      ${it.fields.length ? `<h3>读取属性${action && it.criteria.length ? '（含校验函数）' : ''}</h3>${fields(it.fields, it.key)}` : ''}
+      ${it.changed.length ? `<h3>${action ? '创建或写入' : it.writes.some((k) => judgements()[k]) ? '返回结果字段' : '返回属性'}</h3>${fields(it.changed, it.key)}${!action ? '<p>函数返回计算值，写入应由操作类型声明。</p>' : ''}` : ''}
       ${it.outputs.length ? `<h3>声明的输出名称</h3><div class="at-tags">${it.outputs.map((t) => pill(t, 'amber')).join('')}</div>` : ''}
-      ${action && !it.changed.length ? '<p>此动作未声明创建或修改对象。</p>' : ''}
+      ${action && !it.changed.length ? '<p>此操作类型未声明创建或修改对象。</p>' : ''}
     </section>
 `;
 }
@@ -411,7 +418,7 @@ function linkDetail(v) {
     const { rows } = evidence('links', getA().link, openTask(getA()));
     return `<div class="at-ins-head">${pill('项目记录 · r' + U.s.rev, 'green')}
       <h2>${esc(label(a))} → ${esc(label(b))}</h2></div>
-      ${rows.length ? factList(rows) : '<div class="lp-missing">本次没有这条关系的记录。</div>'}`;
+      ${rows.length ? factList(rows) : '<div class="lp-missing">本次没有这条链接的记录。</div>'}`;
   }
   const fields = Object.entries(v.fields || {});
   const endpoints = (a, b) =>
@@ -419,13 +426,13 @@ function linkDetail(v) {
   return `<div class="at-ins-head">${kind('links')}<h2>${esc(linkName(v))}</h2><small>${esc([v.module, v.name].filter(Boolean).join(' · '))}</small></div>
     ${U.graphHost?.tools('links', getA().link) || ''}
     <section><h3>定义方向</h3>${endpoints(v.from, v.to)}
-      ${v.as_role ? `<p>关系角色　${esc(v.as_role)}</p>` : ''}
+      ${v.as_role ? `<p>链接角色　${esc(v.as_role)}</p>` : ''}
       ${['qualification', 'cardinality', 'takes'].map((key, i) => (v[key] ? `<p>${['限定条件', '基数', '取值'][i]}　${esc(explanation(v[key]))}</p>` : '')).join('')}
     </section>
     ${
       isFlow(v)
         ? `<section><h3>信息流向 · ${v.role === 'input' ? '输入' : '输出'}</h3>${endpoints(a, b)}
-      ${v.role === 'input' ? '<p>输入关系指向被读取的对象。决策流从提供数据的对象画向使用者。</p>' : ''}
+      ${v.role === 'input' ? '<p>输入依赖指向被读取的对象。决策流从提供数据的对象画向使用者。</p>' : ''}
       ${canTrace(v.from) ? btn('openFlow', '查看决策流', 'flow', 'slim', v.from) : ''}</section>`
         : ''
     }
@@ -482,7 +489,7 @@ function inspector(a, item) {
     ${linkedResults(id)}
     ${features(id)}
     ${taskRefs('objects', id)}
-    ${links.length ? `<details open><summary>${icon('links')}关系 · ${links.length}</summary>${links.map(([k, l]) => linkItem(id, k, l)).join('')}</details>` : ''}
+    ${links.length ? `<details open><summary>${icon('links')}链接类型 · ${links.length}</summary>${links.map(([k, l]) => linkItem(id, k, l)).join('')}</details>` : ''}
     ${attached}
     ${task ? reverseDeps(id, task) : ''}
     ${projectLink()}
@@ -493,32 +500,27 @@ function reverseDeps(id, task) {
   const list = [...projection().resources.values()].filter(
     (v) => task[v.tab].includes(v.key) && v.objects.includes(id) && !(obj(id)[v.tab] || []).includes(v.key)
   );
-  const related = task.methods.filter((k) => !resource('methods', k)?.owners.includes(id));
-  const indirect = related.length
-    ? `<section><h3>关联决策的业务方法</h3>${related.map((k) => implButton('methods', k, task)).join('')}</section>`
-    : '';
   const direct = list.length
     ? `<section><h3>哪些能力用到它</h3>${list.map((it) => implButton(it.tab, it.key, task)).join('')}</section>`
     : '';
-  return direct + indirect;
+  return direct;
 }
 function capabilityRun(it) {
   if (!running()) return '';
   const task = openTask(getA());
   const { state, rows } = evidence(it.tab, it.key, task);
-  const effect =
-    it.tab === 'functions'
+  const effect = it.def.sourceRef
+    ? '本次没有引用这版函数说明的记录。'
+    : it.tab === 'functions'
       ? '没有引用此函数的结果记录。'
-      : it.tab === 'methods'
-        ? '当前只有适用范围，未记录本次判断采用了这份业务方法。'
-        : '当前没有动作执行记录。';
+      : '当前没有操作执行记录。';
   const memo =
     state === 'absent'
       ? effect
       : state === 'linked'
-        ? '这份业务方法出现在工作稿中，未记录判断是否采用它。'
+        ? '稿件引用了函数说明，未记录本次是否调用。'
         : state === 'chosen'
-          ? '记录明确选择了此动作，尚无执行回执。'
+          ? '记录明确选择了此操作，尚无执行回执。'
           : '';
   return `<section class="lp-run-evidence"><h3>项目记录 · r${U.s.rev} ${rec(it.tab, it.key, task)}</h3>
  ${memo ? `<p>${memo}</p>` : ''}
@@ -526,15 +528,13 @@ function capabilityRun(it) {
    .map(([k, f]) => {
      const parents = (f.parents || []).filter((p) => U.s.facts[p]).map((p) => [p, U.s.facts[p]]);
      return `${parents.length ? '<h4>实际依赖</h4>' + factList(parents) : ''}
-     <h4>${it.tab === 'functions' ? '关联结果' : '引用记录'}</h4>${factList([[k, f]])}
+     <h4>${it.tab === 'functions' && !it.def.sourceRef ? '关联结果' : '引用记录'}</h4>${factList([[k, f]])}
      ${f.formula ? `<div class="lp-formula">${esc(f.formula)}</div>` : ''}
      ${f.logic ? `<p>${esc(f.logic)}</p>` : ''}`;
    })
    .join('')}</section>`;
 }
 function capabilityDetail(it) {
-  const m = it.def,
-    method = it.tab === 'methods';
   if (running())
     return `<div class="at-ins-head">${kind(it.tab)}<h2>${esc(it.name)}</h2></div>
       ${capabilityRun(it)}${taskRefs(it.tab, it.key)}
@@ -542,36 +542,62 @@ function capabilityDetail(it) {
       <div class="at-tools">${btn('gMode', '查看本体定义', 'graph', 'slim', 'atlas')}</div>`;
   const id = it.owners.includes(getA().select) ? getA().select : it.owners[0];
   const trial = it.owners.find((k) => U.s.controls?.[k]);
-  const full = { methods: 'method:', functions: 'fn:', actions: 'action:' }[it.tab] + it.key;
-  const body = method
-    ? `<div class="at-ins-head"><div class="inline">${kind(it.tab)}${pill('v' + m.version, 'amber')}</div>
-   <h2>${esc(it.name)}</h2><small>${esc(it.key)}</small>
-   <div class="at-tags">${listButtons(it.owners)}</div></div>
-   ${U.graphHost?.tools(it.tab, it.key) || ''}
-   <section><h3>业务方法正文</h3><div class="lp-method">${esc(
-     (m.body || '')
-       .trim()
-       .replace(/^# [^\n]*\n/, '')
-       .trim()
-   ).replace(/^#+ (.+)$/gm, '<b>$1</b>')}</div></section>`
-    : operationDetail(it);
+  const full = (it.tab === 'functions' ? 'fn:' : 'action:') + it.key;
+  const body = operationDetail(it);
   return `${body}<div class="at-tools lp-impl-tools">${btn('graphDefinition', '完整定义', 'stack', 'slim', full)}
  ${trial ? btn('trial', '条件试算', 'swap', 'slim', trial) : ''}
  ${projectLink()}</div>
  ${taskRefs(it.tab, it.key)}${origin(id || '')}`;
 }
+function ontologyTerms() {
+  const g = data();
+  const examples = (kind) => {
+    const items = Object.entries(g[kind]);
+    return items
+      .slice(0, 2)
+      .map(([id, v]) => (kind === 'links' ? linkName(v) : title(v, id)))
+      .join('、');
+  };
+  const rows = [
+    [
+      'objects',
+      'Object Type',
+      '描述一类实体或事件。属性（Property）定义它的特征，项目中的具体对象具有属性值。',
+    ],
+    ['links', 'Link Type', '声明两类对象如何关联。具体对象之间的连接称为链接（Link）。'],
+    ['functions', 'Function', '定义判断、校验或计算逻辑。模型可参考自然语言定义，自动执行需要绑定实现。'],
+    ['actions', 'Action Type', '定义可以提交的变更、提交条件和影响范围。一次具体执行称为操作（Action）。'],
+  ];
+  const list = rows
+    .map(([key, english, meaning]) => {
+      const names = examples(key);
+      return `<section>
+      <h3>${kind(key)}<span lang="en">${english}</span></h3>
+      <p>${meaning}</p>
+      ${names ? `<small>本版示例　${esc(names)}</small>` : ''}
+    </section>`;
+    })
+    .join('');
+  modal(
+    '本体术语',
+    `<div class="ontology-terms">${list}
+    <footer><b>决策事项</b>　由 Agent 组织输入、函数和操作类型。决策依赖单独展示，不计入链接类型。</footer>
+  </div>`
+  );
+}
 function legend(a, item) {
   const task = openTask(a);
-  const basic = `<span>${icon('objects', 15)}${running() ? '项目取值' : '对象'}</span><span>${ic('arrow', 17)}${running() ? '实际依赖' : '关系'}</span>`;
+  const basic = `<span>${icon('objects', 15)}${running() ? '项目取值' : '对象类型'}</span><span>${ic('arrow', 17)}${running() ? '实际依赖' : '链接类型'}</span>`;
   const direct = item?.objects?.length;
   const effect =
     direct && item.tab === 'functions' ? '返回' : direct && item.tab === 'actions' ? '写入' : '影响';
   const flow =
-    direct && item.tab === 'methods'
+    direct && item.def.sourceRef
       ? '<span><i class="lp-key scope"></i>适用范围</span>'
       : `<span><i class="lp-key read"></i>读取</span><span><i class="lp-key effect"></i>${effect}</span>`;
   return `<div class="at-legend"><div class="lp-lines">${task ? flow : basic}${projection().tasks.size ? `<span>${icon('decisions', 15)}决策路径</span>` : ''}</div>
  <span class="lp-hover" aria-live="polite"></span>
+ ${running() ? '' : btn('atTerms', '术语', 'info', 'slim plain lp-terms')}
  ${btn('atGoal', '交付目标', 'target', 'slim plain lp-goal')}
  ${ico('atBrowse', 'panel', '打开结构目录')}
  <div class="at-zooms">${ico('atZoom', 'minus', '缩小图谱', '0.85')}<button id="at-zoom-pct" data-act="atFit" title="适应画布">100%</button>${ico('atZoom', 'add', '放大图谱', '1.2')}</div></div>`;
@@ -777,6 +803,7 @@ function unlock(tab, key) {
   return false;
 }
 act({
+  atTerms: ontologyTerms,
   atGoal: () => {
     const a = getA();
     const show = !a.goal;
@@ -810,7 +837,7 @@ act({
         .map(([k]) => k);
       modal(
         band.title + ' · ' + band.ids.length + ' 类对象',
-        `<div class="at-tags">${listButtons(band.ids)}</div>${internal.length ? '<h3>层内关系</h3>' + relationButtons(internal) : ''}`
+        `<div class="at-tags">${listButtons(band.ids)}</div>${internal.length ? '<h3>层内链接</h3>' + relationButtons(internal) : ''}`
       );
       return;
     }
@@ -818,7 +845,7 @@ act({
     fit();
     U.render();
   },
-  atRelations: (keys) => modal('汇总关系', relationButtons(JSON.parse(keys))),
+  atRelations: (keys) => modal('汇总链接', relationButtons(JSON.parse(keys))),
   atGroups: () => {
     const a = getA();
     a.cluster = '';

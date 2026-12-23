@@ -201,7 +201,7 @@ class Fake:
                 "dimensions": [{"table": "T1", "column": "B", "label": "借出"}],
                 "examples": 1,
             }
-        if "先从现有方法中摘出" in p:
+        if "先从现有函数逻辑中摘出" in p:
             return {
                 "axes": [
                     {"basis": "business.chase", "term": "核对日期", "role": "primary", "reason": "先确定期限"}
@@ -317,7 +317,19 @@ class Growth(unittest.TestCase):
         self.assertEqual(set(p["decisions"]), {"business.chase"})
         brief = author.project(p)
         self.assertEqual(len(brief["objects"]), 2)
-        self.assertIn("未到期", brief["decisions"]["business.chase"]["methods"][0])
+        spec = brief["decisions"]["business.chase"]
+        self.assertNotIn("methods", spec)
+        self.assertEqual({f["kind"] for f in spec["functions"]}, {"logic", "check"})
+        logic = next(f for f in spec["functions"] if f["kind"] == "logic")
+        self.assertIn("未到期", logic["statement"])
+        self.assertEqual(spec["methodRefs"], [{"key": logic["sourceRef"], "version": logic["version"]}])
+        original = clean.get("brief")
+        self.assertNotIn("methods", original["decisions"]["business.chase"])
+        clean.put("brief", {"decisions": {"business.chase": {"methods": ["old content"]}}})
+        legacy = author.project(p, clean)["decisions"]["business.chase"]
+        self.assertEqual(legacy["methods"], [logic["statement"]])
+        self.assertEqual([f["kind"] for f in legacy["functions"]], ["check"])
+        clean.put("brief", original)
         check = exhibit.explain(clean, p, "R1", {"T1": "A"}, "变化")
         delivery = exhibit.attach(Store(self.root / "studio"), p, clean, "R1", {"T1": "A"}, check)
         self.assertEqual(len(delivery["pages"]), 3)
@@ -363,7 +375,7 @@ class Growth(unittest.TestCase):
         store = Store(self.root / "studio")
         for change, expected in (
             ({"snapshot": "wrong"}, "资料快照"),
-            ({"methodRefs": [{"key": "other", "version": "2"}]}, "当前方法"),
+            ({"methodRefs": [{"key": "other", "version": "2"}]}, "当前函数"),
             ({"approved": True}, "审核状态"),
         ):
             with self.assertRaisesRegex(ValueError, expected):

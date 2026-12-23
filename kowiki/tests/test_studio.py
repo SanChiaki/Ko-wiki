@@ -107,6 +107,94 @@ class TestProject(Workspace):
         self.assertEqual(model.separate_decisions(legacy), saved)
         self.assertEqual(model.separate_decisions(legacy), saved)
 
+    def test_same_named_logic_and_calculation_never_share_receipts_or_edits(self):
+        from kowiki.studio.builder.graph import _item_ids
+
+        s = self.make()
+        name, target = "inventory.variance", "inventory.Recount"
+        # Both the display name and local id are identical in two pinned sources.
+        s["methods"][name] = {
+            "id": "variance",
+            "module": "inventory",
+            "version": "1.3.2",
+            "title": "绝对差额",
+            "body": "先核实盘点范围",
+            "applies_to": [target],
+        }
+        before = deepcopy(s)
+        graph, agent = model.definition_views(s)
+        self.assertNotIn("methods", graph)
+        self.assertIn(name, model.versioned_views(s)[0]["methods"])
+        logic = name + "~logic"
+        self.assertEqual(agent["decisions"][target]["functions"], [name, logic])
+        self.assertEqual(graph["functions"][logic]["sourceRef"], name)
+        self.assertEqual(graph["functions"][logic]["version"], "1.3.2")
+        self.assertEqual(graph["functions"][logic]["reads"], [])
+        self.assertEqual(graph["functions"][name]["version"], "1.0.0")
+        self.assertEqual(graph["functions"][name]["kind"], "calculation")
+        self.assertEqual(s, before)
+        # The graph adapter resolves ids at the edit boundary too.
+        items = {k: {"id": k, "key": name, "kind": k} for k in ("function", "method")}
+        ids = _item_ids({"items": items}, graph, {"dependencies": {}})
+        self.assertEqual(ids["functions"], {name: "function", logic: "method"})
+        probes = [
+            {"kind": "function", "object": target, "key": name},
+            {"kind": "function", "object": target, "key": logic},
+            {"kind": "function", "object": "inventory.Batch", "key": logic},
+            {"kind": "method", "object": target, "key": name},
+        ]
+        self.assertEqual([r["pass"] for r in rubric.run_probes(s, probes)], [True, True, False, True])
+        self.assertNotIn("methods", ids)
+        findings = projects.bundle_findings(s)
+        entries = [findings["entries"][k] for k in findings["index"]["functions"]]
+        self.assertEqual({v["function"] for v in entries}, {name, logic})
+        self.assertEqual({v["basis"] for v in entries}, {"function"})
+        text, _ = assistant.local(s, "项目中有哪些函数", None)
+        self.assertIn("判断 · 绝对差额 v1.3.2", text)
+        self.assertIn("计算 · 绝对差额 v1.0.0", text)
+        text, _ = assistant.local(s, "本次实际用了哪些函数", None)
+        self.assertNotIn("v1.3.2", text)
+        for ref in [name + "@1.3.2", [{"key": name, "version": "1.3.2"}]]:
+            self.assertEqual(
+                list(model.function_citations({"judgment": {"methodRefs": ref}})), [name + "@1.3.2"]
+            )
+        self.assertFalse(list(model.function_citations({"methods": [name + "@1.3.2"]})))
+
+    def test_function_proposals_keep_execution_separate_from_reviewed_text(self):
+        from kowiki.studio.builder import definitions
+
+        draft = {"items": {"item": {"key": "inventory.Recount", "kind": "decision"}}}
+        data = {
+            "kind": "function",
+            "title": "复盘条件",
+            "body": "同一范围",
+            "target": "inventory.Recount",
+            "implementation": "unregistered",
+            "version": "9.9.9",
+        }
+        for variant in ("check", "logic", "calculation"):
+            row = definitions.proposed(draft, dict(data, functionKind=variant))
+            self.assertEqual((row["kind"], row["functionKind"]), ("function", variant))
+            self.assertNotIn("implementation", row)
+            self.assertNotIn("version", row)
+            edited = definitions.proposed(draft, dict(data, functionKind="unknown"), row)
+            self.assertEqual(edited["functionKind"], variant)
+        legacy = definitions.proposed(draft, dict(data, kind="method"))
+        self.assertTrue(definitions.is_logic(legacy))
+        self.assertEqual(legacy["kind"], "function")
+        with self.assertRaisesRegex(ValueError, "请选择判断"):
+            definitions.proposed(draft, dict(data, functionKind="unknown"))
+
+    def test_renaming_object_types_keeps_property_diffs(self):
+        from kowiki.studio import versions
+
+        old = {"objects": {"Batch": {"label": "批次", "properties": {}}}}
+        new = deepcopy(old)
+        new["objects"]["Batch"]["properties"]["note"] = {"label": "复盘说明"}
+        self.assertEqual(
+            versions.changes(old, new), [{"title": "新增属性 · 批次 · 复盘说明", "description": ""}]
+        )
+
     def test_decision_roles_are_bound_by_id_not_by_label(self):
         s = self.make()
         s["modules"]["inventory"]["objects"]["ReviewNote"]["label"] = "是否复盘"

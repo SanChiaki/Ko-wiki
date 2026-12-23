@@ -458,8 +458,8 @@ function step(n, full = false) {
 function generate() {
   modal(
     '生成方案',
-    `<p>将根据当前输入和项目采用的业务方法生成 ${U.s.pages.length} 页工作稿。已绑定要素会自动同步数值。</p><div class="action-list">
- <button data-act="updateDeck">${ic('refresh', 22)}<div><b>更新工作稿</b><small>保留手工编排，补入适用的新字段或已采用的业务方法。</small></div>${ic('right')}</button>
+    `<p>将根据当前输入和项目采用的函数说明生成 ${U.s.pages.length} 页工作稿。已绑定要素会自动同步数值。</p><div class="action-list">
+ <button data-act="updateDeck">${ic('refresh', 22)}<div><b>更新工作稿</b><small>保留手工编排，补入适用的新字段或已采用的函数说明。</small></div>${ic('right')}</button>
  <button data-act="resetDeck">${ic('layout', 22)}<div><b>从模板重建</b><small>替换当前页面，旧稿保留在修订历史。</small></div>${ic('right')}</button></div>`,
     'small'
   );

@@ -338,7 +338,7 @@ db.create(s)
     s.agent.questions = {};
     s.agent.decisions = {};
     s.agent.dependencies = {};
-    s.graph = { ...s.graph, objects: {}, actions: {}, methods: {}, functions: {}, links: {} };
+    s.graph = { ...s.graph, objects: {}, actions: {}, functions: {}, links: {} };
     s.trace = {};
     s.facts = {};
     s.controls = {};
@@ -381,7 +381,7 @@ db.create(s)
   await click('atLayers');
   assert.equal(await page.locator('.lp-object').count(), 0);
   assert.equal(await page.locator('.ob-stack').count(), 2);
-  assert.equal(await page.locator('.ob-caption text').textContent(), '24 条关系');
+  assert.equal(await page.locator('.ob-caption text').textContent(), '24 条链接');
   await page.locator('.ob-stack').first().press('Enter');
   assert.equal(await page.locator('dialog[open] [data-act=atPick]').count(), 24);
   await page.keyboard.press('Escape');
@@ -463,17 +463,44 @@ db.create(s)
     delete s.graph.objects['test.A2'];
     for (const i of [1, 2]) {
       const k = 'test.m' + i;
-      s.graph.methods[k] = {
-        title: '复核规则 ' + i,
-        applies_to: ['test.A' + i],
+      s.graph.functions[k] = {
+        label: '复核规则 ' + i,
+        kind: 'logic',
+        sourceRef: k,
         version: '1.0.0',
-        body: '核实条件',
+        statement: '核实条件',
       };
+      (i === 1 ? s.graph.objects['test.A1'] : s.agent.decisions['test.A2']).functions.push(k);
     }
     U.s = s;
     U.render();
   });
   assert.deepEqual(await shelves(), []);
+  // Exact citations only. Being in scope is not proof that a function was used.
+  assert.deepEqual(
+    await page.evaluate(async () => {
+      const { U } = await import('/ui.js');
+      const { evidence } = await import('/projection.js');
+      const original = U.s;
+      const check = (record) => {
+        const s = structuredClone(original);
+        Object.assign(s.facts.out1, record);
+        U.s = s;
+        return evidence('functions', 'test.m1').state;
+      };
+      const states = [
+        check({ methods: [{ id: 'test.m1', version: '1.0.0' }] }),
+        check({ methodRefs: ['test.m1@2.0.0'] }),
+        check({ methodRefs: ['test.m1@1.0.0'] }),
+        check({ judgment: { methodRefs: [{ key: 'test.m1', version: '1.0.0' }] } }),
+        check({ methodRefs: 'test.m1@1.0.0' }),
+        check({ function: 'test.m1' }),
+      ];
+      U.s = original;
+      return states;
+    }),
+    ['absent', 'absent', 'seen', 'seen', 'seen', 'absent']
+  );
   await page.locator('#at-search').fill('test.A1');
   await page.locator('.at-tree [data-act=atPick][data-arg="test.A1"]').click();
   assert.deepEqual(await shelves(), []);
@@ -482,7 +509,7 @@ db.create(s)
   assert.match(await detail(), /备选处置/);
   assert.deepEqual(
     await page
-      .locator('.lp-entry[data-type=methods]')
+      .locator('.lp-entry[data-type=functions][data-id^="test.m"]')
       .evaluateAll((rows) => rows.map((row) => row.dataset.id)),
     ['test.m1']
   );
@@ -494,9 +521,12 @@ db.create(s)
   await page.locator('.at-side-browser [data-arg="@test.A2"]').press('Enter');
   await atNode('functions:test.f2').click();
   assert.equal(await page.locator('.question-context').count(), 0);
-  assert.deepEqual(await shelves(), ['methods', 'functions']);
-  assert.equal(await page.locator('.lp-entry[data-type=methods]').getAttribute('data-id'), 'test.m2');
-  await atNode('methods:test.m2').click();
+  assert.deepEqual(await shelves(), ['functions']);
+  assert.equal(
+    await page.locator('.lp-entry[data-type=functions][data-id^="test.m"]').getAttribute('data-id'),
+    'test.m2'
+  );
+  await atNode('functions:test.m2').click();
   await click('atFocus');
   assert.equal(await atNode('test.B2').count(), 1);
   assert.equal(await page.locator('.lp-wires .scope').count(), 0);

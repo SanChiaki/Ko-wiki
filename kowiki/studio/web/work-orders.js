@@ -1,3 +1,4 @@
+import { sourceFunction } from './definitions.js';
 import {
   U,
   call,
@@ -163,7 +164,7 @@ function decisions() {
   ${j.inputs?.length || j.outputs?.length ? `<p><b>输入</b>　${e((j.inputs || []).map(titleOf).join('、') || '—')}　<b>影响</b>　${e((j.outputs || []).map(titleOf).join('、') || '—')}</p>` : ''}
   ${j.checks?.length ? `<details><summary>算式核验 · ${j.checks.length} 项</summary><small>只校验算术，仍需复核取数口径和适用条件。</small>${j.checks.map((c) => '<p>' + calculation(c) + '</p>').join('')}</details>` : ''}
   ${j.cells?.length ? `<details><summary>原始输入 · ${j.cells.length} 个位置</summary>${j.cells.map((c) => '<p>' + e((U.s.docs[c.ref]?.name || c.ref) + ' · ' + c.sheet + '!' + c.address + '　' + c.header + '　' + (c.value ?? '空值')) + '</p>').join('')}</details>` : ''}
-  <small>${e(j.methodRefs.map((m) => (U.s.graph?.methods?.[m.key]?.title || m.key) + ' @' + m.version).join('、') || '项目依据')}</small>
+  <small>${e(j.methodRefs.map((m) => (sourceFunction(m.key, m.version)?.[1].label || m.key) + ' @' + m.version).join('、') || '项目依据')}</small>
   ${pageUse(used.direct, used.via, goToPage)}
   <div class="actions">${btn('openFact', '查看来源', 'flow', 'slim link', id)}${U.s.changeRoots?.includes(id) ? btn('work-impact', '改变前提', 'swap', 'slim', id) : ''}</div></article>`;
    })
@@ -290,7 +291,7 @@ function changes(key) {
  ${label('补充证据（可选）', `<select name="ref">${opts([['', '无补充证据'], ...docs.map(([k, v]) => [k, v.name + ' · ' + k])])}</select>`)}
  ${label('原文位置', '<input name="location" placeholder="工作表!B7 或 line:1" maxlength="220">')}</div>
  ${label('新的前提或约束', '<textarea name="change" rows="2" maxlength="900" placeholder="说明发生了什么变化，哪些事实仍然成立。" required></textarea>')}
- ${auth('授权模型读取本次选定的判断、依据和相关文稿，生成逐项建议。已发布的业务方法保持原版本。')}
+ ${auth('授权模型读取本次选定的判断、依据和相关文稿，生成逐项建议。已发布的函数定义保持原版本。')}
  <div class="actions end">${submit('分析变更影响')}</div></form>`
       : !s.model
         ? noModel()

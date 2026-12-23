@@ -61,16 +61,17 @@ def catalog(base, decisions):
     functions = []
 
     def link(a, b, label, role="relation"):
-        require(a in names | ds and b in names | ds and a != b and text(label), f"关系端点无效 {a} {b}")
+        require(a in names | ds and b in names | ds and a != b and text(label), f"链接端点无效 {a} {b}")
         links.append(dict(name="edge-" + str(len(links) + 1), label=label, role=role, **{"from": a, "to": b}))
 
     for a, label, b in base["relations"]:
-        require(a in names and b in names, "业务关系只能连接对象")
+        require(a in names and b in names, "链接类型只能连接对象类型")
         link(a, b, label)
     for d in decisions:
         key = d["id"]
         require(
-            text(d["goal"]) and text(d["method"]) and d["inputs"] and d["outputs"], "决策缺少输入、输出或方法"
+            text(d["goal"]) and text(d["method"]) and d["inputs"] and d["outputs"],
+            "决策缺少输入、输出或判断逻辑",
         )
         obj = objects[key] = {
             "label": d["label"],
@@ -96,7 +97,7 @@ def catalog(base, decisions):
             obj["functions"].append(name)
         for i, a in enumerate(d["actions"], 1):
             name = f"{key}-a{i}"
-            require(text(a["label"]) and text(a["does"]) and a["outputs"], "动作应说明可见结果")
+            require(text(a["label"]) and text(a["does"]) and a["outputs"], "操作类型应说明可见结果")
             actions.append(
                 {k: a[k] for k in ("label", "does", "outputs")} | {"id": name, "only_outputs": True}
             )
@@ -135,8 +136,8 @@ def induce(s):
     base = s.call(
         "objects",
         """
-你已试做。先识别在后续项目中需要稳定区分、复用、核实、计算、关联或写入的业务对象和关系。把实际发生冲突的口径拆开。兼顾相互影响的多项结果要共享同一范围。不要把决策、文档、页号、流程步骤、每一列都做成对象。不得存储本项目记录、结论、具体数字、固定类别清单或客户名。
-输出 {"objects":[{"id":"英文短标识","label":"中文名","identity":"同一实例由什么标识","description":"含义与边界","fields":{"属性英文短标识":["中文名","string或integer或number或boolean","计量单位或空串"]}}],"relations":[["对象id","关系中文名","对象id"]]}。
+你已试做。先识别在后续项目中需要稳定区分、复用、核实、计算、关联或写入的对象类型和链接类型。把实际发生冲突的口径拆开。兼顾相互影响的多项结果要共享同一范围。不要把决策、文档、页号、流程步骤、每一列都做成对象。不得存储本项目记录、结论、具体数字、固定类别清单或客户名。
+输出 {"objects":[{"id":"英文短标识","label":"中文名","identity":"同一实例由什么标识","description":"含义与边界","fields":{"属性英文短标识":["中文名","string或integer或number或boolean","计量单位或空串"]}}],"relations":[["对象id","链接中文名","对象id"]]}。
 id 仅英文字母开头加字母、数字、短横线或下划线。只写对交付有用的必要属性。
 """,
         dict(requirements=needs, tables=s.inputs.profile, **evidence_context(s)),
@@ -156,14 +157,14 @@ id 仅英文字母开头加字母、数字、短横线或下划线。只写对�
         "decisions",
         """
 对照试做与历史交付，归纳需要业务权衡、条件选择和上下游联动的决策。直接摘录和简单汇总无需强造决策。输入、结果指向已提供的业务对象；用 depends 表示有依据的上游决策依赖。条件相关不等于因果。找反例，保留信息不足时的不同分支，不将项目答案写进可复用部分。把影响不同下游的取舍分开。
-用自然语言 method 呈现能指导另一模型实际出稿的专业方法，具体讲何时采用、何时放弃、优先级、缺值处置、连带变更和例外，解释同现象不同结果。不要只写大纲。只提炼稳定的业务含义，不能复制历史原答、数量、型号组合、位置、客户、名单或猜测为确定规范。只在 evidence 中保留原文。
+用自然语言 method 呈现能指导另一模型实际出稿的判断逻辑，具体讲何时采用、何时放弃、优先级、缺值处置、连带变更和例外，解释同现象不同结果。不要只写大纲。只提炼稳定的业务含义，不能复制历史原答、数量、型号组合、位置、客户、名单或猜测为确定规范。只在 evidence 中保留原文。
 只输出
-{"decisions":[{"id":"英文短标识","label":"中文短名","goal":"决定什么，为什么","fields":{"属性英文名":["中文名","string",""]},"inputs":["对象id"],"outputs":["对象id"],"depends":["必须参考的决策id"],"method":"约150至300字，可直接用于新项目的业务方法",
+{"decisions":[{"id":"英文短标识","label":"中文短名","goal":"决定什么，为什么","fields":{"属性英文名":["中文名","string",""]},"inputs":["对象id"],"outputs":["对象id"],"depends":["必须参考的决策id"],"method":"约150至300字，可直接用于新项目的函数逻辑",
 "functions":[{"label":"中文名","kind":"calculation或check","statement":"可复算公式或校核条件","reads":["已提供对象id.已存在属性id"]}],
-"actions":[{"label":"中文名","does":"采取的动作和触发条件","outputs":["受影响的交付结果名"]}],
+"actions":[{"label":"中文名","does":"采取的操作和触发条件","outputs":["受影响的交付结果名"]}],
 "evidence":[{"source":"给定原始位置键","quote":"该位置的连续短原文"}]}],
 "guidance":"交付时跨主题的通用经验，如何从输入发现需要分别处理的情形、怎样组合输出、哪些不可确定"}。
-id 格式沿用对象，勿重复。每个判断引用一到两条短原文，逐字连续，忽略空白。函数与动作根据实际需要可为空数组。""",
+id 格式沿用对象，勿重复。每个判断引用一到两条短原文，逐字连续，忽略空白。函数与操作类型根据实际需要可为空数组。""",
         {
             "requirements": needs,
             "objects": base,

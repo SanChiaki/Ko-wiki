@@ -134,7 +134,7 @@ def case_book(s, p, scope, match, *, requested=None):
     from .author import project
 
     require(text(scope), "请指定非空实例标识")
-    brief = project(p)
+    brief = project(p, s)
     if requested is None:
         requested = brief["decisions"]
     sources = {d["ref"]: d["sha256"] for d in s.manifest["files"]}

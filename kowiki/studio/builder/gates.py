@@ -90,7 +90,7 @@ def statuses(s):
     if pending:
         misses[2].append(f"还有 {len(pending)} 条学习建议待取舍")
     if not linked and not grow:
-        misses[2].append("至少核实一条候选与本版定义的关系")
+        misses[2].append("至少核实一条候选与本版定义的关联")
     interviews = sum(1 for row in s.get("sessions", {}).values() if row["status"] == "open")
     if interviews:
         misses[2].append(f"有 {interviews} 次访谈等待补充或提交")
@@ -173,7 +173,7 @@ def statuses(s):
                 "criterion": (
                     "确认本版要解决的问题与交付目标。",
                     "对照真实交付，按需访谈。",
-                    "查看对象、关系和判断方法。",
+                    "查看对象类型、链接类型、函数和操作类型。",
                     "核对当前输入下的结果及来源。",
                     CRITERIA[4],
                     CRITERIA[5],

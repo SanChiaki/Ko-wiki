@@ -84,15 +84,38 @@ def replay(source, version, *, case=None):
             == m["title"]
             for m in expected.values()
         ),
-        "方法不属于这次候选",
+        "判断逻辑不属于这次候选",
     )
     p["guidance"] = candidate["guidance"]
     model.separate_decisions(p)
     return clean, p
 
 
-def project(p):
-    graph, agent = model.definition_views(p)
+def project(p, session=None):
+    """One function list for new model inputs. Rebuild a stored v1 brief in its original shape."""
+    legacy = False
+    if session is not None and (session.path / "brief.json").is_file():
+        # Use the recorded schema, never the recorded values, to resolve the current pins.
+        legacy = any("methods" in d for d in session.get("brief")["decisions"].values())
+    graph, agent = model.versioned_views(p) if legacy else model.definition_views(p)
+
+    def logic(key, decision):
+        if legacy:
+            docs = [(ref, f) for ref, f in graph["methods"].items() if key in f.get("decisions", [])]
+            return {
+                "methodRefs": [{"key": ref, "version": f["version"]} for ref, f in docs],
+                "methods": [f["body"] for _, f in docs],
+                "functions": [{"id": f, **graph["functions"][f]} for f in decision.get("functions", [])],
+            }
+        functions = [{"id": f, **graph["functions"][f]} for f in model.scoped_functions(graph, decision)]
+        return {
+            # This is the immutable v1 evidence reference, not a second logic definition.
+            "methodRefs": [
+                {"key": f["sourceRef"], "version": f["version"]} for f in functions if "sourceRef" in f
+            ],
+            "functions": functions,
+        }
+
     return {
         "objects": {
             k: {
@@ -114,11 +137,6 @@ def project(p):
                     if e["from"] == k and e["role"] == "input" and e["to"] in agent["decisions"]
                 ],
                 "results": d.get("results", {}),
-                "methodRefs": [
-                    {"key": name, "version": m["version"]}
-                    for name, m in graph["methods"].items()
-                    if k in m.get("decisions", [])
-                ],
                 "inputs": [
                     e["to"]
                     for e in agent["dependencies"].values()
@@ -129,8 +147,7 @@ def project(p):
                     for e in agent["dependencies"].values()
                     if e["from"] == k and e["role"] == "output"
                 ],
-                "methods": [a["body"] for a in graph["methods"].values() if k in a.get("decisions", [])],
-                "functions": [{"id": f, **graph["functions"][f]} for f in d.get("functions", [])],
+                **logic(k, d),
                 "actions": [{"id": a, **graph["actions"][a]} for a in d.get("actions", [])],
             }
             for k, d in agent["decisions"].items()
@@ -245,7 +262,7 @@ def outline(s, brief, facts):
         """
 你正在用当前输入创建完整的技术交付稿。先规划各页，后续将按你给出的每页范围调取全部同一实体资料。覆盖所有交付要求与关键决策。让目录由实际业务决定。不同条件会改变业务结论的组合要分别形成有代表性的完整案例，少数反例也要交代。
 以 intent.needs 中的业务成果为检查项，优先使用能解释来源、用途和上下游影响的实际组合。每例应列出实际需要的全部决策。
-带 compareTo 的维度只是另一来源的同名观测，用于寻找反例，不能根据列名直接判定等价或用它覆盖原列。若提供 joint.criteria，它给出了从业务方法中独立核实的选例条件。优先组合 primary 的不同取值。joint.groups 是有实际来源的主要组合示例，count 是观察到的标识数，entity 是可查明细的代表。尽量覆盖不同主要组合，尤其是同类有不同组成的分支，不重复选同一组合而遗漏另一组。若无法覆盖，请在相关页目标中说明未核范围，不能推断其做法。
+带 compareTo 的维度只是另一来源的同名观测，用于寻找反例，不能根据列名直接判定等价或用它覆盖原列。若提供 joint.criteria，它给出了从函数逻辑中独立核实的选例条件。优先组合 primary 的不同取值。joint.groups 是有实际来源的主要组合示例，count 是观察到的标识数，entity 是可查明细的代表。尽量覆盖不同主要组合，尤其是同类有不同组成的分支，不重复选同一组合而遗漏另一组。若无法覆盖，请在相关页目标中说明未核范围，不能推断其做法。
 如果提供 joint.pool，请按 joint.dimensions 逐列解释 features。这里全部是输入表同一标识的真实取值，coverage 指关联表数，overlap 指选定核心表中的覆盖数，# 为行数。共同覆盖不保证记录正确。请在这个池里选择有区分度且有代表性的完整组合，优先覆盖不同的主要条件和不同配量，不能只挑数据缺失和边界；若有足够实例，至少选取四个，尽量按建议数量。补充字段用表名标出；空白和错误值在候选池统一显示为空，须在最终明细核对原值。不要将缺失当作完整案例。每个 case 限池内一条真实主键，注明现状、目标、要联动的判断，体现几个案例之间的差异。不要用无标识假设页代替。没有池时按实际证据选择，可不出个案。analysis 页通常不填实体。
 queries 一律填写 evidence 中出现的有效查询 id，不可用表代号。实体 case 后续单独给同一标识原始明细。避免照抄标识当标题。
 只输出 {"title":"短标题","subtitle":"评审范围","pages":[{"section":"短章节名","topic":"本页主题","goal":"具体交付内容，不猜数字","type":"analysis或case","entity":"可查证的实体主键或空串","queries":["最相关的查询id"],"decisions":["涉及的完整决策id"]}]}。
@@ -319,10 +336,10 @@ def compose(s, brief, facts, plan, *, workers=2):
         d = s.call(
             f"write-{start + 1}",
             """
-逐页完成分配的业务交付。只根据本次数据、所给通用定义和业务方法，不知道的不要猜。
+逐页完成分配的业务交付。只根据本次数据、所给通用定义和函数逻辑，不知道的不要猜。
 优先核对 sameKey 同一实体原始明细，行号为 Excel 实际行号。按原始表头与用途区分不同数量。缺少关键参数时给清楚的条件分支及各自影响；不要把条件估算写成实测。
-每个案例都要从同一主体的上游现状和目标配置开始，一次交代关键领域，避免只围绕标题中的一个差异写孤立分析。按业务方法把需要的总量、现有量、符合条件的量、补足量和用途分清，出现无法定论时，尽量用已知量给出条件计算，注明假设。不能将行数直接等同合格数量。
-案例必须是一整套同范围可执行的评审方案，同一实体的条件、现状、目标、各相关动作、物料数量、前后依赖与连接结果应当放在一起，重要联动不要丢。若前提不满足给备选，列明须补何证。区分未记录、零值和不适用。
+每个案例都要从同一主体的上游现状和目标配置开始，一次交代关键领域，避免只围绕标题中的一个差异写孤立分析。按函数逻辑把需要的总量、现有量、符合条件的量、补足量和用途分清，出现无法定论时，尽量用已知量给出条件计算，注明假设。不能将行数直接等同合格数量。
+案例必须是一整套同范围可执行的评审方案，同一实体的条件、现状、目标、各相关操作、物料数量、前后依赖与连接结果应当放在一起，重要联动不要丢。若前提不满足给备选，列明须补何证。区分未记录、零值和不适用。
 每页一般 4 至 8 行，有必要可到 12 行。压缩语句供投影。写给方案评审人，不讲生成过程，不要出现 SQL、查询名、表代号、文件名或内部决策 id。注意用词自然，避免口号。标题至多 26 字，无句号。summary 一句提炼结论或条件，最多 56 字。
 输出 {"pages":{"分配的页编号":{"title":"业务标题","scope":"条件或对象标识","summary":"一句结论","rows":[{"label":"项目名至多12字","result":"结论及数量，尽量24字内","why":"依据、条件或风险，尽量36字内","state":"fact或proposal或pending","decision":"完整决策id或空串","queries":["依据的查询id"]}],"connections":[["起点","关系或数量","终点"]]}}}。
 judgments 是已经逐项校核的判断记录，优先复用。只允许在相同 entity 范围引用相应的 decision，项目级使用空 entity。不得重算为冲突数字或把试算说成事实，正文、表、说明和图示同步保留前提。无适用判断时只写有依据的事实或缺口并将 decision 置空。可追溯的判断必须关联完整决策id。直接输入才是 fact；建议为 proposal；证据缺失影响结论用 pending。只有存在连接关系时填写 connections，最多三条，须说明假设。禁止输出占位符。""",
@@ -337,7 +354,7 @@ judgments 是已经逐项校核的判断记录，优先复用。只允许在相�
 
 
 def produce(s, p, *, scope=""):
-    brief = project(p)
+    brief = project(p, s)
     if scope:
         brief["request"] = scope
     brief["intent"] = planning.intent(s, brief)

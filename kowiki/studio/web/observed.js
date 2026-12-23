@@ -88,7 +88,12 @@ export function observedDetails(m) {
      .map(([k, ev]) => {
        const why =
          {
-           absent: type === 'actions' ? '未记录执行' : type === 'methods' ? '未记录采用' : '无结果',
+           absent:
+             type === 'actions'
+               ? '未记录执行'
+               : graphData().functions[k]?.sourceRef
+                 ? '未记录引用'
+                 : '无结果',
            used: '有结果',
            linked: '稿件引用',
          }[ev.state] || statusLabel[ev.state];

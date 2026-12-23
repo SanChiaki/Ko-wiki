@@ -172,7 +172,7 @@ def reference(store, draft, release):
         if kind == "relation":
             if card["start"] not in objects or card["target"] not in objects:
                 continue
-        elif kind not in ("object", "function", "action", "option"):
+        elif is_logic(card) or kind not in ("object", "function", "action", "option"):
             continue
         # Options describe the plug-in binding (including the fields read by functions).
         draft["items"][key] = deepcopy(card)
@@ -237,9 +237,27 @@ def _props(rows, old):
     return list(props.values())
 
 
+def is_logic(row):
+    return row.get("kind") == "method" or (
+        row.get("kind") == "function" and row.get("functionKind") == "logic"
+    )
+
+
+def public_card(row):
+    # The item id is the edit / concurrency token, not its public category.
+    if row and row["kind"] == "method":
+        return {**row, "kind": "function", "functionKind": "logic"}
+    return row
+
+
 def proposed(s, b, old=None):
     kind = old["kind"] if old else b["kind"]
-    require(kind in TYPES or old and kind == "option", "选择一个业务定义类型")
+    if kind == "dependency":
+        kind = "relation"
+    if not old and kind == "method":
+        b = public_card(b)
+        kind = b["kind"]
+    require(kind in TYPES or old and kind in ("method", "option"), "选择一个业务定义类型")
     if kind == "option":
         require(b["value"] in dict(old["options"]), "请选择已登记的计算方式")
         return {**old, "value": b["value"]}
@@ -265,6 +283,10 @@ def proposed(s, b, old=None):
             "body": body,
             "origin": "expert",
         }
+    if not old and kind == "function":
+        variant = b.get("functionKind", "check")
+        require(variant in ("logic", "calculation", "check"), "请选择判断、计算或校验")
+        card["functionKind"] = variant
     if kind in ("object", "decision"):
         card.update(
             identity=(old or {}).get("identity", "")
@@ -273,15 +295,27 @@ def proposed(s, b, old=None):
             properties=_props(b.get("properties", []), (old or {}).get("properties", [])),
         )
     elif kind != "guidance":
-        if old and old["origin"] in ("delivery", "learned") and kind in ("action", "function"):
+        if (
+            old
+            and old["origin"] in ("delivery", "learned")
+            and kind in ("action", "function")
+            and not is_logic(old)
+        ):
             require(target == old["target"], "已绑定计算的对象需由交付组件同步调整")
         card.update(target=target)
         if kind == "relation":
             require(
                 b["start"] in targets
                 and b["role"] in ("", "input", "output", "context", (old or {}).get("role", "")),
-                "请核对关系的方向与用途",
+                "请核对链接或依赖的方向与用途",
             )
+            touches_decision = any(
+                r["kind"] == "decision" and r["key"] in (b["start"], target) for r in s["items"].values()
+            )
+            if b.get("kind") == "dependency":
+                require(touches_decision, "决策依赖至少需要关联一项决策")
+            if b.get("objectLink") == "yes":
+                require(not touches_decision, "链接类型只能连接对象类型")
             card.update(start=b["start"], role=b["role"])
         if not old and kind == "action":
             card["outputs"] = [short(b["output"], 150)]
@@ -306,7 +340,16 @@ def interview(s, b, actor):
     }
     _card, method = interviews._proposal(row)
     _, body = registry.parse_document(method, True)
-    value = proposed(s, {"kind": "method", "target": target, "title": row["title"], "body": body.strip()})
+    value = proposed(
+        s,
+        {
+            "kind": "function",
+            "functionKind": "logic",
+            "target": target,
+            "title": row["title"],
+            "body": body.strip(),
+        },
+    )
     return row, value
 
 
@@ -387,7 +430,7 @@ def assemble(store, s, pid, name):
                 q["decision"] = objects[target]["label"]
             else:
                 q.pop("decision", None)
-        elif kind == "method":
+        elif is_logic(card):
             p["methods"][key] = {
                 "id": k,
                 "module": owner,
@@ -416,7 +459,7 @@ def assemble(store, s, pid, name):
                 items.append(item)
                 objects[target].setdefault(section, []).append(k)
                 if kind == "function":
-                    item.update(kind="check", reads=[])
+                    item.update(kind=card.get("functionKind", "check"), reads=[])
                 else:
                     item.update(only_outputs=True, outputs=card["outputs"])
             item["label"] = title

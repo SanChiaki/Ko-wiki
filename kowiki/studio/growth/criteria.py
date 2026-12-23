@@ -14,7 +14,15 @@ from ...sources import fingerprint
 
 
 def inspect(s, brief, choices, match):
-    basis = {k: "\n".join(v["methods"]) for k, v in brief["decisions"].items() if v["methods"]}
+    basis = {}
+    legacy = any("methods" in d for d in brief["decisions"].values())
+    for key, decision in brief["decisions"].items():
+        texts = (
+            decision.get("methods") if legacy else [f.get("statement") for f in decision.get("functions", [])]
+        )
+        statements = "\n".join(t for t in (texts or []) if t)
+        if statements:
+            basis[key] = statements
     if brief.get("guidance"):
         basis["guidance"] = brief["guidance"]
     if not basis or not choices.get("needed") or not match:
@@ -26,7 +34,7 @@ def inspect(s, brief, choices, match):
             term = row["term"]
             require(
                 row["basis"] in basis and text(term) and term in basis[row["basis"]] and len(term) <= 35,
-                "每个名词都要从对应方法逐字连续摘录，不可改写或拼接。找不到就省略",
+                "每个名词都要从对应函数逻辑逐字连续摘录，不可改写或拼接。找不到就省略",
             )
             require(row["role"] in ("primary", "secondary") and text(row["reason"]), "请给出分组角色和理由")
         require(sum(row["role"] == "primary" for row in reply["axes"]) <= 5, "主分组最多五项")
@@ -34,10 +42,10 @@ def inspect(s, brief, choices, match):
     axes = s.call(
         "case-axes",
         """
-先从现有方法中摘出决定典型案例拆分的原子条件，暂时不看任何列。关注方法里明确要求交叉枚举的可观察输入。每个条件都要能在原句中找到，保持原词。分开物理属性、分类、状态、组成和数量。方法并列的条件各列一项，不要把多个属性压成同一个标签。不能拿主键、统计时间、版本、输出方案或资料质量当作主分组。重点是构成代表性组合的主体差异，不是项目所有校核项。
+先从现有函数逻辑中摘出决定典型案例拆分的原子条件，暂时不看任何列。关注函数里明确要求交叉枚举的可观察输入。每个条件都要能在原句中找到，保持原词。分开物理属性、分类、状态、组成和数量。函数中并列的条件各列一项，不要把多个属性压成同一个标签。不能拿主键、统计时间、版本、输出方案或资料质量当作主分组。重点是构成代表性组合的主体差异，不是项目所有校核项。
 只选最多五个真正改变主分组的条件标 primary，其余必要条件标 secondary，总数不超过 16。没有确切依据则为空。
 输出 {"axes":[{"basis":"所属决策的完整键或guidance","term":"依据中的精确连续短语，不超过35字","role":"primary或secondary","reason":"影响哪项交付，短句"}]}。""",
-        {"methods": basis},
+        {"methods" if legacy else "functions": basis},
         check=axes_ok,
     )["axes"]
     if not axes:

@@ -519,7 +519,7 @@ function setupRun() {
   ${k === 'rubric' || (k === 'probes' && U.s.extension.samples) ? btn('sample', '样表', 'download', 'link slim', k) : ''}${v ? ico('downloadDoc', 'file', '下载当前对照', v.ref) : ''}${btn('upload', v ? '换一版' : '导入', 'upload', 'slim', k)}</div>`;
    })
    .join('')}</div>
- <div class="pushrow"><small>要在同一页交代条件、动作和结果，可用同页组定位。</small>${U.s.extension.samples ? btn('sample', '同页组样表', 'download', 'slim', 'scenes') : ''}</div>
+ <div class="pushrow"><small>要在同一页交代条件、操作和结果，可用同页组定位。</small>${U.s.extension.samples ? btn('sample', '同页组样表', 'download', 'slim', 'scenes') : ''}</div>
  <div class="pushrow"><h3>受测文稿</h3>${btn('upload', '导入外部 PPTX', 'upload', 'slim', 'submission')}</div>
  <select name="submission" id="run-target" aria-label="受测文稿">${opts([['', '当前工作稿 · r' + U.s.rev], ...external.map((d) => [d.ref, d.name + ' · ' + d.ref])], U.submission || '')}</select>
  <div class="pushrow"><small>目录列出标题、代号、表格单元格和实际值，不预填标准答案。</small>${btn('targetCatalog', '要素定位表', 'download', 'slim')}</div>
@@ -552,7 +552,7 @@ function basis() {
  ${Object.entries({ ...a.sources, output: a.fileDigest, ontology: a.ontologyDigest, basis: a.basis })
    .map(
      ([k, v]) =>
-       `<div><b>${words[k] || { output: '受测 PPTX', ontology: '本体和业务方法', basis: '评测口径' }[k]}</b><div class="mono">${esc(v)}</div></div>`
+       `<div><b>${words[k] || { output: '受测 PPTX', ontology: '本体和函数', basis: '评测口径' }[k]}</b><div class="mono">${esc(v)}</div></div>`
    )
    .join('')}
  <details><summary>本次项目选版</summary><pre class="prose">${esc(JSON.stringify(a.selection, null, 2))}</pre></details>
@@ -568,7 +568,7 @@ function methodology() {
  <p><b>选择原件对照时，</b>优先使用唯一稳定页标。其余页面按内容一对一匹配，需结构相似度达到 35%，有文字时还需文字相似度达到 15%。也可按页码独立复查。未匹配的参照页和额外页分别计零。结构分由文字和数字 50%、位置与尺寸 30%、类型颜色和图像 20% 组成，缺少的比较通道不占分。两侧均有页面图时，再按结构 70% 和渲染 30% 综合。渲染同时核对前景颜色、轮廓、整体画布和长宽比。空白相似不能证明业务正确。</p>
  <p><b>10% 原始依据。</b>计算业务要素中有可核对原文的占比。版式装饰另记，人工覆盖、待核、未绑定不算已核实。外部文稿只有与本次导出文件摘要完全相同时才沿用血缘。</p>
  <h3>本体　业务问题能不能回答？</h3>
- <p>定义 20%、依赖与接口 25%、交付反查 20%、独立回放 35%。组内按用例权重计分。回放不补用当前项目值，核对缺项、极值、反例和未知值。定义检查针对项目当前选版，决策回放同时检验宿主实现。有业务方法不代表判断正确。</p>
+ <p>定义 20%、依赖与接口 25%、交付反查 20%、独立回放 35%。组内按用例权重计分。回放不补用当前项目值，核对缺项、极值、反例和未知值。定义检查针对项目当前选版，决策回放同时检验宿主实现。还要核对判断结果。</p>
  <h3>得分、覆盖与验收相互独立</h3>
  <p>各轨按已测权重归一到百分制。未测显示缺口。没有关键项失败、覆盖完整且每个分项均达到阈值，才记为通过。关键项即便数值正确，若依据被改写或待核，也会阻断交付。明确要求标注待核的项目除外。缺失参照页或当前文稿文字溢出同样会阻断交付。每个决策点至少需要一对其他输入相同、仅一个输入改变且预期结果不同的用例。对照只呈现已有测试，不重复计分。两轨不相互补分。</p>
  ${tip('示例权重和通过线只用于演示。正式交付需替换为独立专家标准、冻结参考版本，并验证新项目。结构提醒只提供复核线索，不直接罚分。', 'warn')}</article>`
@@ -687,7 +687,7 @@ act({
   diagList: () =>
     modal(
       '结构提醒',
-      `<div class="vstack">${tip('结构提醒用于指导补证。并非所有对象都需要决策或动作，因此不按提醒数量扣分。')}
+      `<div class="vstack">${tip('结构提醒用于指导补证。并非所有对象都需要决策或操作，因此不按提醒数量扣分。')}
  ${
    r()
      .ontology.diagnostics.map(

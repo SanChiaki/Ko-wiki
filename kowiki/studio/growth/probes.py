@@ -7,7 +7,7 @@ from .author import keyed, project, scope_details
 
 def context(s, p):
     require(all(d["role"] == "input" for d in s.manifest["files"]), "独立探针只接收出稿输入")
-    return project(p)
+    return project(p, s)
 
 
 def sample(s, p, match, identity):
@@ -52,7 +52,7 @@ def sample(s, p, match, identity):
         "sample-" + fingerprint([match, identity])[:12],
         """
 受托为给定一个实例提供可直接评审的完整典型场景方案。自主决定影响结果的维度和需要一起说明的内容，不要泛讲流程或编造缺项。
-请用出稿输入的同一标识明细、定义和业务方法，列出依据、现状、目标、变更、具体数量和条件例外；不确定时给出有依据的分支，指出缺什么证据及变化后有什么影响。若有连接或依赖，请区分前后关系。回答精炼。
+请用出稿输入的同一标识明细、定义和函数逻辑，列出依据、现状、目标、变更、具体数量和条件例外；不确定时给出有依据的分支，指出缺什么证据及变化后有什么影响。若有连接或依赖，请区分前后关系。回答精炼。
 只输出 {"title":"场景名","condition":"案例适用前提","items":[{"label":"项目","result":"结果与数量","state":"fact或proposal或pending","basis":"依据","ifChanged":"例外或补证","decisions":["完整决策id"],"sources":[{"table":"表号","row":原始行号}]}],"connections":[{"phase":"before或after","from":"起点","via":"条件和关系","to":"终点"}]}。""",
         data,
         check=check,
@@ -81,7 +81,7 @@ def variations(s, p, inputs):
     return s.call(
         "variants-" + fingerprint(inputs)[:12],
         """
-用所给候选判断方法逐一处理假设变更，说明哪些结论会变化，哪些不会，缺什么会影响计算。各例独立，不能把一例取值带入其他例；只用各例给出的事实与定义。
+用所给候选判断逻辑逐一处理假设变更，说明哪些结论会变化，哪些不会，缺什么会影响计算。各例独立，不能把一例取值带入其他例；只用各例给出的事实与定义。
 只输出 {"results":{"例子编号":{"conclusion":"直接回答问题，能计算时列出具体结果","reason":"依据、取舍和影响","decisions":["使用的完整决策id"],"certainty":"confirmed或conditional或unknown"}}}。""",
         {"definition": brief, "scenarios": inputs},
         check=check,

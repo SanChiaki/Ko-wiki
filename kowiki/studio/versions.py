@@ -14,13 +14,13 @@ def changes(old, new):
     """Describe each material module change, down to the property name."""
     result = []
 
-    def compare(before, after, what, owner=""):
+    def compare(before, after, what, owner="", *, properties=False):
         for k in sorted(before.keys() | after.keys()):
             a, b = before.get(k), after.get(k)
             if a == b:
                 continue
             label = (b or a).get("label") or (b or a).get("name") or k
-            if what == "对象" and a and b:
+            if properties and a and b:
                 compare(
                     a.get("properties", {}),
                     b.get("properties", {}),
@@ -35,12 +35,12 @@ def changes(old, new):
             desc = (b or a).get("description") or (b or a).get("statement") or ""
             result.append({"title": op + what + " · " + owner + str(label), "description": desc})
 
-    compare(old.get("objects", {}), new.get("objects", {}), "对象")
+    compare(old.get("objects", {}), new.get("objects", {}), "对象类型", properties=True)
 
     def rows(m, key):
         return {str(x.get("id") or x.get("name") or i): x for i, x in enumerate(m.get(key, []))}
 
-    for key, label in (("functions", "函数"), ("actions", "动作"), ("links", "关系")):
+    for key, label in (("functions", "函数"), ("actions", "操作类型"), ("links", "链接类型")):
         compare(rows(old, key), rows(new, key), label)
     if old.get("imports") != new.get("imports"):
         result.append({"title": "更新依赖模块版本", "description": ""})
@@ -70,14 +70,14 @@ def _agent_changes(before, after):
         ("goal", "交付目标"),
         ("guidance", "适用说明"),
         ("dependencies", "决策依赖"),
-        ("decisionBindings", "决策与函数、动作的绑定"),
+        ("decisionBindings", "决策与函数、操作类型的绑定"),
     ):
         if before.get(field) != after.get(field):
             updates.append("调整" + label)
     for field, label in (
         ("questions", "业务问题"),
         ("decisions", "决策"),
-        ("methods", "业务方法"),
+        ("methods", "函数定义"),
     ):
         left, right = before.get(field, {}), after.get(field, {})
         for k in sorted(left.keys() | right.keys()):
@@ -142,7 +142,7 @@ def _compare(before, after):
         "to": new["version"],
         "modules": modules,
         "facts": facts,
-        "methods": [len(before["methods"]), len(after["methods"])],
+        "functions": [len(model.definition_views(p)[0]["functions"]) for p in (before, after)],
         "agentChanges": _agent_changes(before, after),
         "pages": [len(before["pages"]), len(after["pages"])],
         "deliveryChanged": old.get("deliveryHash") != new.get("deliveryHash"),

@@ -10,7 +10,7 @@ from io import BytesIO
 
 from ..ontology import require
 from ..sources import same
-from .model import catalog, facts, reference_views, validate_value
+from .model import catalog, definition_views, facts, reference_views, scoped_functions, validate_value
 from .store import short
 
 COLUMNS = [
@@ -462,6 +462,7 @@ def run_probes(s, cases, *, replays=None):
     _, agent = reference_views(s)
     results = []
     question_paths = {}
+    definitions = None
     for n, r in enumerate(cases):
         t, obj = r["kind"], r.get("object")
         key = r.get("key")
@@ -476,7 +477,7 @@ def run_probes(s, cases, *, replays=None):
                     l["from"] == r["start"] and l["to"] == r["end"] and l.get("role") == r["role"]
                     for l in cat.links
                 )
-                actual = want if passed else "没有匹配方向和角色的关系"
+                actual = want if passed else "没有匹配方向和角色的链接或依赖"
             elif t == "field":
                 value = cat.fields.get(obj, {}).get(r["field"])
                 specs = {k: r[k] for k in ("type", "unit", "required") if k in r}
@@ -486,7 +487,15 @@ def run_probes(s, cases, *, replays=None):
                 value = cat.objects.get(obj)
                 passed = value is not None and (not r.get("role") or value.get("role") == r["role"])
                 want, actual = obj, (value or {}).get("label", obj if value else "缺少对象")
-            elif t in ("action", "method", "function"):
+            elif t == "function":
+                if definitions is None:
+                    definitions = definition_views(s)
+                graph, scope = definitions
+                target = graph["objects"].get(obj) or scope["decisions"][obj]
+                keys = scoped_functions(graph, target)
+                want, actual, passed = key, "、".join(keys), key in keys
+            elif t in ("action", "method"):
+                # Accept old frozen probes against the original document id.
                 keys = list(cat.context(obj)[t + "s"])
                 want, actual, passed = key, "、".join(keys), key in keys
             elif t in ("question", "mapping"):
@@ -602,13 +611,13 @@ def diagnostics(s):
     for obj_id, obj in cat.objects.items():
         match = cat.context(obj_id)
         if not match["links"]:
-            out.append({"key": obj_id, "detail": "对象没有关系，请核对独立存在的必要性。"})
+            out.append({"key": obj_id, "detail": "对象类型没有链接，请核对独立存在的必要性。"})
         if obj.get("role") == "decision":
             for role, label in [("input", "输入"), ("output", "影响对象")]:
                 if not any(l.get("role") == role and l.get("from") == obj_id for l in match["links"]):
-                    out.append({"key": obj_id, "detail": f"决策缺少明确的{label}关系。"})
-            if not match["methods"] and not s.get("guidance"):
-                out.append({"key": obj_id, "detail": "未关联业务方法，请确认是否需要补充取舍依据。"})
+                    out.append({"key": obj_id, "detail": f"决策缺少明确的{label}依赖。"})
+            if not (match["methods"] or match["functions"]) and not s.get("guidance"):
+                out.append({"key": obj_id, "detail": "未关联函数定义，请确认是否需要补充取舍依据。"})
     for section in ("functions", "actions"):
         bound = {key for obj_id in cat.objects for key in cat.context(obj_id)[section]}
         for key in getattr(cat, section):

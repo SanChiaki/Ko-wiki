@@ -47,16 +47,15 @@ const kindName = (k) => (k === 'option' ? '计算选项' : B.index.types[k] || '
 const names = {
   object: 'cube',
   decision: 'target',
-  method: 'book',
   action: 'bolt',
   function: 'fn',
   relation: 'link',
+  dependency: 'flow',
   question: 'chat',
   guidance: 'file',
   option: 'swap',
 };
-const tint = (k) =>
-  ({ decision: 'violet', method: 'green', function: 'green', option: 'amber' })[k] || 'blue';
+const tint = (k) => ({ decision: 'violet', function: 'green', option: 'amber' })[k] || 'blue';
 const cardTable = () => Object.values(space().items);
 const objects = () => cardTable().filter((x) => ['object', 'decision'].includes(x.kind));
 const targets = () => objects().map((x) => [x.key, x.kind === 'decision' ? '决策 · ' + x.title : x.title]);
@@ -66,7 +65,7 @@ const choiceText = (r) => r.options?.find(([v]) => v === r.value)?.[1] || r.valu
 const relations = (r) => cardTable().filter((x) => x.target === r.key || x.start === r.key);
 const pending = () => Object.values(space().changes).filter((r) => r.status === 'pending');
 const described = (r) =>
-  r.kind === 'relation'
+  ['relation', 'dependency'].includes(r.kind)
     ? objectName(r.start) + ' → ' + objectName(r.target)
     : r.kind === 'option'
       ? choiceText(r)
@@ -130,16 +129,15 @@ function candidates() {
  </div></div>`;
 }
 function detail(r, mini = false) {
-  const desc =
-    r.kind === 'relation'
-      ? objectName(r.start) +
-        ' → ' +
-        objectName(r.target) +
-        ' · ' +
-        { input: '读取输入', output: '影响输出' }[r.role]
-      : r.target
-        ? '关联 ' + objectName(r.target)
-        : r.identity;
+  const desc = ['relation', 'dependency'].includes(r.kind)
+    ? objectName(r.start) +
+      ' → ' +
+      objectName(r.target) +
+      ' · ' +
+      { input: '读取输入', output: '影响输出' }[r.role]
+    : r.target
+      ? '关联 ' + objectName(r.target)
+      : r.identity;
   const props = r.properties
     ?.map(
       (x) =>
@@ -360,7 +358,7 @@ function referenceSet(arg) {
   modal(
     '引用本体版本',
     notice(
-      '选用以下模块和计算选项。业务问题、决策、方法和交付定义由当前 Agent 单独核对，不会带入其他项目资料。'
+      '选用以下模块和计算选项。业务问题、决策、判断逻辑和交付定义由当前 Agent 单独核对，不会带入其他项目资料。'
     ) +
       `<h3>${e(r.name)} · v${e(version)}</h3><p>${e(pinText(r.ontology))}</p>
   <p>引用后仍需试做和独立验收。修改模块将在发布时另存新版本。</p>
@@ -430,29 +428,58 @@ function fields(kind, r = {}) {
       select('value', '登记的计算方式', r.options, r.value) +
       notice('选项会改变实际计算。复核合入后必须重新试做。')
     );
-  const t = kind === 'question' ? '业务问题' : kind === 'method' ? '业务方法名称' : '名称';
+  const t = kind === 'question' ? '业务问题' : kind === 'function' ? '函数名称' : '名称';
   const l =
     {
       question: '验收条件',
       decision: '判断依据与例外',
-      method: '适用范围、判断依据与例外',
       guidance: '适用边界和例外',
-      relation: '关系补充说明',
-      action: '动作目的及影响',
-      function: '计算或核对逻辑',
+      relation: '链接说明',
+      dependency: '依赖说明',
+      action: '操作目的及影响',
+      function: '函数逻辑、适用条件与例外',
     }[kind] || '业务含义';
   const isObj = ['object', 'decision'].includes(kind);
   const target =
-    kind === 'method' ? '适用对象或决策' : kind === 'relation' ? '关联对象或决策' : '关联到哪个对象或决策？';
+    kind === 'relation'
+      ? '终点对象类型'
+      : kind === 'dependency'
+        ? '关联对象类型或决策'
+        : '适用对象类型或决策';
+  const endpoints =
+    kind === 'relation'
+      ? (key, label, selected) =>
+          select(
+            key,
+            label,
+            objects()
+              .filter((o) => o.kind === 'object')
+              .map((o) => [o.key, o.title]),
+            selected
+          )
+      : objectsSelect;
   return (
     input('title', t, r.title, '用专家熟悉的名称', 'required maxlength="180"') +
-    (kind === 'relation'
-      ? objectsSelect('start', '起点对象或决策', r.start) +
+    (kind === 'function' && !r.id
+      ? select(
+          'functionKind',
+          '函数逻辑类型',
+          [
+            ['logic', '判断'],
+            ['check', '校验'],
+            ['calculation', '计算'],
+          ],
+          r.functionKind || 'logic'
+        )
+      : '') +
+    (kind === 'relation' ? hidden('objectLink', 'yes') : '') +
+    (['relation', 'dependency'].includes(kind)
+      ? endpoints('start', kind === 'relation' ? '起点对象类型' : '起点对象类型或决策', r.start) +
         select(
           'role',
           '用途',
           [
-            ['', '一般关系'],
+            ['', kind === 'relation' ? '一般链接' : '关联决策'],
             ['input', '从关联对象读取输入'],
             ['output', '影响关联对象'],
             ['context', '背景条件'],
@@ -461,18 +488,18 @@ function fields(kind, r = {}) {
           ''
         )
       : '') +
-    (isObj || kind === 'guidance' ? '' : objectsSelect('target', target, r.target)) +
+    (isObj || kind === 'guidance' ? '' : endpoints('target', target, r.target)) +
     area(
       'body',
       l,
       r.body,
       '只填写可复用的知识，项目特例留在证据里。',
       3,
-      isObj || kind === 'relation' ? 'maxlength="5200"' : 'required maxlength="5200"'
+      isObj || ['relation', 'dependency'].includes(kind) ? 'maxlength="5200"' : 'required maxlength="5200"'
     ) +
     (isObj
       ? (kind === 'decision'
-          ? '<p>记录判断依据和要交付的结果。输入与影响通过关系关联。</p>'
+          ? '<p>记录判断依据和要交付的结果。通过决策依赖关联输入与影响。</p>'
           : input(
               'identity',
               '怎样区分两个实例？',
@@ -482,9 +509,9 @@ function fields(kind, r = {}) {
             )) +
         `<div class="headrow"><h3>${kind === 'decision' ? '结果字段' : '属性'}</h3>${small('prop-add', kind === 'decision' ? '增加结果字段' : '增加属性', '', 'add')}</div><div id="prop-list">${(r.properties || []).map(propRow).join('')}</div><small>锁图标表示交付组件已绑定该字段的类型与单位。</small>`
       : '') +
-    (kind === 'action' && !r.key ? input('output', '动作产出', '', '本次产生的结果名称') : '') +
+    (kind === 'action' && !r.key ? input('output', '操作产出', '', '本次产生的结果名称') : '') +
     (['function', 'action'].includes(kind)
-      ? notice('此处记录定义和意图。执行代码由宿主维护，已接入的行为可在计算选项中调整。', 'amber')
+      ? notice('这里只提交定义。文本可供模型参考，实际执行由已登记的实现负责。', 'amber')
       : '')
   );
 }
@@ -492,7 +519,7 @@ function edit({ item, hint, issue, kind } = {}) {
   const r = space().items[item],
     h = hintBy(hint);
   kind = r?.kind || kind || h?.kind || 'object';
-  const seed = r || { title: h?.title, body: h?.body };
+  const seed = r || { title: h?.title, body: h?.body, functionKind: h?.functionKind };
   const selectType = r
     ? hidden('kind', kind)
     : select('kind', '定义类型', Object.entries(B.index.types), kind);
@@ -594,8 +621,11 @@ function doraHints(key) {
     links = relations(r);
   const list = (kind, role) =>
     links
-      .filter((t) => t.kind === kind && (!role || t.role === role))
-      .map((t) => (t.kind === 'relation' ? objectName(t.target) : t.title))
+      .filter(
+        (t) =>
+          (t.kind === kind || (kind === 'relation' && t.kind === 'dependency')) && (!role || t.role === role)
+      )
+      .map((t) => (['relation', 'dependency'].includes(t.kind) ? objectName(t.target) : t.title))
       .join('、');
   const notes = [
     list('question'),
@@ -616,7 +646,7 @@ function dora(target = '', issue = '', session = '') {
     ['D', '要做出哪个判断？', '哪些情形会改变结论？'],
     ['O', '要看哪些对象和证据？', '所用资料、字段、范围、单位和可信条件。'],
     ['R', '如何权衡，有哪些例外？', '对照正例和反例，说明信息缺失时如何处理。'],
-    ['A', '判断会影响哪些输出或动作？', '指出受影响的交付内容、下游工作或需要的补证。'],
+    ['A', '判断会影响哪些输出或操作？', '指出受影响的交付内容、下游工作或需要的补证。'],
   ];
   modal(
     'DORA 专家访谈',
@@ -637,9 +667,9 @@ function dora(target = '', issue = '', session = '') {
         `<div id="dora-map">${doraHints(target)}</div>` +
         input(
           'title',
-          '业务方法名称',
+          '函数名称',
           responses.title?.text,
-          '写清方法解决什么问题',
+          '例如，核对电源线利旧范围',
           'required maxlength="110"'
         ) +
         rs
@@ -658,7 +688,7 @@ function dora(target = '', issue = '', session = '') {
         ) +
         (record ? hidden('issue', record.issue) : relatedIssue(issue)) +
         area('why', '建议采纳的依据', responses.why?.text, '说明资料依据或经验范围，不写入原项目答案。', 2),
-      '形成方法并送同事复核',
+      '提交函数定义供同事复核',
       (record?.by === mine() ? btn('discard-dora', '结束访谈', '', 'warn', session) : '') +
         '<button class="btn" type="submit" formnovalidate value="draft">保存草稿</button>'
     ),
@@ -775,7 +805,7 @@ handlers({
       '结束未提交的访谈',
       '确认结束',
       { key },
-      notice('答复将归档，不能进入本版业务方法。', 'amber')
+      notice('答复将归档，不会生成本版函数定义。', 'amber')
     ),
   'k-review': review,
   'k-confirm': confirm,
