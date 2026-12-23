@@ -159,20 +159,22 @@ function groupCards(list) {
 
 // Pick a readable window rather than shrinking hundreds of labels. A lookup
 // always reaches its own neighbours, including objects in another cluster.
+const edgePageSize = 28;
 function networkScope(a, focus, task) {
   const g = graphData(),
     groups = clusters();
   const all = Object.keys(g.objects);
-  // The same object layout is used for both views. A project can only
-  // draw an arrow when a result names its input in this revision.
+  // Always place objects using the pinned definitions. Missing evidence can
+  // remove an arrow in the project view, but must not rearrange its endpoints.
+  const topology = Object.entries(g.links);
   const links = running()
-    ? Object.entries(g.links)
+    ? topology
         .filter(([k]) => evidence('links', k, task).rows.length)
         .map(([key, link]) => {
           const [from, to] = arc(link);
           return [key, { ...link, from, to, label: '实际依赖' }];
         })
-    : Object.entries(g.links);
+    : topology;
   const cluster = groups.find((c) => c.id === a.cluster);
   const narrowed = focus && (a.focus || groups.length);
   const back =
@@ -183,6 +185,7 @@ function networkScope(a, focus, task) {
     const { rows, tools } = page(groups, a.groupPage, pageSize);
     return {
       ids: all,
+      topology,
       edges: links,
       cards: groupCards(rows),
       groups: rows,
@@ -212,7 +215,7 @@ function networkScope(a, focus, task) {
       set.has(l.from) && set.has(l.to) && (!narrowed || (task && !a.focus) || focus.links.includes(k))
   );
   // A dense module can have more edges than the small set of visible nodes.
-  const paged = page(pairs, chunk.tools ? a.edgePage : a.nearPage, 28, !!chunk.tools);
+  const paged = page(pairs, chunk.tools ? a.edgePage : a.nearPage, edgePageSize, !!chunk.tools);
   const edges = paged.rows;
   const used = running() ? ids.filter((k) => evidence('objects', k, task).rows.length).length : 0;
   const stats =
@@ -224,7 +227,7 @@ function networkScope(a, focus, task) {
     (task && !pairs.length
       ? ''
       : ' · ' + edges.length + (edges.length < pairs.length ? ' / ' + pairs.length : '') + ' 条链接');
-  return { ids, edges, nav: back + chunk.tools + paged.tools, scope: stats };
+  return { ids, edges, topology, nav: back + chunk.tools + paged.tools, scope: stats };
 }
 
 export function ontologyMap(a, searchBox, tools, directory) {
@@ -416,9 +419,14 @@ function renderNetwork(a, svg) {
     available = Math.max(200, svg.clientHeight);
   let model;
   if (settings().plain) {
-    model = cards
-      ? groupLayout(view.groups, edges, width, available)
-      : relationLayout(ids, edges, width, available, task);
+    if (cards) {
+      model = groupLayout(view.groups, view.topology, width, available);
+    } else {
+      const visible = new Set(ids);
+      // Bound placement cost independently of the page of arrows on screen.
+      const neighbours = view.topology.filter(([, l]) => visible.has(l.from) && visible.has(l.to));
+      model = relationLayout(ids, neighbours.slice(0, edgePageSize), width, available, task);
+    }
   } else {
     const bands = visibleBands();
     const closed = cards ? bands.map((b) => b.index) : task ? [] : a.folded || [];
