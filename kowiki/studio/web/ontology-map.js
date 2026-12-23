@@ -6,6 +6,7 @@ import { layerButton, settings, visibleBands } from './graph-settings.js';
 import { relationLayout, layerLayout, cardPath } from './atlas-layout.js';
 import { U, $, $$, esc, ic, btn } from './ui.js';
 import {
+  arc,
   decisionItems,
   graphData,
   subject,
@@ -123,6 +124,16 @@ function decisionNotes(task, focus, a) {
       ? `<section class="lp-shelf ${style}" aria-label="${title}">
   <h3>${title}<small>${lines.length} 项</small></h3><div class="lp-items scroll" data-scroll="${style}-${esc(task.key)}">${lines.join('')}</div></section>`
       : '';
+  if (running()) {
+    const records = ['methods', 'functions', 'actions'].flatMap((type) =>
+      visible(type)
+        .filter((k) => evidence(type, k, task).state !== 'absent')
+        .map((k) => item(type, k))
+    );
+    return records.length
+      ? `<div class="lp-shelves" style="--lanes:1">${section('关联记录', 'ob-records', records)}</div>`
+      : '';
+  }
   const sections = [
     section('判断依据', 'ob-basis', why),
     section('动作与核验条件', 'ob-effects', rows),
@@ -148,7 +159,7 @@ function groupCards(list) {
       const sample = members.map(label).join('、');
       return `<button class="lp-cluster" data-act="atCluster" data-arg="${esc(id)}" title="${esc(name + ' · ' + sample)}">
     <div>${ic('stack', 16)}<b>${esc(label(id))}${members.length > 1 ? '等' : ''}</b><small>${members.length} 对象</small></div>
-    <span>${esc(name)} · ${internal} 组内关系 · ${external} 跨组关系</span>
+    <span>${esc(name)} · ${running() ? members.filter((k) => evidence('objects', k).rows.length).length + ' 个对象有记录' : internal + ' 组内关系 · ' + external + ' 跨组关系'}</span>
     <small>${esc(sample)}</small>
     </button>`;
     })
@@ -161,6 +172,16 @@ function networkScope(a, focus, task) {
   const g = graphData(),
     groups = clusters();
   const all = Object.keys(g.objects);
+  // The same object layout is used for both views. A project can only
+  // draw an arrow when a result names its input in this revision.
+  const links = running()
+    ? Object.entries(g.links)
+        .filter(([k]) => evidence('links', k, task).rows.length)
+        .map(([key, link]) => {
+          const [from, to] = arc(link);
+          return [key, { ...link, from, to, label: '实际依赖' }];
+        })
+    : Object.entries(g.links);
   const cluster = groups.find((c) => c.id === a.cluster);
   const narrowed = focus && (a.focus || groups.length);
   const back =
@@ -171,11 +192,17 @@ function networkScope(a, focus, task) {
     const { rows, tools } = page(groups, a.groupPage, pageSize);
     return {
       ids: all,
-      edges: Object.entries(g.links),
+      edges: links,
       cards: groupCards(rows),
       groups: rows,
       nav: tools,
-      scope: groups.length + ' 组 · ' + all.length + ' 对象 · ' + Object.keys(g.links).length + ' 关系',
+      scope:
+        groups.length +
+        ' 组 · ' +
+        all.length +
+        ' 对象 · ' +
+        links.length +
+        (running() ? ' 条实际依赖' : ' 条关系'),
     };
   }
   const pin = narrowed && !task && a.tab === 'objects' && a.select;
@@ -189,7 +216,7 @@ function networkScope(a, focus, task) {
   );
   const ids = pin ? [pin, ...chunk.rows] : chunk.rows;
   const set = new Set(ids);
-  const pairs = Object.entries(g.links).filter(
+  const pairs = links.filter(
     ([k, l]) =>
       set.has(l.from) && set.has(l.to) && (!narrowed || (task && !a.focus) || focus.links.includes(k))
   );
@@ -202,7 +229,7 @@ function networkScope(a, focus, task) {
     (running()
       ? '有记录 ' + used + ' / ' + ids.length
       : ids.length + (ids.length < scope.length ? ' / ' + scope.length : '') + ' 个') +
-    (task && task.dependencies.length ? ' · ' + task.dependencies.length + ' 条决策依赖' : '') +
+    (!running() && task && task.dependencies.length ? ' · ' + task.dependencies.length + ' 条决策依赖' : '') +
     (task && !pairs.length
       ? ''
       : ' · ' + edges.length + (edges.length < pairs.length ? ' / ' + pairs.length : '') + ' 条关系');
@@ -224,7 +251,7 @@ export function ontologyMap(a, searchBox, tools, directory) {
    <div class="push"></div>${layerButton()}
    ${
      !view.cards
-       ? `<button class="ob-option" data-act="atLabels" aria-pressed="${!a.noLabels}">${ic('link', 15)}关系名称</button>
+       ? `${running() ? '' : `<button class="ob-option" data-act="atLabels" aria-pressed="${!a.noLabels}">${ic('link', 15)}关系名称</button>`}
    ${!task && !settings().plain ? btn('atFoldAll', a.folded?.length ? '全部展开' : '按层聚合', 'stack', 'slim plain') : ''}`
        : ''
    }
@@ -237,7 +264,7 @@ export function ontologyMap(a, searchBox, tools, directory) {
   return `<div class="lp-board ${task ? 'lp-expanded' : 'lp-overview'} ${running() ? 'in-run' : ''}" id="at-graph">
   ${overview}
   <div class="lp-network ${view.cards ? 'lp-grouped' : ''}">
-  ${view.cards || ''}<svg class="at-svg" id="lp-svg" role="group" aria-label="业务对象及其关系"></svg>
+  ${view.cards || ''}<svg class="at-svg" id="lp-svg" role="group" aria-label="${running() ? '项目取值与引用' : '业务对象及其关系'}"></svg>
   </div>
   ${layers}${controls}
  </div>`;
@@ -450,7 +477,7 @@ function renderNetwork(a, svg) {
   svg.innerHTML =
     markers('lp-') +
     `<g class="at-viewport">${settings().plain ? model.headings || '' : bandRows(model, task, !!cards)}${lines.join('')}${decisionOverlay(model, task, a)}${nodes}</g>`;
-  if (cards || !a.noLabels) relationshipLabels(svg, model);
+  if (!running() && (cards || !a.noLabels)) relationshipLabels(svg, model);
   if (!ids.length && !task)
     svg.innerHTML =
       '<text class="lp-no-objects" x="50%" y="50%" text-anchor="middle">当前范围还没有业务对象</text>';

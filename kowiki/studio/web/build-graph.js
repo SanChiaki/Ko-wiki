@@ -32,8 +32,9 @@ import {
 } from './build-base.js';
 import { U, display } from './ui.js';
 import { graph, afterGraph, graphKey } from './graph.js';
-import { canTrace, label, questionTarget, questions } from './definitions.js';
-import { availableCases, caseFacts } from './instances.js';
+import { canTrace, isDecision, label, questionTarget, questions, subject } from './definitions.js';
+import { enterGraphView } from './projection.js';
+import { caseFacts } from './instances.js';
 import { evidenceLink } from './sources.js';
 import { source } from './build-study.js';
 
@@ -76,7 +77,7 @@ export function resetGraph() {
     gEvidenceMap: false,
     gDirectory: null,
     gFlowRange: null,
-    gScope: 'definition',
+    gFlowScope: 'definition',
     gLayer: '',
     gFocus: false,
     gSelected: '',
@@ -99,14 +100,11 @@ export function toGraph(key = '', mode = 'atlas', ref = '', issue = '') {
   B.mapTarget = key;
   B.mapIssue = issue;
   B.graphRef = ref;
-  U.gMode = mode;
+  enterGraphView(mode);
   U.gFlowRange = null;
-  U.gEvidenceMap = false;
-  U.gScope = mode === 'project' ? 'run' : 'definition';
   U.questionId = '';
   U.gFocus = false;
-  U.gLayer = '';
-  U.gTransform = null;
+  U.gDirectory = null;
   U.atlas = null;
   U.gSelected = '';
   return B.go(2);
@@ -395,15 +393,15 @@ function locate(arg) {
 }
 
 function setRef(mode) {
+  // The atlas always loads the current draft. Only a trial can back a
+  // judgement. Historical excerpts are deliberately confined to the project.
+  if (mode === 'atlas') return '';
   const options = caseOptions();
   const current = activeTrial();
-  let ref = current;
-  if (mode === 'project') {
-    if (options.some(([k]) => k === B.graphRef)) ref = B.graphRef;
-    else ref = current || options[0]?.[0] || '';
-    B.graphRef = ref;
-  }
-  return ref;
+  const selected = options.find(([k]) => k === B.graphRef)?.[0];
+  if (mode === 'flow') return selected && !selected.startsWith('case-') ? selected : current;
+  B.graphRef = selected || current || options[0]?.[0] || '';
+  return B.graphRef;
 }
 
 function draw() {
@@ -419,34 +417,25 @@ function draw() {
     bar.addEventListener('change', () =>
       run(async () => {
         B.graphRef = bar.value;
-        U.gSelected = U.questionId = '';
+        if (historical() || bar.value.startsWith('case-')) U.gSelected = U.questionId = '';
+        U.atlas = null;
+        U.gDirectory = null;
         U.gTransform = null;
         await snapshot();
       })
     );
 }
 
-async function switchMode(mode) {
+async function switchMode(mode, object, question, scope) {
   if (!['atlas', 'flow', 'project'].includes(mode)) return;
   close();
-  if (U.gMode === mode) return;
-  const object = U.gSelected;
-  const wasProject = U.gMode === 'project';
-  U.gEvidenceMap = false;
-  U.gMode = mode;
-  if (mode === 'flow') U.gFlowRange = null;
-  U.gTransform = null;
-  U.gFocus = mode === 'flow' && Boolean(U.questionId || U.s.agent?.decisions?.[object]);
-  U.gLayer = '';
-  if (mode === 'project') {
-    U.gScope = 'run';
-    U.questionId = '';
-  } else if (wasProject) U.gScope = 'definition';
-  if (mode === 'atlas' && (!U.atlas || U.atlas.select !== object)) {
-    U.atlas = null;
-    B.mapTarget = object;
-  }
-  if (U.atlas) U.atlas.big = false;
+  if (mode === 'flow' && U.gMode === 'atlas') B.graphRef = activeTrial();
+  if (mode === 'project' && U.s.kind === 'trial') B.graphRef = U.s.ref;
+  enterGraphView(mode, scope);
+  U.gSelected = object;
+  U.questionId = question;
+  U.gFocus = mode === 'flow' && Boolean(question || isDecision(object));
+  if (mode === 'atlas' && (!U.atlas || U.atlas.select !== object)) B.mapTarget = object;
   await snapshot();
 }
 
@@ -513,11 +502,13 @@ async function snapshot() {
   }
   U.graphHost.noRun = U.s.kind !== 'trial';
   U.graphHost.historical = historical();
-  if (U.gMode === 'project') {
-    U.gScope = 'run';
-    const rows = availableCases();
-    if (!rows.some(([id]) => id === U.gSelected)) U.gSelected = rows[0]?.[0] || '';
-  } else if (U.graphHost.noRun) U.gScope = 'definition';
+  if (U.graphHost.noRun) U.gFlowScope = 'definition';
+  // A declared decision with no record must stay selected (and show "无记录").
+  if (U.gSelected && !subject(U.gSelected)) {
+    U.gSelected = U.questionId = '';
+    U.atlas = null;
+  }
+  if (U.questionId && !questionTarget(U.questionId)) U.questionId = '';
   if (U.gMode === 'flow' && !canTrace(U.gSelected)) U.gSelected = '';
   const target = B.mapTarget;
   B.mapTarget = '';
@@ -532,6 +523,7 @@ export async function mountGraph(toolbar) {
     toolbar,
     tools,
     marker,
+    hasCases: () => caseOptions().length > 0,
     casePicker,
     historyDetail,
     emptyCase,
@@ -539,10 +531,7 @@ export async function mountGraph(toolbar) {
     navigate(name) {
       if (name === 'agent') return showQuestions();
       if (name !== 'graph') return;
-      if (U.gMode !== 'project' && (U.s.archived || historical())) {
-        U.gScope = 'definition';
-        return refreshGraph();
-      }
+      if (U.s.ref !== setRef(U.gMode)) return refreshGraph();
       draw();
     },
   };
@@ -586,7 +575,7 @@ const shared = [
   'atImpl',
   'atLink',
   'atGoal',
-  'atRun',
+  'atProject',
   'atZoom',
   'atFit',
   'atDetails',
@@ -603,6 +592,7 @@ const shared = [
   'gPick',
   'openObject',
   'openFlow',
+  'openJudgment',
   'gEdge',
   'graphDefinition',
   'gZoom',

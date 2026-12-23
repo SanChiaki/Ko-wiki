@@ -23,7 +23,23 @@ import {
 } from './definitions.js';
 
 export const capabilities = Object.keys(decisionItems);
-export const running = () => U.gScope === 'run';
+// Only the flow has two readings. The atlas always describes definitions and
+// the project always reads the selected revision, including an empty record.
+export const running = () =>
+  U.gMode === 'project' || (U.gMode === 'flow' && U.gFlowScope === 'run' && !U.graphHost?.noRun);
+
+export function enterGraphView(mode, scope = 'definition') {
+  if (U.gMode !== mode) U.gFlowRange = null;
+  // A return from the flow follows its current decision, never the previously
+  // opened function or relation on the layered map.
+  if (U.gMode === 'flow' && mode === 'project') U.atlas = null;
+  U.gMode = mode;
+  U.gFlowScope = mode === 'flow' && scope === 'run' ? 'run' : 'definition';
+  U.gEvidenceMap = false;
+  U.gLayer = '';
+  U.gTransform = null;
+  if (U.atlas) U.atlas.big = false;
+}
 export const factText = (f) =>
   display(f.value) + (f.value == null ? '' : f.unit === 'm' ? '米' : f.unit || '');
 export const statusLabel = {

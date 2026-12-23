@@ -386,10 +386,6 @@ dialog.progress-drawer {
   max-width: min(220px, 24vw);
   flex-shrink: 1;
 }
-#builder-graph .g-tools .lp-scope,
-#builder-graph .at-bar .lp-scope {
-  flex-shrink: 0;
-}
 #builder-graph .lp-scope {
   padding: 2px;
 }
@@ -787,11 +783,6 @@ dialog.progress-drawer {
     font-size: 12px;
     gap: 4px;
   }
-  #builder-graph .at-bar .lp-scope button {
-    padding: 4px 5px;
-    font-size: 11px;
-  }
-  #builder-graph .at-bar .lp-scope svg,
   #builder-graph .at-bar b svg {
     display: none;
   }
@@ -822,9 +813,6 @@ dialog.progress-drawer {
   #builder-graph .at-inspector,
   #builder-graph .g-detail {
     overflow: visible;
-  }
-  #builder-graph .at-bar:has(.lp-scope) b {
-    display: none;
   }
   #builder-graph .question-context {
     margin-bottom: 8px;

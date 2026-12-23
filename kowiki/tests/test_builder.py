@@ -97,6 +97,16 @@ class Builder(unittest.TestCase):
         self.save("proof", why="与三列输入一致")
         self.assertEqual(4, self.view()["gates"]["done"])
 
+    def test_compiling_a_grouped_question_keeps_the_topic_out_of_the_project_facts(self):
+        self.ready()
+        draft = self.load()
+        question = next(item for item in draft["items"].values() if item["kind"] == "question")
+        question["topic"] = "库存核对"
+        project = definitions.assemble(self.store, draft, "grouped", "分组演练")
+        self.assertEqual(project["questions"][question["key"]]["topic"], "库存核对")
+        self.assertFalse(project.get("facts"))
+        self.assertFalse(project["docs"])
+
     def test_graph_reads_exact_trial_revision_and_keeps_old_cases_distinct(self):
         self.ready()
         s = self.view()

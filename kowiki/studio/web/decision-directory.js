@@ -70,7 +70,7 @@ export function decisionDirectory(current, objectId) {
       side = active?.upstream.includes(t.id) ? '前置' : active?.downstream.includes(t.id) ? '后续' : '';
     const name = duplicates.get(t.name) > 1 ? t.q?.question || t.key : '';
     return `<button class="dn-row" data-act="dnChoose" data-arg="${esc(t.key)}" data-type="decisions" data-id="${esc(t.key)}"
-     data-related="${!!linked(t)}" data-run="${state !== 'absent'}" aria-pressed="${t === active}"
+     data-related="${!!linked(t)}" ${running() ? `data-run="${state !== 'absent'}"` : ''} aria-pressed="${t === active}"
      title="${esc([t.name, t.q?.question, running() ? statusLabel[state] : ''].filter(Boolean).join(' · '))}">
      ${ic('target', 14)}<span>${esc(t.name)}${name ? `<small>${esc(name)}</small>` : ''}</span>
      ${running() ? `<small class="lp-status is-${state}">${statusLabel[state]}</small>` : side ? `<small class="dn-side">${side}</small>` : ''}</button>`;

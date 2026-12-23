@@ -21,9 +21,9 @@ import {
 } from './ui.js';
 import { showProjectVersion } from './version-workspace.js';
 import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
-import { atlas, afterAtlas, showAtlas, scopeSwitch, syncInstance } from './atlas.js';
+import { atlas, afterAtlas, showAtlas, syncInstance } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
-import { running, projection, taskFor } from './projection.js';
+import { enterGraphView, running, projection, taskFor, factText } from './projection.js';
 import { decisionDirectory, mountDirectory, manyTasks } from './decision-directory.js';
 import { questionContext } from './agent.js';
 import {
@@ -59,7 +59,6 @@ const palette = {
   action: ['#b44a65', '#ffeaf0', 'bolt', '动作'],
 };
 const names = () => Object.entries(flowData().nodes);
-const val = (v) => display(v.value) + (v.value == null ? '' : v.unit || '');
 const sources = () => Object.values(flowData().edges);
 function base() {
   const connections = new Map();
@@ -126,7 +125,7 @@ function related(selected, edges) {
   return { seen, routes };
 }
 function build() {
-  if (U.gMode === 'project') return instance(running());
+  if (U.gMode === 'project') return instance();
   if (running()) return observed();
   let { nodes, edges } = base();
   const used = new Set(edges.flatMap((e) => [e.a, e.b]));
@@ -257,6 +256,14 @@ function layout(map) {
     loc = new Map(nodes.map((n) => [n.id, n]));
   if (!nodes.length) return { ...map, loc, width: 800, height: 600, cols: [] };
   let cols = rank(nodes, edges);
+  // Pages are all sinks, even when one cites a later derived quantity.
+  // Keep them together in page order, outside the calculation columns.
+  const pages = nodes.filter((n) => n.type === 'deliver');
+  if (pages.length) {
+    cols = cols.map((col) => col.filter((n) => n.type !== 'deliver')).filter((col) => col.length);
+    cols.push(pages.sort((a, b) => a.page - b.page));
+    cols.forEach((col, i) => col.forEach((n) => (n.col = i)));
+  }
   if (cols.length === 1 && nodes.length > 5) {
     const size = Math.ceil(Math.sqrt(nodes.length * 0.72));
     cols = [];
@@ -278,7 +285,7 @@ function layout(map) {
           .map((e) => loc.get(pass % 2 ? e.a : e.b).order);
         n.bary = near.length ? near.reduce((a, b) => a + b) / near.length : n.order;
       }
-      col.sort((a, b) => a.bary - b.bary);
+      if (col !== pages) col.sort((a, b) => a.bary - b.bary);
     }
   }
   if (phone.matches) return portrait(map, cols, loc);
@@ -348,7 +355,10 @@ const labelFor = (n, mode, index, count) => {
           ? '业务判断'
           : '派生计算';
   if (count === 1) return n[0].type === 'decision' ? '决策点' : '对象';
-  if (n.some((x) => x.type === 'decision')) return index <= 1 ? '分析与决策' : '关联决策';
+  if (n.some((x) => x.type === 'decision')) {
+    if (index > 1 && n.some((x) => x.type !== 'decision')) return '输出与影响';
+    return index <= 1 ? '分析与决策' : '关联决策';
+  }
   if (!index) return '业务输入';
   if (index === count - 1) return '交付结果';
   return '执行结果';
@@ -400,20 +410,26 @@ function scene(m) {
           : '当前范围没有关联决策',
       project
         ? '可以选择其他有事实的对象，或在工作台补充数据。'
-        : '选择其他对象或模块，或在本体全景中查看对象的全部关系。',
+        : m.observed
+          ? '切回「决策逻辑」查看定义，或选择一项有记录的决策。'
+          : '选择其他对象或模块，或在本体全景中查看对象的全部关系。',
       project ? 'file' : 'flow'
     );
   }
   const links = m.edges.map((e, ix) => {
     const lit = m.routes.has(e),
-      up = m.observed ? e.input : e.b === U.gSelected || isAncestor(e.b, U.gSelected, m.edges);
+      up = m.observed
+        ? e.input
+        : U.gMode === 'project'
+          ? e.a.startsWith('doc:') || e.b === U.gSelected || e.b.startsWith('in:')
+          : e.b === U.gSelected || isAncestor(e.b, U.gSelected, m.edges);
     const kind = up ? 1 : 2;
     const active = lit ? kind : 0;
     const title = e.links.map((l) => linkName(l)).join(' · ');
     const clickable = e.links.length
       ? `data-act="gEdge" data-arg="${ix}" tabindex="0" role="button" aria-label="${esc(title)}"`
       : '';
-    return `<g ${clickable} class="g-edge e${active} ${lit ? 'lit' : ''}"><title>${esc(title)}</title>
+    return `<g ${clickable} data-from="${esc(e.a)}" data-to="${esc(e.b)}" class="g-edge e${active} ${lit ? 'lit' : ''}"><title>${esc(title)}</title>
    <path d="${e.d}" class="hit"/><path d="${e.d}" class="route" marker-end="url(#marker-${active})"/>
    ${lit ? `<path d="${e.d}" class="liquid"/>` : ''}</g>`;
   });
@@ -432,7 +448,7 @@ function isAncestor(id, selected, edges) {
 }
 
 const factrow = ([k, v]) =>
-  `<button class="fact-row" data-act="openFact" data-arg="${esc(k)}"><span>${esc(cut(v.label, 34))}</span><strong>${esc(cut(val(v), 44))}</strong>${ic('right', 13)}</button>`;
+  `<button class="fact-row" data-act="openFact" data-arg="${esc(k)}"><span>${esc(cut(v.label, 34))}</span><strong>${esc(cut(factText(v), 44))}</strong>${ic('right', 13)}</button>`;
 function neighbors(id, role) {
   const group = sources()
     .filter((l) => ['input', 'output'].includes(l.role))
@@ -463,6 +479,20 @@ function definitionList(id, o) {
 }
 const defButton = (type, key, label) =>
   `<button class="def-line" data-act="graphDefinition" data-arg="${esc(type + ':' + key)}">${esc(label)}${ic('right', 14)}</button>`;
+function instanceDetail(id, sources) {
+  const rows = caseFacts(id);
+  const keys = new Set(rows.map(([k]) => k));
+  const refs = Object.values(U.s.trace).filter((t) => t.path.some((k) => keys.has(k)));
+  const pages = new Set(refs.map((t) => t.page));
+  const inputs = U.gMap.nodes.filter((n) => n.id.startsWith('in:'));
+  return `<div class="g-values">
+    <h3>项目依据</h3><div class="actions">${sources || '<small>当前记录没有原件引用</small>'}</div>
+    ${inputs.map((n) => factrow([n.arg, U.s.facts[n.arg]])).join('')}
+    <h3>本次取值</h3>${rows.map(factrow).join('')}
+    ${taskFor(id) ? btn('openJudgment', '查看本次判断', 'flow', 'slim primary', id) : ''}
+    ${refs.length ? `<button class="affected" data-act="traceObject" data-arg="${esc(id)}"><span>${ic('flow', 16)} 稿件引用 · ${pages.size} 页 · ${refs.length} 个要素</span>${ic('arrow', 16)}</button>` : ''}
+  </div>`;
+}
 function detail() {
   if (U.gMap.observed) return observedDetails(U.gMap);
   if (U.gMode === 'project' && U.graphHost?.historical) return U.graphHost.historyDetail();
@@ -471,39 +501,17 @@ function detail() {
   if (!o || !U.gMap.nodes.length)
     return `${empty(o ? nameOf(id) : '没有选中的对象', U.gMode === 'project' ? '这里只展示当前修订中实际存在的记录。' : '输入和输出关系由本体显式声明。', 'cube')}<div class="actions">${btn('gMode', '返回本体全景', 'graph', 'slim', 'atlas')}</div>`;
   const n = U.gMap.nodes.find((n) => n.id === id);
-  if (U.gMode === 'project' && !running()) {
-    return `<div class="detail-heading">${pill('实例对应的定义', 'blue')}<h2>${esc(nameOf(id))}</h2><p>${esc(o.description || o.identity || '查看此实例引用的属性与关系。')}</p>
-    ${btn('gScope', U.graphHost ? '核对试做取值' : '核对本次取值', 'play', 'slim primary', 'run')}</div>
-    ${U.graphHost?.tools('objects', id) || ''}<div class="g-body">${definitionList(id, o)}<div class="actions">${neighbors(id, 'in')}${neighbors(id, 'out')}</div></div>`;
-  }
   const isDecision = decisionObject(id);
-  const related = U.gMode === 'project' ? caseFacts(id) : [],
-    own = new Set(related.map(([k]) => k));
-  const parents = new Set(related.flatMap(([, v]) => v.parents || []).filter((k) => !own.has(k)));
-  const children = Object.entries(U.s.facts).filter(
-    ([k, v]) => !own.has(k) && v.parents?.some((p) => own.has(p))
-  );
-  const affected = Object.values(U.s.trace).filter((t) => t.path.some((k) => own.has(k)));
-  const pages = new Set(affected.map((t) => t.page));
-  const methods = Object.entries(ag().methods).filter(([k, m]) => bindings(m).includes(id));
-  const why = Array.from(
-    new Set(
-      related
-        .filter(([k, v]) => ['decision', 'record', 'note', 'proposal', 'pending', 'mapping'].includes(v.kind))
-        .map(([k, v]) => (v.kind === 'note' ? v.value : v.logic))
-        .filter(Boolean)
-    )
-  );
-  const outputs = related.filter(([k, v]) => !['note', 'method'].includes(v.kind));
+  const project = U.gMode === 'project';
+  const methods = project ? [] : Object.entries(ag().methods).filter(([, m]) => bindings(m).includes(id));
   const stage = (n, title, data, c = '') =>
     `<section class="io-step ${c}"><div class="io-title"><i>${n}</i><b>${title}</b></div>${data}</section>`;
-  const project = U.gMode === 'project';
-  const inList = U.gMode === 'project' ? inputLinks(U.gMap) : neighbors(id, 'in'),
+  const inList = project ? inputLinks(U.gMap) : neighbors(id, 'in'),
     outList = project ? '' : neighbors(id, 'out');
   return `<div class="detail-heading">
  <div class="pushrow">${pill(palette[n?.type || 'object'][3], isDecision ? 'violet' : 'blue')}${btn('gMode', '本体全景', 'graph', 'link slim', 'atlas')}</div>
  <div class="pushrow"><h2>${esc(nameOf(id))}</h2>${U.s.controls?.[id] ? btn('trial', '试改条件', 'swap', 'slim', id) : ''}</div>
- ${o.description ? `<p>${esc(o.description)}</p>` : ''}
+ ${!project && o.description ? `<p>${esc(o.description)}</p>` : ''}
  ${
    U.gMode === 'project'
      ? `<p class="instance-note">${
@@ -513,41 +521,30 @@ function detail() {
              ' · r' +
              U.s.rev +
              '，可追溯到原表和试做稿。'
-           : '当前修订的证据与引用。切到「定义」可查看对象和关系。'
+           : '点原件核对输入位置，点稿件页面查看引用的要素。'
        }</p>`
      : ''
  }
  </div>${U.graphHost?.tools('objects', id) || ''}<div class="g-body">
  ${
-   isDecision
-     ? `<div class="io-flow">
- ${stage(
-   '1',
-   project ? '项目依据' : '输入',
-   `<div class="actions">${inList || (project ? '<small>当前记录没有原件引用</small>' : '<small>未声明输入关系</small>')}</div>${
-     project
-       ? Array.from(parents)
-           .filter((k) => U.s.facts[k])
-           .map((k) => factrow([k, U.s.facts[k]]))
-           .join('')
-       : ''
-   }`
- )}
+   project
+     ? instanceDetail(id, inList)
+     : isDecision
+       ? `<div class="io-flow">
+ ${stage('1', '输入', `<div class="actions">${inList || '<small>未声明输入关系</small>'}</div>`)}
  ${stage(
    '2',
    '判断依据',
-   `${project && why.length ? why.map((w) => (w.length > 108 ? `<details class="instance-logic"><summary>${esc(cut(w, 60))}</summary><p>${esc(w)}</p></details>` : `<p>${esc(w)}</p>`)).join('') : !methods.length && !o.functions?.length ? '<p>尚未声明函数或业务方法。</p>' : ''}
+   `${!methods.length && !o.functions?.length ? '<p>尚未声明函数或业务方法。</p>' : ''}
  ${methods.map(([k, v]) => `<button class="method-link" data-act="graphDefinition" data-arg="${esc('method:' + k)}">${ic('book', 15)}<span>${esc(cut(v.title, 34))} · v${esc(v.version)}</span>${ic('right', 14)}</button>`).join('')}
  ${(o.functions || []).map((k) => defButton('fn', k, ag().functions[k]?.label || k)).join('')}`,
    'logic'
  )}
- ${stage('3', '输出与影响', project ? outputs.map(factrow).join('') + children.map(factrow).join('') : `<div class="actions">${outList || '<small>未声明输出关系</small>'}</div>${(o.actions || []).map((k) => defButton('action', k, title(ag().actions[k], k))).join('')}`, 'out')}
- ${!project && !U.graphHost?.noRun ? btn('gScope', '查看本次判断与计算', 'play', 'slim primary', 'run') : ''}
+ ${stage('3', '输出与影响', `<div class="actions">${outList || '<small>未声明输出关系</small>'}</div>${(o.actions || []).map((k) => defButton('action', k, title(ag().actions[k], k))).join('')}`, 'out')}
  </div>`
-     : `<div class="g-values"><h3>${project ? '项目实例' : '关联定义'}</h3>${project ? related.map(factrow).join('') : ''}
+       : `<div class="g-values"><h3>关联定义</h3>
  <div class="actions">${inList}${outList}</div>${methods.map(([k, v]) => defButton('method', k, v.title)).join('')}</div>`
  }
- ${affected.length ? `<button class="affected" data-act="traceObject" data-arg="${esc(id)}"><span>${ic('flow', 16)} 影响 ${pages.size} 页 · ${affected.length} 个要素</span>${ic('arrow', 16)}</button>` : ''}
  ${project ? '' : definitionList(id, o)}
  ${U.graphHost ? '' : `<div class="actions">${isDecision ? btn('askObject', '访谈此决策', 'interview', 'slim', id) : ''}${btn('libraryObject', '相关知识', 'book', 'slim', id)}</div>`}
  </div>`;
@@ -641,6 +638,14 @@ function instanceOverview() {
     Object.keys(U.s.facts).length > 0
   );
 }
+function flowScope() {
+  if (U.gMode !== 'flow') return '';
+  const locked = U.graphHost?.noRun;
+  return `<div class="lp-scope" role="group" aria-label="决策流视角">
+    <button data-act="gScope" data-arg="definition" aria-pressed="${!running()}" title="查看声明的输入、判断依据和影响">决策逻辑</button>
+    <button data-act="gScope" data-arg="run" aria-pressed="${running()}" ${locked ? 'disabled title="完成本版试做后可查看本次判断"' : 'title="只查看有记录的输入、判断和计算结果"'}>${ic('play', 14)}本次判断</button>
+  </div>`;
+}
 export function graph() {
   if (!U.gMode) U.gMode = 'atlas';
   if (U.questionId && !questionTarget(U.questionId)) U.questionId = '';
@@ -668,7 +673,7 @@ export function graph() {
   const intro =
     U.gMode === 'flow'
       ? running()
-        ? '按记录回看输入值、计算和判断结果'
+        ? '按记录回看实际输入、计算和判断结果'
         : '沿箭头追踪前置判断和下游影响'
       : project
         ? '核对本次取值、原始依据和稿件引用'
@@ -676,7 +681,7 @@ export function graph() {
   const heading = U.graphHost
     ? U.graphHost.toolbar(modes)
     : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 类对象　' + Object.keys(g.links).length + ' 条关系　' + projection().tasks.size + ' 项决策'}</p></div>
- <div class="actions">${modes} ${project && layered ? pill('当前修订 r' + U.s.rev, 'green') : scopeSwitch()}${btn('gModules', '项目选版', 'stack')}</div></div>`;
+ <div class="actions">${modes} ${project ? pill('当前修订 r' + U.s.rev, 'green') : ''}${btn('gModules', '项目选版', 'stack')}</div></div>`;
   return `${heading}
  ${questionContext()}
  ${
@@ -685,13 +690,13 @@ export function graph() {
      : `<section class="graph-grid ${dir?.panel ? 'with-decisions' : ''} ${m.portrait ? 'portrait' : ''}">
  ${dir?.panel || ''}<div class="g-canvas card"><div class="g-tools">${dir?.toggle || ''}
  ${instanceOverview() ? btn('gEvidenceMap', '返回实例图谱', 'back', 'slim') : ''}
- ${U.graphHost ? (project ? U.graphHost.casePicker() : scopeSwitch()) : ''}
+ ${project ? U.graphHost?.casePicker() || '' : flowScope()}
  ${
    project
      ? projectTools()
      : m.observed
        ? observedTools(m)
-       : `<div class="g-search-wrap">${search('graph-query', '查找对象、属性或业务方法')}<div class="matches" hidden></div></div>
+       : `<div class="g-search-wrap">${search('graph-query', '搜索定义')}<div class="matches" hidden></div></div>
  <select id="gModule" aria-label="按本体模块筛选">${opts([['', '全部模块'], ...Object.entries(g.modules).map(([k, v]) => [k, (g.selection?.ontology?.modules[k]?.name || k) + ' · ' + v])], U.gLayer)}</select>
  ${tabbar(
    'gFlowRange',
@@ -702,10 +707,10 @@ export function graph() {
    ],
    m.range
  )}`
- }${project && U.graphHost ? scopeSwitch() : ''}</div>
- <div class="graph-stage">${scene(m)}${flowLocator(m)}
- ${m.nodes.length ? `<div class="zoom-group">${ico('gZoom', 'minus', '缩小', '0.84')}<button data-act="gReset" aria-label="恢复适应大小" id="zoom-state">100%</button>${ico('gZoom', 'add', '放大', '1.2')}${ico('gReset', 'zoom', '适应窗口')}</div>` : ''}</div>
- <div class="g-caption">${project ? (U.graphHost?.historical ? '<span class="enter">原始文件</span><span class="leave">已关联摘录</span>' : '<span class="enter">项目依据</span><span class="leave">结果与引用</span>') : m.observed ? '<span class="enter">项目事实</span><span class="leave">关联结果</span>' : '<span class="enter">上游输入</span><span class="dec">决策事项</span><span class="leave">下游影响</span>'}<div class="push"></div><small>${m.nodes.length} 个节点 · 滚轮缩放，拖动平移</small></div></div>
+ }</div>
+ <div class="graph-stage">${scene(m)}${flowLocator(m)}</div>
+ <div class="g-caption">${project ? (U.graphHost?.historical ? '<span class="enter">原始文件</span><span class="leave">已关联摘录</span>' : '<span class="enter">项目依据</span><span class="leave">结果与引用</span>') : m.observed ? '<span class="enter">项目事实</span><span class="leave">关联结果</span>' : '<span class="enter">上游输入</span><span class="dec">决策事项</span><span class="leave">下游影响</span>'}<div class="push"></div><small title="滚轮缩放，拖动平移">${m.nodes.length} 个节点</small>
+ ${m.nodes.length ? `<div class="zoom-group">${ico('gZoom', 'minus', '缩小', '0.84')}<button data-act="gReset" aria-label="恢复适应大小" id="zoom-state">100%</button>${ico('gZoom', 'add', '放大', '1.2')}${ico('gReset', 'zoom', '适应窗口')}</div>` : ''}</div></div>
  <aside class="g-detail card scroll" data-scroll="g-${U.gMode}-${esc(U.gSelected)}">${detail()}</aside></section>`
  }`;
 }
@@ -763,7 +768,9 @@ function centerSelection() {
   const m = U.gMap;
   if (U.gMode !== 'flow' || U.gTransform || m.portrait) return;
   const z = 0.94 / svgScale();
-  if (z < 1.12) return;
+  // Keep short chains fully visible at desktop size, including the final
+  // result. Only magnify when the fitted graph would be hard to read.
+  if (z < 1.12 || ((m.observed || m.range === 'direct') && z < 1.55)) return;
   const focus =
     m.loc.get(U.gSelected) ||
     m.nodes.find((n) => n.type === 'decision') ||
@@ -863,52 +870,48 @@ function change(k, v) {
   U.render();
 }
 
-function show(mode, id, question = '') {
+function show(mode, id, question = '', scope = 'definition') {
   if (!['atlas', 'flow', 'project'].includes(mode)) return;
-  U.gEvidenceMap = false;
-  if (mode === 'project') U.gScope = 'run';
-  else if (U.gMode === 'project' && mode === 'atlas') U.gScope = 'definition';
+  if (U.graphHost) return U.graphHost.mode(mode, id, question, scope);
   if (mode === 'atlas') return showAtlas(id, question);
+  enterGraphView(mode, scope);
   U.gSelected = id;
-  if (mode === 'flow' && (U.gMode !== mode || question)) U.gFlowRange = null;
-  U.gMode = mode;
-  U.gLayer = '';
-  U.gTransform = null;
+  if (question) U.gFlowRange = null;
   U.gFocus = mode === 'flow' && Boolean(question || decisionObject(id));
   U.questionId = question;
-  if (U.atlas) U.atlas.big = false;
-  navigate('graph');
+  return navigate('graph');
 }
-function locateQuestion(id, mode) {
+function locateQuestion(id, mode, scope) {
   const target = questionTarget(id);
   if (!target) return;
   U.agentReturn = id;
   U.atlas = null;
-  show(mode, target, id);
+  return show(mode, target, id, scope);
 }
 act({
-  locateQuestion: (id, mode) => (id ? locateQuestion(id, mode) : locateQuestion(U.questionId, U.gMode)),
-  exitQuestion: () => show(U.gMode, U.gSelected),
+  locateQuestion: (id, mode) =>
+    id ? locateQuestion(id, mode) : locateQuestion(U.questionId, U.gMode, U.gFlowScope),
+  exitQuestion: () => show(U.gMode, U.gSelected, '', U.gFlowScope),
   gScope: (scope) => {
+    if (U.gMode !== 'flow') return;
     if (!['definition', 'run'].includes(scope) || (scope === 'run' && U.graphHost?.noRun)) return;
-    if (U.gScope === scope) return;
-    U.gScope = scope;
+    if (U.gFlowScope === scope) return;
+    U.gFlowScope = scope;
     U.gTransform = null;
-    if (U.gMode === 'flow' && scope === 'run') U.gLayer = '';
+    if (scope === 'run') U.gLayer = '';
     U.render();
   },
   gEvidenceMap: () => {
     if (!instanceOverview()) return;
     U.gEvidenceMap = !U.gEvidenceMap;
-    U.gScope = 'run';
     U.gTransform = null;
     if (U.atlas) U.atlas.big = false;
     U.render();
   },
   gMode: (mode) => {
-    if (U.graphHost) return U.graphHost.mode(mode);
+    if (U.gMode === mode) return;
     const target = questionTarget(U.questionId);
-    show(mode, target || U.gSelected, target ? U.questionId : '');
+    return show(mode, target || U.gSelected, target ? U.questionId : '');
   },
   gPick: (id) => {
     if (!subject(id)) return;
@@ -926,6 +929,7 @@ act({
   },
   openObject: (id) => showAtlas(id),
   openFlow: (id) => show('flow', id, U.questionId && questionTarget(U.questionId) === id ? U.questionId : ''),
+  openJudgment: (id) => show('flow', id, questionTarget(U.questionId) === id ? U.questionId : '', 'run'),
   gEdge: edgeDetail,
   graphDefinition: graphDef,
   gFlowRange: (range) => {

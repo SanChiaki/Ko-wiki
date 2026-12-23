@@ -89,12 +89,9 @@ export function objectCard(k, p, task, pressed) {
     effect = task?.writes.includes(k);
   const usage = read && effect ? '读取与影响' : read ? '决策输入' : effect ? '影响对象' : '';
   const values = rows.filter(([, v]) => !['method', 'note'].includes(v.kind));
-  const caption = values.map(
-    ([, f]) =>
-      f.label +
-      ' ' +
-      (f.pending || f.conflict ? statusLabel[f.conflict ? 'conflict' : 'missing'] : factText(f))
-  );
+  const reading = (f) =>
+    f.pending || f.conflict ? statusLabel[f.conflict ? 'conflict' : 'missing'] : factText(f);
+  const caption = values.map(([, f]) => f.label + ' ' + reading(f));
   const scopes = new Set(values.map(([, v]) => JSON.stringify(v.scope)).filter(Boolean));
   const current = scopes.size > 1 ? scopes.size + ' 个范围 · ' + values.length + ' 项记录' : caption[0];
   const hint = running()
@@ -105,13 +102,18 @@ export function objectCard(k, p, task, pressed) {
     .join(' · ');
   const roomy = w >= 143,
     start = roomy ? 50 : 12;
+  const limit = (w - start - 8) / 12;
+  // On a compact instance card preserve the value and unit. The full field
+  // name remains available in the tooltip and the accessible label.
+  const value = running() && values.length && scopes.size <= 1 ? reading(values[0][1]) : '';
+  const subtitle = value && fit(hint, limit) !== hint ? value : hint;
   const tone = running() && ['manual', 'missing', 'conflict'].includes(state);
   return `<g class="at-node lp-object ob-card band-${p.band}" data-type="objects" data-id="${esc(k)}" data-act="atPick" data-arg="${esc(k)}" role="button" tabindex="0" transform="translate(${p.x} ${p.y})" aria-pressed="${pressed}" aria-label="${esc('对象 · ' + summary)}">
  <title>${esc(summary)}</title><g transform="translate(${-w / 2} ${-h / 2})">
  <rect class="core" width="${w}" height="${h}" rx="10"/>
  ${roomy ? `<rect class="ob-icon" x="11" y="13" width="32" height="32" rx="8"/>${symbol(['cube', 'form', 'layout', 'file'][p.band], 18, 18, 20)}` : ''}
  <text class="ob-name" x="${start}" y="24">${esc(fit(name, (w - start - 8) / 14))}</text>
- <text class="ob-props" x="${start}" y="44">${esc(fit(hint, (w - start - 8) / 12))}</text>
+ <text class="ob-props" x="${start}" y="44">${esc(fit(subtitle, limit))}</text>
  ${tone ? `<circle cx="${w - 3}" cy="3" r="5" class="lp-dot is-${state}"/>` : ''}
  </g></g>`;
 }

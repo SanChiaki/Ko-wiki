@@ -36,8 +36,13 @@
   padding: 6px 11px;
   border-radius: 6px;
 }
-.lp-scope button:hover {
+.lp-scope button:enabled:hover {
   background: #f5f7fb;
+}
+.lp-scope button:disabled {
+  color: #7d899e;
+  cursor: not-allowed;
+  background: #f6f7fa;
 }
 .lp-scope [aria-pressed='true'] {
   background: #eaf1ff;
@@ -132,11 +137,12 @@
   padding: 0 12px;
   gap: 7px;
 }
-.at-bar .lp-scope {
-  border: 0;
+.g-tools .lp-scope {
+  flex: none;
 }
-.at-bar .lp-scope button {
-  padding-block: 4px;
+.g-tools .lp-scope button {
+  padding: 5px 8px;
+  font-size: 12px;
 }
 .atlas .at-stage {
   min-height: 0;

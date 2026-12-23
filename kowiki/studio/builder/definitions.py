@@ -380,6 +380,9 @@ def assemble(store, s, pid, name):
         if kind == "question":
             q = p["questions"].setdefault(key, {})
             q.update(question=title, acceptance=body, object=target)
+            # Keep the directory grouping of imported questions when compiling a draft or trial.
+            if card.get("topic"):
+                q["topic"] = card["topic"]
             if objects[target].get("role") == "decision":
                 q["decision"] = objects[target]["label"]
             else:

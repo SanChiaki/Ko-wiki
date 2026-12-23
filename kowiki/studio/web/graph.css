@@ -70,6 +70,8 @@
   color: var(--primary);
 }
 .g-caption {
+  padding-block: 6px;
+  flex: none;
   border-bottom: none;
   border-top: 1px solid var(--line2);
   gap: 16px;
@@ -231,10 +233,8 @@
   }
 }
 .zoom-group {
-  position: absolute;
-  bottom: 14px;
-  left: 16px;
   display: flex;
+  flex: none;
   align-items: center;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -395,7 +395,9 @@ button.def-line:hover {
   padding: 11px 12px;
   margin: 0 0 15px;
 }
-.g-values + .affected {
+.g-values > .fact-row + h3,
+.g-values > .btn,
+.g-values > .affected {
   margin-top: 12px;
 }
 .affected:hover {
@@ -492,10 +494,6 @@ button.def-line:hover {
   }
   .g-tools {
     flex-wrap: wrap;
-  }
-  .zoom-group {
-    bottom: 6px;
-    left: 8px;
   }
   .g-tools .btn {
     padding-inline: 7px;
@@ -643,10 +641,6 @@ button.def-line:hover {
   }
   .portrait #graph-svg.magnified {
     touch-action: none;
-  }
-  .portrait .zoom-group {
-    left: auto;
-    right: 8px;
   }
   .portrait .col-name {
     paint-order: stroke;

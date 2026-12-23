@@ -138,7 +138,7 @@ function resetView() {
     gEvidenceMap: false,
     gDirectory: null,
     gFlowRange: null,
-    gScope: 'definition',
+    gFlowScope: 'definition',
     gTransform: null,
     gLayer: '',
     report: null,

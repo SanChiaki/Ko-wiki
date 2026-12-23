@@ -122,7 +122,7 @@ async function main() {
   const tabs = () => page.locator('.titlebar [data-act=gMode]').allTextContents();
   const shelves = () =>
     page.locator('.lp-entry').evaluateAll((nodes) => [...new Set(nodes.map((n) => n.dataset.type))]);
-  const scope = (arg) => page.locator('.titlebar [data-act=gScope][data-arg="' + arg + '"]').click();
+  const scope = (arg) => page.locator('.g-tools [data-act=gScope][data-arg="' + arg + '"]').click();
   await page.locator('button.proj').filter({ hasText: '盘点复核' }).waitFor();
   await nav('agent');
   assert.equal(await page.locator('.agent-question').count(), 1);
@@ -176,12 +176,18 @@ async function main() {
   assert.equal(await page.locator('.ob-checks').count(), 0);
   assert.deepEqual(await shelves(), ['functions', 'actions']);
   assert.equal(await page.locator('.lp-entry[data-type=methods]').count(), 0);
-  await click('gMode', 'project');
+  assert.equal(await page.locator('[data-act=gScope], [data-act=atRun]').count(), 0);
+  await click('atWide');
+  assert.equal(await page.locator('.atlas.is-wide [data-act=gScope]').count(), 0);
+  await click('atWide');
+  await click('atProject');
+  assert.equal(await page.locator('[data-act=gScope]').count(), 0);
   assert.match(await page.locator('.ob-lens .ob-reason').textContent(), /建议复盘/);
   assert.equal(await page.locator('.lp-wires .read').count(), 1);
   assert.equal(await page.locator('.lp-wires .effect').count(), 0);
   await click('gEvidenceMap');
   assert.equal(await page.locator('#gCase').inputValue(), 'inventory.Recount');
+  assert.equal(await page.locator('[data-act=gScope]').count(), 0);
   await click('gEvidenceMap');
   assert.equal(await atNode('inventory.review').getAttribute('aria-pressed'), 'true');
   await click('gMode', 'atlas');
@@ -193,7 +199,16 @@ async function main() {
   await click('gMode', 'flow');
   await page.locator('.g-node.sel').waitFor();
   assert.doesNotMatch(await page.locator('.io-flow').innerText(), /建议复盘/);
+  assert.deepEqual(await page.locator('[data-act=gScope]').allTextContents(), ['决策逻辑', '本次判断']);
   await scope('run');
+  assert.match(await page.locator('.lp-results').innerText(), /建议复盘/);
+  await click('gMode', 'atlas');
+  assert.equal(await page.locator('[data-act=gScope], .lp-results, .lp-dot').count(), 0);
+  assert.match(await detail(), /绝对差额超过允许差额时建议复盘/);
+  assert.doesNotMatch(await detail(), /本次结果|输入与出处|稿件引用/);
+  await click('gMode', 'project');
+  await click('openJudgment');
+  assert.equal(await page.locator('[data-act=gScope][data-arg=run]').getAttribute('aria-pressed'), 'true');
   assert.match(await page.locator('.lp-results').innerText(), /建议复盘/);
   await scope('definition');
   await nav('report');
@@ -303,7 +318,7 @@ db.create(s)
   await click('gMode', 'flow');
   assert.match(await page.locator('.graph-stage').innerText(), /没有关联决策/);
   await click('gMode', 'project');
-  await scope('run');
+  assert.equal(await page.locator('[data-act=gScope]').count(), 0);
   assert.match(await page.locator('.graph-stage').innerText(), /甲/);
   assert.doesNotMatch(await page.locator('.graph-stage').innerText(), /乙/);
   await click('returnAgent');
@@ -409,14 +424,16 @@ db.create(s)
       })
     );
   }
-  await scope('run');
+  assert.equal(await page.locator('[data-act=gScope], .lp-results').count(), 0);
+  await click('gMode', 'project');
   assert.match(await detail(), /待评审/);
   assert.match(await detail(), /工作稿未引用/);
-  assert.equal(await page.locator('.at-connector .at-line').getAttribute('marker-end'), 'url(#lp-link)');
+  assert.equal(await page.locator('.at-connector').count(), 0);
   assert.equal(await page.locator('.lp-wires .read').count(), 0);
   await click('atFocus');
-  assert.deepEqual(await countTypes(), [2, 1, 1, 0]);
-  await scope('definition');
+  // A declared link and function do not prove that either was used.
+  assert.deepEqual(await countTypes(), [2, 0, 0, 0]);
+  await click('gMode', 'atlas');
   await click('gMode', 'flow');
   assert.equal(await act('gFlowRange', 'direct').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.g-node').count(), 2);
@@ -429,7 +446,7 @@ db.create(s)
   // Sharing an object must not silently select the first question. A
   // decision without a question also keeps its scope when opening a function.
   await page.locator('.ob-back').click();
-  await scope('definition');
+  assert.equal(await page.locator('[data-act=gScope]').count(), 0);
   await page.evaluate(async () => {
     const { U } = await import('/ui.js');
     const s = structuredClone(U.s);
