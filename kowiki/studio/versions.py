@@ -35,12 +35,12 @@ def changes(old, new):
             desc = (b or a).get("description") or (b or a).get("statement") or ""
             result.append({"title": op + what + " · " + owner + str(label), "description": desc})
 
-    compare(old.get("objects", {}), new.get("objects", {}), "对象类型", properties=True)
+    compare(old.get("objects", {}), new.get("objects", {}), "对象", properties=True)
 
     def rows(m, key):
         return {str(x.get("id") or x.get("name") or i): x for i, x in enumerate(m.get(key, []))}
 
-    for key, label in (("functions", "函数"), ("actions", "操作类型"), ("links", "链接类型")):
+    for key, label in (("functions", "函数"), ("actions", "动作"), ("links", "链接")):
         compare(rows(old, key), rows(new, key), label)
     if old.get("imports") != new.get("imports"):
         result.append({"title": "更新依赖模块版本", "description": ""})
@@ -70,7 +70,7 @@ def _agent_changes(before, after):
         ("goal", "交付目标"),
         ("guidance", "适用说明"),
         ("dependencies", "决策依赖"),
-        ("decisionBindings", "决策与函数、操作类型的绑定"),
+        ("decisionBindings", "决策与函数、动作的绑定"),
     ):
         if before.get(field) != after.get(field):
             updates.append("调整" + label)

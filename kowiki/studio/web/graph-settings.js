@@ -22,11 +22,12 @@ export function settings() {
       sel.lock,
     ]);
   if (memo?.key === key) return memo;
-  let plain = false;
+  // Only an explicit preference in this tab turns on role bands.
+  let plain = true;
   const placements = new Map();
   try {
     const value = JSON.parse(sessionStorage.getItem(key));
-    plain = value?.plain === true;
+    plain = value?.plain !== false;
     for (const [id, band] of value?.placements || [])
       if (object(id) && Number.isInteger(band) && band >= 0 && band < 4) placements.set(id, band);
   } catch {
@@ -47,7 +48,7 @@ function refresh() {
 }
 export function layerButton() {
   const { plain, placements } = settings();
-  return `<button class="ob-option" data-act="atLayers" aria-pressed="${!plain}" title="${plain ? '按数据角色分层' : '关闭分层，按对象类型间的链接排布'}">${ic('stack', 15)}分层展示${!plain && placements.size ? `<small>· 已调整</small>` : ''}</button>`;
+  return `<button class="ob-option" data-act="atLayers" aria-pressed="${!plain}" title="${plain ? '按数据角色分层' : '关闭分层，按对象间的链接排布'}">${ic('stack', 15)}分层展示${!plain && placements.size ? `<small>· 已调整</small>` : ''}</button>`;
 }
 export function placement(id) {
   const { plain, placements } = settings();

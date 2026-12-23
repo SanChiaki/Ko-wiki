@@ -25,7 +25,7 @@ from . import study
 
 CAUSES = {
     "data": "取数与单位",
-    "ontology": "对象类型与链接类型",
+    "ontology": "对象与链接",
     "method": "函数逻辑",
     "function": "函数实现",
     "tool": "工具与接口",
@@ -417,7 +417,7 @@ def probe_template(p):
         )
     graph, agent = model.definition_views(p)
     for tag, values in (
-        ("对象类型", graph["objects"]),
+        ("对象", graph["objects"]),
         ("决策事项", agent["decisions"]),
         ("问题", agent["questions"]),
         ("结果", result_fields),

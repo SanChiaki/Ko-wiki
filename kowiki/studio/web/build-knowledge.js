@@ -436,16 +436,16 @@ function fields(kind, r = {}) {
       guidance: '适用边界和例外',
       relation: '链接说明',
       dependency: '依赖说明',
-      action: '操作目的及影响',
+      action: '动作目的及影响',
       function: '函数逻辑、适用条件与例外',
     }[kind] || '业务含义';
   const isObj = ['object', 'decision'].includes(kind);
   const target =
     kind === 'relation'
-      ? '终点对象类型'
+      ? '终点对象'
       : kind === 'dependency'
-        ? '关联对象类型或决策'
-        : '适用对象类型或决策';
+        ? '关联对象或决策'
+        : '适用对象或决策';
   const endpoints =
     kind === 'relation'
       ? (key, label, selected) =>
@@ -463,7 +463,7 @@ function fields(kind, r = {}) {
     (kind === 'function' && !r.id
       ? select(
           'functionKind',
-          '函数逻辑类型',
+          '函数用途',
           [
             ['logic', '判断'],
             ['check', '校验'],
@@ -474,7 +474,7 @@ function fields(kind, r = {}) {
       : '') +
     (kind === 'relation' ? hidden('objectLink', 'yes') : '') +
     (['relation', 'dependency'].includes(kind)
-      ? endpoints('start', kind === 'relation' ? '起点对象类型' : '起点对象类型或决策', r.start) +
+      ? endpoints('start', kind === 'relation' ? '起点对象' : '起点对象或决策', r.start) +
         select(
           'role',
           '用途',
@@ -509,7 +509,7 @@ function fields(kind, r = {}) {
             )) +
         `<div class="headrow"><h3>${kind === 'decision' ? '结果字段' : '属性'}</h3>${small('prop-add', kind === 'decision' ? '增加结果字段' : '增加属性', '', 'add')}</div><div id="prop-list">${(r.properties || []).map(propRow).join('')}</div><small>锁图标表示交付组件已绑定该字段的类型与单位。</small>`
       : '') +
-    (kind === 'action' && !r.key ? input('output', '操作产出', '', '本次产生的结果名称') : '') +
+    (kind === 'action' && !r.key ? input('output', '动作产出', '', '本次产生的结果名称') : '') +
     (['function', 'action'].includes(kind)
       ? notice('这里只提交定义。文本可供模型参考，实际执行由已登记的实现负责。', 'amber')
       : '')
@@ -522,7 +522,7 @@ function edit({ item, hint, issue, kind } = {}) {
   const seed = r || { title: h?.title, body: h?.body, functionKind: h?.functionKind };
   const selectType = r
     ? hidden('kind', kind)
-    : select('kind', '定义类型', Object.entries(B.index.types), kind);
+    : select('kind', '定义类别', Object.entries(B.index.types), kind);
   modal(
     r ? '修改' + kindName(kind) : '提炼为可复用定义',
     form(
@@ -646,7 +646,7 @@ function dora(target = '', issue = '', session = '') {
     ['D', '要做出哪个判断？', '哪些情形会改变结论？'],
     ['O', '要看哪些对象和证据？', '所用资料、字段、范围、单位和可信条件。'],
     ['R', '如何权衡，有哪些例外？', '对照正例和反例，说明信息缺失时如何处理。'],
-    ['A', '判断会影响哪些输出或操作？', '指出受影响的交付内容、下游工作或需要的补证。'],
+    ['A', '判断会影响哪些输出或动作？', '指出受影响的交付内容、下游工作或需要的补证。'],
   ];
   modal(
     'DORA 专家访谈',

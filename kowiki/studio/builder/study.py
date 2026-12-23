@@ -14,11 +14,11 @@ from ..store import encode, now, short, uid
 from . import materials as docs
 
 TYPES = {
-    "object": "对象类型",
+    "object": "对象",
     "decision": "决策事项",
-    "relation": "链接类型",
+    "relation": "链接",
     "function": "函数",
-    "action": "操作类型",
+    "action": "动作",
     "question": "业务问题",
     "guidance": "适用约束",
 }

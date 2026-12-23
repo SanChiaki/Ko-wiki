@@ -123,7 +123,7 @@ def _proposal(row, *, legacy=False):
         + a["O"]
         + "\n\n判断条件、取舍与例外\n\n"
         + a["R"]
-        + ("\n\n输出与后续动作\n\n" if legacy else "\n\n输出与后续操作\n\n")
+        + ("\n\n输出与后续操作\n\n" if legacy else "\n\n输出与后续动作\n\n")
         + a["A"],
     }
     if row.get("simulation_only"):
@@ -290,7 +290,7 @@ def update(store, s, body, actor):
                     "决策　" + a["D"],
                     "核对对象　" + a["O"],
                     "判断与例外　" + a["R"],
-                    "后续操作　" + a["A"],
+                    "后续动作　" + a["A"],
                     "接受条件　" + row["accept"],
                 ]
             )

@@ -52,11 +52,11 @@ phone.addEventListener('change', () => {
 const palette = {
   source: ['#2365a8', '#ebf5ff', 'file', '项目原件'],
   decision: ['#6a46d2', '#f2edff', 'target', '决策'],
-  object: ['#2760d7', '#e9f1ff', 'cube', '对象类型'],
+  object: ['#2760d7', '#e9f1ff', 'cube', words.object],
   result: ['#007e74', '#def7f0', 'stack', '工程结果'],
   deliver: ['#12716b', '#d9f4ee', 'ppt', '交付件'],
-  fn: ['#a15915', '#fff2da', 'fn', '函数'],
-  action: ['#b44a65', '#ffeaf0', 'bolt', '操作类型'],
+  fn: ['#a15915', '#fff2da', 'fn', words.function],
+  action: ['#b44a65', '#ffeaf0', 'bolt', words.action],
 };
 const names = () => Object.entries(flowData().nodes);
 const sources = () => Object.values(flowData().edges);
@@ -83,7 +83,7 @@ function base() {
     const cnt = Object.keys(o.properties || o.results || {}).length;
     const declarations = [
       o.functions?.length && o.functions.length + ' 个函数',
-      o.actions?.length && o.actions.length + ' 种操作',
+      o.actions?.length && o.actions.length + ' 个动作',
     ]
       .filter(Boolean)
       .join(' · ');
@@ -475,7 +475,7 @@ function definitionList(id, o) {
  ${block(o.results ? '结果字段' : '属性', props, ([k, v]) => `<div class="def-line"><div><b>${esc(v.label || k)}</b><small>${esc(k)}</small></div>${pill([types[v.type] || v.type, v.unit, v.required ? '必填' : ''].filter(Boolean).join(' · '))}</div>`)}
  ${block(o.results ? '决策依赖' : words.link, relationships, (l) => `<button class="def-line" data-act="gPick" data-arg="${esc(l.from === id ? l.to : l.from)}"><div><b>${esc(nameOf(l.from === id ? l.to : l.from))}</b><small>${esc(linkName(l))} · ${l.role === 'input' ? '输入' : l.role === 'output' ? '输出' : '关联'}</small></div>${ic('right', 14)}</button>`)}
  ${block('函数', functions, (k) => defButton('fn', k, g.functions[k]?.label || k))}
- ${block('操作类型', actions, (k) => defButton('action', k, g.actions[k]?.does || k))}
+ ${block('动作', actions, (k) => defButton('action', k, g.actions[k]?.does || k))}
  </div>`;
 }
 const defButton = (type, key, label) =>
@@ -543,7 +543,7 @@ function detail() {
      .join('') || '<p>尚未声明函数。</p>',
    'logic'
  )}
- ${stage('3', '输出与影响', `<div class="actions">${outList || '<small>未声明输出依赖</small>'}</div>${o.actions?.length ? '<h4>操作类型</h4>' + o.actions.map((k) => defButton('action', k, title(ag().actions[k], k))).join('') : ''}`, 'out')}
+ ${stage('3', '输出与影响', `<div class="actions">${outList || '<small>未声明输出依赖</small>'}</div>${o.actions?.length ? '<h4>动作</h4>' + o.actions.map((k) => defButton('action', k, title(ag().actions[k], k))).join('') : ''}`, 'out')}
  </div>`
        : `<div class="g-values"><h3>关联定义</h3>
  <div class="actions">${inList}${outList}</div></div>`
@@ -561,7 +561,7 @@ function graphDef(arg) {
   const fields = {
     returns: '结果定义',
     reads: '读取属性',
-    does: '操作内容',
+    does: '动作内容',
     criteria: '校验函数',
     ...(t === 'action' ? { applies_when: '适用条件', exceptions: '例外' } : {}),
     uses: '使用',
@@ -680,7 +680,7 @@ export function graph() {
         : '';
   const heading = U.graphHost
     ? U.graphHost.toolbar(modes)
-    : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 个对象类型　' + Object.keys(g.links).length + ' 个链接类型　' + Object.keys(g.functions).length + ' 个函数　' + Object.keys(g.actions).length + ' 个操作类型　' + projection().tasks.size + ' 项决策'}</p></div>
+    : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 个对象　' + Object.keys(g.links).length + ' 条链接　' + Object.keys(g.functions).length + ' 个函数　' + Object.keys(g.actions).length + ' 个动作　' + projection().tasks.size + ' 项决策'}</p></div>
  <div class="actions">${modes} ${project ? pill('当前修订 r' + U.s.rev, 'green') : ''}${btn('gModules', '项目选版', 'stack')}</div></div>`;
   return `${heading}
  ${questionContext()}

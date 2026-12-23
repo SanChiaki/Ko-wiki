@@ -630,6 +630,31 @@ class TestFlash(Workspace):
             with self.assertRaises(ValueError):
                 dsh._events(bad)
 
+    def test_interview_action_heading_preserves_previously_submitted_text(self):
+        from kowiki.sources import fingerprint
+        from kowiki.studio import interviews
+
+        self.make()
+        tid = self.invoke("start", object="inventory.Recount")["conversations"][0]["id"]
+        answers = {"D": "是否暂缓？", "O": "来源与范围", "R": "检查差异", "A": "保留待定"}
+        for key, answer in answers.items():
+            self.invoke("answer", id=tid, step=key, answer=answer)
+        self.invoke("submit", id=tid, confirmed=answers, accept="复核差异及处理依据")
+        row = self.s["conversations"][0]
+        self.assertIn("输出与后续动作", row["proposal"])
+        for heading in ("输出与后续动作", "输出与后续操作"):
+            with self.subTest(heading=heading):
+                workspace = deepcopy(self.s)
+                draft = workspace["conversations"][0]
+                if heading == "输出与后续操作":
+                    # The complete signed-off document also contains a revision of the original card.
+                    draft["card"], draft["proposal"] = interviews._proposal(draft, legacy=True)
+                    draft["digest"] = fingerprint([draft["proposal"], draft["base"]])
+                review = dict(op="approve", id=tid, digest=draft["digest"], checked=True, comment="已核对")
+                interviews.update(self.db, workspace, review, self.reviewer)
+                self.assertIn(heading, workspace["releases"][-1]["method"]["body"])
+                self.assertEqual(draft["digest"], review["digest"])
+
     def test_simulated_private_interview_cannot_become_a_release(self):
         self.make(demo=False)
         thread = self.invoke("start", object="inventory.Recount", simulation_only=True)["conversations"][0]

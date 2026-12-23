@@ -146,7 +146,7 @@ function tools(type, key) {
   let buttons = '';
   if (any) {
     buttons += `<div class="map-count"><b>${marks}</b> 项已核对</div>
-    <small>${s.mode === 'grow' ? '这是归纳出的候选。选中判断可查原文和访谈，修改须经独立复核。' : s.gates.steps[2].done ? '本版已确认。' : '选中对象类型、链接类型、函数或操作类型，核对依据或提交修改。单项标记用于分工，整版确认在上方完成。'}</small>`;
+    <small>${s.mode === 'grow' ? '这是归纳出的候选。选中判断可查原文和访谈，修改须经独立复核。' : s.gates.steps[2].done ? '本版已确认。' : '选中对象、链接、函数或动作，核对依据或提交修改。单项标记用于分工，整版确认在上方完成。'}</small>`;
     if (!readOnly) buttons += small('map-add', '新增定义', '', 'add');
     buttons += small('gModules', '组件与版本', '', 'stack');
   } else {

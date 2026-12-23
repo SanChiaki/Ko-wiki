@@ -519,7 +519,7 @@ function setupRun() {
   ${k === 'rubric' || (k === 'probes' && U.s.extension.samples) ? btn('sample', '样表', 'download', 'link slim', k) : ''}${v ? ico('downloadDoc', 'file', '下载当前对照', v.ref) : ''}${btn('upload', v ? '换一版' : '导入', 'upload', 'slim', k)}</div>`;
    })
    .join('')}</div>
- <div class="pushrow"><small>要在同一页交代条件、操作和结果，可用同页组定位。</small>${U.s.extension.samples ? btn('sample', '同页组样表', 'download', 'slim', 'scenes') : ''}</div>
+ <div class="pushrow"><small>要在同一页交代条件、动作和结果，可用同页组定位。</small>${U.s.extension.samples ? btn('sample', '同页组样表', 'download', 'slim', 'scenes') : ''}</div>
  <div class="pushrow"><h3>受测文稿</h3>${btn('upload', '导入外部 PPTX', 'upload', 'slim', 'submission')}</div>
  <select name="submission" id="run-target" aria-label="受测文稿">${opts([['', '当前工作稿 · r' + U.s.rev], ...external.map((d) => [d.ref, d.name + ' · ' + d.ref])], U.submission || '')}</select>
  <div class="pushrow"><small>目录列出标题、代号、表格单元格和实际值，不预填标准答案。</small>${btn('targetCatalog', '要素定位表', 'download', 'slim')}</div>
@@ -687,7 +687,7 @@ act({
   diagList: () =>
     modal(
       '结构提醒',
-      `<div class="vstack">${tip('结构提醒用于指导补证。并非所有对象都需要决策或操作，因此不按提醒数量扣分。')}
+      `<div class="vstack">${tip('结构提醒用于指导补证。并非所有对象都需要决策或动作，因此不按提醒数量扣分。')}
  ${
    r()
      .ontology.diagnostics.map(

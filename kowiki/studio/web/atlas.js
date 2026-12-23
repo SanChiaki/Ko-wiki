@@ -77,7 +77,7 @@ const treeOpen = (type) =>
 const short = (s, n) => cut(String(s || ''), n);
 const icon = (type, size = 15) => `<i class="ont-${type} at-icon">${ic(types[type][1], size)}</i>`;
 const kind = (type) =>
-  `<span class="ont-${type} at-kind">${icon(type)}${running() && type === 'objects' ? '对象' : types[type][0]}</span>`;
+  `<span class="ont-${type} at-kind">${icon(type)}${types[type][0]}</span>`;
 const listButtons = (ids) =>
   distinct(ids)
     .map(
@@ -186,7 +186,7 @@ function tree(drawer = false) {
     <div class="at-section-list">${items || '<small class="at-none">暂无定义</small>'}</div></details>`;
   });
   return `<aside class="at-tree ${drawer ? 'card' : 'ob-directory'}">
- <div class="at-search">${search(drawer ? 'at-finder' : 'at-search', running() ? '查找对象或决策' : drawer ? '搜索对象类型、链接类型或决策' : '查找本体定义', a.query)}</div>
+ <div class="at-search">${search(drawer ? 'at-finder' : 'at-search', running() ? '查找对象或决策' : drawer ? '搜索对象、链接或决策' : '查找本体定义', a.query)}</div>
  <div class="at-tree-body scroll" data-scroll="at-tree-${current(a) ? 'selected' : 'overview'}">${sections.join('')}<small class="at-no-match" hidden>没有匹配的内容</small></div></aside>`;
 }
 const taskButton = (
@@ -204,7 +204,7 @@ function meta() {
   }
   const keys = [...degrees].sort((a, b) => b[1] - a[1]).slice(0, 4);
   return `<div class="at-ins-head">${kind('goal')}<h2>${esc(U.s.agent?.goal || U.s.name)}</h2>
- <p>${running() ? `修订 r${U.s.rev} · 查看有依据的结果和仍需核实的记录。` : '点选对象类型查看属性与链接类型。选择决策查看函数和操作类型。'}</p>
+ <p>${running() ? `修订 r${U.s.rev} · 查看有依据的结果和仍需核实的记录。` : '点选对象查看属性与链接。选择决策查看函数和动作。'}</p>
  ${btn('nav', '查看 Agent 定义', 'target', 'slim', 'agent')}</div>${U.graphHost?.tools('goal', '') || ''}
  ${
    !running() && keys.length
@@ -288,7 +288,7 @@ function taskDetail(t) {
     .map((k) => resource('actions', k))
     .filter((it) => it && (it.criteria.length || it.def.applies_when || it.outputs.length));
   const impl = conditions.length
-    ? `<section class="ob-actions"><h3>操作类型与提交条件</h3>
+    ? `<section class="ob-actions"><h3>动作与提交条件</h3>
   ${conditions
     .map(
       (it) => `<div>${implButton('actions', it.key, t)}
@@ -390,20 +390,20 @@ function operationDetail(it) {
     ${U.graphHost?.tools(it.tab, it.key) || ''}
     ${
       action
-        ? `<section><h3>操作说明</h3>
+        ? `<section><h3>动作说明</h3>
       <p>${esc(description(v) || '没有补充说明')}</p>
       ${v.applies_when ? `<p>适用条件　${esc(explanation(v.applies_when))}</p>` : ''}
       ${v.exceptions?.length ? `<p>例外　${esc(explanation(v.exceptions))}</p>` : ''}</section>`
         : functionDescription(it.key, { showOwners: false })
     }
     <section>
-      ${targets.length ? `<h4>${action ? '校验函数' : '用于操作类型'}</h4>${targets.map((k) => implButton(action ? 'functions' : 'actions', k)).join('')}` : ''}
+      ${targets.length ? `<h4>${action ? '校验函数' : '关联动作'}</h4>${targets.map((k) => implButton(action ? 'functions' : 'actions', k)).join('')}` : ''}
     </section>
     <section class="at-rw">
       ${it.fields.length ? `<h3>读取属性${action && it.criteria.length ? '（含校验函数）' : ''}</h3>${fields(it.fields, it.key)}` : ''}
-      ${it.changed.length ? `<h3>${action ? '创建或写入' : it.writes.some((k) => judgements()[k]) ? '返回结果字段' : '返回属性'}</h3>${fields(it.changed, it.key)}${!action ? '<p>函数返回计算值，写入应由操作类型声明。</p>' : ''}` : ''}
+      ${it.changed.length ? `<h3>${action ? '创建或写入' : it.writes.some((k) => judgements()[k]) ? '返回结果字段' : '返回属性'}</h3>${fields(it.changed, it.key)}${!action ? '<p>函数返回计算值。需要写入对象时，由动作声明变更。</p>' : ''}` : ''}
       ${it.outputs.length ? `<h3>声明的输出名称</h3><div class="at-tags">${it.outputs.map((t) => pill(t, 'amber')).join('')}</div>` : ''}
-      ${action && !it.changed.length ? '<p>此操作类型未声明创建或修改对象。</p>' : ''}
+      ${action && !it.changed.length ? '<p>此动作未声明创建或修改对象。</p>' : ''}
     </section>
 `;
 }
@@ -489,7 +489,7 @@ function inspector(a, item) {
     ${linkedResults(id)}
     ${features(id)}
     ${taskRefs('objects', id)}
-    ${links.length ? `<details open><summary>${icon('links')}链接类型 · ${links.length}</summary>${links.map(([k, l]) => linkItem(id, k, l)).join('')}</details>` : ''}
+    ${links.length ? `<details open><summary>${icon('links')}链接 · ${links.length}</summary>${links.map(([k, l]) => linkItem(id, k, l)).join('')}</details>` : ''}
     ${attached}
     ${task ? reverseDeps(id, task) : ''}
     ${projectLink()}
@@ -513,14 +513,14 @@ function capabilityRun(it) {
     ? '本次没有引用这版函数说明的记录。'
     : it.tab === 'functions'
       ? '没有引用此函数的结果记录。'
-      : '当前没有操作执行记录。';
+      : '当前没有动作执行记录。';
   const memo =
     state === 'absent'
       ? effect
       : state === 'linked'
         ? '稿件引用了函数说明，未记录本次是否调用。'
         : state === 'chosen'
-          ? '记录明确选择了此操作，尚无执行回执。'
+          ? '已选择此动作，尚无执行回执。'
           : '';
   return `<section class="lp-run-evidence"><h3>项目记录 · r${U.s.rev} ${rec(it.tab, it.key, task)}</h3>
  ${memo ? `<p>${memo}</p>` : ''}
@@ -561,12 +561,12 @@ function ontologyTerms() {
   const rows = [
     [
       'objects',
-      'Object Type',
-      '描述一类实体或事件。属性（Property）定义它的特征，项目中的具体对象具有属性值。',
+      'Object',
+      '表示业务中的实体或事件。属性（Property）描述它的特征，选中项目实例可查看具体取值。',
     ],
-    ['links', 'Link Type', '声明两类对象如何关联。具体对象之间的连接称为链接（Link）。'],
+    ['links', 'Link', '描述对象之间的关联。选择一条链接可查看起点、终点和关联的含义。'],
     ['functions', 'Function', '定义判断、校验或计算逻辑。模型可参考自然语言定义，自动执行需要绑定实现。'],
-    ['actions', 'Action Type', '定义可以提交的变更、提交条件和影响范围。一次具体执行称为操作（Action）。'],
+    ['actions', 'Action', '定义允许提交的变更、提交条件和影响范围。动作是否执行，以项目中的执行记录为准。'],
   ];
   const list = rows
     .map(([key, english, meaning]) => {
@@ -581,13 +581,13 @@ function ontologyTerms() {
   modal(
     '本体术语',
     `<div class="ontology-terms">${list}
-    <footer><b>决策事项</b>　由 Agent 组织输入、函数和操作类型。决策依赖单独展示，不计入链接类型。</footer>
+    <footer><b>决策事项</b>　由 Agent 组织输入、函数和动作。决策依赖单独展示，不计入对象间的链接。</footer>
   </div>`
   );
 }
 function legend(a, item) {
   const task = openTask(a);
-  const basic = `<span>${icon('objects', 15)}${running() ? '项目取值' : '对象类型'}</span><span>${ic('arrow', 17)}${running() ? '实际依赖' : '链接类型'}</span>`;
+  const basic = `<span>${icon('objects', 15)}${running() ? '项目取值' : '对象'}</span><span>${ic('arrow', 17)}${running() ? '实际依赖' : '链接'}</span>`;
   const direct = item?.objects?.length;
   const effect =
     direct && item.tab === 'functions' ? '返回' : direct && item.tab === 'actions' ? '写入' : '影响';

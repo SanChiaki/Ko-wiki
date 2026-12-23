@@ -347,7 +347,7 @@ def bundle_findings(s, graph=None, agent=None):
             "title": answers.get("D") or conv["title"],
             "answer": "\n".join(
                 label + "　" + answers[k]
-                for k, label in (("D", "决定"), ("O", "对象"), ("R", "判断"), ("A", "操作"))
+                for k, label in (("D", "决定"), ("O", "对象"), ("R", "判断"), ("A", "动作"))
                 if answers.get(k)
             ),
             "object": conv["object"],

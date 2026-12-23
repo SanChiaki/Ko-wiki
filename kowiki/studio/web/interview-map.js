@@ -31,7 +31,7 @@ const swatch = {
   decision: ['#5f41c8', '#f0eaff', '决策点'],
   ref: ['#647892', '#eef2fa', '关联'],
   both: ['#b36018', '#fff3df', '读写'],
-  logic: ['#5740c9', '#eee9ff', '函数或操作类型'],
+  logic: ['#5740c9', '#eee9ff', '函数或动作'],
   text: ['#ad6210', '#fff1da', '输出名称'],
 };
 const shade = (k, links = edges()) =>
@@ -220,7 +220,7 @@ function edgePath(e, pos) {
   return `M${sx},${sy} Q${(sx + ex) / 2 + uy * bend},${(sy + ey) / 2 - (a.index === b.index ? 1 : ux) * bend} ${ex},${ey}`;
 }
 function frame(map) {
-  if (!map.nodes.length) return empty('当前项目没有对象类型定义', '先导入一份候选或模块版本。', 'graph');
+  if (!map.nodes.length) return empty('当前项目没有对象定义', '先导入一份候选或模块版本。', 'graph');
   const { width, height, pos } = positions(map);
   const id = 'slice';
   const arrow = (id, c) =>
@@ -287,9 +287,9 @@ export function interviewSlice(c) {
   const info = descriptor(a),
     m = network(a);
   return `<div class="at-slice">
- <div class="at-coverage">${['D', 'O', 'R', 'A'].map((k, i) => `<b class="${c.answers?.[k] ? 'done' : ''}">${c.answers?.[k] ? ic('check', 12) : k}${['决策', '对象', '规则', '操作'][i]}</b>`).join('')}</div>
- <h4>函数与操作类型 · ${keys.length}</h4>
- <div class="at-slice-ops scroll" data-scroll="slice-ops-${esc(id)}">${keys.map(([t, k]) => `<button data-act="slicePick" data-arg="${esc(k)}" aria-pressed="${a.impl === k}">${ic(iconTypes[t], 13)}<span>${esc(getTitle(data()[t][k], k))}</span></button>`).join('') || '<small>当前决策尚未绑定函数或操作类型。</small>'}</div>
+ <div class="at-coverage">${['D', 'O', 'R', 'A'].map((k, i) => `<b class="${c.answers?.[k] ? 'done' : ''}">${c.answers?.[k] ? ic('check', 12) : k}${['决策', '对象', '规则', '动作'][i]}</b>`).join('')}</div>
+ <h4>函数与动作 · ${keys.length}</h4>
+ <div class="at-slice-ops scroll" data-scroll="slice-ops-${esc(id)}">${keys.map(([t, k]) => `<button data-act="slicePick" data-arg="${esc(k)}" aria-pressed="${a.impl === k}">${ic(iconTypes[t], 13)}<span>${esc(getTitle(data()[t][k], k))}</span></button>`).join('') || '<small>当前决策尚未绑定函数或动作。</small>'}</div>
  ${info.item ? `<p>${esc(description(info.item.def))}</p>` : ''}
  <div class="at-mini-graph">${frame(m)}</div>${legend(m)}
  ${info.item && !info.item.reads.length && !info.item.writes.length ? tip('尚未声明对象读写，已单列输出名称。', 'warn') : ''}

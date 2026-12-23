@@ -25,7 +25,7 @@ const relation = {
   effect: '影响',
   scope: '适用范围',
   returns: '函数返回',
-  write: '操作写入',
+  write: '动作写入',
 };
 const colors = {
   read: '#2567db',
@@ -81,7 +81,7 @@ function decisions(tasks, a) {
     )
     .join('')}</div>`;
 }
-// List each function once. An operation can point to shared checks by reference.
+// List each function once. An action can reference shared checks.
 function decisionNotes(task, focus, a) {
   if (!task) return '';
   const visible = (type) =>
@@ -95,7 +95,7 @@ function decisionNotes(task, focus, a) {
     const def = graphData()[type][key];
     const state = evidence(type, key, task).state;
     const [kind, icon] = decisionItems[type];
-    const tag = type === 'functions' ? functionType(def) : '操作';
+    const tag = type === 'functions' ? functionType(def) : kind;
     const name = title(def, key);
     const version = type === 'functions' && def.version ? 'v' + def.version : '';
     return `<button class="at-node lp-entry ont-${type}" data-type="${type}" data-id="${esc(key)}" data-act="atImpl" data-arg="${esc(type + ':' + key)}"
@@ -125,9 +125,10 @@ function decisionNotes(task, focus, a) {
       ? `<div class="lp-shelves" style="--lanes:1">${section('关联记录', 'ob-records', records)}</div>`
       : '';
   }
-  const sections = [section('函数', 'ob-basis', why), section('操作类型', 'ob-effects', rows)].filter(
-    Boolean
-  );
+  const sections = [
+    section(decisionItems.functions[0], 'ob-basis', why),
+    section(decisionItems.actions[0], 'ob-effects', rows),
+  ].filter(Boolean);
   return sections.length
     ? `<div class="lp-shelves" style="--lanes:${sections.length}">${sections.join('')}</div>`
     : '';
@@ -254,7 +255,7 @@ export function ontologyMap(a, searchBox, tools, directory) {
   return `<div class="lp-board ${task ? 'lp-expanded' : 'lp-overview'} ${running() ? 'in-run' : ''}" id="at-graph">
   ${overview}
   <div class="lp-network ${view.cards ? 'lp-grouped' : ''}">
-  ${view.cards || ''}<svg class="at-svg" id="lp-svg" role="group" aria-label="${running() ? '项目取值与引用' : '对象类型及其链接类型'}"></svg>
+  ${view.cards || ''}<svg class="at-svg" id="lp-svg" role="group" aria-label="${running() ? '项目取值与引用' : '对象及其链接'}"></svg>
   </div>
   ${layers}${controls}
  </div>`;
@@ -452,7 +453,7 @@ function renderNetwork(a, svg) {
       const target = multi
         ? `data-act="atRelations" data-arg="${esc(JSON.stringify(pairs.map(([k]) => k)))}" data-caption="${txt}"`
         : `data-act="atLink" data-arg="${esc(key)}" data-type="links" data-id="${esc(key)}"`;
-      lines.push(`<g ${target} role="button" tabindex="0" class="at-connector at-node" aria-label="${esc('链接类型 · ' + txt)}" aria-pressed="${key === a.link}">
+      lines.push(`<g ${target} role="button" tabindex="0" class="at-connector at-node" aria-label="${esc('链接 · ' + txt)}" aria-pressed="${key === a.link}">
        <title>${esc(txt)}</title><path d="${route}" class="at-hit"/><path class="at-line" d="${route}" marker-end="url(#lp-link)"/></g>`);
     }
   }
@@ -502,9 +503,9 @@ function attributeHint(item) {
 
 function taskHint(task) {
   if (!task)
-    return projection().tasks.size ? '点对象看链接类型 · 点决策追踪路径' : '点对象类型查看属性和链接';
+    return projection().tasks.size ? '点对象看链接 · 点决策追踪路径' : '点对象查看属性和链接';
   if (!running())
-    return task.name + ' · ' + task.reads.length + ' 项输入 · ' + task.actions.length + ' 种操作';
+    return task.name + ' · ' + task.reads.length + ' 项输入 · ' + task.actions.length + ' 个动作';
   const reads = task.reads.filter((key) => task.run.index.arcs.has(key + '→' + task.id));
   const writes = task.writes.filter((key) => task.run.index.arcs.has(task.id + '→' + key));
   return (

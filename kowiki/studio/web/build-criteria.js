@@ -23,8 +23,8 @@ import {
 
 const titles = { rubric: '交付要素表', probes: '本体验收用例' };
 const kinds = {
-  object: '对象类型存在',
-  field: '对象类型的属性',
+  object: '对象存在',
+  field: '对象的属性',
   link: '输入或输出依赖',
   question: '业务问题',
   behavior: '决策回放',

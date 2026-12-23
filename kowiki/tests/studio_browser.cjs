@@ -141,6 +141,11 @@ async function main() {
   assert.deepEqual(await countTypes(), [2, 0, 0, 0]);
   assert.equal(await atNode('inventory.Recount').count(), 0);
   assert.equal(await page.locator('.at-inspector, .ob-lens').count(), 0);
+  const layer = page.locator('[data-act=atLayers]');
+  assert.equal(await layer.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('.ob-band, [data-act=atFoldAll]').count(), 0);
+  await click('atLayers');
+  assert.equal(await layer.getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.ob-band').count(), 2);
   await click('atFoldAll');
   assert.equal(await page.locator('.ob-stack').count(), 2);
@@ -375,7 +380,8 @@ db.create(s)
     U.render();
   });
   assert.equal(await page.locator('.lp-cluster').count(), 6);
-  await click('atLayers');
+  // This is a different project. It must not inherit the inventory graph's layout.
+  assert.equal(await layer.getAttribute('aria-pressed'), 'false');
   assert.equal(await page.locator('.ob-band').count(), 0);
   assert.equal(await page.locator('.ob-stack').count(), 6);
   await click('atLayers');

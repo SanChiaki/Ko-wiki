@@ -128,7 +128,7 @@ def reference_modules(s):
         for ref, fields in items.items():
             owner, name = ref.split(".", 1)
             record = next((r for r in modules[owner][section] if r["id"] == name), None)
-            require(record is not None, "找不到决策引用的函数或操作类型")
+            require(record is not None, "找不到决策引用的函数或动作")
             for field, values in fields.items():
                 if field == "returns":
                     record[field] = values

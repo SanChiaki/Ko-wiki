@@ -612,7 +612,7 @@ def diagnostics(s, *, probe_schema=2):
     for obj_id, obj in cat.objects.items():
         match = cat.context(obj_id)
         if not match["links"]:
-            out.append({"key": obj_id, "detail": "对象类型没有链接，请核对独立存在的必要性。"})
+            out.append({"key": obj_id, "detail": "对象没有链接，请核对独立存在的必要性。"})
         if obj.get("role") == "decision":
             for role, label in [("input", "输入"), ("output", "影响对象")]:
                 if not any(l.get("role") == role and l.get("from") == obj_id for l in match["links"]):

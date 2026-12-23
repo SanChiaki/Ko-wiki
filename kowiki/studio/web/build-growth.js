@@ -35,7 +35,7 @@ import { toGraph } from './build-graph.js';
 const stages = ['定义任务', '学习与试做', '验证能力', '发布版本'];
 const landing = [0, 1, 4, 5];
 const phase = (i) => [0, 1, 1, 1, 2, 3, 4][i];
-const dimensions = { D: '决定什么', O: '核对哪些依据', R: '条件与例外', A: '影响和操作' };
+const dimensions = { D: '决定什么', O: '核对哪些依据', R: '条件与例外', A: '影响和动作' };
 const versions = {
   initial: '从初稿归纳',
   contrasted: '补入反例后',
@@ -185,7 +185,7 @@ function history(s, g) {
       ? `<details><summary>${label}<span>${rows.length}</span></summary>${rows.join('')}</details>`
       : '';
   return `<section class="card pad growth-changes"><h2>从试做到候选</h2>
- ${counts.length ? `<table><thead><tr><th>候选</th><th>对象类型</th><th>链接类型</th><th>决策</th><th>函数</th><th>操作类型</th></tr></thead><tbody>${counts.map(([v, x]) => `<tr><td>${versions[v]}</td>${['objects', 'relations', 'decisions', 'functions', 'actions'].map((k) => `<td>${k === 'functions' ? (x.functions || 0) + (x.methods || 0) : x[k]}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
+ ${counts.length ? `<table><thead><tr><th>候选</th><th>对象</th><th>链接</th><th>决策</th><th>函数</th><th>动作</th></tr></thead><tbody>${counts.map(([v, x]) => `<tr><td>${versions[v]}</td>${['objects', 'relations', 'decisions', 'functions', 'actions'].map((k) => `<td>${k === 'functions' ? (x.functions || 0) + (x.methods || 0) : x[k]}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
  ${more(
    '试做复盘',
    g.followUp?.gaps?.map((r) => row(r.miss, r.cause, r.check))

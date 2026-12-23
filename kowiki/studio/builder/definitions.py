@@ -315,7 +315,7 @@ def proposed(s, b, old=None):
             if b.get("kind") == "dependency":
                 require(touches_decision, "决策依赖至少需要关联一项决策")
             if b.get("objectLink") == "yes":
-                require(not touches_decision, "链接类型只能连接对象类型")
+                require(not touches_decision, "链接的两端必须是对象")
             card.update(start=b["start"], role=b["role"])
         if not old and kind == "action":
             card["outputs"] = [short(b["output"], 150)]
