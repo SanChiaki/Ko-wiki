@@ -1,16 +1,21 @@
-import { subject, flowData } from './definitions.js';
+import { subject, flowData, isDecision } from './definitions.js';
 // A projection over a specific work revision. These edges must never alter ontology definitions.
-import { U, act, esc, btn, pill, modal, opts, cut, display, words, tip } from './ui.js';
+import { U, act, esc, btn, pill, modal, opts, cut, words, tip } from './ui.js';
 import { evidenceLink } from './sources.js';
-import { isDecision } from './definitions.js';
+import { taskFor, factText as value } from './projection.js';
 
 const facts = () => U.s.facts;
-const value = (f) => display(f.value) + (f.value == null ? '' : f.unit || '');
 const names = (id) => subject(id)?.label || id.split('.').at(-1);
 // Preserve an explicit question when several answers share one object. Older
 // templates record object-level evidence and have no per-question record ids.
 export function caseFacts(id, question = U.questionId) {
-  const decision = isDecision(id);
+  const decision = isDecision(id, question);
+  // Use the same result boundary as the judgement view. A calculated
+  // quantity can belong to a downstream object rather than the decision.
+  if (decision && !U.graphHost?.historical) {
+    const task = taskFor(id, question);
+    if (task) return task.run.results;
+  }
   const rows = Object.entries(facts()).filter(
     ([, v]) =>
       v.object === id &&
@@ -32,7 +37,7 @@ export function projectTools() {
     all.unshift([U.gSelected, names(U.gSelected) + ' · 暂无实例']);
   return `${all.length ? `<select id="gCase" aria-label="选择项目实例">${opts(all, U.gSelected)}</select>` : ''}${U.graphHost ? '' : `<small>修订 r${U.s.rev} · 依据和页面引用</small>`}`;
 }
-export function instance(showValues = true) {
+export function instance() {
   if (!U.gSelected) U.gSelected = availableCases()[0]?.[0] || '';
   const id = U.gSelected;
   const visible = caseFacts(id);
@@ -52,7 +57,7 @@ export function instance(showValues = true) {
     visited.add(k);
     const v = facts()[k];
     if (!v) return;
-    if (!targets.has(k) && v.kind !== 'note') incoming.add(k);
+    if (!targets.has(k) && !['note', 'method'].includes(v.kind)) incoming.add(k);
     for (const parent of v.parents || []) visit(parent);
     for (const ev of v.evidence || []) {
       const ref = ev.ref || (ev.type === 'manual' ? 'manual' : 'system');
@@ -68,29 +73,26 @@ export function instance(showValues = true) {
   add({
     id,
     type: decision ? 'decision' : 'object',
-    lane: historical ? '关联对象' : showValues ? (decision ? '当前决策' : '当前对象') : '实例类型',
+    lane: historical ? '关联对象' : decision ? '当前决策' : '当前对象',
     label: names(id),
-    sub: showValues
-      ? historical
-        ? visible.length + ' 处摘录'
-        : visible.length + ' 项结果 · r' + U.s.rev
-      : Object.keys(subject(id)?.properties || subject(id)?.results || {}).length +
-        (subject(id)?.results ? ' 个结果字段' : ' 个属性'),
+    sub: historical ? visible.length + ' 处摘录' : visible.length + ' 项结果 · r' + U.s.rev,
   });
-  const metrics = Array.from(incoming).filter((k) => facts()[k].kind === 'input');
-  for (const k of metrics) {
+  for (const k of incoming) {
     const f = facts()[k],
       nodeId = 'in:' + k;
     add({
       id: nodeId,
       type: 'object',
-      lane: showValues ? '输入值' : '输入属性',
+      lane: f.kind === 'input' ? '输入值' : '上游结果',
       label: f.label,
-      sub: showValues ? value(f) : names(f.object || id),
+      sub: value(f),
       open: 'openFact',
       arg: k,
     });
-    connect(nodeId, id);
+    for (const parent of f.parents || []) {
+      if (incoming.has(parent)) connect('in:' + parent, nodeId);
+      if (targets.has(parent)) connect('out:' + parent, nodeId);
+    }
   }
   for (const pack of proof.values()) {
     const source = 'doc:' + pack.ref;
@@ -103,23 +105,28 @@ export function instance(showValues = true) {
       open: 'gEvidence',
       pack,
     });
-    for (const { k } of pack.rows) connect(source, metrics.includes(k) ? 'in:' + k : id);
+    for (const { k } of pack.rows) connect(source, incoming.has(k) ? 'in:' + k : id);
   }
   const pages = new Map();
   for (const [k, v] of visible) {
     const result = 'out:' + k;
+    const derived = decision && v.object !== id;
     add({
       id: result,
       type: 'result',
-      lane: historical ? '已关联摘录' : showValues ? '结果与状态' : '结果定义',
+      lane: historical ? '已关联摘录' : derived ? '派生计算' : '结果与状态',
       label: v.label,
-      sub: !showValues
-        ? names(v.object || id)
-        : (v.pending ? '待核 · ' : words[v.kind] ? words[v.kind] + ' · ' : '') + value(v),
+      sub: (v.pending ? '待核 · ' : words[v.kind] ? words[v.kind] + ' · ' : '') + value(v),
       open: 'openFact',
       arg: k,
     });
-    connect(id, result);
+    // An input to a derived quantity is not necessarily an input to the
+    // decision itself. Route it to its recorded consumer.
+    if (!derived) connect(id, result);
+    for (const parent of v.parents || []) {
+      if (incoming.has(parent)) connect('in:' + parent, derived ? result : id);
+      if (derived && targets.has(parent)) connect('out:' + parent, result);
+    }
     for (const item of Object.values(U.s.trace)) {
       if (!item.path.includes(k)) continue;
       const nodeId = 'page:' + item.pageId;
@@ -128,7 +135,8 @@ export function instance(showValues = true) {
         pages.set(nodeId, {
           id: nodeId,
           type: 'deliver',
-          lane: '工作稿',
+          lane: '稿件引用',
+          page: item.page,
           label: 'P' + item.page + ' ' + name,
           items: new Map(),
           open: 'gPage',

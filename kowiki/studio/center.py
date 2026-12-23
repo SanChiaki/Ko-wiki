@@ -1,4 +1,4 @@
-"""Studio ontology center. Only reviewed definitions are shared. Facts stay in projects."""
+"""Module publication and project pins. Only reviewed definitions are shared. Facts stay in projects."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def _read(row):
         and m["version"] == row["version"]
         and fingerprint(m) == row["hash"]
         and digest(m) == row["body"],
-        "本体中心版本内容校验失败",
+        "本体模块版本内容校验失败",
     )
     return m
 
@@ -242,7 +242,14 @@ def _bound(db, p):
         and release["team"] == sel["team"]
         and release["name"] == sel["agentName"]
         and fingerprint(release["items"]) == sel["definition"]
-        and release["connector"]["app"] == p["application"],
+        and (
+            p.get("kind") == "generic"
+            and not p.get("application")
+            and release["connector"]["id"] == "generic"
+            and sel.get("capabilities", {}) == release.get("capabilityPins", {})
+            if release.get("mode") == "grow"
+            else release["connector"]["app"] == p["application"]
+        ),
         "项目与 Agent 发布版不一致",
     )
     return {**release["agentSpec"], "modules": resolve(db, release, sel["ontology"])}

@@ -30,7 +30,6 @@ import {
   empty,
 } from './ui.js';
 import { editor, afterEditor, editorKey } from './editor.js';
-import { centerPage, afterCenter } from './version-workspace.js';
 import { agent, afterAgent } from './agent.js';
 import { graph, afterGraph, graphKey } from './graph.js';
 import { trace, afterTrace } from './trace.js';
@@ -44,7 +43,6 @@ const routes = {
   work: ['工作台', 'layout', editor, afterEditor],
   agent: ['Agent 定义', 'target', agent, afterAgent],
   graph: ['本体图谱', 'graph', graph, afterGraph],
-  center: ['本体中心', 'stack', centerPage, afterCenter],
   trace: ['血缘', 'flow', trace, afterTrace],
   report: ['评测', 'score', report, afterReport],
   knowledge: ['知识', 'book', knowledge, afterLibrary],
@@ -73,7 +71,10 @@ function shell() {
 }
 function render() {
   if (!U.s) return;
-  if (!Object.hasOwn(routes, U.view)) U.view = 'work';
+  if (!Object.hasOwn(routes, U.view)) {
+    U.view = U.view === 'center' ? 'graph' : 'work';
+    historyReplace(U.view);
+  }
   document.title = routes[U.view][0] + ' · ' + U.s.name + ' | Ko-wiki';
   const prev = $('#main')?.classList.contains('v-' + U.view),
     saved = prev ? $$('[data-scroll]').map((el) => [el.dataset.scroll, el.scrollTop, el.scrollLeft]) : [];
@@ -134,7 +135,10 @@ function resetView() {
     sliceImpl: '',
     gSelected: '',
     gMode: '',
-    gScope: 'definition',
+    gEvidenceMap: false,
+    gDirectory: null,
+    gFlowRange: null,
+    gFlowScope: 'definition',
     gTransform: null,
     gLayer: '',
     report: null,

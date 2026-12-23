@@ -52,7 +52,7 @@ const paths = {
   },
   expert: {
     label: '开发 Agent',
-    goal: '从历史案例到可复用的业务方法',
+    goal: '从历史案例到可复用的函数定义',
     icon: 'graph',
     steps: [
       [
@@ -63,7 +63,7 @@ const paths = {
       ],
       [
         '核对本体',
-        '从业务问题回看对象、关系、函数和动作，核对决策的输入、判断依据与影响。',
+        '从业务问题回看对象、链接、函数和动作，核对决策的输入、判断依据与影响。',
         'graph',
         '查看图谱',
       ],
@@ -75,13 +75,13 @@ const paths = {
       ],
       [
         '进行 DORA 访谈',
-        '围绕一个判断，问清决策、对象、关系和动作。核实原文，补充反例，确认适用边界。',
+        '围绕一个判断，问清决策、对象、规则和动作。核实原文，补充反例，确认适用边界。',
         'dora',
         '打开访谈',
       ],
       [
         '提交独立评审',
-        '请另一位审核人选择业务方法版本。项目采用后重新核对定义，在留出案例上回放。',
+        '请另一位审核人选择函数版本。项目采用后重新核对定义，在留出案例上回放。',
         'agent',
         '检查选版',
       ],
@@ -89,7 +89,7 @@ const paths = {
   },
   reviewer: {
     label: '独立审核',
-    goal: '分别验证业务方法与最终交付',
+    goal: '分别验证函数逻辑与最终交付',
     icon: 'score',
     steps: [
       [
@@ -100,7 +100,7 @@ const paths = {
       ],
       [
         '审核访谈',
-        '核对依据、反例和脱敏状态。退回补充或发布业务方法。不可审批自己提交的访谈。',
+        '核对依据、反例和脱敏状态。退回补充或发布函数定义。不可审批自己提交的访谈。',
         'dora',
         '查看提案',
       ],
@@ -165,7 +165,7 @@ export function reviewCard() {
     <h2>${ic('check', 18)}本体确认 ${badge(review.status)}</h2>
     <p>${
       review.status === 'outdated'
-        ? '定义或业务方法已更新，请重新核对。'
+        ? '本体或函数定义已更新，请重新核对。'
         : '核对业务问题、结构与决策依据。确认只作用于当前项目。'
     }</p>
     <div class="pushrow"><small>${review.count} 条核对记录</small>
@@ -188,7 +188,7 @@ function reviewDialog() {
     '本体确认',
     `<div class="definition-content">
     <div class="pushrow">${badge(data.status)}<small>当前版本摘要 ${esc(data.digest.slice(0, 12))}</small></div>
-    ${tip('意见绑定当前业务问题、本体和业务方法。确认不会发布版本或改变交付结果。')}
+    ${tip('意见绑定当前业务问题、本体和函数定义。确认不会发布版本或改变交付结果。')}
     ${
       review
         ? `<form class="vform" data-form="definitionReview">

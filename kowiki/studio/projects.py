@@ -268,7 +268,7 @@ def new(store, pid, name, *, kind="generic", demo=False):
     return s
 
 
-def bundle_findings(s):
+def bundle_findings(s, graph=None, agent=None):
     """One result per finding, accessible in reverse by every support or counterexample."""
     index = {ref: [] for ref, d in s["docs"].items() if d["role"] in ("input", "reference", "history")}
     entries = {}
@@ -311,21 +311,34 @@ def bundle_findings(s):
             "fact": key,
         }
         save(row["id"], row, [src["ref"]])
-    for name, method in s["methods"].items():
-        r = next((v for v in s["releases"] if v["key"] == name and v["version"] == method["version"]), {})
-        save(
-            "method-" + name,
-            {
-                "id": "method-" + name,
-                "title": method.get("title", name),
-                "answer": method["body"],
-                "basis": "method",
-                "object": method["applies_to"][0],
-                "evidence": [],
-                "version": method["version"],
-            },
-            [r.get("source") or "methods"],
+    if graph is None or agent is None:
+        graph, agent = model.definition_views(s)
+    owners = {}
+    for name, obj in {**graph["objects"], **agent["decisions"]}.items():
+        for key in model.scoped_functions(graph, obj):
+            owners.setdefault(key, []).append(name)
+    for key, fn in graph["functions"].items():
+        origin = fn.get("sourceRef")
+        source = next(
+            (v.get("source") for v in s["releases"] if v["key"] == origin and v["version"] == fn["version"]),
+            None,
         )
+        # Retain existing knowledge links to the underlying reviewed document.
+        item = "method-" + origin if origin else "function-" + key
+        targets = owners.get(key, [])
+        row = {
+            "id": item,
+            "title": fn.get("label") or key,
+            "answer": fn.get("statement") or "",
+            "basis": "function",
+            "function": key,
+            "functionKind": fn["kind"],
+            "evidence": [],
+            "version": fn["version"],
+        }
+        if len(targets) == 1:
+            row["object"] = targets[0]
+        save(item, row, ["functions", *([source] if source else [])])
     for conv in s["conversations"]:
         refs = [conv["ref"]] if conv.get("ref") else []
         answers = conv.get("answers", {})
@@ -401,8 +414,8 @@ def regenerate(s, *, reset=False):
             parts = list(_passages(row["value"]))
             for n, (start, end) in enumerate(parts, 1):
                 suffix = f"  {n} / {len(parts)}" if len(parts) > 1 else ""
-                p = deck.page(f"method-{k}-{n}", "业务方法 · " + row["label"][:32] + suffix)
-                deck.heading(p, "项目已选业务方法" + suffix, row["label"][:75], len(s["pages"]) + 1)
+                p = deck.page(f"method-{k}-{n}", "函数说明 · " + row["label"][:32] + suffix)
+                deck.heading(p, "项目已选函数说明" + suffix, row["label"][:75], len(s["pages"]) + 1)
                 deck.add(
                     p,
                     "guidance",
@@ -419,7 +432,7 @@ def regenerate(s, *, reset=False):
                 deck.add(
                     p,
                     "edition",
-                    "业务方法版本",
+                    "函数版本",
                     row["fromMethod"],
                     72,
                     638,

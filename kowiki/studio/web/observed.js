@@ -65,7 +65,7 @@ export function observed() {
 export function observedTools(m) {
   const tasks = [...projection().tasks.values()];
   return `<div class="lp-run-tools">${tasks.length ? `<select id="run-task" aria-label="选择决策事项">${opts([...(m.task ? [] : [['', '选择决策事项']]), ...tasks.map((t) => [t.key, t.name + (t.q && tasks.some((v) => v.key !== t.key && v.name === t.name) ? ' · ' + t.q.question : '')])], m.task?.key || '')}</select>` : ''}
- <span>修订 r${U.s.rev} · 结果依赖</span></div>`;
+ <span>${U.graphHost ? '试做 ' + esc(U.s.scope) + ' · ' : ''}修订 r${U.s.rev}</span></div>`;
 }
 U.changes['run-task'] = (key) => {
   const t = projection().tasks.get(key);
@@ -88,7 +88,12 @@ export function observedDetails(m) {
      .map(([k, ev]) => {
        const why =
          {
-           absent: type === 'actions' ? '未记录执行' : type === 'methods' ? '未记录采用' : '无结果',
+           absent:
+             type === 'actions'
+               ? '未记录执行'
+               : graphData().functions[k]?.sourceRef
+                 ? '未记录引用'
+                 : '无结果',
            used: '有结果',
            linked: '稿件引用',
          }[ev.state] || statusLabel[ev.state];
@@ -97,11 +102,17 @@ export function observedDetails(m) {
      .join('')}</section>`;
     })
     .join('');
-  return `<div class="detail-heading"><div class="pushrow">${pill('本次运行', 'green')}${btn('gMode', '核对项目实例', 'file', 'slim', 'project')}</div>
+  return `<div class="detail-heading"><div class="pushrow">${pill('本次判断', 'green')}${btn('gMode', '核对项目实例', 'file', 'slim', 'project')}</div>
  <h2>${esc(t.name)}</h2>${t.q ? `<p>${esc(t.q.question)}</p>` : ''}
  <div class="actions">${U.s.controls?.[t.id] ? btn('trial', '试改条件', 'swap', 'slim primary', t.id) : ''}${U.graphHost ? '' : btn('askObject', '发起访谈', 'interview', 'slim', t.id)}</div></div>
  ${U.graphHost?.tools('objects', t.id) || ''}
  <div class="g-body lp-run-info">${runFacts(t)}${rows}
  ${t.run.pages.size ? btn('traceObject', '核对页面血缘', 'flow', 'slim', t.id) : ''}</div>`;
 }
-act({ runCapability: (value) => U.handlers.atImpl(value) });
+act({
+  runCapability: async (value) => {
+    // Inspect the recorded use in the same project, never as part of a definition.
+    await U.handlers.gMode('project');
+    if (U.gMode === 'project' && !U.gMap) return U.handlers.atImpl(value);
+  },
+});

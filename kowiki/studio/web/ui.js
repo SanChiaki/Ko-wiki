@@ -40,14 +40,14 @@ export const words = {
   record: '已确认',
   decision: '决策',
   calc: '计算',
-  method: '业务方法',
+  method: '函数说明',
   interview: '访谈',
   note: '判断说明',
   object: '对象',
   action: '动作',
   function: '函数',
   question: '交付问题',
-  link: '关系',
+  link: '链接',
   draft: '访谈中',
   rehearsed: '演练完成',
   returned: '已退回',
@@ -163,7 +163,13 @@ export const submit = (txt, cls = '') =>
 export const code = (x) => `<code>${esc(x)}</code>`;
 export const search = (id, label, v = '') =>
   `<label class="search">${ic('search', 17)}<input type="search" id="${id}" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(v)}"></label>`;
-export const roleNames = { author: '设计人', expert: '专家', reviewer: '审核人', publisher: '发布人', viewer: '访客' };
+export const roleNames = {
+  author: '设计人',
+  expert: '专家',
+  reviewer: '审核人',
+  publisher: '发布人',
+  viewer: '访客',
+};
 export const U = {
   info: null,
   s: null,

@@ -24,8 +24,8 @@ import {
 const titles = { rubric: '交付要素表', probes: '本体验收用例' };
 const kinds = {
   object: '对象存在',
-  field: '对象属性',
-  link: '输入或输出关系',
+  field: '对象的属性',
+  link: '输入或输出依赖',
   question: '业务问题',
   behavior: '决策回放',
 };
@@ -111,6 +111,9 @@ function expectation(op) {
     op === 'connect' ? '起点代号→终点代号' : '按独立对照填写'
   );
 }
+function displayChoice(c) {
+  return c === 'true' ? '是' : c === 'false' ? '否' : c;
+}
 function inputs(fields, row = {}) {
   const s = get();
   return fields
@@ -119,11 +122,12 @@ function inputs(fields, row = {}) {
       const v = row.input?.[key];
       const label = spec.label + (spec.unit ? ' · ' + spec.unit : '');
       const val = v === null ? '空值' : (v ?? '');
-      return spec.choices
+      const choices = spec.choices ?? (spec.type === 'boolean' ? ['true', 'false'] : null);
+      return choices
         ? select(
             'given-' + key,
             label,
-            [['', '不提供'], ['空值', '明确缺失'], ...spec.choices.map((c) => [c, c])],
+            [['', '不提供'], ['空值', '明确缺失'], ...choices.map((c) => [c, displayChoice(c)])],
             val,
             ''
           )
@@ -135,25 +139,26 @@ function scenario(result, row = {}) {
   if (!result) return '';
   const s = get();
   const primary = s.results.find((v) => v.id === result);
-  const other = Object.keys(s.inputs).filter((k) => !primary.keys.includes(k));
+  if (!primary) return '<small>结果项已变化，请重新选择。</small>';
+  const other = primary.decision ? [] : Object.keys(s.inputs).filter((k) => !primary.keys.includes(k));
   const expected = row.expected === null ? '待核' : (row.expected ?? '');
-  return `<div class="field-row">${
-    input(
-      'expected',
-      '预期结果' + (primary.unit ? ' · ' + primary.unit : ''),
-      expected,
-      '未知填待核，其余按结果单位填写'
-    ) +
-    select(
-      'outType',
-      '结果类型',
-      [
-        ['number', '数值'],
-        ['text', '文字'],
-      ],
-      primary.numeric ? 'number' : 'text'
-    )
-  }</div>
+  const label = '预期结果' + (primary.unit ? ' · ' + primary.unit : '');
+  const choices = primary.choices ?? (primary.type === 'boolean' ? ['true', 'false', '待核'] : null);
+  const output = choices
+    ? select('expected', label, [['', '请选择'], ...choices.map((c) => [c, displayChoice(c)])], expected)
+    : input('expected', label, expected, '未知填待核，其余按结果单位填写');
+  const kind = primary.decision
+    ? ''
+    : select(
+        'outType',
+        '结果类型',
+        [
+          ['number', '数值'],
+          ['text', '文字'],
+        ],
+        primary.numeric ? 'number' : 'text'
+      );
+  return `<div class="field-row">${output + kind}</div>
  <small>每次回放独立提供输入。留空表示不提供，填入“空值”表示明确测试缺失。用复制对照只改一项输入和预期结果。</small>
  <div class="field-row">${inputs(primary.keys, row)}</div>
  ${other.length ? `<details><summary>其他输入</summary><div class="field-row">${inputs(other, row)}</div></details>` : ''}`;
@@ -170,7 +175,7 @@ function probeFields(kind, row = {}) {
     more = pick('question', '对应哪个业务问题？', listOf(s.questions));
   } else if (kind === 'link') {
     more = `<div class="field-row">${
-      select('role', '关系用途', [
+      select('role', '依赖用途', [
         ['input', '读取输入'],
         ['output', '影响输出'],
       ]) + pick('end', '关联对象或决策', targets)
@@ -187,7 +192,7 @@ function probeFields(kind, row = {}) {
   return (
     pick(
       'testObject',
-      { link: '关系起点', behavior: '决策事项', question: '对应对象或决策' }[kind] || '对应对象',
+      { link: '依赖起点', behavior: '决策事项', question: '对应对象或决策' }[kind] || '对应对象',
       kind === 'behavior' ? decisions : ['link', 'question'].includes(kind) ? targets : objects,
       row.object
     ) + more
@@ -248,16 +253,32 @@ function addRow(data) {
     if (row.kind === 'behavior') {
       row.input = {};
       row.result = data.result;
+      const spec = s.results.find((v) => v.id === row.result);
+      if (!spec || (spec.decision && spec.decision !== row.object))
+        throw Error('结果项与选中的决策不一致，请重新选择');
+      if (spec.cycles?.length) throw Error('决策存在循环依赖，请先修订');
       for (const key of Object.keys(s.inputs)) {
         const raw = data['given-' + key];
         if (raw == null || raw === '') continue;
         row.input[key] =
-          raw === '空值' ? null : ['integer', 'number'].includes(s.inputs[key].type) ? Number(raw) : raw;
+          raw === '空值'
+            ? null
+            : s.inputs[key].type === 'boolean'
+              ? raw === 'true'
+              : ['integer', 'number'].includes(s.inputs[key].type)
+                ? Number(raw)
+                : raw;
         if (Number.isNaN(row.input[key])) throw Error(s.inputs[key].label + ' 需要数字或“空值”');
       }
       if (!Object.keys(row.input).length) throw Error('行为回放需要输入');
       row.expected =
-        data.expected === '待核' ? null : data.outType === 'number' ? Number(data.expected) : data.expected;
+        data.expected === '待核'
+          ? null
+          : spec.type === 'boolean'
+            ? data.expected === 'true'
+            : (spec.decision ? spec.numeric : data.outType === 'number')
+              ? Number(data.expected)
+              : data.expected;
       if (Number.isNaN(row.expected)) throw Error('期望请填写数字或待核');
     }
   }
@@ -297,6 +318,8 @@ watch({
       $('#prop-choices').innerHTML = pick('field', '属性', listOf(get().objects[el.value]?.properties || {}));
   },
   result: (el) => {
+    const choice = get().results.find((v) => v.id === el.value);
+    if (choice?.decision) el.form.elements.testObject.value = choice.decision;
     if ($('#scenario')) $('#scenario').innerHTML = scenario(el.value);
   },
 });

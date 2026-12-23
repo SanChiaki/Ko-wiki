@@ -103,7 +103,7 @@ def start(store, s, body, actor):
     return "发起专家访谈"
 
 
-def _proposal(row):
+def _proposal(row, *, legacy=False):
     """Use the existing DORA validator and projection. Only the method is releaseable here.
 
     Never replace real object, action or function definitions from interview prose.
@@ -123,7 +123,7 @@ def _proposal(row):
         + a["O"]
         + "\n\n判断条件、取舍与例外\n\n"
         + a["R"]
-        + "\n\n输出与后续动作\n\n"
+        + ("\n\n输出与后续操作\n\n" if legacy else "\n\n输出与后续动作\n\n")
         + a["A"],
     }
     if row.get("simulation_only"):
@@ -198,7 +198,7 @@ def update(store, s, body, actor):
         if row.get("simulation_only"):
             row["status"] = "rehearsed"
             return "保存访谈演练，仅供项目试用"
-        return "提交业务方法提案"
+        return "提交函数定义提案"
     actor.check("reviewer")
     require(not row.get("simulation_only"), "演练结果不允许正式评审、发布或采用")
     if row["author"] == actor.name:
@@ -221,10 +221,14 @@ def update(store, s, body, actor):
         md = row["proposal"]
         meta, content = registry.parse_document(md, True)
         key = meta["module"] + "." + meta["id"]
-        require(row["object"] in meta["applies_to"], "业务方法与对象不符")
+        require(row["object"] in meta["applies_to"], "函数定义与对象不符")
         obj = {**meta, "body": content, "version": version, "approved_by": actor.name}
         _, again = _proposal(row)
-        require(again == md, "访谈与待评业务方法不一致")
+        # A submitted draft may still carry the previous heading. Verify the
+        # exact old rendering, including the answers, without rewriting its hash.
+        if again != md:
+            _, again = _proposal(row, legacy=True)
+        require(again == md, "访谈与待评函数定义不一致")
         # Registry is isolated per workspace project. Demonstration approvals never reach a real registry.
         with TemporaryDirectory() as td:
             path = Path(td) / "method.md"
@@ -252,13 +256,14 @@ def update(store, s, body, actor):
         row.update(status="approved", release=key, version=version)
         return "审核通过 · 等待项目选版"
     require(
-        not s["selection"].get("ontology"), "请将新方法提交到 Agent 新版复核。已发布版本不能在项目内改写。"
+        not s["selection"].get("ontology"),
+        "请将新函数定义提交到 Agent 新版复核。已发布版本不能在项目内改写。",
     )
-    require(op == "activate" and row["status"] == "approved", "只可采用已审核、尚未生效的业务方法")
+    require(op == "activate" and row["status"] == "approved", "只可采用已审核、尚未生效的函数定义")
     require(row["base"] == fingerprint(model.reference_modules(s)), "适用定义已变，请重新评审")
     rel = next(r for r in s["releases"] if r["id"] == row["id"])
     key, m = rel["key"], rel["method"]
-    require(fingerprint(m) == rel["sha"], "业务方法版本校验失败")
+    require(fingerprint(m) == rel["sha"], "函数版本校验失败")
     if not s["demo"]:
         file = registry.release_path(store.folder(s["id"]) / "registry", key, m["version"], True)
         meta, content = registry.parse_document(file.read_text(encoding="utf-8"), True)
@@ -290,7 +295,7 @@ def update(store, s, body, actor):
                 ]
             )
         ),
-        "logic": "项目明确采用审核后的业务方法。自然语言指导不修改数值函数。",
+        "logic": "项目明确采用审核后的函数定义。自然语言说明不会变更已登记的计算实现。",
         "evidence": [
             {
                 "type": "method",
@@ -305,4 +310,4 @@ def update(store, s, body, actor):
     row["status"] = "active"
     row["activated"] = now()
     row["log"].append({"step": op, "actor": actor.name, "time": row["activated"]})
-    return "项目采用业务方法 " + key + "@" + m["version"]
+    return "项目采用函数定义 " + key + "@" + m["version"]

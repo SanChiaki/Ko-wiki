@@ -1,4 +1,4 @@
-import { subject, flowData } from './definitions.js';
+import { subject, flowData, sourceFunction } from './definitions.js';
 import {
   U,
   $,
@@ -39,7 +39,7 @@ const prompts = {
     '判断前，要核实哪些对象与数据？',
     '请说明关键属性、规格、单位、取数位置。两个来源不一致时以什么为准？',
   ],
-  R: ['关系', '哪些条件会改变结论？', '请区分硬约束和偏好。举一个只变更一项条件、决定就会翻转的反例。'],
+  R: ['规则', '哪些条件会改变结论？', '请区分硬约束和偏好。举一个只变更一项条件、决定就会翻转的反例。'],
   A: [
     '动作',
     '不同结论各自触发什么动作？',
@@ -122,7 +122,7 @@ function lifecycle(c) {
 function guide() {
   const canStart = expert() || U.info.demoUser;
   return `<section class="dora-guide"><div class="guide-copy"><span class="kicker">DORA　/　知识获取</span><h2>从一次改判，问清专家怎么做选择</h2>
- <p>选一个会改变方案的决定。从原文和当前定义起草，请专家补上判断依据、边界与例外。只有经过独立评审、选入项目的业务方法才会被下次出稿使用。</p>
+ <p>选一个会改变方案的决定。从原文和当前定义起草，请专家补上判断依据、边界与例外。只有经过独立评审、选入项目的函数定义才会被下次出稿使用。</p>
  <div class="actions">${canStart ? btn('doraNew', '发起访谈', 'add', 'primary') : ''}${btn('nav', '查看项目定义', 'graph', '', 'graph')}</div></div>
  <div class="interview-guide-grid">${seq.map((k, i) => `<article><i>${k}</i><h3>${prompts[k][0]}</h3><p>${prompts[k][1]}</p><small>${prompts[k][2]}</small></article>`).join('')}</div>
  ${U.s.demo ? tip('演示中可分别切换专家与审核人体验完整流程。模拟记录只在本机合成项目中生效。') : ''}</section>`;
@@ -223,23 +223,23 @@ function reviewBlock(c) {
   let tools = '';
   if (c.status === 'submitted') {
     if (reviewer() && c.author !== U.s.user)
-      tools = `<div class="actions">${btn('doraReview', '退回补充', 'back', '', 'return')}${btn('doraReview', '评审并发布业务方法', 'check', 'primary', 'approve')}</div>`;
+      tools = `<div class="actions">${btn('doraReview', '退回补充', 'back', '', 'return')}${btn('doraReview', '评审并发布函数定义', 'check', 'primary', 'approve')}</div>`;
     else if (U.info.demoUser) tools = btn('switch', '切换为演示审核人', 'swap', '', 'reviewer');
     else tools = tip('等待另一位有权限的审核人评审。');
   }
   if (c.status === 'approved')
     tools = U.s.selection.ontology
-      ? tip('原项目保持当前发布版。请由专家在构建向导的新版草稿中复核这份方法，重新验收后发布。')
-      : `${tip('业务方法已通过评审。采用后，项目会固定使用此版本，已有数值函数保持原样。')}${reviewer() ? btn('doraActivate', '采用到当前项目', 'check', 'primary', c.id) : ''}`;
+      ? tip('原项目保持当前发布版。请由专家在构建向导的新版草稿中复核这份函数定义，重新验收后发布。')
+      : `${tip('函数定义已通过评审。采用后，项目会固定使用此版本，已有数值函数保持原样。')}${reviewer() ? btn('doraActivate', '采用到当前项目', 'check', 'primary', c.id) : ''}`;
   if (c.status === 'active')
-    tools = `${tip('项目已采用 v' + c.version + '，下次生成会带入已审核的业务方法。可在对话中询问“本次采用哪些业务方法”。', 'good')}<div class="actions">${btn('nav', '回到工作台', 'layout', '', 'work')}${btn('nav', '重新评测', 'score', '', 'report')}${btn('graphDefinition', '查看已选业务方法', 'book', '', 'method:' + c.release)}</div>`;
+    tools = `${tip('项目已采用 v' + c.version + '，下次生成会带入已审核的函数定义。可在对话中询问“本次采用了哪些函数定义”。', 'good')}<div class="actions">${btn('nav', '回到工作台', 'layout', '', 'work')}${btn('nav', '重新评测', 'score', '', 'report')}${sourceFunction(c.release, c.version) ? btn('graphDefinition', '查看函数定义', 'fn', '', 'fn:' + sourceFunction(c.release, c.version)[0]) : ''}</div>`;
   return `<div class="dora-work vstack">
  ${tools}
- ${c.proposal ? `<details class="review-preview"><summary>业务方法原文 · ${esc(c.digest.slice(0, 12))}</summary><pre class="prose">${esc(c.proposal)}</pre></details>` : ''}
+ ${c.proposal ? `<details class="review-preview"><summary>函数定义原文 · ${esc(c.digest.slice(0, 12))}</summary><pre class="prose">${esc(c.proposal)}</pre></details>` : ''}
  ${seq.map((k) => answerCard(c, k)).join('')}
  ${c.accept ? `<div><b>验收条件</b><p class="prose">${esc(c.accept)}</p></div>` : ''}
  ${c.comment ? `<div><b>审核意见 · ${esc(c.reviewer)}</b><p class="prose">${esc(c.comment)}</p></div>` : ''}
- ${reviewer() && !U.s.demo && ['approved', 'active'].includes(c.status) ? btn('doraMethod', '下载已发布的业务方法', 'download', '', c.id) : ''}
+ ${reviewer() && !U.s.demo && ['approved', 'active'].includes(c.status) ? btn('doraMethod', '下载已发布的函数定义', 'download', '', c.id) : ''}
  </div>`;
 }
 function thread(c) {
@@ -268,7 +268,7 @@ function review(op) {
   const c = current(),
     pass = op === 'approve';
   modal(
-    pass ? '独立评审 · 发布业务方法' : '退回专家补充',
+    pass ? '独立评审 · 发布函数定义' : '退回专家补充',
     `<form data-form="reviewInterview" class="vform">
  <input type="hidden" name="op" value="${op}"><input type="hidden" name="digest" value="${esc(c.digest)}">
  <div class="inline">${badge(c.status)}<b>${esc(c.title)}</b></div>
@@ -340,8 +340,8 @@ act({
   doraReview: review,
   doraActivate: (id) =>
     confirmDo(
-      '采用审核通过的业务方法',
-      '本项目会固定使用 v' + current().version + ' 的业务方法。数值计算和其他项目不会改变。',
+      '采用审核通过的函数定义',
+      '本项目会固定使用 v' + current().version + ' 的函数定义。数值计算和其他项目不会改变。',
       () => ask({ op: 'activate', id }, '已加入当前项目的选版'),
       '采用此版本'
     ),

@@ -373,7 +373,9 @@ def powerpoint(s, rendered=None):
     from pptx.util import Pt
 
     from .design import output_font
+    from .tasks import material
 
+    material.check(s)
     ea_font = output_font()
     r = rendered or resolve(s)
     require(r["pages"], "请先生成一份方案")
@@ -509,7 +511,9 @@ def powerpoint(s, rendered=None):
         slide.notes_slide.notes_text_frame.text = "\n".join(notes)
     raw = BytesIO()
     prs.save(raw)
-    return _stable_package(raw.getvalue())
+    result = _stable_package(raw.getvalue())
+    material.verify_export(s, result)
+    return result
 
 
 def package(s):

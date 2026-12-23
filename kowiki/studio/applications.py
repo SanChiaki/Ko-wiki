@@ -32,7 +32,7 @@ class UI:
     """All executable assets are static, reviewed host bytes. No project URLs or scripts."""
 
     assistant: str = "项目助手"
-    prompts: tuple = ("解释本页", "列出待核项", "本次采用哪些业务方法？")
+    prompts: tuple = ("解释本页", "列出待核项", "本次采用了哪些函数定义？")
     heading: str = ""
     metrics: tuple = ()  # (fact key, caption) pairs
     diagrams: tuple = (("site", "示意图", "box"), ("wiring", "接线图", "wire"))
@@ -214,7 +214,17 @@ def _check(app):
 class Registry:
     """Construct once per host. Each HTTP request sees only its own server's registry."""
 
-    def __init__(self, *extensions, examples=True):
+    def __init__(self, *extensions, examples=True, capabilities=()):
+        from .tasks.catalog import Capability
+
+        contracts = {}
+        for spec in capabilities:
+            require(isinstance(spec, Capability), "请使用受支持的成果能力")
+            spec.variants()
+            key = spec.describe()["capability"]
+            require(key not in contracts, "不能重复注册同版能力")
+            contracts[key] = spec
+        self.capabilities = MappingProxyType(contracts)
         if examples:
             from . import stock
 

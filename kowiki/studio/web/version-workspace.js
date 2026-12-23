@@ -4,7 +4,7 @@ import {
   esc as e,
   ic,
   btn,
-  empty,
+  opts,
   modal,
   act,
   form,
@@ -16,29 +16,60 @@ import {
   tip,
   pill,
 } from './ui.js';
-import { mountCenter, versionStrip, changeList } from './version-center.js';
+import { versionStrip, changeList } from './version-summary.js';
 
-export const centerPage = () =>
-  '<div class="vc-surface" id="vc-root"><div class="vc-heading">正在读取已发布版本…</div></div>';
-export async function afterCenter() {
-  const root = $('#vc-root'),
-    current = U.s;
+export async function showProjectVersion(details) {
+  const project = U.s;
+  const sel = project.selection,
+    source = project.upgradedFrom;
+  const pinned = !!sel.ontology;
+  const mayUpgrade = pinned && project.role === 'author' && U.info.builder;
+  modal(
+    '项目选版',
+    `
+    ${
+      pinned
+        ? `<p><b>${e(sel.agentName)} · v${e(sel.version)}</b>　${pill('项目已锁定', 'green')}</p>
+      ${versionStrip(sel.ontology)}
+      <p>发布摘要 <code class="vc-hash" title="${e(sel.releaseHash)}">${e(sel.releaseHash.slice(0, 16))}</code></p>`
+        : ''
+    }
+    ${source ? `<p>升级自 Agent v${e(source.version)} · 原稿 r${source.rev} ${btn('vcProject', '查看原工作稿', 'history', 'slim', source.project)}</p>` : ''}
+    <p>本项目固定使用以下本体与函数。后续评审不会自动替换当前选版。</p>
+    ${mayUpgrade ? '<div class="actions vc-upgrade" role="status">正在检查可用的新版…</div>' : ''}
+    <div class="vstack">${details}</div>
+    ${U.view === 'agent' ? '' : btn('nav', '查看 Agent 定义', 'target', 'slim plain', 'agent')}`
+  );
+  if (!mayUpgrade) return;
+  const slot = $('#modal .vc-upgrade');
   try {
-    const data = await call('center');
-    if (root.isConnected && U.s === current) mountCenter(root, data, current);
-  } catch (err) {
-    if (root.isConnected) root.innerHTML = empty('无法读取发布记录', err.message);
+    // Use the same authorised releases as the Agent picker. Upgrades are
+    // rechecked on the server both for preview and when creating the draft.
+    const index = await call('/api/studio/builder?op=list');
+    if (project !== U.s || !slot.isConnected) return;
+    const compare = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+    const versions = index.releases
+      .filter(
+        (r) =>
+          r.ontology &&
+          r.id === sel.agent &&
+          r.team === sel.team &&
+          index.lab === project.demo &&
+          compare(r.version, sel.version) > 0
+      )
+      .map((r) => r.version)
+      .sort((a, b) => compare(b, a));
+    if (!versions.length) {
+      slot.textContent = '当前没有可选的更高发布版。';
+      return;
+    }
+    const choices = versions.map((v) => [v, 'Agent v' + v]);
+    slot.innerHTML = `<label>比较版本 <select id="vc-target">${opts(choices, versions[0])}</select></label>
+      ${index.releases.some((r) => r.id === sel.agent && versions.includes(r.version) && r.mode === 'grow') ? '<small>比较时会用原项目输入和所选版本调用 dsh Flash 重新试做。</small>' : ''}
+      ${btn('vcCompare', '比较升级', 'swap', 'primary slim')}`;
+  } catch (error) {
+    slot.textContent = '无法检查新版。' + error.message;
   }
-}
-export function projectVersion() {
-  const sel = U.s.selection;
-  const source = U.s.upgradedFrom;
-  if (!sel.ontology) return '';
-  return `<p><b>${e(sel.agentName)} · v${e(sel.version)}</b>　${pill('项目已锁定', 'green')}</p>
-   ${versionStrip(sel.ontology)}
-   <p>发布摘要 <code class="vc-hash" title="${e(sel.releaseHash)}">${e(sel.releaseHash.slice(0, 16))}</code></p>
-   ${source ? `<p>升级自 Agent v${e(source.version)} · 原稿 r${source.rev} ${btn('vcProject', '查看原工作稿', 'history', 'slim', source.project)}</p>` : ''}
-   <div class="actions">${btn('nav', '本体中心', 'stack', 'primary', 'center')}${btn('nav', 'Agent 定义', 'target', '', 'agent')}</div>`;
 }
 
 let preview;
@@ -71,7 +102,7 @@ async function compareRelease(version) {
       )
       .join('')}
     ${result.agentChanges.map((t) => `<p class="vc-change">${ic('edit', 15)}${e(t)}</p>`).join('')}
-    <small>${missing ? '本体版本保持不变。' : ''}${result.agentChanges.length ? '' : '业务问题、决策和方法内容不变。'}业务方法 ${result.methods.join(' → ')} 项　·　交付页数 ${result.pages.join(' → ')} 页　·　${result.deliveryChanged ? '交付定义已变化' : '沿用交付定义'}</small>
+    <small>${missing ? '本体版本保持不变。' : ''}${result.agentChanges.length ? '' : '业务问题、决策和函数定义不变。'}函数 ${result.functions.join(' → ')} 项　·　交付页数 ${result.pages.join(' → ')} 页　·　${result.deliveryChanged ? '交付定义已变化' : '沿用交付定义'}</small>
     <h3>原始输入试算　${pill(deltas.length ? deltas.length + ' 项值有变化' : lines.length + ' 项值一致', deltas.length ? 'amber' : 'green')}</h3>
     ${visible.length ? table(visible) : ''}
     ${other.length ? `<details><summary>展开其余 ${other.length} 项</summary>${table(other)}</details>` : ''}
@@ -88,11 +119,7 @@ async function gotoProject(pid) {
   if (U.s?.id === pid) navigate('work');
 }
 act({
-  vcCompare: compareRelease,
-  vcObject: (id) => {
-    U.gScope = 'definition';
-    U.handlers.atPick(id);
-  },
+  vcCompare: () => compareRelease($('#vc-target').value),
   vcProject: gotoProject,
 });
 form({

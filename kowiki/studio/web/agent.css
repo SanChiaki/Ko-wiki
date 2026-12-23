@@ -227,7 +227,7 @@
 .agent-assets h2 > svg {
   color: var(--primary);
 }
-.agent-assets h2 .ib {
+.agent-assets h2 [data-act='gModules'] {
   margin-left: auto;
 }
 .agent-assets p,

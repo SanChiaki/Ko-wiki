@@ -3,7 +3,6 @@
 import { U, display } from './ui.js';
 import {
   arc,
-  bindings,
   dependenciesOf,
   judgements,
   relationsWithin,
@@ -23,7 +22,23 @@ import {
 } from './definitions.js';
 
 export const capabilities = Object.keys(decisionItems);
-export const running = () => U.gScope === 'run';
+// Only the flow has two readings. The atlas always describes definitions and
+// the project always reads the selected revision, including an empty record.
+export const running = () =>
+  U.gMode === 'project' || (U.gMode === 'flow' && U.gFlowScope === 'run' && !U.graphHost?.noRun);
+
+export function enterGraphView(mode, scope = 'definition') {
+  if (U.gMode !== mode) U.gFlowRange = null;
+  // A return from the flow follows its current decision, never the previously
+  // opened function or relation on the layered map.
+  if (U.gMode === 'flow' && mode === 'project') U.atlas = null;
+  U.gMode = mode;
+  U.gFlowScope = mode === 'flow' && scope === 'run' ? 'run' : 'definition';
+  U.gEvidenceMap = false;
+  U.gLayer = '';
+  U.gTransform = null;
+  if (U.atlas) U.atlas.big = false;
+}
 export const factText = (f) =>
   display(f.value) + (f.value == null ? '' : f.unit === 'm' ? '米' : f.unit || '');
 export const statusLabel = {
@@ -60,7 +75,7 @@ function indexEvidence(rows) {
   const indexes = {
     functions: new Map(),
     actions: new Map(),
-    methods: new Map(),
+    citations: new Map(),
     objects: new Map(),
     documents: new Map(),
     arcs: new Map(),
@@ -73,7 +88,13 @@ function indexEvidence(rows) {
     if (v.object) grouped(indexes.objects, v.object, row);
     if (v.function) grouped(indexes.functions, v.function, row);
     if (v.selectedAction) grouped(indexes.actions, v.selectedAction, row);
-    for (const key of v.methodRefs || []) grouped(indexes.methods, key, row);
+    const citations = new Set();
+    const refs = [v.methodRefs, v.judgment?.methodRefs].flatMap((v) => v || []);
+    for (const ref of refs) {
+      if (typeof ref === 'string') citations.add(ref);
+      else if (ref?.key && ref.version) citations.add(ref.key + '@' + ref.version);
+    }
+    for (const key of citations) grouped(indexes.citations, key, row);
     for (const k of v.parents || []) {
       const from = values.get(k)?.object;
       if (from && v.object && from !== v.object) grouped(indexes.arcs, from + '→' + v.object, row);
@@ -139,19 +160,7 @@ export function projection() {
   const resources = new Map();
   for (const type of capabilities)
     for (const [k, v] of Object.entries(g[type] || {})) {
-      const item =
-        type === 'methods'
-          ? {
-              def: v,
-              key: k,
-              tab: type,
-              owners: bindings(v),
-              reads: [],
-              writes: [],
-              criteria: [],
-              fields: [],
-            }
-          : implementation(type, k);
+      const item = implementation(type, k);
       const owners = distinct([...item.owners, ...item.reads, ...item.writes]);
       resources.set(type + ':' + k, { ...item, name: title(v, k), objects: owners.filter(object) });
     }
@@ -183,8 +192,7 @@ export function projection() {
       ...local.functions,
       ...local.actions.flatMap((k) => g.actions[k]?.criteria || []),
     ]).filter((k) => g.functions[k]);
-    const methods = Object.keys(g.methods).filter((k) => bindings(g.methods[k]).includes(id));
-    const items = { methods, functions, actions: local.actions };
+    const items = { functions, actions: local.actions };
     const bound = capabilities
       .flatMap((t) => items[t].map((k) => resources.get(t + ':' + k)))
       .filter(Boolean);
@@ -251,9 +259,10 @@ export function evidence(type, key, task = null) {
     const rows = idx.arcs.get(path) || [];
     return { state: rows.length ? 'used' : 'absent', rows };
   }
-  if (type === 'methods') {
-    const name = key + '@' + graphData().methods[key]?.version;
-    const refs = idx.methods.get(name) || [];
+  const fn = type === 'functions' && graphData().functions[key];
+  if (fn?.sourceRef) {
+    const name = fn.sourceRef + '@' + fn.version;
+    const refs = idx.citations.get(name) || [];
     if (refs.length) return { state: 'seen', rows: refs };
     const citations = (model.index.documents.get(name) || []).filter(
       ([k, f]) => model.references.has(k) && (!task || f.object === task.id)
@@ -268,7 +277,7 @@ export function evidence(type, key, task = null) {
 }
 
 export function focusOf(type, key) {
-  const focus = { objects: [], links: [], methods: [], functions: [], actions: [], decisions: [] };
+  const focus = { objects: [], links: [], functions: [], actions: [], decisions: [] };
   const model = projection();
   const task = model.tasks.get(key);
   if (type === 'decisions' && task) {
@@ -281,9 +290,6 @@ export function focusOf(type, key) {
     }
   } else if (type === 'objects' && object(key)) {
     Object.assign(focus, neighborhood(key));
-    // Indirect methods are highlighted through the owning decision. Scope
-    // connectors still require an explicit applies_to reference.
-    focus.methods = ownersOf('objects', key).flatMap((t) => t.methods);
     for (const item of model.resources.values())
       if (item.objects.includes(key)) focus[item.tab].push(item.key);
   } else if (capabilities.includes(type)) {

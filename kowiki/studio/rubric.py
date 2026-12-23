@@ -10,7 +10,7 @@ from io import BytesIO
 
 from ..ontology import require
 from ..sources import same
-from .model import catalog, facts, reference_views, validate_value
+from .model import catalog, definition_views, facts, reference_views, scoped_functions, validate_value
 from .store import short
 
 COLUMNS = [
@@ -457,11 +457,13 @@ class HeldOut:
         return ({"ref": ref}, {"tables": self.table})
 
 
-def run_probes(s, cases):
+def run_probes(s, cases, *, replays=None, probe_schema=2):
     cat = catalog(s)
     _, agent = reference_views(s)
     results = []
-    for r in cases:
+    question_paths = {}
+    definitions = None
+    for n, r in enumerate(cases):
         t, obj = r["kind"], r.get("object")
         key = r.get("key")
         actual, want, passed, note = "", "", False, ""
@@ -475,7 +477,7 @@ def run_probes(s, cases):
                     l["from"] == r["start"] and l["to"] == r["end"] and l.get("role") == r["role"]
                     for l in cat.links
                 )
-                actual = want if passed else "没有匹配方向和角色的关系"
+                actual = want if passed else "没有匹配方向和角色的链接或依赖"
             elif t == "field":
                 value = cat.fields.get(obj, {}).get(r["field"])
                 specs = {k: r[k] for k in ("type", "unit", "required") if k in r}
@@ -485,13 +487,32 @@ def run_probes(s, cases):
                 value = cat.objects.get(obj)
                 passed = value is not None and (not r.get("role") or value.get("role") == r["role"])
                 want, actual = obj, (value or {}).get("label", obj if value else "缺少对象")
+            elif t == "function" and probe_schema == 2:
+                if definitions is None:
+                    definitions = definition_views(s)
+                graph, scope = definitions
+                target = graph["objects"].get(obj) or scope["decisions"][obj]
+                keys = scoped_functions(graph, target)
+                want, actual, passed = key, "、".join(keys), key in keys
             elif t in ("action", "method", "function"):
+                # Accept old frozen probes against the original document id.
                 keys = list(cat.context(obj)[t + "s"])
                 want, actual, passed = key, "、".join(keys), key in keys
             elif t in ("question", "mapping"):
                 field = "object" if t == "question" else "mapping"
                 want = r[field]
                 actual = agent["questions"].get(r["question"], {}).get(field)
+                if t == "question" and not actual and s.get("growthRun"):
+                    from .growth.planning import trace_question
+
+                    if r["question"] not in question_paths:
+                        question_paths[r["question"]] = trace_question(s, r["question"])
+                    paths = question_paths[r["question"]]
+                    if want in paths:
+                        actual = want
+                        note = "试稿关联页 " + "、".join(str(i) for i in paths[want]) + "。仅检查引用路径。"
+                    else:
+                        note = "没有在试稿中找到从该要求到所选对象或决策的实际引用"
                 passed = actual == want
             elif t == "record_case":
                 from ..ontology import values_match
@@ -524,6 +545,12 @@ def run_probes(s, cases):
                 want = r["expected"]
                 passed = same(actual, want) and ("unit" not in r or result["unit"] == r["unit"])
                 note = f"独立输入命中 {len(result['rows'])} 行，缺失 {len(result['missing'])} 行"
+            elif t == "behavior" and replays is not None:
+                checked = replays[n]
+                require("error" not in checked, checked.get("error", "不支持独立回放"))
+                actual, want = checked["value"], r["expected"]
+                note = checked["reason"]
+                passed = same(actual, want)
             elif t == "behavior":
                 # No live values may silently complete an incomplete hold-out case.
                 trial = {
@@ -567,6 +594,7 @@ def run_probes(s, cases):
         results.append(
             {
                 **r,
+                **({"methodReplay": replays[n]} if replays and n in replays else {}),
                 "pass": passed,
                 "actual": actual,
                 "expected": want,
@@ -577,19 +605,20 @@ def run_probes(s, cases):
     return results
 
 
-def diagnostics(s):
+def diagnostics(s, *, probe_schema=2):
     cat = catalog(s)
+    dependency = "依赖" if probe_schema == 2 else "关系"
     out = []
     for obj_id, obj in cat.objects.items():
         match = cat.context(obj_id)
         if not match["links"]:
-            out.append({"key": obj_id, "detail": "对象没有关系，请核对独立存在的必要性。"})
+            out.append({"key": obj_id, "detail": "对象没有链接，请核对独立存在的必要性。"})
         if obj.get("role") == "decision":
             for role, label in [("input", "输入"), ("output", "影响对象")]:
                 if not any(l.get("role") == role and l.get("from") == obj_id for l in match["links"]):
-                    out.append({"key": obj_id, "detail": f"决策缺少明确的{label}关系。"})
-            if not match["methods"] and not s.get("guidance"):
-                out.append({"key": obj_id, "detail": "未关联业务方法，请确认是否需要补充取舍依据。"})
+                    out.append({"key": obj_id, "detail": f"决策缺少明确的{label}{dependency}。"})
+            if not (match["methods"] or match["functions"]) and not s.get("guidance"):
+                out.append({"key": obj_id, "detail": "未关联函数定义，请确认是否需要补充取舍依据。"})
     for section in ("functions", "actions"):
         bound = {key for obj_id in cat.objects for key in cat.context(obj_id)[section]}
         for key in getattr(cat, section):

@@ -27,6 +27,8 @@ from . import (
     tooling,
 )
 from .store import Conflict, Forbidden, encode, now, short, uid
+from .tasks import catalog as capability_catalog
+from .tasks import changes, goals, material
 
 EDIT_OPS = {"add", "edit", "connect", "remove", "page", "removePage", "copyPage", "movePage"}
 
@@ -82,6 +84,18 @@ def state(store, s, actor):
         extension=applications.describe(s),
         publication=publication.view(s, actor.name),
         tools=tooling.cards(s, actor),
+        capabilities=[spec.describe() for spec in capability_catalog.allowed_specs(s, actor).values()],
+        workOrders=s.get("workOrders", [])[-25:] if actor.role in ("author", "reviewer") else [],
+        artifacts={
+            k: {**a, "sourceCurrent": material.current_source(s, a)}
+            for k, a in s.get("artifacts", {}).items()
+            if actor.role in ("author", "reviewer")
+            and (a["status"] == "adopted" or actor.role == "reviewer" or a["by"] == actor.name)
+        },
+        impactPlans=s.get("impactPlans", [])[-20:] if actor.role in ("author", "reviewer") else [],
+        changeRoots=list(changes.roots(s)) if actor.role in ("author", "reviewer") else [],
+        caseReview=s.get("caseReview") if actor.role in ("author", "reviewer", "expert") else None,
+        mappingReview=s.get("mappingReview") if actor.role in ("author", "reviewer", "expert") else None,
         definitionReview=confirmation.status(s, actor),
         graph=graph,
         agent=agent,
@@ -94,6 +108,13 @@ def state(store, s, actor):
         model=can_use_model,
         modelName=assistant.model_name() if can_use_model else None,
     )
+    if public.get("mappingReview") or any(v.get("judgment") for v in public["facts"].values()):
+        from .growth import planning
+
+        usage = public["judgmentPages"] = planning.judgment_pages(public)
+        if public.get("mappingReview"):
+            public["mappingReview"] = deepcopy(public["mappingReview"])
+            planning.link_pages(public, public, usage)
     if s.get("upgradedFrom") and actor.allows(s["upgradedFrom"]["project"]):
         public["upgradedFrom"] = {k: s["upgradedFrom"][k] for k in ("project", "rev", "version")}
     public["controls"] = scenarios.controls(s, public["facts"])
@@ -110,7 +131,9 @@ def state(store, s, actor):
         public["conversations"] = [
             c for c in s["conversations"] if admin or c["author"] == actor.name or c["status"] == "active"
         ]
-        public["knowledge"] = projects.bundle_findings({**s, "conversations": public["conversations"]})
+        public["knowledge"] = projects.bundle_findings(
+            {**s, "conversations": public["conversations"]}, graph, agent
+        )
     else:
         public["conversations"] = []
     if admin:
@@ -161,6 +184,14 @@ def suggestions(store, s, ref, sheet, row):
 
 def _transition(store, s, body, actor, db, chat):
     kind = body["kind"]
+    if kind == "analyzeImpact":
+        return changes.record(s, chat)
+    if kind == "reviewImpact":
+        return changes.review(s, body, actor)
+    if kind == "planResult":
+        return goals.record(store, s, chat, actor)
+    if kind in ("adoptResult", "withdrawResult"):
+        return material.apply(store, s, db, body, actor)
     if kind == "definitionReview":
         return confirmation.review(s, body, actor)
     if kind == "interview":
@@ -255,12 +286,16 @@ def _transition(store, s, body, actor, db, chat):
     raise ValueError("未知操作")
 
 
-def modify(store, pid, body, actor):
+def modify(store, pid, body, actor, *, reauthorize=None):
     s = store.get(pid)
     authorize(s, actor)
     if body.get("rev") != s["rev"]:
         raise Conflict("项目已有新版本，请刷新后重试")
     chat = None
+    if body["kind"] == "analyzeImpact":
+        chat = changes.preview(store, s, body, actor)
+    if body["kind"] == "planResult":
+        chat = goals.preview(store, s, actor, body, reauthorize=reauthorize)
     if body["kind"] == "style":
         actor.check("author", "reviewer")
         c = publication.catalog(s)
@@ -279,12 +314,25 @@ def modify(store, pid, body, actor):
         actor.check("author", "reviewer")
         chat = assistant.prepare(s, body, actor)
 
+    if (
+        reauthorize
+        and body["kind"] in ("planResult", "adoptResult", "withdrawResult", "analyzeImpact", "reviewImpact")
+        and reauthorize() != actor
+    ):
+        raise Forbidden("身份已改变，本次请求未采用")
+
     def update(data, db):
         applications.pin_for_write(data)
         action = _transition(store, data, body, actor, db, chat)
         if body["kind"] in ("fields", "bind", "bulk", "accept", "restore"):
             applications.validate(store, data)
-        model.resolve(data)
+        view = model.resolve(data)
+        if data.get("mappingReview"):
+            from .growth import planning
+
+            planning.link_pages(data, view)
+        if body["kind"] in ("deck", "restore", "accept", "generate", "reviewImpact"):
+            material.check(data)
         return action
 
     return state(store, store.mutate(pid, body["rev"], actor, update), actor)
@@ -439,7 +487,7 @@ def download(store, s, actor, params):
         row = interviews.find(s, params["id"])
         require(
             not s["demo"] and not row.get("simulation_only") and row["status"] in ("approved", "active"),
-            "仅可导出真实审核通过的业务方法",
+            "仅可导出真实审核通过的函数定义",
         )
         from .. import registry
 

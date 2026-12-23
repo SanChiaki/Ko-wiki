@@ -24,13 +24,18 @@ def _item_ids(s, graph, agent):
             "links",
             "functions",
             "actions",
-            "methods",
             "questions",
             "decisions",
             "dependencies",
         )
     }
+    # Reviewed text and native functions share the same tree, but edits must
+    # always target the exact original card, including matching legacy ids.
+    logic = {v["sourceRef"]: k for k, v in graph["functions"].items() if "sourceRef" in v}
     for row in items.values():
+        if definitions.is_logic(row):
+            result["functions"][logic[row["key"]]] = row["id"]
+            continue
         tab = row["kind"] + "s"
         if tab in result:
             result[tab][row["key"]] = row["id"]
@@ -45,7 +50,7 @@ def _item_ids(s, graph, agent):
         item = items.get(original) or items.get(added)
         require(
             item and (item["start"], item["target"]) == (edge["from"], edge["to"]),
-            "关系与当前定义不一致，请重新载入组件",
+            "链接或依赖与当前定义不一致，请重新载入组件",
         )
         result["dependencies" if key in agent["dependencies"] else "links"][key] = item["id"]
     return result

@@ -1,8 +1,8 @@
-"""Read-only reference index and explicit side-by-side project upgrades."""
+"""Explicit side-by-side project upgrades from published Agent versions."""
 
 from __future__ import annotations
 
-from ..ontology import qualify, require
+from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
 from . import applications, center, model
@@ -10,61 +10,17 @@ from .builder import repository as repo
 from .store import Conflict, Forbidden, Store
 
 
-def _module_summary(m, available):
-    key = m["module"]
-
-    def endpoint(ref):
-        owner, name = qualify(key, ref).split(".", 1)
-        obj = available[owner]["objects"][name]
-        return obj.get("label") or name
-
-    def part(item, detail):
-        return {
-            "name": item.get("label") or item.get("id") or item.get("name", ""),
-            "description": detail,
-        }
-
-    return {
-        "key": key,
-        "name": m.get("label") or m.get("title") or key,
-        "version": m["version"],
-        "hash": fingerprint(m),
-        "imports": m.get("imports", {}),
-        "objects": [
-            {
-                "key": key + "." + name,
-                "name": obj.get("label", name),
-                "description": obj.get("description", ""),
-                "properties": [
-                    {
-                        "key": k,
-                        "name": f.get("label", k),
-                        "type": f.get("type", ""),
-                        "unit": f.get("unit", ""),
-                        "description": f.get("description", ""),
-                    }
-                    for k, f in obj.get("properties", {}).items()
-                ],
-            }
-            for name, obj in m.get("objects", {}).items()
-        ],
-        "relations": [part(r, endpoint(r["from"]) + " → " + endpoint(r["to"])) for r in m.get("links", [])],
-        "functions": [part(f, f.get("statement", "")) for f in m.get("functions", [])],
-        "actions": [part(a, a.get("does", "")) for a in m.get("actions", [])],
-    }
-
-
 def changes(old, new):
     """Describe each material module change, down to the property name."""
     result = []
 
-    def compare(before, after, what, owner=""):
+    def compare(before, after, what, owner="", *, properties=False):
         for k in sorted(before.keys() | after.keys()):
             a, b = before.get(k), after.get(k)
             if a == b:
                 continue
             label = (b or a).get("label") or (b or a).get("name") or k
-            if what == "对象" and a and b:
+            if properties and a and b:
                 compare(
                     a.get("properties", {}),
                     b.get("properties", {}),
@@ -79,93 +35,23 @@ def changes(old, new):
             desc = (b or a).get("description") or (b or a).get("statement") or ""
             result.append({"title": op + what + " · " + owner + str(label), "description": desc})
 
-    compare(old.get("objects", {}), new.get("objects", {}), "对象")
+    compare(old.get("objects", {}), new.get("objects", {}), "对象", properties=True)
 
     def rows(m, key):
         return {str(x.get("id") or x.get("name") or i): x for i, x in enumerate(m.get(key, []))}
 
-    for key, label in (("functions", "函数"), ("actions", "动作"), ("links", "关系")):
+    for key, label in (("functions", "函数"), ("actions", "动作"), ("links", "链接")):
         compare(rows(old, key), rows(new, key), label)
     if old.get("imports") != new.get("imports"):
         result.append({"title": "更新依赖模块版本", "description": ""})
     return result or [{"title": "更新模块说明或定义顺序", "description": ""}]
 
 
-def directory(db, actor, lab):
-    """Team releases and granted projects only. No project facts or authoring history."""
-    teams = set(repo.teams(actor)) if actor.role in repo.ROLES else set()
-    projects, granted, releases, catalog = [], set(), [], {}
-    for r in db.execute(
-        """
-        SELECT v.project, v.rev, json_extract(v.data,'$.name') name,
-            json_extract(v.data,'$.selection.agent') agent,
-            json_extract(v.data,'$.selection.version') version,
-            json_extract(v.data,'$.selection.releaseHash') hash,
-            json_extract(v.data,'$.upgradedFrom.project') source
-        FROM versions v JOIN (SELECT project, MAX(rev) rev FROM versions GROUP BY project) c
-        ON v.project=c.project AND v.rev=c.rev
-        WHERE json_extract(v.data,'$.demo')=? AND json_extract(v.data,'$.selection.ontology') IS NOT NULL
-        """,
-        (int(lab),),
-    ):
-        if actor.allows(r["project"]):
-            granted.add((r["agent"], r["version"], r["hash"]))
-            project = dict(r)
-            if r["source"] and not actor.allows(r["source"]):
-                project.pop("source")
-            projects.append(project)
-    for row in db.execute(
-        "SELECT id,version,team,time,hash FROM editions WHERE lab=? ORDER BY rowid DESC",
-        (int(lab),),
-    ):
-        key, v = row["id"], row["version"]
-        if row["team"] not in teams and (key, v, row["hash"]) not in granted:
-            continue
-        data = center.released(db, key, v, lab, row["hash"])
-        if "ontologyLock" not in data:
-            continue
-        spec = data["agentSpec"]
-        lock = data["ontologyLock"]
-        for module, m in center.resolve(db, data, lock).items():
-            catalog[(data["team"], module, m["version"])] = m
-        releases.append(
-            {
-                **dict(row),
-                "name": data["name"],
-                "goal": spec["goal"],
-                "ontology": lock,
-                "questions": [q["question"] for q in spec["questions"].values() if q.get("question")],
-                "decisions": [q.get("label", k) for k, q in spec.get("decisions", {}).items()],
-                "methods": [q.get("title", k) for k, q in spec["methods"].items()],
-                "selectable": data["team"] in teams and actor.role == "author",
-            }
-        )
-    modules, prev = [], {}
-    for team, key, v in sorted(catalog, key=lambda x: (x[0], x[1], center.number(x[2]))):
-        m = catalog[team, key, v]
-        previous = prev.get((team, key))
-        available = {name: catalog[team, name, version] for name, version in m.get("imports", {}).items()}
-        modules.append(
-            {
-                **_module_summary(m, {key: m, **available}),
-                "team": team,
-                "previous": previous and previous["version"],
-                "changes": changes(previous, m) if previous else [],
-            }
-        )
-        prev[team, key] = m
-    return {
-        "modules": modules,
-        "agents": releases,
-        "projects": projects,
-        "lab": bool(lab),
-    }
-
-
 class _Replay:
     """Keep candidate assets in memory until a separately confirmed replay is committed."""
 
     def __init__(self, store):
+        self.root = store.root
         self.connection = store.connection
         self.blobs = {}
 
@@ -191,7 +77,7 @@ def _agent_changes(before, after):
     for field, label in (
         ("questions", "业务问题"),
         ("decisions", "决策"),
-        ("methods", "业务方法"),
+        ("methods", "函数定义"),
     ):
         left, right = before.get(field, {}), after.get(field, {})
         for k in sorted(left.keys() | right.keys()):
@@ -208,6 +94,8 @@ def _agent_changes(before, after):
             )
     if before["selection"].get("options") != after["selection"].get("options"):
         updates.append("调整组件计算选项")
+    if before["selection"].get("capabilities", {}) != after["selection"].get("capabilities", {}):
+        updates.append("调整成果、来源映射或工具版本")
     return updates
 
 
@@ -254,7 +142,7 @@ def _compare(before, after):
         "to": new["version"],
         "modules": modules,
         "facts": facts,
-        "methods": [len(before["methods"]), len(after["methods"])],
+        "functions": [len(model.definition_views(p)[0]["functions"]) for p in (before, after)],
         "agentChanges": _agent_changes(before, after),
         "pages": [len(before["pages"]), len(after["pages"])],
         "deliveryChanged": old.get("deliveryHash") != new.get("deliveryHash"),

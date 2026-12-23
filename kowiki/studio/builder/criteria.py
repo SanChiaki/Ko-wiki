@@ -64,6 +64,11 @@ def schema(store, s, use):
                 "keys": [name for name in model.ancestors(sample["facts"], [k]) if name in inputs],
             }
         )
+    if s.get("mode") == "grow":
+        from ..growth.validation import describe
+
+        inputs, choices = describe(p)
+        results = list(choices.values())
     return {
         "rows": rows,
         "inputs": inputs,

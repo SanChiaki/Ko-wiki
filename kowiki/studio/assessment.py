@@ -74,7 +74,20 @@ def summary(rows):
     }
 
 
-def score(store, s, *, submission=None, alignment="content", threshold=85, reviews=None):
+def score(
+    store,
+    s,
+    *,
+    submission=None,
+    alignment="content",
+    threshold=85,
+    reviews=None,
+    replays=None,
+    evidence_reviews=None,
+    probe_schema=2,
+):
+    """Use v2 in Studio. Offline SDK callers can replay a frozen v1 acceptance contract."""
+    require(type(probe_schema) is int and probe_schema in (1, 2), "不支持的本体验收格式")
     require(type(threshold) in (int, float) and 0 < threshold <= 100, "验收阈值应在 0 到 100 之间")
     checks = s["checks"]
     data = model.resolve(s)
@@ -154,6 +167,11 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
     fidelity_score = round(sum(r["score"] for r in comparison) / len(comparison), 2) if comparison else None
     # Denominator counts business content, not blank shapes or section labels.
     business = [r for r in traces.values() if r["status"] != "template"]
+    signed = evidence_reviews or {}
+    require(
+        not signed or (trusted and s.get("growthRun") and not submission and signed.keys() <= traces.keys()),
+        "复核必须对应当前受测工作稿",
+    )
     evidence = summary(
         [
             dict(
@@ -165,9 +183,10 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
                 actual=r["status"],
                 expected="linked",
                 **{
-                    "pass": r["status"] == "linked",
+                    "pass": r["status"] == "linked" or r["id"] in signed,
+                    **({"review": signed[r["id"]]} if r["id"] in signed else {}),
                     "why": ""
-                    if r["status"] == "linked"
+                    if r["status"] == "linked" or r["id"] in signed
                     else {
                         "edited": "含人工或模型修改，需核实可采信来源。",
                         "pending": "至少一项上游输入或决策待核。",
@@ -194,6 +213,7 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
                 and hit["pass"]
                 and hit["op"] != "pending"
                 and trace.get("status") in ("edited", "pending", "unbound")
+                and not (trace.get("status") == "edited" and hit.get("token") in signed)
             ):
                 blockers.append(hit["label"] + "的依据尚待复核")
         blockers.extend(
@@ -229,7 +249,7 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
     )
     probes = checks.get("probes", {}).get("rows", [])
     graph = model.reference_views(s)[0]
-    onto = ontology_report(s, probes, threshold, graph=graph)
+    onto = ontology_report(s, probes, threshold, graph=graph, replays=replays, probe_schema=probe_schema)
     # Labels are presentation metadata. Never mix them with raw comparative scores.
     readings = {str(i): label for i, row in enumerate(onto["rows"]) if (label := _describe_probe(graph, row))}
     diagnosis = differential(s, data, elements["rows"], onto, trusted)
@@ -243,10 +263,15 @@ def score(store, s, *, submission=None, alignment="content", threshold=85, revie
         contract["delivery"] = fingerprint(
             [rc["definitionHash"], rc["variant"], rc["order"], rc["layout"], rc["style"]]
         )
+    if replays is not None:
+        contract["methodReplay"] = fingerprint(replays)
+    if signed:
+        contract["sourceReview"] = fingerprint(signed)
     basis = fingerprint([VERSION, contract, WEIGHTS, alignment, threshold, rendering, pin])
     report = {
         "application": pin,
         "engine": VERSION,
+        "probeSchema": probe_schema,
         "basis": basis,
         "target": target,
         "targetRef": submission,
@@ -400,10 +425,10 @@ def _describe_probe(graph, row):
         }
 
 
-def ontology_report(s, probes, threshold, *, graph=None):
+def ontology_report(s, probes, threshold, *, graph=None, replays=None, probe_schema=2):
     if graph is None:
         graph = model.reference_views(s)[0]
-    rows = rubric.run_probes(s, probes)
+    rows = rubric.run_probes(s, probes, replays=replays, probe_schema=probe_schema)
     report = summary(rows)
     coverage = []
     for name, weight, kinds in GROUPS:
@@ -448,7 +473,7 @@ def ontology_report(s, probes, threshold, *, graph=None):
     gaps.extend(v["name"] + "未做决策回放" for v in decisions if not v["count"])
     gaps.extend(v["name"] + "缺少只改变一项输入的对照" for v in decisions if v["count"] and not v["pairs"])
     below = [v["name"] for v in coverage if v["score"] is not None and v["score"] < threshold]
-    diagnostics = rubric.diagnostics(s)
+    diagnostics = rubric.diagnostics(s, probe_schema=probe_schema)
     report.update(
         coverage=coverage,
         decisions=decisions,

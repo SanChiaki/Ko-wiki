@@ -32,8 +32,9 @@ import {
 } from './build-base.js';
 import { U, display } from './ui.js';
 import { graph, afterGraph, graphKey } from './graph.js';
-import { canTrace, label, questionTarget, questions } from './definitions.js';
-import { availableCases, caseFacts } from './instances.js';
+import { canTrace, isDecision, label, questionTarget, questions, subject } from './definitions.js';
+import { enterGraphView } from './projection.js';
+import { caseFacts } from './instances.js';
 import { evidenceLink } from './sources.js';
 import { source } from './build-study.js';
 
@@ -73,7 +74,10 @@ export function resetGraph() {
     graphHost: null,
     atlas: null,
     gMode: 'atlas',
-    gScope: 'definition',
+    gEvidenceMap: false,
+    gDirectory: null,
+    gFlowRange: null,
+    gFlowScope: 'definition',
     gLayer: '',
     gFocus: false,
     gSelected: '',
@@ -96,12 +100,11 @@ export function toGraph(key = '', mode = 'atlas', ref = '', issue = '') {
   B.mapTarget = key;
   B.mapIssue = issue;
   B.graphRef = ref;
-  U.gMode = mode;
-  U.gScope = mode === 'project' ? 'run' : 'definition';
+  enterGraphView(mode);
+  U.gFlowRange = null;
   U.questionId = '';
   U.gFocus = false;
-  U.gLayer = '';
-  U.gTransform = null;
+  U.gDirectory = null;
   U.atlas = null;
   U.gSelected = '';
   return B.go(2);
@@ -133,14 +136,17 @@ function tools(type, key) {
   );
   const direct = review.find((c) => c.item === row?.id);
   const drafts = openDrafts().filter((t) => any || (decision && t.target === key));
-  const citations = hints().filter((h) => row && h.resolution?.item === row.id);
+  const citations = row ? cited(row) : [];
+  const origin = decisionKey(row);
+  const interview =
+    origin?.startsWith('business.') && s.growth?.answers?.some((a) => 'business.' + a.decision === origin);
   const issue = s.issues[B.mapIssue];
   const readOnly = !expert();
   const marks = nameList(s.itemChecks).length;
   let buttons = '';
   if (any) {
     buttons += `<div class="map-count"><b>${marks}</b> 项已核对</div>
-    <small>${s.gates.steps[2].done ? '本版已确认。' : '选中对象、关系、函数或动作，核对依据或提交修改。单项标记用于分工，整版确认在上方完成。'}</small>`;
+    <small>${s.mode === 'grow' ? '这是归纳出的候选。选中判断可查原文和访谈，修改须经独立复核。' : s.gates.steps[2].done ? '本版已确认。' : '选中对象、链接、函数或动作，核对依据或提交修改。单项标记用于分工，整版确认在上方完成。'}</small>`;
     if (!readOnly) buttons += small('map-add', '新增定义', '', 'add');
     buttons += small('gModules', '组件与版本', '', 'stack');
   } else {
@@ -158,6 +164,7 @@ function tools(type, key) {
         );
     }
     if (!readOnly || reviewer()) buttons += who(row.id, '分工');
+    if (interview) buttons += small('doraGrowth', '查看问答', origin.slice(9), 'chat');
     if (citations.length) buttons += small('map-proof', '证据 ' + citations.length, row.id, 'book');
     if (checks.length) buttons += `<small class="checked-by">${e(checks.join('、'))} 已核对</small>`;
     if (!readOnly && s.impacts?.[row.id] && !s.impacts[row.id].why)
@@ -240,7 +247,7 @@ function showOptions() {
         .join('')
   );
 }
-import { versionStrip } from './version-center.js';
+import { versionStrip } from './version-summary.js';
 function versionInfo() {
   const s = U.s,
     g = s.graph;
@@ -251,13 +258,17 @@ function versionInfo() {
         ? notice('初始本体引用自 ' + space().ontologySource.name + ' v' + space().ontologySource.version)
         : '') +
       versionStrip(g.selection?.ontology, space().status === 'published' ? '锁定本体' : '拟引用本体') +
-      '<a class="btn slim" href="#center">查看本体中心</a>' +
       Object.entries(g.modules)
         .map(([k, v]) => line('stack', g.selection?.ontology?.modules[k]?.name || k, k + ' · 版本 ' + v))
         .join('') +
-      Object.entries(g.methods)
+      Object.entries(g.functions)
         .map(([k, m]) =>
-          line('book', m.title, '版本 ' + m.version, small('graphDefinition', '查看', 'method:' + k))
+          line(
+            'fn',
+            m.label || k,
+            m.version ? '版本 ' + m.version : '函数定义',
+            small('graphDefinition', '查看', 'fn:' + k)
+          )
         )
         .join('') +
       (s.guidance ? `<p class="prose">${e(s.guidance)}</p>` : '')
@@ -286,9 +297,34 @@ function showQuestions() {
       (s.guidance ? `<h3>适用范围</h3><p class="prose">${e(s.guidance)}</p>` : '')
   );
 }
+function decisionKey(row) {
+  return row?.kind === 'decision' ? row.key : row?.kind === 'function' ? row.target : null;
+}
+function cited(row) {
+  const s = space(),
+    key = decisionKey(row);
+  const entries = hints().filter((h) => h.resolution?.item === row.id);
+  const refs = key && s.growth?.evidence?.[key];
+  if (!refs?.length) return entries;
+  for (const ref of refs) {
+    const [alias, loc] = ref.source.split('/');
+    const id = s.growth.references?.[alias];
+    const [kind, n] = (loc || '').split(':');
+    const unit = { slide: '页', page: '页', line: '行', paragraph: '段' }[kind];
+    if (!id || !s.docs[id] || !unit || !/^\d+$/.test(n)) continue;
+    const where = '第 ' + n + ' ' + unit;
+    entries.push({
+      title: '历史依据 · ' + where,
+      resolution: { why: '该片段支持判断的提出，适用范围及因果关系仍需复核。' },
+      evidence: [{ doc: id, where, quote: ref.quote }],
+    });
+  }
+  return entries;
+}
+
 function showCitations(id) {
   const row = space().items[id];
-  const sources = hints().filter((h) => h.resolution?.item === id);
+  const sources = cited(row);
   modal(
     row.title + ' · 采用的证据',
     sources
@@ -362,15 +398,15 @@ function locate(arg) {
 }
 
 function setRef(mode) {
+  // The atlas always loads the current draft. Only a trial can back a
+  // judgement. Historical excerpts are deliberately confined to the project.
+  if (mode === 'atlas') return '';
   const options = caseOptions();
   const current = activeTrial();
-  let ref = current;
-  if (mode === 'project') {
-    if (options.some(([k]) => k === B.graphRef)) ref = B.graphRef;
-    else ref = current || options[0]?.[0] || '';
-    B.graphRef = ref;
-  }
-  return ref;
+  const selected = options.find(([k]) => k === B.graphRef)?.[0];
+  if (mode === 'flow') return selected && !selected.startsWith('case-') ? selected : current;
+  B.graphRef = selected || current || options[0]?.[0] || '';
+  return B.graphRef;
 }
 
 function draw() {
@@ -386,32 +422,25 @@ function draw() {
     bar.addEventListener('change', () =>
       run(async () => {
         B.graphRef = bar.value;
-        U.gSelected = U.questionId = '';
+        if (historical() || bar.value.startsWith('case-')) U.gSelected = U.questionId = '';
+        U.atlas = null;
+        U.gDirectory = null;
         U.gTransform = null;
         await snapshot();
       })
     );
 }
 
-async function switchMode(mode) {
+async function switchMode(mode, object, question, scope) {
   if (!['atlas', 'flow', 'project'].includes(mode)) return;
   close();
-  if (U.gMode === mode) return;
-  const object = U.gSelected;
-  const wasProject = U.gMode === 'project';
-  U.gMode = mode;
-  U.gTransform = null;
-  U.gFocus = mode === 'flow' && Boolean(U.questionId || U.s.agent?.decisions?.[object]);
-  U.gLayer = '';
-  if (mode === 'project') {
-    U.gScope = 'run';
-    U.questionId = '';
-  } else if (wasProject) U.gScope = 'definition';
-  if (mode === 'atlas' && (!U.atlas || U.atlas.select !== object)) {
-    U.atlas = null;
-    B.mapTarget = object;
-  }
-  if (U.atlas) U.atlas.big = false;
+  if (mode === 'flow' && U.gMode === 'atlas') B.graphRef = activeTrial();
+  if (mode === 'project' && U.s.kind === 'trial') B.graphRef = U.s.ref;
+  enterGraphView(mode, scope);
+  U.gSelected = object;
+  U.questionId = question;
+  U.gFocus = mode === 'flow' && Boolean(question || isDecision(object));
+  if (mode === 'atlas' && (!U.atlas || U.atlas.select !== object)) B.mapTarget = object;
   await snapshot();
 }
 
@@ -419,14 +448,16 @@ function focus(key) {
   if (!key) return draw();
   const item = space().items[key];
   if (U.gMode === 'atlas' && item && !U.s.archived) {
-    if (item.kind === 'relation') {
+    if (['relation', 'dependency'].includes(item.kind)) {
       const k = Object.entries(U.s.itemIds.links).find(([, id]) => id === item.id)?.[0];
       if (k) return U.handlers.atLink(k);
       const anchor = [item.start, item.target].find((id) => U.s.agent.decisions[id]);
       if (anchor) return U.handlers.atExplore(anchor);
     }
-    if (['method', 'function', 'action'].includes(item.kind)) {
-      return U.handlers.atImpl(item.kind + 's:' + item.key);
+    if (['function', 'action'].includes(item.kind)) {
+      const tab = item.kind + 's';
+      const entry = Object.entries(U.s.itemIds[tab]).find(([, id]) => id === item.id);
+      if (entry) return U.handlers.atImpl(tab + ':' + entry[0]);
     }
     if (item.kind === 'question' && questionTarget(item.key)) return U.handlers.agentQuestion(item.key);
   }
@@ -478,11 +509,13 @@ async function snapshot() {
   }
   U.graphHost.noRun = U.s.kind !== 'trial';
   U.graphHost.historical = historical();
-  if (U.gMode === 'project') {
-    U.gScope = 'run';
-    const rows = availableCases();
-    if (!rows.some(([id]) => id === U.gSelected)) U.gSelected = rows[0]?.[0] || '';
-  } else if (U.graphHost.noRun) U.gScope = 'definition';
+  if (U.graphHost.noRun) U.gFlowScope = 'definition';
+  // A declared decision with no record must stay selected (and show "无记录").
+  if (U.gSelected && !subject(U.gSelected)) {
+    U.gSelected = U.questionId = '';
+    U.atlas = null;
+  }
+  if (U.questionId && !questionTarget(U.questionId)) U.questionId = '';
   if (U.gMode === 'flow' && !canTrace(U.gSelected)) U.gSelected = '';
   const target = B.mapTarget;
   B.mapTarget = '';
@@ -493,9 +526,11 @@ async function snapshot() {
 export async function mountGraph(toolbar) {
   if (!$('#builder-graph')) return;
   U.graphHost = {
+    user: mine(),
     toolbar,
     tools,
     marker,
+    hasCases: () => caseOptions().length > 0,
     casePicker,
     historyDetail,
     emptyCase,
@@ -503,10 +538,7 @@ export async function mountGraph(toolbar) {
     navigate(name) {
       if (name === 'agent') return showQuestions();
       if (name !== 'graph') return;
-      if (U.gMode !== 'project' && (U.s.archived || historical())) {
-        U.gScope = 'definition';
-        return refreshGraph();
-      }
+      if (U.s.ref !== setRef(U.gMode)) return refreshGraph();
       draw();
     },
   };
@@ -528,13 +560,30 @@ async function refreshGraph() {
 
 // Route only common graph gestures. The builder supplies its own review, source and document actions.
 const shared = [
+  'dnChoose',
+  'dnToggle',
+  'dnRelated',
+  'gFlowRange',
   'atPick',
+  'atLabels',
+  'atLayers',
+  'atRestoreLayers',
+  'atFold',
+  'atFoldAll',
+  'atRelations',
+  'atGroups',
+  'atCluster',
+  'atEdges',
+  'atPage',
+  'atShelf',
+  'gEvidenceMap',
   'atTask',
   'atExplore',
   'atImpl',
   'atLink',
   'atGoal',
-  'atRun',
+  'atTerms',
+  'atProject',
   'atZoom',
   'atFit',
   'atDetails',
@@ -551,9 +600,9 @@ const shared = [
   'gPick',
   'openObject',
   'openFlow',
+  'openJudgment',
   'gEdge',
   'graphDefinition',
-  'gFocus',
   'gZoom',
   'gReset',
   'gEvidence',

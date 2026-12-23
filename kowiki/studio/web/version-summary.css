@@ -1,0 +1,169 @@
+/* Publication pins shared by the builder and the project version dialog. */
+.vc-change,
+.vc-lock,
+.vc-lock b,
+.vc-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.vc-change small {
+  color: #687991;
+  font-size: 12px;
+  line-height: 1.6;
+  font-weight: 400;
+}
+.vc-hash {
+  color: #647591;
+  letter-spacing: 0.02em;
+  font:
+    12px ui-monospace,
+    Menlo,
+    monospace;
+}
+.vc-ver {
+  font-size: 12px;
+  color: #345488;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-weight: 550;
+  background: #edf2fa;
+  padding: 3px 7px;
+  border-radius: 6px;
+  vertical-align: middle;
+}
+.vc-change {
+  align-items: flex-start;
+  margin-top: 7px !important;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.vc-change b {
+  font-weight: 550;
+  color: #2b4367;
+}
+.vc-change .icon {
+  margin-top: 2px;
+  color: #4577dd;
+  flex: none;
+}
+.vc-change small {
+  display: block;
+  margin-top: 3px;
+}
+.vc-lock {
+  padding: 12px 14px;
+  background: #f4f7fc;
+  border: 1px solid #e2eafa;
+  border-radius: 9px;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+  font-size: 13px;
+  color: #3d5473;
+  overflow-wrap: anywhere;
+}
+.vc-lock b {
+  color: #2450bc;
+  font-weight: 550;
+}
+.vc-lock .vc-hash {
+  margin-left: auto;
+}
+.vc-upgrade {
+  margin: 14px 0;
+  padding: 12px 14px;
+  background: #f4f7fc;
+  color: #435e85;
+  font-size: 13px;
+  border-radius: 9px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.vc-upgrade label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.vc-upgrade select {
+  width: auto;
+  font-size: 13px;
+}
+.vc-compare h3 {
+  font-size: 15px;
+  margin: 16px 0 8px;
+}
+.vc-compare small {
+  color: #627695;
+  font-size: 12px;
+}
+.vc-compare .vc-release {
+  background: #eef4ff;
+  color: #204cbb;
+  padding: 13px 16px;
+  border-radius: 10px;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.vc-compare table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+.vc-compare td,
+.vc-compare th {
+  border-bottom: 1px solid #e5ebf5;
+  padding: 9px 10px;
+  overflow-wrap: anywhere;
+}
+.vc-compare tr.changed {
+  color: #8d4b02;
+  background: #fffbf2;
+}
+.vc-compare th {
+  background: #f3f6fb;
+  color: #576d8e;
+  font-weight: 550;
+}
+.vc-compare summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-size: 13px;
+  color: #224ebc;
+}
+.vc-check {
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #405373;
+  margin: 16px 0;
+}
+.vc-check input {
+  margin-top: 4px;
+  accent-color: var(--primary);
+}
+.vc-preview-actions {
+  padding-top: 12px;
+  position: sticky;
+  bottom: 0;
+  background: white;
+  border-top: 1px solid #e1e8f3;
+}
+.vc-version-chip {
+  font-size: 11px;
+  white-space: nowrap;
+  color: #456798;
+  font-weight: 500;
+  background: #edf3fc;
+  line-height: 1.7;
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+@media (max-width: 1370px) {
+  .vc-version-chip {
+    display: none;
+  }
+}

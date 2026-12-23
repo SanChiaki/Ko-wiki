@@ -86,7 +86,7 @@ function results() {
  ${
    interview
      ? `<form data-form="trialNote" class="vform">${label('你的判断与系统结果是否一致？请留下决定性条件和例外。', `<textarea rows="3" name="text" required maxlength="650">${esc(prediction)}</textarea>`)}
- <small>仅将条件变化和你的解释带回关系回答。请复核项目范围，删除不宜复用的细节。</small>
+ <small>仅将条件变化和你的解释带回规则回答。请复核项目范围，删除不宜复用的细节。</small>
  <div class="actions end">${btn('trialAgain', '更换条件', 'swap')}${submit('补充到访谈草稿')}</div></form>`
      : `<div class="pushrow"><small>项目数据保持原样。图形关系与空间约束需要另行核对。</small><div class="actions">${btn('trialAgain', '更换条件', 'swap')}${btn('close', '完成', '', 'primary')}</div></div>`
  }

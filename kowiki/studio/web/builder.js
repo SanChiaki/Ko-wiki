@@ -1,4 +1,4 @@
-import { mountCenter, versionStrip } from './version-center.js';
+import { versionStrip } from './version-summary.js';
 import {
   B,
   $,
@@ -42,6 +42,7 @@ import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
 import { knowledge, mountKnowledge } from './build-knowledge.js';
 import { trial, acceptance, release, hydrate } from './build-verification.js';
 
+import { growthContract, learning, modePicker, growthPicker, growthStages } from './build-growth.js';
 const steps = [contract, materials, knowledge, trial, acceptance, release];
 const taskKeys = ['scope', 'sources', 'definition', 'trial', 'validation', 'release'];
 const icons = ['target', 'project', 'cube', 'ppt', 'score', 'lock'];
@@ -78,6 +79,7 @@ function logoHead() {
   <button class="person" data-act="login" aria-label="${e(mine())}，切换身份">${avatar(mine())}<span>${e(mine())}<small>${e(B.index.roles[role()])}</small></span>${ic('down', 15)}</button></header>`;
 }
 function stepPicker() {
+  if (space().mode === 'grow') return growthPicker();
   const g = space().gates;
   const title = g.steps[B.step].title;
   return `<button class="step-trigger" data-current="${B.step}" data-act="steps" aria-haspopup="dialog" aria-label="构建步骤，当前${e(title)}，已完成 ${g.done} / 6 步">
@@ -149,7 +151,7 @@ function login(message = '') {
   $('#root').innerHTML = `<header>${logo}</header><main class="landing"><section class="intro">
  <div class="eyebrow">KO-WIKI STUDIO</div><h1>从业务经验到<br>可验证的 Agent</h1>
  <p>把产品资料、历史案例和专家判断连到交付件上。先试做，和同事一起核对，再向团队发布。</p>
- <div class="journey">${['明确交付', '整理资料', '核对理解', '试做纠错', '独立验收', '审核发布'].map((x, i) => `<span>${ic(icons[i])}${x}</span>`).join('')}</div>
+ <div class="journey">${['定义任务', '学习与试做', '验证能力', '发布版本'].map((x, i) => `<span>${ic(icons[i])}${x}</span>`).join('')}</div>
  </section><article class="card signin"><h2>${Object.keys(B.labUsers).length ? '选择演练身份' : '登录团队空间'}</h2>${message ? notice(message, 'amber') : ''}${loginPanel()}</article></main>`;
 }
 async function loadIndex() {
@@ -170,28 +172,18 @@ function showHome() {
   const releaseCard = (
     a
   ) => `<article class="card agent-card"><div class="headrow">${iconTile('play', 'green')}${pill('v' + a.version, 'green')}</div><h2>${e(a.name)}</h2><p>${e(a.contract.deliver)}</p>
- <small>${e(a.contract.boundary)}</small>${versionStrip(a.ontology,'引用本体')}<div class="actions between"><small>${e(a.team)} · ${date(a.time)}</small>${use ? (a.ontology ? primary('use', '新建工作稿', a.id + '|' + a.version, 'add') : pill('历史版，请重新发布','amber')) : link('edition', '查看定版记录', a.id + '|' + a.version)}</div></article>`;
+ <small>${e(a.contract.boundary)}</small>${versionStrip(a.ontology, '引用本体')}<div class="actions between"><small>${e(a.team)} · ${date(a.time)}</small>${use ? (a.ontology ? primary('use', '新建工作稿', a.id + '|' + a.version, 'add') : pill('历史版，请重新发布', 'amber')) : link('edition', '查看定版记录', a.id + '|' + a.version)}</div></article>`;
   $('#root').innerHTML =
     logoHead() +
     `<main class="center">
  <div class="welcome"><div><div class="eyebrow">${use ? '使用 AGENT' : '开发 AGENT'}</div><h1>${use ? '选择已发布的版本' : '团队构建空间'}</h1>
- <p>${use ? '按版本创建项目，已有项目保持原来的定义和方法。' : '从交付目标出发，与同事一起整理知识、验证结果、发布版本。'}</p></div>
- <div class="actions">${use ? '<a class="btn" href="/">已有项目</a>' : ''}<a class="btn" href="#center">${ic('stack',16)}本体中心</a>${create}${ico('home', 'refresh', '刷新')}</div></div>
+ <p>${use ? '按版本创建项目，已有项目保持原来的本体和函数。' : '从交付目标出发，与同事一起整理知识、验证结果、发布版本。'}</p></div>
+ <div class="actions">${use ? '<a class="btn" href="/">已有项目</a>' : ''}${create}${ico('home', 'refresh', '刷新')}</div></div>
  ${!s.teams.length ? notice('当前凭证没有团队权限。请让工作区管理员将个人账号加入同一团队。', 'amber') : ''}
  ${s.lab ? notice('本机演练与正式版本分开保存。可开多个标签页，分别选择不同的演练身份。', 'blue', 'info') : ''}
  ${!use ? `<div class="section-title"><h2>开发中的 Agent <span class="count">${agents.length}</span></h2></div><section class="card-grid">${agents.map(card).join('') || `<div class="card start-card">${iconTile('stack')}<h2>${create ? '从空白定义开始' : '等待团队创建 Agent'}</h2><p>${create ? '先写清使用者和要交付的结果。构建向导会逐步说明每一步要做什么。' : '有任务时可在这里查看进度和处理交接。'}</p>${create ? link('create', '打开构建向导', '', 'arrow') : ''}</div>`}</section>` : ''}
  ${releases.length || use ? `<div class="section-title"><h2>开放给团队的版本 <span class="count">${releases.length}</span></h2></div><section class="card-grid">${releases.map(releaseCard).join('') || '<p class="muted">团队还没有已发布版本。</p>'}</section>` : ''}
  </main>`;
-}
-async function openCenter() {
-  resetGraph();
-  close();
-  B.s=null;
-  B.presence=[];
-  const data=await fetchData('center');
-  document.title='本体中心 · Ko-wiki Studio';
-  $('#root').innerHTML=logoHead()+'<main class="vc-surface vc-studio" id="vc-root"></main>';
-  mountCenter($('#vc-root'),data);
 }
 async function home() {
   resetGraph();
@@ -232,9 +224,11 @@ async function boot() {
     return login(err.message);
   }
   const [id, p] = location.hash.slice(1).split('/');
-  if(id==='center')return openCenter();
   if (id && B.index.agents.some((a) => a.id === id)) await open(id, p ? Number(p) : undefined);
-  else showHome();
+  else {
+    if (id) history.replaceState(null, '', location.pathname);
+    showHome();
+  }
 }
 const taskText = (k) =>
   space().items[k]?.title ||
@@ -285,8 +279,8 @@ async function edition(arg) {
   ${line('play', r.release.by + ' 发布', r.release.why)}
   <details><summary>合入的修改 · ${r.changes.length}</summary>
   ${r.changes.map((c) => line(c.interview ? 'interview' : 'edit', c.title, c.by + ' 提交，' + c.checked + ' 复核 · ' + c.why)).join('')}</details>
-  <details><summary>定版定义与业务方法 · ${items.length}</summary>
-  ${items.map((v) => line(v.kind === 'method' ? 'book' : 'cube', v.title, detail(v), pill(B.index.types[v.kind] || '计算选项'))).join('')}</details>
+  <details><summary>定版定义 · ${items.length}</summary>
+  ${items.map((v) => line(v.kind === 'function' ? 'fn' : 'cube', v.title, detail(v), pill(B.index.types[v.kind] || '计算选项'))).join('')}</details>
   <small class="hash">版本摘要　${e(r.release.hash)}</small>`,
     'wide-dialog'
   );
@@ -359,7 +353,11 @@ async function go(step, keep = false) {
   const redirect = step > g.step && !r.done && !(step === 3 && s.attempts.length) && step !== 5;
   const body = redirect
     ? `<div class="card pad">${notice('前一步还有事项要完成。' + g.steps[g.step].missing[0], 'amber', 'lock') + primary('step', '前往' + g.steps[g.step].title, g.step)}</div>`
-    : steps[step]();
+    : s.mode === 'grow' && step < 2
+      ? step === 0
+        ? growthContract()
+        : learning()
+      : steps[step]();
   const pane = step === 2 && !redirect && s.connector;
   const isGraph = pane && B.tab === 'map';
   suspendGraph();
@@ -371,12 +369,12 @@ async function go(step, keep = false) {
     ${
       pane
         ? ''
-        : `<div class="top-title"><h1>${e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}<span>${e(r.criterion)}</span>
+        : `<div class="top-title"><h1>${e(r.title)}</h1>${s.mode === 'grow' && step === 1 && r.done && g.done < 4 ? pill('候选已生成', 'blue') : r.done ? pill('已完成', 'green') : ''}<span>${e(r.criterion)}</span>
        ${step !== g.step && !r.done ? link('step', '回到当前任务', g.step) : ''}</div>`
     }
     ${s.status !== 'draft' && step !== 5 && !isGraph ? notice('该版本已固定，可查看记录。若需修改，请到审核与发布查看后续操作。', 'blue', 'lock') : ''}
     ${body}
-    ${r.done && step < 5 && !pane ? `<div class="end-row">${primary('step', '继续 · ' + g.steps[step + 1].title, step + 1)}</div>` : ''}
+    ${r.done && step < 5 && !pane && !(s.mode === 'grow' && step === 1) ? `<div class="end-row">${primary('step', '继续 · ' + g.steps[step + 1].title, step + 1)}</div>` : ''}
     </main>`;
   showPresence();
   if (isGraph) await mountKnowledge();
@@ -402,12 +400,13 @@ async function presence() {
   }
 }
 function how() {
+  if (space().mode === 'grow') return growthStages();
   const s = space(),
     step = s.gates.steps[B.step];
   const tips = [
     [
       ['先写一件能验收的事', '用自己的话写清楚谁在什么情况下，提供哪些输入，期待得到哪份成果。'],
-      ['说明不能做什么', '把需要人确认的事项、适用范围和不能代办的操作写在边界里。'],
+      ['说明不能做什么', '把需要人确认的事项、适用范围和不能代办的事项写在边界里。'],
       ['提前留出验收资料', '请另外一位同事保留至少一套未用于学习或试做的输入、参考稿和核查标准。'],
     ],
     [
@@ -432,11 +431,11 @@ function how() {
       ],
       [
         '在图谱上核对',
-        '选择对象核对属性，点击关系、函数或动作提出修改。在决策上发起 DORA 访谈，保存后可共同续答。用“项目实例”查历史摘录和试做取值。',
+        '选择对象核对属性，点击链接、函数或动作提出修改。在决策上发起 DORA 访谈，保存后可共同续答。用“项目实例”查历史摘录和试做取值。',
       ],
       [
         '写清楚，再验证',
-        '修改说明和业务方法会更新知识。运行方式由交付组件执行，已有选项可在“业务定义 → 计算选项”调整。改动须由未参与该项编写的人复核。',
+        '修改函数定义会更新判断依据。运行方式由交付组件执行，已有选项可在“业务定义 → 计算选项”调整。改动须由未参与该项编写的人复核。',
       ],
     ],
     [
@@ -458,7 +457,7 @@ function how() {
       ],
       [
         '核对两类结果',
-        '交付稿看要素、页面对应与来源。本体看对象、关系、问题与行为回放。准备同一条件只变化一项的对照用例。',
+        '交付稿看要素、页面对应与来源。本体看对象、链接、业务问题与行为回放。准备同一条件只变化一项的对照用例。',
       ],
       [
         '处理不确定项',
@@ -499,7 +498,7 @@ function checklist() {
   modal(
     '进度与待办',
     right() +
-      `<div class="checklist"><h3>发布检查清单</h3><div class="headrow"><h2>已完成 ${g.done} / 6 步</h2>${pill(g.label, 'blue')}</div>${g.steps.map((v, i) => line(v.done ? 'check' : icons[i], v.title, v.done ? v.criterion : v.missing.join('。'), link('step', v.done ? '查看' : '去处理', i), v.done ? 'green' : i === g.step ? 'amber' : 'gray')).join('')}</div>`,
+      `<div class="checklist"><h3>发布检查清单</h3><div class="headrow"><h2>${space().mode === 'grow' ? '已完成 ' + [0, 1, 1, 1, 2, 3, 4][g.done] + ' / 4 步' : '已完成 ' + g.done + ' / 6 步'}</h2>${pill(g.label, 'blue')}</div>${g.steps.map((v, i) => line(v.done ? 'check' : icons[i], v.title, v.done ? v.criterion : v.missing.join('。'), link('step', v.done ? '查看' : '去处理', i), v.done ? 'green' : i === g.step ? 'amber' : 'gray')).join('')}</div>`,
     'progress-drawer'
   );
 }
@@ -531,6 +530,12 @@ function team() {
 function newProject(key) {
   const [id, version] = key.split('|');
   const r = B.index.releases.find((a) => a.id === id && a.version === version);
+  const layouts = new Map();
+  for (const entry of r.intake) {
+    const key = entry.layout || 1;
+    layouts.set(key, [...(layouts.get(key) || []), entry.sheets.join('、')]);
+  }
+  const expected = [...layouts.values()].map((set) => set.join(' ＋ ')).join(' 或 ');
   modal(
     '用已发布版本新建项目',
     form(
@@ -538,12 +543,20 @@ function newProject(key) {
       hidden('id', id) +
         hidden('version', version) +
         notice(r.name + ' v' + version + '　' + r.contract.boundary) +
+        (r.mode === 'grow'
+          ? notice('本次输入和已发布定义将交给 dsh Flash 生成工作稿。请核对资料使用范围。', 'blue', 'lock')
+          : '') +
         input('name', '工作稿名称', '', '项目名称', 'maxlength="96" required') +
-        input('scope', '输入中的' + (r.intake[0]?.scope || '范围标识'), '', '逐字匹配本项目') +
+        input(
+          'scope',
+          r.mode === 'grow' ? '本次项目范围' : '输入中的' + (r.intake[0]?.scope || '范围标识'),
+          '',
+          r.mode === 'grow' ? '填写项目或批次名称' : '逐字匹配本项目'
+        ) +
         `<label class="field"><span>选择全部输入表</span><input type="file" required multiple name="files" accept=".xlsx,.csv"></label>
-  <small>按工作表名称识别，需包含 ${e(r.intake.flatMap((t) => t.sheets).join('、'))}，总大小限 24 MB。</small>
+  <small>按工作表名称识别，请提供一套完整输入，合计不超过 24 MB。<br>${e(expected)}</small>
   <details><summary>核对列名与单位</summary>${r.intake.map((t) => line('form', t.sheets.join('、'), [...new Set([t.scope, ...t.fields])].filter(Boolean).join('、'))).join('')}</details>`,
-      '生成并进入工作台'
+      r.mode === 'grow' ? '用 Flash 生成并进入工作台' : '生成并进入工作台'
     )
   );
 }
@@ -588,12 +601,14 @@ handlers({
       form(
         'create',
         notice('新 Agent 初始没有业务定义。资料和变更只对本团队的授权成员开放。') +
-          input('name', 'Agent 名称', '', '例如，站点方案智能体', 'required maxlength="64"') +
+          input('name', 'Agent 名称', '', '例如，项目评审助手', 'required maxlength="64"') +
           select(
             'team',
             '协作团队',
-            B.index.teams.map((t) => [t, t])
-          ),
+            B.index.teams.map((t) => [t, t]),
+            B.index.growthTeams?.[0] || ''
+          ) +
+          modePicker(),
         '开始构建'
       ),
       'small-dialog'
@@ -629,6 +644,8 @@ handlers({
 forms({
   login: ({ token }) => setSession(token.trim()),
   create: async (data) => {
+    if (data.mode === 'grow' && !B.index.growthTeams.includes(data.team))
+      throw Error('所选团队未开通 dsh Flash，请联系管理员或选择已开通团队');
     const result = await send({ op: 'create', ...data });
     close();
     await open(result.id);
@@ -663,7 +680,6 @@ function followLocation() {
     const [id, n] = location.hash.slice(1).split('/');
     if (!id) return home();
     await loadIndex();
-    if(id==='center')return openCenter();
     if (!B.index.agents.some((a) => a.id === id)) return home();
     await open(id, n === undefined ? undefined : Number(n));
   });

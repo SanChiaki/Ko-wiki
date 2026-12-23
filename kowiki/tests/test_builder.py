@@ -97,6 +97,16 @@ class Builder(unittest.TestCase):
         self.save("proof", why="与三列输入一致")
         self.assertEqual(4, self.view()["gates"]["done"])
 
+    def test_compiling_a_grouped_question_keeps_the_topic_out_of_the_project_facts(self):
+        self.ready()
+        draft = self.load()
+        question = next(item for item in draft["items"].values() if item["kind"] == "question")
+        question["topic"] = "库存核对"
+        project = definitions.assemble(self.store, draft, "grouped", "分组演练")
+        self.assertEqual(project["questions"][question["key"]]["topic"], "库存核对")
+        self.assertFalse(project.get("facts"))
+        self.assertFalse(project["docs"])
+
     def test_graph_reads_exact_trial_revision_and_keeps_old_cases_distinct(self):
         self.ready()
         s = self.view()
@@ -590,19 +600,17 @@ class Builder(unittest.TestCase):
         pid = self.project()
         self.project("另一个项目")
         self.seal("1.0.1", description="改用其他范围")
-        entry = self.view("center", actor=self.u)
-        self.assertEqual(len(entry["projects"]), 0)
-        self.assertEqual(len(entry["agents"]), 2)
-        local = self.view("center", actor=Actor("访客", "author", (pid,)))
-        self.assertEqual([x["project"] for x in local["projects"]], [pid])
-        self.assertEqual([x["version"] for x in local["agents"]], ["1.0.0"])
-        self.assertFalse(local["agents"][0]["selectable"])
-        self.assertEqual(len(local["modules"]), 1)
-        self.assertNotIn("盘点.csv", encode(local))
-        other = self.view("center", actor=Actor("其他人", "expert", ("team-x",)))
-        self.assertFalse(other["agents"] or other["modules"] or other["projects"])
+        entry = self.view("list", actor=self.u)
+        self.assertEqual([x["version"] for x in entry["releases"]], ["1.0.1", "1.0.0"])
+        self.assertEqual(entry["releases"][1]["ontology"], first["ontologyLock"])
+        self.assertNotIn("projects", entry)
+        self.assertNotIn("盘点.csv", encode(entry))
+        for outsider in (Actor("访客", "author", (pid,)), Actor("其他人", "expert", ("team-x",))):
+            self.assertFalse(self.view("list", actor=outsider)["releases"])
         with self.store.connection() as db:
-            self.assertFalse(versions.directory(db, self.a, True)["modules"])
+            self.assertFalse(repository.directory(db, self.a, True)["releases"])
+        with self.assertRaises(Forbidden):
+            self.view("center", actor=self.a)
         source = {"id": self.key, "version": "1.0.0"}
         self.key = self.save("create", name="第二个智能体", team=TEAM)["id"]
         self.save("contract", **{**PROFILE, "deliver": "只统计件数"})

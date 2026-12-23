@@ -107,6 +107,99 @@ class TestProject(Workspace):
         self.assertEqual(model.separate_decisions(legacy), saved)
         self.assertEqual(model.separate_decisions(legacy), saved)
 
+    def test_same_named_logic_and_calculation_never_share_receipts_or_edits(self):
+        from kowiki.studio.builder.graph import _item_ids
+
+        s = self.make()
+        name, target = "inventory.variance", "inventory.Recount"
+        # Both the display name and local id are identical in two pinned sources.
+        s["methods"][name] = {
+            "id": "variance",
+            "module": "inventory",
+            "version": "1.3.2",
+            "title": "绝对差额",
+            "body": "先核实盘点范围",
+            "applies_to": [target],
+        }
+        before = deepcopy(s)
+        graph, agent = model.definition_views(s)
+        self.assertNotIn("methods", graph)
+        self.assertIn(name, model.versioned_views(s)[0]["methods"])
+        logic = name + "~logic"
+        self.assertEqual(agent["decisions"][target]["functions"], [name, logic])
+        self.assertEqual(graph["functions"][logic]["sourceRef"], name)
+        self.assertEqual(graph["functions"][logic]["version"], "1.3.2")
+        self.assertEqual(graph["functions"][logic]["reads"], [])
+        self.assertEqual(graph["functions"][name]["version"], "1.0.0")
+        self.assertEqual(graph["functions"][name]["kind"], "calculation")
+        self.assertEqual(s, before)
+        # The graph adapter resolves ids at the edit boundary too.
+        items = {k: {"id": k, "key": name, "kind": k} for k in ("function", "method")}
+        ids = _item_ids({"items": items}, graph, {"dependencies": {}})
+        self.assertEqual(ids["functions"], {name: "function", logic: "method"})
+        probes = [
+            {"kind": "function", "object": target, "key": name},
+            {"kind": "function", "object": target, "key": logic},
+            {"kind": "function", "object": "inventory.Batch", "key": logic},
+            {"kind": "method", "object": target, "key": name},
+        ]
+        self.assertEqual([r["pass"] for r in rubric.run_probes(s, probes)], [True, True, False, True])
+        # A v1 replay queries the original two namespaces. It cannot pass the
+        # new logic-only probe by assuming a same-named calculation is a match.
+        historical = rubric.run_probes(s, probes, probe_schema=1)
+        self.assertEqual([r["pass"] for r in historical], [True, False, False, True])
+        self.assertEqual(historical[0]["actual"], name)
+        self.assertNotIn("methods", ids)
+        findings = projects.bundle_findings(s)
+        entries = [findings["entries"][k] for k in findings["index"]["functions"]]
+        self.assertEqual({v["function"] for v in entries}, {name, logic})
+        self.assertEqual({v["basis"] for v in entries}, {"function"})
+        text, _ = assistant.local(s, "项目中有哪些函数", None)
+        self.assertIn("判断 · 绝对差额 v1.3.2", text)
+        self.assertIn("计算 · 绝对差额 v1.0.0", text)
+        text, _ = assistant.local(s, "本次实际用了哪些函数", None)
+        self.assertNotIn("v1.3.2", text)
+        for ref in [name + "@1.3.2", [{"key": name, "version": "1.3.2"}]]:
+            self.assertEqual(
+                list(model.function_citations({"judgment": {"methodRefs": ref}})), [name + "@1.3.2"]
+            )
+        self.assertFalse(list(model.function_citations({"methods": [name + "@1.3.2"]})))
+
+    def test_function_proposals_keep_execution_separate_from_reviewed_text(self):
+        from kowiki.studio.builder import definitions
+
+        draft = {"items": {"item": {"key": "inventory.Recount", "kind": "decision"}}}
+        data = {
+            "kind": "function",
+            "title": "复盘条件",
+            "body": "同一范围",
+            "target": "inventory.Recount",
+            "implementation": "unregistered",
+            "version": "9.9.9",
+        }
+        for variant in ("check", "logic", "calculation"):
+            row = definitions.proposed(draft, dict(data, functionKind=variant))
+            self.assertEqual((row["kind"], row["functionKind"]), ("function", variant))
+            self.assertNotIn("implementation", row)
+            self.assertNotIn("version", row)
+            edited = definitions.proposed(draft, dict(data, functionKind="unknown"), row)
+            self.assertEqual(edited["functionKind"], variant)
+        legacy = definitions.proposed(draft, dict(data, kind="method"))
+        self.assertTrue(definitions.is_logic(legacy))
+        self.assertEqual(legacy["kind"], "function")
+        with self.assertRaisesRegex(ValueError, "请选择判断"):
+            definitions.proposed(draft, dict(data, functionKind="unknown"))
+
+    def test_renaming_object_types_keeps_property_diffs(self):
+        from kowiki.studio import versions
+
+        old = {"objects": {"Batch": {"label": "批次", "properties": {}}}}
+        new = deepcopy(old)
+        new["objects"]["Batch"]["properties"]["note"] = {"label": "复盘说明"}
+        self.assertEqual(
+            versions.changes(old, new), [{"title": "新增属性 · 批次 · 复盘说明", "description": ""}]
+        )
+
     def test_decision_roles_are_bound_by_id_not_by_label(self):
         s = self.make()
         s["modules"]["inventory"]["objects"]["ReviewNote"]["label"] = "是否复盘"
@@ -536,6 +629,31 @@ class TestFlash(Workspace):
         ):
             with self.assertRaises(ValueError):
                 dsh._events(bad)
+
+    def test_interview_action_heading_preserves_previously_submitted_text(self):
+        from kowiki.sources import fingerprint
+        from kowiki.studio import interviews
+
+        self.make()
+        tid = self.invoke("start", object="inventory.Recount")["conversations"][0]["id"]
+        answers = {"D": "是否暂缓？", "O": "来源与范围", "R": "检查差异", "A": "保留待定"}
+        for key, answer in answers.items():
+            self.invoke("answer", id=tid, step=key, answer=answer)
+        self.invoke("submit", id=tid, confirmed=answers, accept="复核差异及处理依据")
+        row = self.s["conversations"][0]
+        self.assertIn("输出与后续动作", row["proposal"])
+        for heading in ("输出与后续动作", "输出与后续操作"):
+            with self.subTest(heading=heading):
+                workspace = deepcopy(self.s)
+                draft = workspace["conversations"][0]
+                if heading == "输出与后续操作":
+                    # The complete signed-off document also contains a revision of the original card.
+                    draft["card"], draft["proposal"] = interviews._proposal(draft, legacy=True)
+                    draft["digest"] = fingerprint([draft["proposal"], draft["base"]])
+                review = dict(op="approve", id=tid, digest=draft["digest"], checked=True, comment="已核对")
+                interviews.update(self.db, workspace, review, self.reviewer)
+                self.assertIn(heading, workspace["releases"][-1]["method"]["body"])
+                self.assertEqual(draft["digest"], review["digest"])
 
     def test_simulated_private_interview_cannot_become_a_release(self):
         self.make(demo=False)

@@ -1,5 +1,5 @@
 // A single focus for the hierarchy, the layered canvas and the detail panel.
-import { U, $, $$, act, btn, cut, display, esc, ic, ico, modal, navigate, pill, search } from './ui.js';
+import { U, $, $$, act, btn, cut, esc, ic, ico, modal, navigate, pill, search } from './ui.js';
 import {
   arc,
   canTrace,
@@ -23,6 +23,7 @@ import {
 } from './definitions.js';
 import {
   capabilities,
+  enterGraphView,
   evidence,
   factText,
   ownersOf,
@@ -33,6 +34,10 @@ import {
   taskFor,
 } from './projection.js';
 import { ontologyMap, activeKey as current, mountMap, openTask } from './ontology-map.js';
+
+import { functionDescription } from './function-detail.js';
+import { decisionDirectory } from './decision-directory.js';
+import { visibleBands, placement, mountPlacement } from './graph-settings.js';
 
 const narrow = window.matchMedia('(max-width:760px)');
 narrow.addEventListener('change', () => {
@@ -50,6 +55,8 @@ const getA = () =>
     impl: '',
     tab: 'goal',
     focus: false,
+    folded: [],
+    noLabels: false,
     big: false,
     query: '',
     z: 1,
@@ -69,7 +76,8 @@ const treeOpen = (type) =>
   (type === getA().tab && type !== 'goal');
 const short = (s, n) => cut(String(s || ''), n);
 const icon = (type, size = 15) => `<i class="ont-${type} at-icon">${ic(types[type][1], size)}</i>`;
-const kind = (type) => `<span class="ont-${type} at-kind">${icon(type)}${types[type][0]}</span>`;
+const kind = (type) =>
+  `<span class="ont-${type} at-kind">${icon(type)}${types[type][0]}</span>`;
 const listButtons = (ids) =>
   distinct(ids)
     .map(
@@ -77,6 +85,16 @@ const listButtons = (ids) =>
         `<button data-act="atPick" data-arg="${esc(k)}" class="at-tag" title="${esc(k)}">${esc(label(k))}</button>`
     )
     .join('');
+function relationButtons(keys) {
+  return keys
+    .map((key) => {
+      const l = data().links[key];
+      return l
+        ? `<button class="at-branch" data-act="atLink" data-arg="${esc(key)}">${esc(label(l.from))} → ${esc(linkName(l))} → ${esc(label(l.to))}${ic('right')}</button>`
+        : '';
+    })
+    .join('');
+}
 const navigation = (type, key, v) => {
   if (type === 'decisions') return ['atTask', key, v.name];
   if (type === 'objects') return ['atPick', key, label(key)];
@@ -93,8 +111,8 @@ const rec = (t, k, task) => {
       : state === 'absent'
         ? t === 'actions'
           ? '未记录执行'
-          : t === 'methods'
-            ? '未记录采用'
+          : data().functions[k]?.sourceRef
+            ? '未记录引用'
             : '无结果'
         : state === 'used'
           ? '有结果'
@@ -115,8 +133,10 @@ function row(type, k, v) {
   const hint = link
     ? label(v.from) + ' → ' + label(v.to)
     : type === 'objects'
-      ? Object.keys(v.properties || {}).length + ' 属性'
-      : type === 'methods'
+      ? running()
+        ? evidence('objects', k).rows.length + ' 项记录'
+        : Object.keys(v.properties || {}).length + ' 属性'
+      : type === 'functions' && v.version
         ? 'v' + v.version
         : '';
   const fields = Object.entries(v.properties || {}).flatMap(([p, s]) => [p, s.label]);
@@ -141,7 +161,10 @@ function row(type, k, v) {
 }
 function tree(drawer = false) {
   const a = getA();
-  const sections = Object.entries(types).map(([type, [name]]) => {
+  const entriesByType = Object.entries(types)
+    .map(([type, pair]) => [type, running() && type === 'objects' ? ['对象'] : pair])
+    .filter(([type]) => !running() || ['objects', 'decisions'].includes(type));
+  const sections = entriesByType.map(([type, [name]]) => {
     const entries =
       type === 'goal'
         ? [['goal', {}]]
@@ -162,8 +185,8 @@ function tree(drawer = false) {
     return `<details ${open ? 'open' : ''} class="at-tree-section" data-type="${type}"><summary>${ic('down', 12)}${icon(type, 16)}${name}<small>${entries.length}</small></summary>
     <div class="at-section-list">${items || '<small class="at-none">暂无定义</small>'}</div></details>`;
   });
-  return `<aside class="at-tree card"><div class="at-nav-top"><strong>${ic('stack', 16)}结构目录</strong>${ico('atReset', 'refresh', '回到本体总览')}</div>
- <div class="at-search">${search(drawer ? 'at-finder' : 'at-search', '查找对象、属性与决策', a.query)}</div>
+  return `<aside class="at-tree ${drawer ? 'card' : 'ob-directory'}">
+ <div class="at-search">${search(drawer ? 'at-finder' : 'at-search', running() ? '查找对象或决策' : drawer ? '搜索对象、链接或决策' : '查找本体定义', a.query)}</div>
  <div class="at-tree-body scroll" data-scroll="at-tree-${current(a) ? 'selected' : 'overview'}">${sections.join('')}<small class="at-no-match" hidden>没有匹配的内容</small></div></aside>`;
 }
 const taskButton = (
@@ -173,7 +196,7 @@ const taskButton = (
  ${icon('decisions', 16)}<span><b>${esc(t.name)}</b>${subtitle && t.q ? `<small>${esc(t.q.question)}</small>` : ''}</span>${running() ? chip(t.run.status) : ''}</button>`;
 
 function meta() {
-  const items = [...projection().tasks.values()];
+  const items = [...projection().tasks.values()].filter((t) => !running() || t.run.status !== 'absent');
   const issues = Object.entries(U.s.facts).filter(([, f]) => f.pending || f.conflict);
   const degrees = new Map(Object.keys(data().objects).map((k) => [k, 0]));
   for (const l of Object.values(data().links)) {
@@ -181,12 +204,12 @@ function meta() {
   }
   const keys = [...degrees].sort((a, b) => b[1] - a[1]).slice(0, 4);
   return `<div class="at-ins-head">${kind('goal')}<h2>${esc(U.s.agent?.goal || U.s.name)}</h2>
- <p>${running() ? `修订 r${U.s.rev} · 查看有依据的结果和仍需核实的记录。` : '点选对象查看属性和关系。展开一项决策，查看它关联的业务方法、函数和动作。'}</p>
+ <p>${running() ? `修订 r${U.s.rev} · 查看有依据的结果和仍需核实的记录。` : '点选对象查看属性与链接。选择决策查看函数和动作。'}</p>
  ${btn('nav', '查看 Agent 定义', 'target', 'slim', 'agent')}</div>${U.graphHost?.tools('goal', '') || ''}
  ${
-   keys.length
-     ? `<section class="ob-hubs"><h3>主要对象<small>按关系数量</small></h3>
- ${keys.map(([id, degree]) => `<button class="at-branch" data-act="atPick" data-arg="${esc(id)}">${icon('objects')}<span>${esc(label(id))}</span><small>${degree} 条关系</small>${ic('right', 14)}</button>`).join('')}</section>`
+   !running() && keys.length
+     ? `<section class="ob-hubs"><h3>主要对象<small>按链接数量</small></h3>
+ ${keys.map(([id, degree]) => `<button class="at-branch" data-act="atPick" data-arg="${esc(id)}">${icon('objects')}<span>${esc(label(id))}</span><small>${degree} 条链接</small>${ic('right', 14)}</button>`).join('')}</section>`
      : ''
  }
  ${
@@ -205,7 +228,7 @@ function meta() {
 function taskRefs(type, key) {
   const refs = ownersOf(type, key);
   return refs.length
-    ? `<section><h3>关联决策 <small>${refs.length}</small></h3>${refs.map((t) => taskButton(t)).join('')}</section>`
+    ? `<section><h3>关联决策 <small>${refs.length}</small></h3>${(type === 'objects' ? refs.slice(0, 3) : refs).map((t) => taskButton(t)).join('')}${type === 'objects' && refs.length > 3 ? btn('dnRelated', '查看全部 ' + refs.length + ' 项关联决策', 'panel', 'slim plain') : ''}</section>`
     : '';
 }
 function factList(rows) {
@@ -252,23 +275,40 @@ export function runFacts(task) {
    .join('')}</div>
  </section>`;
 }
+const projectLink = () =>
+  U.gMode === 'atlas' && (!U.graphHost || U.graphHost.hasCases())
+    ? btn('atProject', '查看项目实例', 'file', 'slim')
+    : '';
+
 function taskDetail(t) {
   const v = subject(t.id);
-  const impl = capabilities
-    .filter((k) => t[k].length)
+  const project = U.gMode === 'project';
+  const recorded = project && t.run.status !== 'absent';
+  const conditions = t.actions
+    .map((k) => resource('actions', k))
+    .filter((it) => it && (it.criteria.length || it.def.applies_when || it.outputs.length));
+  const impl = conditions.length
+    ? `<section class="ob-actions"><h3>动作与提交条件</h3>
+  ${conditions
     .map(
-      (k) => `<section class="lp-detail-cap"><h3>${icon(k)}${types[k][0]}<small>${t[k].length}</small></h3>
- ${t[k].map((key) => implButton(k, key, t)).join('')}</section>`
+      (it) => `<div>${implButton('actions', it.key, t)}
+  ${it.def.applies_when ? `<p>${esc(explanation(it.def.applies_when))}</p>` : ''}
+  ${it.criteria.length ? `<div class="at-tags"><small>先校验</small>${it.criteria.map((k) => implButton('functions', k, t)).join('')}</div>` : ''}
+  ${it.outputs.length ? `<p>输出　${esc(it.outputs.join('、'))}</p>` : ''}</div>`
     )
-    .join('');
-  return `<div class="at-ins-head"><div class="inline">${kind('decisions')}${running() ? chip(t.run.status) : t.topic ? pill(t.topic) : ''}</div><h2>${esc(t.name)}</h2>
+    .join('')}</section>`
+    : '';
+  const header = `<div class="at-ins-head"><div class="inline">${kind('decisions')}${project ? chip(t.run.status) : t.topic ? pill(t.topic) : ''}</div><h2>${esc(t.name)}</h2>
  ${t.q ? `<div class="lp-question"><small>业务问题</small><b>${esc(t.q.question)}</b></div>` : ''}
- <div class="at-tools">${btn('openFlow', running() ? '查看本次决策' : '查看决策流', 'flow', 'slim primary', t.id)}${U.s.controls?.[t.id] ? btn('trial', '试算', 'swap', 'slim', t.id) : ''}${U.graphHost ? '' : btn('askObject', '发起访谈', 'interview', 'slim', t.id)}</div></div>
- ${U.graphHost?.tools(obj(t.id) ? 'objects' : 'decisions', t.id) || ''}
- ${running() ? runFacts(t) : ''}
+ <div class="at-tools">${recorded ? btn('openJudgment', '查看本次判断', 'flow', 'slim primary', t.id) : btn('openFlow', project ? '查看决策逻辑' : '查看决策流', 'flow', 'slim primary', t.id)}${projectLink()}${U.s.controls?.[t.id] ? btn('trial', '试算', 'swap', 'slim', t.id) : ''}${U.graphHost ? '' : btn('askObject', '发起访谈', 'interview', 'slim', t.id)}</div></div>
+ ${U.graphHost?.tools(obj(t.id) ? 'objects' : 'decisions', t.id) || ''}`;
+  if (project)
+    return `${header}${runFacts(t)}
+      ${t.run.inputs.length ? `<details open><summary>输入与出处 · ${t.run.inputs.length}</summary>${factList(t.run.inputs)}</details>` : ''}
+      <div class="at-tools">${btn('gMode', '查看本体定义', 'graph', 'slim', 'atlas')}</div>`;
+  return `${header}
  ${t.q?.acceptance ? `<section><h3>验收要求</h3><p>${esc(t.q.acceptance)}</p></section>` : ''}
  ${v.description ? `<section><h3>判断依据</h3><p>${esc(v.description)}</p></section>` : ''}
- ${running() && t.run.inputs.length ? `<details open><summary>输入与出处 · ${t.run.inputs.length}</summary>${factList(t.run.inputs)}</details>` : ''}
  ${impl}
  <section><h3>读取对象</h3><div class="at-tags">${listButtons(t.reads) || '<small>未声明</small>'}</div>
  <h3>影响对象</h3><div class="at-tags">${listButtons(t.writes) || '<small>未声明</small>'}</div>
@@ -286,7 +326,6 @@ function taskDetail(t) {
          .join('')}</section>`
      : ''
  }
- ${running() || U.graphHost?.noRun ? '' : btn('atRun', '查看本次运行', 'play', 'slim')}
  ${origin(t.id)}`;
 }
 
@@ -308,7 +347,7 @@ function origin(id) {
 function features(id) {
   const v = obj(id);
   if (!v) return '';
-  const declared = Object.entries(v.properties || {});
+  const declared = running() ? [] : Object.entries(v.properties || {});
   const facts = (!running() ? [] : projection().byObject.get(id) || []).filter(
     ([, v]) => !U.questionId || !v.question || U.questionId === v.question
   );
@@ -317,7 +356,7 @@ function features(id) {
   const pageCount = new Set(affected.map((t) => t.page)).size;
 
   return `${affected.length ? `<button class="at-go" data-act="traceObject" data-arg="${esc(id)}">${ic('flow', 16)}影响 ${pageCount} 页 · ${affected.length} 个要素${ic('arrow', 14)}</button>` : ''}
- ${facts.length ? `<details ${facts.length <= 3 ? 'open' : ''}><summary>项目数据与判断 · ${facts.length}</summary>${facts.map(([k, f]) => `<button class="at-fact" data-act="openFact" data-arg="${esc(k)}"><small>${esc(short(f.label, 44))}</small><b>${esc(short(display(f.value) + (f.value != null ? f.unit || '' : ''), 76))}</b></button>`).join('')}</details>` : ''}
+ ${running() ? (facts.length ? `<details open><summary>项目数据与判断 · ${facts.length}</summary>${factList(facts)}</details>` : '<div class="lp-missing">当前修订未记录该对象的取值。</div>') : ''}
  ${declared.length ? `<details open><summary>属性 · ${declared.length}</summary>${declared.map(([k, r]) => `<div class="at-field"><span title="${esc(k)}">${esc(r.label || k)}</span><small>${esc(r.unit || r.type || '未指定')}</small></div>`).join('')}</details>` : ''}
 `;
 }
@@ -349,16 +388,20 @@ function operationDetail(it) {
       <div class="at-tags">${it.owners.length ? listButtons(it.owners) : '<small>尚未关联对象或决策</small>'}</div>
     </div>
     ${U.graphHost?.tools(it.tab, it.key) || ''}
-    ${capabilityRun(it)}
-    <section><h3>${action ? '动作说明' : v.kind === 'calculation' ? '计算逻辑' : '核验逻辑'}</h3>
+    ${
+      action
+        ? `<section><h3>动作说明</h3>
       <p>${esc(description(v) || '没有补充说明')}</p>
       ${v.applies_when ? `<p>适用条件　${esc(explanation(v.applies_when))}</p>` : ''}
-      ${v.exceptions?.length ? `<p>例外　${esc(explanation(v.exceptions))}</p>` : ''}
-      ${targets.length ? `<h4>${action ? '核验函数' : '用于动作'}</h4>${targets.map((k) => implButton(action ? 'functions' : 'actions', k)).join('')}` : ''}
+      ${v.exceptions?.length ? `<p>例外　${esc(explanation(v.exceptions))}</p>` : ''}</section>`
+        : functionDescription(it.key, { showOwners: false })
+    }
+    <section>
+      ${targets.length ? `<h4>${action ? '校验函数' : '关联动作'}</h4>${targets.map((k) => implButton(action ? 'functions' : 'actions', k)).join('')}` : ''}
     </section>
     <section class="at-rw">
-      ${it.fields.length ? `<h3>读取属性${action && it.criteria.length ? '（含核验函数）' : ''}</h3>${fields(it.fields, it.key)}` : ''}
-      ${it.changed.length ? `<h3>${action ? '创建或写入' : it.writes.some((k) => judgements()[k]) ? '返回结果字段' : '返回属性'}</h3>${fields(it.changed, it.key)}${!action ? '<p>函数返回计算值，写入应由动作声明。</p>' : ''}` : ''}
+      ${it.fields.length ? `<h3>读取属性${action && it.criteria.length ? '（含校验函数）' : ''}</h3>${fields(it.fields, it.key)}` : ''}
+      ${it.changed.length ? `<h3>${action ? '创建或写入' : it.writes.some((k) => judgements()[k]) ? '返回结果字段' : '返回属性'}</h3>${fields(it.changed, it.key)}${!action ? '<p>函数返回计算值。需要写入对象时，由动作声明变更。</p>' : ''}` : ''}
       ${it.outputs.length ? `<h3>声明的输出名称</h3><div class="at-tags">${it.outputs.map((t) => pill(t, 'amber')).join('')}</div>` : ''}
       ${action && !it.changed.length ? '<p>此动作未声明创建或修改对象。</p>' : ''}
     </section>
@@ -371,25 +414,43 @@ function linkItem(id, key, v) {
 }
 function linkDetail(v) {
   const [a, b] = arc(v);
+  if (running()) {
+    const { rows } = evidence('links', getA().link, openTask(getA()));
+    return `<div class="at-ins-head">${pill('项目记录 · r' + U.s.rev, 'green')}
+      <h2>${esc(label(a))} → ${esc(label(b))}</h2></div>
+      ${rows.length ? factList(rows) : '<div class="lp-missing">本次没有这条链接的记录。</div>'}`;
+  }
   const fields = Object.entries(v.fields || {});
   const endpoints = (a, b) =>
     `<div class="at-tags">${listButtons([a])}${ic('arrow', 15)}${listButtons([b])}</div>`;
   return `<div class="at-ins-head">${kind('links')}<h2>${esc(linkName(v))}</h2><small>${esc([v.module, v.name].filter(Boolean).join(' · '))}</small></div>
     ${U.graphHost?.tools('links', getA().link) || ''}
     <section><h3>定义方向</h3>${endpoints(v.from, v.to)}
-      ${v.as_role ? `<p>关系角色　${esc(v.as_role)}</p>` : ''}
+      ${v.as_role ? `<p>链接角色　${esc(v.as_role)}</p>` : ''}
       ${['qualification', 'cardinality', 'takes'].map((key, i) => (v[key] ? `<p>${['限定条件', '基数', '取值'][i]}　${esc(explanation(v[key]))}</p>` : '')).join('')}
     </section>
     ${
       isFlow(v)
         ? `<section><h3>信息流向 · ${v.role === 'input' ? '输入' : '输出'}</h3>${endpoints(a, b)}
-      ${v.role === 'input' ? '<p>输入关系指向被读取的对象。决策流从提供数据的对象画向使用者。</p>' : ''}
+      ${v.role === 'input' ? '<p>输入依赖指向被读取的对象。决策流从提供数据的对象画向使用者。</p>' : ''}
       ${canTrace(v.from) ? btn('openFlow', '查看决策流', 'flow', 'slim', v.from) : ''}</section>`
         : ''
     }
     ${taskRefs('links', getA().link)}
     ${fields.length ? `<section><h3>关联属性 · ${fields.length}</h3>${fields.map(([k, u]) => `<div class="at-field"><span title="${esc(k)}">${esc(obj(v.to)?.properties?.[k]?.label || k)}</span><small>${esc(u || '')}</small></div>`).join('')}</section>` : ''}`;
 }
+function linkedResults(id) {
+  if (U.graphHost) return '';
+  const rows = Object.entries(U.s.selection?.capabilities || {}).filter(([, c]) => c.object === id);
+  if (!rows.length) return '';
+  const card = ([key, c]) => {
+    const allowed = U.s.capabilities?.some((t) => t.capability === key);
+    return `<p>${esc(c.result)} · ${esc(c.sheet)}</p><small>${esc(c.reason)}</small>
+      ${allowed ? btn('work-goal', '查看取数与执行', 'play', 'slim', c.question) : '<p>当前未授权或绑定版本不可用</p>'}`;
+  };
+  return `<section><h3>关联交付成果</h3>${rows.map(card).join('')}</section>`;
+}
+
 function inspector(a, item) {
   if (a.task) return taskDetail(projection().tasks.get(a.task));
   if (item) return capabilityDetail(item);
@@ -397,6 +458,10 @@ function inspector(a, item) {
   const id = a.select,
     o = obj(id);
   if (!o) return meta();
+  if (running())
+    return `<div class="at-ins-head">${kind('objects')}<h2>${esc(label(id))}</h2>
+      <div class="at-tools">${btn('gMode', '查看本体定义', 'graph', 'slim', 'atlas')}</div></div>
+      ${features(id)}${taskRefs('objects', id)}${U.graphHost?.tools('objects', id) || ''}`;
   const links = linksOf(id);
   const dec = isDecision(id);
   const task = openTask(a);
@@ -420,12 +485,14 @@ function inspector(a, item) {
      ${dec && !U.graphHost ? btn('askObject', '发起访谈', 'interview', 'slim', id) : ''}</div>
     </div>
     ${U.graphHost?.tools('objects', id) || ''}
+    ${placement(id)}
+    ${linkedResults(id)}
     ${features(id)}
     ${taskRefs('objects', id)}
-    ${links.length ? `<details open><summary>${icon('links')}关系 · ${links.length}</summary>${links.map(([k, l]) => linkItem(id, k, l)).join('')}</details>` : ''}
+    ${links.length ? `<details open><summary>${icon('links')}链接 · ${links.length}</summary>${links.map(([k, l]) => linkItem(id, k, l)).join('')}</details>` : ''}
     ${attached}
     ${task ? reverseDeps(id, task) : ''}
-    ${!running() && projection().byObject.has(id) ? btn('atRun', '查看本次取值', 'play', 'slim') : ''}
+    ${projectLink()}
     ${origin(id)}`;
 }
 
@@ -433,81 +500,107 @@ function reverseDeps(id, task) {
   const list = [...projection().resources.values()].filter(
     (v) => task[v.tab].includes(v.key) && v.objects.includes(id) && !(obj(id)[v.tab] || []).includes(v.key)
   );
-  const related = task.methods.filter((k) => !resource('methods', k)?.owners.includes(id));
-  const indirect = related.length
-    ? `<section><h3>关联决策的业务方法</h3>${related.map((k) => implButton('methods', k, task)).join('')}</section>`
-    : '';
   const direct = list.length
     ? `<section><h3>哪些能力用到它</h3>${list.map((it) => implButton(it.tab, it.key, task)).join('')}</section>`
     : '';
-  return direct + indirect;
+  return direct;
 }
 function capabilityRun(it) {
   if (!running()) return '';
   const task = openTask(getA());
   const { state, rows } = evidence(it.tab, it.key, task);
-  const effect =
-    it.tab === 'functions'
+  const effect = it.def.sourceRef
+    ? '本次没有引用这版函数说明的记录。'
+    : it.tab === 'functions'
       ? '没有引用此函数的结果记录。'
-      : it.tab === 'methods'
-        ? '当前只有适用范围，未记录本次判断采用了这份业务方法。'
-        : '当前没有动作执行记录。';
+      : '当前没有动作执行记录。';
   const memo =
     state === 'absent'
       ? effect
       : state === 'linked'
-        ? '这份业务方法出现在工作稿中，未记录判断是否采用它。'
+        ? '稿件引用了函数说明，未记录本次是否调用。'
         : state === 'chosen'
-          ? '记录明确选择了此动作，尚无执行回执。'
+          ? '已选择此动作，尚无执行回执。'
           : '';
-  return `<section class="lp-run-evidence"><h3>本次运行 · r${U.s.rev} ${rec(it.tab, it.key, task)}</h3>
+  return `<section class="lp-run-evidence"><h3>项目记录 · r${U.s.rev} ${rec(it.tab, it.key, task)}</h3>
  ${memo ? `<p>${memo}</p>` : ''}
  ${rows
    .map(([k, f]) => {
      const parents = (f.parents || []).filter((p) => U.s.facts[p]).map((p) => [p, U.s.facts[p]]);
      return `${parents.length ? '<h4>实际依赖</h4>' + factList(parents) : ''}
-     <h4>${it.tab === 'functions' ? '关联结果' : '引用记录'}</h4>${factList([[k, f]])}
+     <h4>${it.tab === 'functions' && !it.def.sourceRef ? '关联结果' : '引用记录'}</h4>${factList([[k, f]])}
      ${f.formula ? `<div class="lp-formula">${esc(f.formula)}</div>` : ''}
      ${f.logic ? `<p>${esc(f.logic)}</p>` : ''}`;
    })
    .join('')}</section>`;
 }
 function capabilityDetail(it) {
-  const m = it.def,
-    method = it.tab === 'methods';
+  if (running())
+    return `<div class="at-ins-head">${kind(it.tab)}<h2>${esc(it.name)}</h2></div>
+      ${capabilityRun(it)}${taskRefs(it.tab, it.key)}
+      ${U.graphHost?.tools(it.tab, it.key) || ''}
+      <div class="at-tools">${btn('gMode', '查看本体定义', 'graph', 'slim', 'atlas')}</div>`;
   const id = it.owners.includes(getA().select) ? getA().select : it.owners[0];
   const trial = it.owners.find((k) => U.s.controls?.[k]);
-  const full = { methods: 'method:', functions: 'fn:', actions: 'action:' }[it.tab] + it.key;
-  const body = method
-    ? `<div class="at-ins-head"><div class="inline">${kind(it.tab)}${pill('v' + m.version, 'amber')}</div>
-   <h2>${esc(it.name)}</h2><small>${esc(it.key)}</small>
-   <div class="at-tags">${listButtons(it.owners)}</div></div>
-   ${U.graphHost?.tools(it.tab, it.key) || ''}
-   ${capabilityRun(it)}
-   <section><h3>业务方法正文</h3><div class="lp-method">${esc(
-     (m.body || '')
-       .trim()
-       .replace(/^# [^\n]*\n/, '')
-       .trim()
-   ).replace(/^#+ (.+)$/gm, '<b>$1</b>')}</div></section>`
-    : operationDetail(it);
+  const full = (it.tab === 'functions' ? 'fn:' : 'action:') + it.key;
+  const body = operationDetail(it);
   return `${body}<div class="at-tools lp-impl-tools">${btn('graphDefinition', '完整定义', 'stack', 'slim', full)}
  ${trial ? btn('trial', '条件试算', 'swap', 'slim', trial) : ''}
- ${!running() && !U.graphHost?.noRun ? btn('atRun', '查看本次运行', 'play', 'slim') : ''}</div>
+ ${projectLink()}</div>
  ${taskRefs(it.tab, it.key)}${origin(id || '')}`;
 }
-function legend(a) {
-  const objectLegend = Object.entries(concepts)
-    .map(([t, [name]]) => `<span>${icon(t, 15)}${name}</span>`)
+function ontologyTerms() {
+  const g = data();
+  const examples = (kind) => {
+    const items = Object.entries(g[kind]);
+    return items
+      .slice(0, 2)
+      .map(([id, v]) => (kind === 'links' ? linkName(v) : title(v, id)))
+      .join('、');
+  };
+  const rows = [
+    [
+      'objects',
+      'Object',
+      '表示业务中的实体或事件。属性（Property）描述它的特征，选中项目实例可查看具体取值。',
+    ],
+    ['links', 'Link', '描述对象之间的关联。选择一条链接可查看起点、终点和关联的含义。'],
+    ['functions', 'Function', '定义判断、校验或计算逻辑。模型可参考自然语言定义，自动执行需要绑定实现。'],
+    ['actions', 'Action', '定义允许提交的变更、提交条件和影响范围。动作是否执行，以项目中的执行记录为准。'],
+  ];
+  const list = rows
+    .map(([key, english, meaning]) => {
+      const names = examples(key);
+      return `<section>
+      <h3>${kind(key)}<span lang="en">${english}</span></h3>
+      <p>${meaning}</p>
+      ${names ? `<small>本版示例　${esc(names)}</small>` : ''}
+    </section>`;
+    })
     .join('');
-  const flowLegend = `
- <span><i class="lp-key read"></i>读取</span>
- <span class="lp-green"><i class="lp-key effect"></i><b>影响</b></span>
- <span><i class="lp-key scope"></i>适用</span>
- <span><i class="lp-key binding"></i>关联</span>
- <span><i class="lp-key link"></i>关系</span>
- `;
-  return `<div class="at-legend"><div class="lp-lines">${openTask(a) ? flowLegend : objectLegend}</div><div class="push"></div><div class="at-zooms">${ico('atZoom', 'minus', '缩小图谱', '0.85')}<button id="at-zoom-pct" data-act="atFit" title="适应画布">100%</button>${ico('atZoom', 'add', '放大图谱', '1.2')}</div></div>`;
+  modal(
+    '本体术语',
+    `<div class="ontology-terms">${list}
+    <footer><b>决策事项</b>　由 Agent 组织输入、函数和动作。决策依赖单独展示，不计入对象间的链接。</footer>
+  </div>`
+  );
+}
+function legend(a, item) {
+  const task = openTask(a);
+  const basic = `<span>${icon('objects', 15)}${running() ? '项目取值' : '对象'}</span><span>${ic('arrow', 17)}${running() ? '实际依赖' : '链接'}</span>`;
+  const direct = item?.objects?.length;
+  const effect =
+    direct && item.tab === 'functions' ? '返回' : direct && item.tab === 'actions' ? '写入' : '影响';
+  const flow =
+    direct && item.def.sourceRef
+      ? '<span><i class="lp-key scope"></i>适用范围</span>'
+      : `<span><i class="lp-key read"></i>读取</span><span><i class="lp-key effect"></i>${effect}</span>`;
+  return `<div class="at-legend"><div class="lp-lines">${task ? flow : basic}${projection().tasks.size ? `<span>${icon('decisions', 15)}决策路径</span>` : ''}</div>
+ <span class="lp-hover" aria-live="polite"></span>
+ ${running() ? '' : btn('atTerms', '术语', 'info', 'slim plain lp-terms')}
+ ${btn('atGoal', '交付目标', 'target', 'slim plain lp-goal')}
+ ${ico('atBrowse', 'panel', '打开结构目录')}
+ <div class="at-zooms">${ico('atZoom', 'minus', '缩小图谱', '0.85')}<button id="at-zoom-pct" data-act="atFit" title="适应画布">100%</button>${ico('atZoom', 'add', '放大图谱', '1.2')}</div></div>`;
 }
 export function atlas() {
   const a = getA();
@@ -516,26 +609,24 @@ export function atlas() {
     return atlas();
   }
   const item = a.impl && resource(a.tab, a.impl);
-  const goal = U.s.agent?.goal || U.s.name;
-  const summary = goal.length > 32 ? goal.split(/[，。；]/)[0] : goal;
-  return `<div class="atlas ${a.big ? 'is-wide' : ''}">
- ${tree()}<section class="at-center card">
- <div class="at-bar">
-   ${ico('atBrowse', 'panel', '打开结构目录', '', 'at-browse')}
-   <b><button data-act="atGoal" class="lp-goal" title="${esc(U.s.agent?.goal || U.s.name)}">${ic('target', 17)}交付目标<span>${esc(summary)}</span></button></b>
-   <div class="push"></div>
-   ${a.big || U.graphHost ? scopeSwitch() : ''}
-   ${current(a) ? btn('atDetails', '详情', '', 'slim at-details') + btn('atFocus', a.focus ? '显示全部' : '只看关联', 'filter', 'slim ' + (a.focus ? 'active' : '')) : ''}
-   ${openTask(a) || a.cluster ? btn('atReset', '返回全景', 'back', 'slim ob-back') : btn('atReset', '还原视角', 'refresh', 'slim plain')}
-   ${ico('atWide', a.big ? 'close' : 'zoom', a.big ? '退出大图' : '展开大图')}
- </div>
- <div class="at-stage">${ontologyMap(a)}</div>${legend(a)}
- </section>
- <aside class="at-inspector card scroll" data-scroll="at-info-${running()}-${a.tab}-${esc(current(a))}">${inspector(a, item)}</aside></div>`;
-}
-export function scopeSwitch() {
-  if (U.graphHost?.noRun) return '';
-  return `<div class="lp-scope" role="group" aria-label="查看范围"><button data-act="gScope" data-arg="definition" aria-pressed="${!running()}">定义</button><button data-act="gScope" data-arg="run" aria-pressed="${running()}">${ic('play', 14)}${U.graphHost ? '本次试做' : '本次运行'}</button></div>`;
+  const inspect = (current(a) || a.goal) && !a.hide;
+  const project = U.gMode === 'project';
+  const directory = decisionDirectory(a.context, a.tab === 'objects' ? a.select : '');
+  const tools = `${project ? btn('gEvidenceMap', '依据与引用', 'flow', 'slim') : ''}
+   ${current(a) ? btn('atFocus', a.focus ? '显示全部' : '只看关联', 'filter', 'slim ' + (a.focus ? 'active' : '')) : ''}
+   ${a.hide && current(a) ? btn('atDetails', '详情', 'panel', 'slim') : ''}
+   ${current(a) || a.cluster || a.goal || a.folded.length ? btn('atReset', project ? '清除选择' : '返回全景', 'back', 'slim ob-back') : ico('atReset', 'refresh', '还原视角')}
+   ${ico('atWide', a.big ? 'close' : 'zoom', a.big ? '退出大图' : '展开大图')}`;
+  return `<div class="atlas ob-atlas ${directory.panel ? 'with-decisions' : ''} ${a.big ? 'is-wide' : ''} ${inspect ? 'has-details' : ''}">
+   ${directory.panel}<section class="at-center card">
+   ${project && U.graphHost ? `<div class="ob-case">${U.graphHost.casePicker()}</div>` : ''}
+   <div class="at-stage">${ontologyMap(a, tree(), tools, directory)}</div>${legend(a, item)}</section>
+   ${
+     inspect
+       ? `<aside class="at-inspector card scroll" data-scroll="at-info-${running()}-${a.tab}-${esc(current(a))}">
+   ${ico('atDetails', 'close', '收起详情', '', 'ob-close')}${inspector(a, item)}</aside>`
+       : ''
+   }</div>`;
 }
 function pan() {
   const a = getA(),
@@ -562,6 +653,7 @@ function fit() {
   pan();
 }
 function searchKey(e) {
+  if (e.key === 'Escape') e.target.blur();
   if (e.key === 'Enter') {
     e.preventDefault();
     e.target.closest('.at-tree').querySelector('details[open] [data-filter]:not([hidden])')?.click();
@@ -590,9 +682,11 @@ export function afterAtlas() {
     input.addEventListener('keydown', searchKey);
   }
   if (!el) return;
+  mountPlacement();
   mountMap(a, pan);
   const selected = current(a) && $('.at-tree-btn.chosen');
-  if (selected && !selected.hidden && !narrow.matches) selected.scrollIntoView({ block: 'nearest' });
+  if (selected && !selected.hidden && selected.offsetParent && !narrow.matches)
+    selected.scrollIntoView({ block: 'nearest' });
   const coords = (e) => new DOMPoint(e.clientX, e.clientY).matrixTransform(el.getScreenCTM().inverse());
   el.addEventListener(
     'wheel',
@@ -642,6 +736,8 @@ function select(id, tab = 'objects', key = '', question = '', focus = false) {
           : '';
   const changed = focus !== a.focus || focus || context !== a.context || a.select !== id;
   a.nearPage = a.edgePage = 0;
+  a.goal = a.hide = false;
+  if (target) a.folded = [];
   Object.assign(a, {
     select: subject(id) ? id : '',
     tab: id || target ? tab : 'goal',
@@ -654,13 +750,27 @@ function select(id, tab = 'objects', key = '', question = '', focus = false) {
   });
   U.questionId = question;
   U.gSelected = a.select;
-  U.gMode = 'atlas';
+  if (U.gMode !== 'atlas' && (U.gMode !== 'project' || U.gMap)) enterGraphView('atlas');
   U.gTransform = null;
   U.gFocus = false;
   U.gLayer = '';
-  navigate('graph');
+  return navigate('graph');
+}
+export function syncInstance(id) {
+  if (!id || getA().select === id) return;
+  const task = taskFor(id);
+  U.atlas = null;
+  if (!obj(id) && !task) return;
+  const a = getA();
+  Object.assign(a, {
+    select: id,
+    tab: task ? 'decisions' : 'objects',
+    task: task?.key || '',
+    context: task?.key || '',
+  });
 }
 export function showAtlas(id, question = '') {
+  enterGraphView('atlas');
   const a = getA();
   a.big = false;
   a.query = '';
@@ -684,7 +794,7 @@ function contextFor(type, key) {
 }
 function unlock(tab, key) {
   const a = getA();
-  if (U.view === 'graph' && U.gMode === 'atlas' && a.tab === tab && current(a) === key) {
+  if (U.view === 'graph' && !U.gMap && a.tab === tab && current(a) === key) {
     const task = openTask(a);
     if (task && tab !== 'decisions') select(task.id, 'decisions', task.key, task.qid, a.focus);
     else select('');
@@ -693,7 +803,49 @@ function unlock(tab, key) {
   return false;
 }
 act({
-  atGoal: () => U.handlers.atReset(),
+  atTerms: ontologyTerms,
+  atGoal: () => {
+    const a = getA();
+    const show = !a.goal;
+    close();
+    const { big, noLabels } = a;
+    U.atlas = null;
+    Object.assign(getA(), { big, noLabels, goal: show });
+    U.gSelected = U.questionId = '';
+    U.render();
+  },
+  atLabels: () => {
+    const a = getA();
+    a.noLabels = !a.noLabels;
+    U.render();
+  },
+  atFoldAll: () => {
+    const a = getA();
+    a.folded = a.folded.length ? [] : visibleBands().map((b) => b.index);
+    fit();
+    U.render();
+  },
+  atFold: (key) => {
+    const a = getA(),
+      n = Number(key);
+    if ($('.lp-grouped')) {
+      const band = visibleBands()[n];
+      if (!band) return;
+      const keys = new Set(band.ids);
+      const internal = Object.entries(data().links)
+        .filter(([, l]) => keys.has(l.from) && keys.has(l.to))
+        .map(([k]) => k);
+      modal(
+        band.title + ' · ' + band.ids.length + ' 类对象',
+        `<div class="at-tags">${listButtons(band.ids)}</div>${internal.length ? '<h3>层内链接</h3>' + relationButtons(internal) : ''}`
+      );
+      return;
+    }
+    a.folded = a.folded.includes(n) ? a.folded.filter((i) => i !== n) : [...a.folded, n];
+    fit();
+    U.render();
+  },
+  atRelations: (keys) => modal('汇总链接', relationButtons(JSON.parse(keys))),
   atGroups: () => {
     const a = getA();
     a.cluster = '';
@@ -733,11 +885,12 @@ act({
     section.scrollIntoView({ block: 'nearest' });
     section.querySelector('button')?.focus({ preventScroll: true });
   },
-  atRun: () => U.handlers.gScope('run'),
+  atProject: () => U.handlers.gMode('project'),
   atTask: (key) => {
     const task = projection().tasks.get(key);
     if (!task || unlock('decisions', key)) return;
-    select(task.id, 'decisions', key, task.qid, getA().focus);
+    const keepQuestion = U.questionId === task.qid || projection().shared.has(task.id);
+    select(task.id, 'decisions', key, keepQuestion ? task.qid : '', getA().focus);
   },
   atExplore: (id) => {
     const task = taskFor(id);
@@ -767,7 +920,11 @@ act({
   },
   atZoom: (k) => zoom(+k),
   atFit: fit,
-  atDetails: () => $('.at-inspector')?.scrollIntoView({ block: 'start' }),
+  atDetails: () => {
+    const a = getA();
+    a.hide = !a.hide;
+    U.render();
+  },
   atBrowse: () => {
     modal('结构目录', tree(true), 'at-side-browser');
     filter(getA().query);
@@ -783,6 +940,7 @@ act({
   atFocus: () => {
     const a = getA();
     a.focus = !a.focus;
+    a.nearPage = a.edgePage = 0;
     fit();
     U.render();
   },

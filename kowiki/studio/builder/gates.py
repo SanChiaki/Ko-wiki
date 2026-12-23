@@ -59,7 +59,8 @@ def statuses(s):
     validation = runs.verified(s)
     components = bool(s.get("connector"))
     err = None
-    if components:
+    grow = s.get("mode") == "grow"
+    if components and not grow:
         try:
             defs.provider(s)
         except ValueError as exc:
@@ -69,20 +70,27 @@ def statuses(s):
         misses[0].append("请先说明这版要交付什么")
     if not groups:
         misses[1].append("至少登记一份通用资料或一个历史项目")
+    elif grow and (len(studies) < len(groups) or s.get("growth", {}).get("next")):
+        progress = s.get("growth", {})
+        misses[1].append(
+            "请答复待确认的 DORA 访谈"
+            if progress.get("waiting")
+            else progress.get("nextLabel") or "请从历史交付开始试做"
+        )
     elif len(studies) < len(groups):
         misses[1].append(f"还有 {len(groups) - len(studies)} 组资料待学习")
     if study.outstanding(s):
         misses[1].append("同一资料有多个版本，请说明适用范围或撤下旧版")
     if not components:
-        misses[2].append("请选择生成交付件所用的组件")
+        misses[2].append("请先完成差异对照" if grow else "请选择生成交付件所用的组件")
     if err:
         misses[2].append(err)
     if not delivery.ready(s):
         misses[2].append("请核对交付定义，确认各版本的页序、主题和样本授权")
     if pending:
         misses[2].append(f"还有 {len(pending)} 条学习建议待取舍")
-    if not linked:
-        misses[2].append("至少核实一条候选与本版定义的关系")
+    if not linked and not grow:
+        misses[2].append("至少核实一条候选与本版定义的关联")
     interviews = sum(1 for row in s.get("sessions", {}).values() if row["status"] == "open")
     if interviews:
         misses[2].append(f"有 {interviews} 次访谈等待补充或提交")
@@ -92,7 +100,7 @@ def statuses(s):
     if stale:
         misses[2].append(f"有 {stale} 条定义的原依据已撤下，请复核影响")
     confirmable = not any(misses[:3])
-    if not prepared(s):
+    if not prepared(s) and not grow:
         misses[2].append("请检查业务问题和本体，确认当前定义")
     if not trial:
         misses[3].append("当前版本尚未试做" if not s["attempts"] else "定义或输入已变更，请用新版重做")
@@ -104,6 +112,8 @@ def statuses(s):
         misses[3].append(f"还有 {len(open_issues)} 个问题需要处理")
     if not trial or s.get("proof", {}).get("id") != trial["id"]:
         misses[3].append("等待业务专家确认试做结果")
+    if grow and s.get("simulationOnly"):
+        misses[4].append("模拟访谈仅供试做，需真实专家复核后另建正式候选")
     if not validation:
         misses[4].append(
             "需要独立项目和验收人" if not s.get("validation") else "本版或对照已变化，需重新验收"
@@ -156,7 +166,23 @@ def statuses(s):
         "trial": trial and trial["id"],
         "validation": validation and validation["id"],
         "steps": [
-            {"title": name, "criterion": CRITERIA[n], "missing": misses[n], "done": n < cur}
+            {
+                "title": ("定义任务", "学习与试做", "本体图谱", "试做稿", "验证能力", "发布版本")[n]
+                if grow
+                else name,
+                "criterion": (
+                    "确认本版要解决的问题与交付目标。",
+                    "对照真实交付，按需访谈。",
+                    "查看对象、链接、函数和动作。",
+                    "核对当前输入下的结果及来源。",
+                    CRITERIA[4],
+                    CRITERIA[5],
+                )[n]
+                if grow
+                else CRITERIA[n],
+                "missing": misses[n],
+                "done": n < cur,
+            }
             for n, name in enumerate(TITLES)
         ],
     }

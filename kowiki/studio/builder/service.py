@@ -5,6 +5,7 @@ from __future__ import annotations
 from ...ontology import require
 from .. import assistant, fidelity, reports, rubric
 from ..store import Forbidden
+from ..tasks import catalog as capabilities
 from . import criteria, delivery, gates, graph, runs, study, workflow
 from . import definitions as defs
 from . import materials as docs
@@ -16,24 +17,60 @@ def _manager(s, actor):
     return actor.role == "reviewer" and actor.name not in s["participants"]
 
 
+def _public_cards(record):
+    """Preserve the opaque card ids and the historical review hashes."""
+    decisions = {v["key"] for v in record["items"].values() if v["kind"] == "decision"}
+
+    def expose(row):
+        if (
+            row
+            and row["kind"] == "relation"
+            and decisions.intersection((row.get("start"), row.get("target")))
+        ):
+            return {**row, "kind": "dependency"}
+        return defs.public_card(row)
+
+    public = {**record, "items": {k: expose(v) for k, v in record["items"].items()}}
+    if isinstance(record.get("changes"), dict):
+        public["changes"] = {
+            k: {**v, "before": expose(v["before"]), "after": expose(v["after"])}
+            for k, v in record["changes"].items()
+        }
+    return public
+
+
+def _public_study(study):
+    if not study:
+        return study
+    return {**study, "suggestions": [defs.public_card(row) for row in study["suggestions"]]}
+
+
 def detail(db, s, actor):
     assessor = _manager(s, actor)
     public = {
         k: v
         for k, v in s.items()
-        if k not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks")
+        if k
+        not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned")
     }
     public["docs"] = {k: d for k, d in s["docs"].items() if assessor or d["use"] not in docs.SEALED}
+    if s.get("mode") == "grow" and s.get("items") and not s.get("growth", {}).get("next"):
+        public["capabilityOffers"] = capabilities.offers(s["team"])
     public["sealedCount"] = len(docs.pick(s, docs.SEALED))
     public["attempts"] = [
-        {k: v for k, v in t.items() if k not in ("rendered", "inputs", "lineage", "outputs")}
+        {
+            k: v
+            for k, v in t.items()
+            if k
+            not in ("rendered", "inputs", "lineage", "outputs", "growthRun", "growthSelection", "caseIndex")
+        }
         for t in s["attempts"]
     ]
     public["groups"] = [
         {
             "key": key,
             "docs": [d["id"] for d in group],
-            "study": s["studies"].get(study.source_key(s, group)),
+            "study": _public_study(s["studies"].get(study.source_key(s, group))),
         }
         for key, group in docs.groups(s).items()
     ]
@@ -52,7 +89,7 @@ def detail(db, s, actor):
         assessor=assessor,
         model=assistant.model_name() if study.enabled(s) else None,
     )
-    return public
+    return _public_cards(public)
 
 
 def _library(db, s, actor):
@@ -81,25 +118,23 @@ def get(store, b, actor, lab):
     repo.initialize(store)
     op = b.get("op", "list")
     with store.connection() as db:
-        if op == "center":
-            from .. import versions
-
-            actor.check(*repo.ROLES)
-            return versions.directory(db, actor, lab)
         if op == "list":
+            from ..growth.bridge import enabled
+
             actor.check(*repo.ROLES)
             return {
                 **repo.directory(db, actor, lab),
                 "roles": repo.ROLES,
                 "offerings": defs.offerings(),
-                "types": study.TYPES,
+                "growthTeams": [team for team in repo.teams(actor) if enabled({"team": team})],
+                "types": {**study.TYPES, "dependency": "决策依赖"},
                 "uses": docs.USES,
                 "causes": runs.CAUSES,
             }
         s = repo.load(db, b["id"], actor, lab)
         assessor = _manager(s, actor)
         if op == "edition":
-            return repo.published_record(db, actor, lab, b["id"], b["version"])
+            return _public_cards(repo.published_record(db, actor, lab, b["id"], b["version"]))
         if op == "detail":
             result = detail(db, s, actor)
             if s["status"] == "draft" and result["gates"]["step"] == 5:
@@ -116,6 +151,15 @@ def get(store, b, actor, lab):
         doc = s["docs"][b["key"]]
         require(doc["use"] in docs.TRAIN or doc["use"] == "trial", "这里只能查阅授权学习和试做资料")
         return docs.inspect(store, s, doc, b.get("query", ""), b.get("start", 0))
+    if op == "sourceOptions":
+        actor.check("expert")
+        from ..tasks import binding
+
+        return binding.evidence(store, s, b["key"], b["pin"])
+    if op == "caseEvidence":
+        from ..growth import case_audit
+
+        return case_audit.find(store, s["id"], _attempt(s, b).get("caseIndex"), b.get("entity"))
     if op == "attempt":
         return runs.get_json(store, s, runs.output(_attempt(s, b), b.get("variant"))["rendered"])
     if op == "criteria" and assessor:
@@ -160,6 +204,10 @@ def write(store, b, actor, lab, reauthorize):
     repo.initialize(store)
     op = b["op"]
     if op == "create":
+        if b.get("mode") == "grow":
+            from ..growth.bridge import enabled
+
+            require(enabled({"team": b["team"]}), "当前团队未启用 dsh Flash")
         with store.connection(write=True) as db:
             if reauthorize() != actor:
                 raise Forbidden("凭证或团队授权已变化，请重新登录")

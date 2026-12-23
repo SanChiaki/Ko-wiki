@@ -30,6 +30,7 @@ import {
 } from './ui.js';
 import { deliverySummary, deliveryPrompt, planList, proposalActions } from './delivery.js';
 import { extensionPanel, toolButtons } from './extensions.js';
+import { workButton } from './work-orders.js';
 import { artwork, tokenItem } from './drawing.js';
 
 function previewProposal(p) {
@@ -178,7 +179,7 @@ export function editor() {
   return `<div class="editor ${U.fold ? 'folded' : ''}">${chat()}<section class="workpane"><div class="editor-top">
  ${ico('openChat', 'panel', '展开对话', '', 'chat-open')}
  ${tabbar('viewEdit', tabs, U.sub)}
- <div class="actions end no-mobile">${U.s.publication && canWrite() ? btn('dv-open', '交付设置', 'layout', 'slim') : `<span class="autosave">${ic('check', 14)} 已保存</span>`}${canWrite() ? btn('generate', '生成方案', 'spark', 'tint') : ''}</div></div>
+ <div class="actions end no-mobile">${workButton()}${U.s.publication && canWrite() ? btn('dv-open', '交付设置', 'layout', 'slim') : `<span class="autosave">${ic('check', 14)} 已保存</span>`}${canWrite() ? btn('generate', '生成方案', 'spark', 'tint') : ''}</div></div>
  ${U.sub === 'form' ? formEditor() : U.sub === 'extension' ? extensionPanel() : slides()}</section></div>`;
 }
 
@@ -457,8 +458,8 @@ function step(n, full = false) {
 function generate() {
   modal(
     '生成方案',
-    `<p>将根据当前输入和项目采用的业务方法生成 ${U.s.pages.length} 页工作稿。已绑定要素会自动同步数值。</p><div class="action-list">
- <button data-act="updateDeck">${ic('refresh', 22)}<div><b>更新工作稿</b><small>保留手工编排，补入适用的新字段或已采用的业务方法。</small></div>${ic('right')}</button>
+    `<p>将根据当前输入和项目采用的函数说明生成 ${U.s.pages.length} 页工作稿。已绑定要素会自动同步数值。</p><div class="action-list">
+ <button data-act="updateDeck">${ic('refresh', 22)}<div><b>更新工作稿</b><small>保留手工编排，补入适用的新字段或已采用的函数说明。</small></div>${ic('right')}</button>
  <button data-act="resetDeck">${ic('layout', 22)}<div><b>从模板重建</b><small>替换当前页面，旧稿保留在修订历史。</small></div>${ic('right')}</button></div>`,
     'small'
   );

@@ -157,7 +157,7 @@ class Handler(BaseHTTPRequestHandler):
                 require(not write, "下载请使用只读请求")
                 filename, data = building.download(store, body, actor, lab)
                 return self._send(200, "application/octet-stream", data, filename)
-            if write:
+            if write and body.get("op") != "caseEvidence":
                 return self._json(building.write(store, body, actor, lab, lambda: self._actor([])))
             return self._json(building.get(store, body, actor, lab))
         if not write and url.path == "/api/info":
@@ -198,24 +198,26 @@ class Handler(BaseHTTPRequestHandler):
         identifier(pid)
         if not actor.allows(pid):
             raise Forbidden("没有项目权限")
-        if op in ("center", "upgrade"):
+        if write and op == "upgrade":
             from . import versions
             from .builder import repository
 
             repository.initialize(store)
-            if not write and op == "center":
-                source = store.get(pid)
-                service.authorize(source, actor)
-                with store.connection() as db:
-                    return self._json(versions.directory(db, actor, source["demo"]))
-            if write and op == "upgrade":
-                return self._json(
-                    versions.upgrade(store, pid, body, actor, lambda: self._actor(store.projects()))
-                )
+            return self._json(
+                versions.upgrade(store, pid, body, actor, lambda: self._actor(store.projects()))
+            )
         if write and op == "op":
-            return self._json(service.modify(store, pid, body, actor))
+            return self._json(
+                service.modify(store, pid, body, actor, reauthorize=lambda: self._actor(store.projects()))
+            )
         s = store.get(pid, int(body["rev"]) if not write and body.get("rev") else None)
         applications.for_state(s)
+        if write and op == "caseEvidence":
+            from .growth import case_audit
+
+            actor.check("author", "reviewer", "expert")
+            require(body.get("rev") == s["rev"], "项目版本已变化，请重新打开")
+            return self._json(case_audit.find(store, pid, s.get("caseIndex"), body.get("entity")))
         if write and op == "tool":
             return self._json(
                 tooling.preview(store, s, body, actor, reauthorize=lambda: self._actor(store.projects()))
