@@ -457,7 +457,7 @@ class HeldOut:
         return ({"ref": ref}, {"tables": self.table})
 
 
-def run_probes(s, cases, *, replays=None):
+def run_probes(s, cases, *, replays=None, probe_schema=2):
     cat = catalog(s)
     _, agent = reference_views(s)
     results = []
@@ -487,14 +487,14 @@ def run_probes(s, cases, *, replays=None):
                 value = cat.objects.get(obj)
                 passed = value is not None and (not r.get("role") or value.get("role") == r["role"])
                 want, actual = obj, (value or {}).get("label", obj if value else "缺少对象")
-            elif t == "function":
+            elif t == "function" and probe_schema == 2:
                 if definitions is None:
                     definitions = definition_views(s)
                 graph, scope = definitions
                 target = graph["objects"].get(obj) or scope["decisions"][obj]
                 keys = scoped_functions(graph, target)
                 want, actual, passed = key, "、".join(keys), key in keys
-            elif t in ("action", "method"):
+            elif t in ("action", "method", "function"):
                 # Accept old frozen probes against the original document id.
                 keys = list(cat.context(obj)[t + "s"])
                 want, actual, passed = key, "、".join(keys), key in keys
@@ -605,8 +605,9 @@ def run_probes(s, cases, *, replays=None):
     return results
 
 
-def diagnostics(s):
+def diagnostics(s, *, probe_schema=2):
     cat = catalog(s)
+    dependency = "依赖" if probe_schema == 2 else "关系"
     out = []
     for obj_id, obj in cat.objects.items():
         match = cat.context(obj_id)
@@ -615,7 +616,7 @@ def diagnostics(s):
         if obj.get("role") == "decision":
             for role, label in [("input", "输入"), ("output", "影响对象")]:
                 if not any(l.get("role") == role and l.get("from") == obj_id for l in match["links"]):
-                    out.append({"key": obj_id, "detail": f"决策缺少明确的{label}依赖。"})
+                    out.append({"key": obj_id, "detail": f"决策缺少明确的{label}{dependency}。"})
             if not (match["methods"] or match["functions"]) and not s.get("guidance"):
                 out.append({"key": obj_id, "detail": "未关联函数定义，请确认是否需要补充取舍依据。"})
     for section in ("functions", "actions"):

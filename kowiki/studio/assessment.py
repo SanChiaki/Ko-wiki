@@ -84,7 +84,10 @@ def score(
     reviews=None,
     replays=None,
     evidence_reviews=None,
+    probe_schema=2,
 ):
+    """Use v2 in Studio. Offline SDK callers can replay a frozen v1 acceptance contract."""
+    require(type(probe_schema) is int and probe_schema in (1, 2), "不支持的本体验收格式")
     require(type(threshold) in (int, float) and 0 < threshold <= 100, "验收阈值应在 0 到 100 之间")
     checks = s["checks"]
     data = model.resolve(s)
@@ -246,7 +249,7 @@ def score(
     )
     probes = checks.get("probes", {}).get("rows", [])
     graph = model.reference_views(s)[0]
-    onto = ontology_report(s, probes, threshold, graph=graph, replays=replays)
+    onto = ontology_report(s, probes, threshold, graph=graph, replays=replays, probe_schema=probe_schema)
     # Labels are presentation metadata. Never mix them with raw comparative scores.
     readings = {str(i): label for i, row in enumerate(onto["rows"]) if (label := _describe_probe(graph, row))}
     diagnosis = differential(s, data, elements["rows"], onto, trusted)
@@ -268,6 +271,7 @@ def score(
     report = {
         "application": pin,
         "engine": VERSION,
+        "probeSchema": probe_schema,
         "basis": basis,
         "target": target,
         "targetRef": submission,
@@ -421,10 +425,10 @@ def _describe_probe(graph, row):
         }
 
 
-def ontology_report(s, probes, threshold, *, graph=None, replays=None):
+def ontology_report(s, probes, threshold, *, graph=None, replays=None, probe_schema=2):
     if graph is None:
         graph = model.reference_views(s)[0]
-    rows = rubric.run_probes(s, probes, replays=replays)
+    rows = rubric.run_probes(s, probes, replays=replays, probe_schema=probe_schema)
     report = summary(rows)
     coverage = []
     for name, weight, kinds in GROUPS:
@@ -469,7 +473,7 @@ def ontology_report(s, probes, threshold, *, graph=None, replays=None):
     gaps.extend(v["name"] + "未做决策回放" for v in decisions if not v["count"])
     gaps.extend(v["name"] + "缺少只改变一项输入的对照" for v in decisions if v["count"] and not v["pairs"])
     below = [v["name"] for v in coverage if v["score"] is not None and v["score"] < threshold]
-    diagnostics = rubric.diagnostics(s)
+    diagnostics = rubric.diagnostics(s, probe_schema=probe_schema)
     report.update(
         coverage=coverage,
         decisions=decisions,

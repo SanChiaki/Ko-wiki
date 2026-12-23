@@ -144,6 +144,11 @@ class TestProject(Workspace):
             {"kind": "method", "object": target, "key": name},
         ]
         self.assertEqual([r["pass"] for r in rubric.run_probes(s, probes)], [True, True, False, True])
+        # A v1 replay queries the original two namespaces. It cannot pass the
+        # new logic-only probe by assuming a same-named calculation is a match.
+        historical = rubric.run_probes(s, probes, probe_schema=1)
+        self.assertEqual([r["pass"] for r in historical], [True, False, False, True])
+        self.assertEqual(historical[0]["actual"], name)
         self.assertNotIn("methods", ids)
         findings = projects.bundle_findings(s)
         entries = [findings["entries"][k] for k in findings["index"]["functions"]]
