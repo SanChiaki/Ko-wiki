@@ -143,11 +143,7 @@ class DeveloperPreview(unittest.TestCase):
         def view():
             return service.get(x.store, {**x.meta, "op": "detail"}, x.expert, True)
 
-        self.assertFalse(view()["gates"]["canExportTrial"])
-        self.assertFalse(view()["canTryProject"])
-        with self.assertRaisesRegex(ValueError, "确认"):
-            x.post({**self.job, **x.meta})
-        x.approve_definition()
+        self.assertFalse(view()["gates"]["prepared"])
         self.assertTrue(view()["gates"]["canExportTrial"])
         self.assertTrue(view()["canTryProject"])
         self.assertTrue(x.load()["simulationOnly"])
@@ -187,6 +183,7 @@ class DeveloperPreview(unittest.TestCase):
                 packet,
                 fixture.history.sdk.Actor("用户", "user", (fixture.history.TEAM,)),
             )
-        with self.assertRaisesRegex(ValueError, "确认"):
+        with self.assertRaisesRegex(ValueError, "修订已变化"):
             x.post({**packet, "rev": packet["rev"] - 1})
+        self.assertFalse(view()["gates"]["prepared"])
         self.assertEqual(len(list(x.store.projects())), 1)

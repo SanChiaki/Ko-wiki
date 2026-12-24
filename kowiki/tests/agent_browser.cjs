@@ -120,6 +120,11 @@ async function authorFromBlank(table, history) {
   assert.match(p.url(), /#work\/chat\//);
   assert.equal(await p.locator('[data-act=workPane][data-arg=gaps] em').innerText(), '1');
   const privateDeck = await grab('hDownload', 'pptx', 'before-interview.pptx');
+  await click('runtime');
+  const early = JSON.parse(await grab('file', 'trialJson', 'before-interview.json'));
+  assert.equal(early.status, 'trial');
+  await click('close');
+  assert.equal(await p.locator('[data-act=workPane][data-arg=gaps] em').innerText(), '1');
   await click('workPane', 'team');
   await p.locator('form[data-form=trial]').waitFor();
   await click('step', '4');

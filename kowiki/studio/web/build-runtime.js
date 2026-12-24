@@ -87,7 +87,7 @@ function runtime() {
       notice(
         s.simulationOnly
           ? '含模拟答复，仅供试做，无法发布。外部运行时需显式指定 --trial。'
-          : '仅供试做。外部运行时需显式指定 --trial，仍需通过独立验收才能发布。',
+          : '使用当前草稿，可能包含尚待访谈或核对的内容。外部运行时需指定 --trial。试做不会代替发布检查。',
       ) +
       `<div class="actions">${s.canTryProject ? btn('useTrial', '在工作台试用', 'layout') : ''}${btn('file', '下载试做运行包', 'download', 'primary', 'trialZip')}${btn('file', '定义 JSON', 'file', '', 'trialJson')}</div>`;
   } else if (canEdit()) {

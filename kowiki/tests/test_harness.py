@@ -216,9 +216,16 @@ class Conversations(unittest.TestCase):
         self.assertEqual(progress["steps"][3]["view"], "open")
         self.assertTrue(progress["canRunTrial"])
         self.assertTrue(progress["canEvaluate"])
-        self.assertFalse(progress["prepared"] or progress["canExportTrial"])
+        self.assertFalse(progress["prepared"])
+        self.assertTrue(progress["canExportTrial"])
+        spec = json.loads(x.download_agent("trialJson"))
+        self.assertEqual(spec["status"], "trial")
+        with self.assertRaises(Forbidden):
+            x.download_agent("trialJson", actor=self.user)
         t = self.do(case="S1")
         self.assertEqual(t["project"]["files"], ["借出.csv"])
+        self.assertEqual(t["project"]["run"]["agent"]["digest"], spec["digest"])
+        self.assertEqual(x.load(), early)
         saved = self.do(**self.key(t), action="merge", **self.approve(t))
         self.assertEqual(x.load()["growth"]["waiting"], early["growth"]["waiting"])
         x.meta["rev"] = saved["mergedAt"]
@@ -288,6 +295,28 @@ class Conversations(unittest.TestCase):
         ):
             self.do(case="S1", progressId=token)
         self.assertEqual(self.get(**request), {})
+
+    def test_unfinished_draft_can_be_downloaded_but_not_attested(self):
+        early = self._pending_interview()
+        # This fixture needs two delivery steps followed by an explicit finish.
+        with patch("kowiki.agent.runtime.DELIVERY_TURNS", 2):
+            t = self.do(case="S1")
+            self.assertTrue(t["project"]["run"]["incomplete"])
+            self.assertNotIn("trialOffer", t)
+            _, raw = service.download(
+                self.store,
+                dict(what="conversation", id=self.ident, format="pptx", **self.key(t)),
+                self.dev,
+                False,
+            )
+            self.assertEqual(raw[:2], b"PK")
+            with self.assertRaises(ValueError):
+                self.do(**self.key(t), action="recordTrial", confirmed=True)
+            self.assertEqual(self.x.load(), early)
+            with self.assertRaisesRegex(ValueError, "独立交付未完成"):
+                fixture.independent_review(self.x)
+        self.assertFalse(self.get(op="detail")["gates"]["validation"])
+        self.assertFalse(self.get(op="detail")["releaseActions"])
 
     def test_team_trial_before_interview_does_not_authorize_release(self):
         x = self.x

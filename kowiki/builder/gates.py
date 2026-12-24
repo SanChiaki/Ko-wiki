@@ -259,7 +259,7 @@ def statuses(s):
         "canReviewReport": can_review,
         "canAttestReport": can_review and can_sign and validation["passed"] and not ready(s),
         "needsReading": can_review and bool(report_delivery.get("awaiting") or report_delivery.get("unreviewed")),
-        "canExportTrial": bool(s.get("runtime")) and status == "draft" and confirmed and confirmable,
+        "canExportTrial": explore and not s.get("ontologyLock"),
         "openTasks": _open_tasks(s, cur, pending, open_issues),
         "changes": len(waiting),
         "unresolved": len(open_issues),

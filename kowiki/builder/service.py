@@ -266,10 +266,8 @@ def get(store, b, actor, lab):
 
 def _trial(db, b, actor, lab):
     draft = repo.load(db, b["id"], actor, lab)
-    require(
-        int(b["rev"]) == draft["rev"] and gates.statuses(draft)["canExportTrial"],
-        "请先在开发工作台中确认当前版本的定义",
-    )
+    require(int(b["rev"]) == draft["rev"], "草稿修订已变化，请刷新后重试")
+    require(gates.statuses(draft)["canExportTrial"], "请先形成可运行的独立 Agent 草稿")
     return runs.snapshot(draft)
 
 

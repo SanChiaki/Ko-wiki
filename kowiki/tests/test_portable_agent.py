@@ -226,8 +226,11 @@ class PortableAgent(unittest.TestCase):
 
     def test_gates_isolation_and_frozen_independent_regrading(self):
         x = self.x
+        with ZipFile(BytesIO(x.download_agent("trialZip"))) as z:
+            trial = json.loads(z.read("agent.json"))
+        self.assertEqual(trial["status"], "trial")
         with self.assertRaises(ValueError):
-            x.download_agent("trialZip")
+            Run(trial, INPUTS, "未授权的正式运行", pin=trial["digest"])
         report = fixture.trial_and_validate(x)
         self.assertEqual(report["ontology"]["state"], "pass")
         self.assertEqual(report["delivery"]["state"], "pass")

@@ -455,7 +455,7 @@ function newProject(key, sameRelease = false, trial = null) {
   }
   const expected = [...layouts.values()].map((set) => set.join(' ＋ ')).join(' 或 ');
   modal(
-    trial ? '用已确认的草稿试做' : sameRelease ? '沿用同一版本另建工作稿' : '用已发布版本新建项目',
+    trial ? '用当前草稿试做' : sameRelease ? '沿用同一版本另建工作稿' : '用已发布版本新建项目',
     form(
       'use',
       hidden('id', id) +
