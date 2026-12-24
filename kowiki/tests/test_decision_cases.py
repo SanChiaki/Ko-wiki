@@ -14,11 +14,11 @@ from unittest.mock import patch
 from pptx import Presentation
 
 from kowiki.agent import dsh
-from kowiki.agent.authoring import decisions, exercise
+from kowiki.agent.authoring import decisions, exercise, reflection, remediation
 from kowiki.agent.authoring.session import Session, start
 from kowiki.agent.decision_review import verify_review
-from kowiki.builder import bridge, repository, runs, service
-from kowiki.quality import cli, decision_cases, historical
+from kowiki.builder import bridge, decision_loop, repository, runs, service
+from kowiki.quality import cli, decision_cases, historical, reassessment
 from kowiki.sources import fingerprint
 from kowiki.tests.test_growth import HISTORY, QUERY, TABLE, TEAM, Fake
 from kowiki.tests.test_native_inputs import binary, grid, page
@@ -43,6 +43,35 @@ def fact(n):
 
 class Reader(Fake):
     def answer(self, p):
+        if "本次评测后的主动复盘人" in p:
+            return {"leads": ["核对归还和待核的口径"], "queries": [
+                QUERY, {"id": "check", "purpose": "复查成品", "ref": "out2@1", "location": "slide:1"}]}
+        if "完成评测复盘" in p:
+            outcome = {"summary": "仍需确认签收时点", "findings": [
+                {"kind": "ask", "title": "归还按哪一天记", "why": "合计一致，归还分配有差异。",
+                 "impact": "会影响追查。", "refs": ["C1", "I1", "L1", "V2"],
+                 "next": "核对签收时点。", "question": "已发出但尚未签收的物品算归还吗？"},
+                {"kind": "revise", "title": "核对凭证", "why": "凭证数量不同。", "impact": "明细差异。",
+                 "refs": ["C1"], "next": "核对归还凭证。", "question": ""}]}
+            if "priorIssues" in p:
+                outcome["recheck"] = {ref: {"state": "remains", "why": "分项仍然有差异", "refs": ["C1"]}
+                                      for ref in ("P1", "P2")}
+            return outcome
+        if "你正在主持一次 DORA" in p:
+            data = json.loads(p.splitlines()[-1])
+            if data["mode"] != "review" and len(data["conversation"]) == 2:
+                return {"question": "如果只有口头签收，还需要补凭证吗？"}
+            return {"finding": "只有签收凭证齐全才计入归还。", "pending": ["核对签收日期"], "changes": []}
+        if "最小的通用修订" in p:
+            return {"summary": "补齐凭证", "pending": [],
+                    "fields": [{"owner": "B1", "id": "N1", "type": "string", "unit": "",
+                                "label": "签收记录", "description": "实际签收的凭证。"}],
+                    "bindings": {"I1": ["H3"], "N1": []},
+                    "edits": {
+                        "L1": {"text": "只有签收凭证齐全才计入归还。", "reads": ["I1", "N1"],
+                               "writes": ["O1", "O2"], "basis": ["E1"]},
+                        "A1": {"text": "缺签收凭证时标记待核。", "reads": ["N1"],
+                               "writes": ["O2"], "basis": ["E1"]}}}
         if "你只负责从历史成品" in p:
             return {"cases": [CASE], "gaps": []}
         if "只回放一项决策" in p:
@@ -321,3 +350,361 @@ class DecisionHosts(unittest.TestCase):
                 next(iter(review["rules"].values()))["reads"].append("other.subject.amount")
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify_review(changed)
+
+    def assessed(self):
+        self.post("decisionBenchmark", decision=KEY, case="A", element="跟进", authorized=True)
+        return self.get()["decisionReports"][-1]["id"]
+
+    def talk(self, action, last=None, **data):
+        options = {"thread": last["id"], "serial": last["serial"]} if last else {}
+        result = service.write(self.store, {**self.meta, **options, "op": "conversation", "action": action,
+                                            "authorized": True, **data}, self.person, False, lambda: self.person)
+        self.meta["rev"] = result["rev"]
+        return self.get("conversation", thread=result["thread"])["thread"]
+
+    def reviewed(self, key, *, answer="只有签收凭证齐全才计入归还。"):
+        n = len(self.fake.prompts)
+        t = self.talk("interview", focus="decision-" + KEY, benchmark=key, finding=0)
+        self.assertEqual(len(self.fake.prompts), n)
+        self.assertFalse(t["dora"]["planned"])
+        self.assertEqual(t["messages"][0]["text"], "已发出但尚未签收的物品算归还吗？")
+        self.assertEqual(self.get()["interviews"][0]["benchmark"], key)
+        t = self.talk("send", t, text="要等签收，私人细节不对团队公开。")
+        self.assertIn("口头签收", t["messages"][-1]["text"])
+        t = self.talk("send", t, text="还要补凭证。")
+        self.assertTrue(t["dora"]["finding"])
+        self.assertNotIn("私人细节", str(self.get()))
+        with self.assertRaises(ValueError):
+            self.talk("confirmInterview", t, confirmed=True, finding=answer, resolve=True)
+        self.talk("confirmInterview", t, confirmed=True, finding=answer)
+        self.assertNotIn("私人细节", str(self.get()))
+        self.assertFalse(self.get()["assessmentQuestions"])
+
+    def test_autonomous_investigation_dora_draft_and_pinned_retest(self):
+        previous = self.state()
+        before = runs.definition(previous)
+        self.fake.prompts.clear()
+        key = self.assessed()
+        original = self.get("decisionReport", key=key)
+        audit = self.get("decisionInvestigation", key=key)
+        self.assertNotIn("asset", self.get()["decisionReports"][0]["reflection"])
+        self.assertEqual(self.get()["assessmentQuestions"][0]["question"], audit["findings"][0]["question"])
+        self.assertEqual(audit["verified"]["V2"]["id"], "check")
+        self.assertEqual(audit["notes"], {})
+        self.assertNotIn("已发出但尚未签收", self.fake.prompts[-1])
+        with self.assertRaises(ValueError):
+            self.talk("interview", focus="decision-" + KEY, benchmark=key, finding=1)
+        with self.assertRaises(ValueError):
+            self.post("decisionPropose", authorized=True, key=key)
+        self.reviewed(key)
+        self.assertEqual(runs.definition(self.state()), before)
+        with self.assertRaises(ValueError):
+            self.post("decisionPropose", authorized=True, key=key, selected=[0])
+        self.post("decisionPropose", key=key, authorized=True)
+        first = self.get()["decisionReports"][0]["proposal"]
+        sources = self.get("decisionProposalSources", key=key, proposal=first["id"])
+        self.assertIn("只有签收凭证齐全", sources["E1"]["quote"])
+        self.assertNotIn("私人细节", str(sources))
+        self.assertNotIn("thread", sources["E1"])
+        self.assertEqual(runs.definition(self.state()), before)
+        self.assertNotIn(BLOCK, self.fake.prompts[-1])
+        self.assertNotIn("私人细节", self.fake.prompts[-1])
+        self.post("decisionReject", key=key, proposal=first["id"], reason="核对签收日期")
+        with self.assertRaises(ValueError):
+            self.get("decisionProposalSources", key=key, proposal=first["id"])
+        self.post("decisionPropose", key=key, authorized=True)
+        self.assertIn("核对签收日期", self.fake.prompts[-1])
+        approval = self.get()["decisionReports"][0]["proposal"]
+        params = {"authorized": True, "confirmed": True, "key": key, "proposal": approval["id"]}
+        for changed in ({"confirmed": False}, {"authorized": False}, {"proposal": first["id"]}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self.post("decisionAccept", **{**params, **changed})
+        self.assertEqual(runs.definition(self.state()), before)
+        with patch.object(dsh, "run", side_effect=ValueError("断线")), self.assertRaisesRegex(ValueError, "断线"):
+            self.post("decisionAccept", **params)
+        self.assertEqual(runs.definition(self.state()), before)
+        self.assertEqual(self.get("decisionReport", key=key), original)
+        self.fake.prompts.clear()
+        self.post("decisionAccept", **params)
+        self.assertNotEqual(runs.definition(self.state()), before)
+        detail = self.get()
+        self.assertEqual(detail["growth"]["waiting"], previous["growth"]["waiting"])
+        self.assertFalse(detail.get("validation"))
+        self.assertFalse(detail["decisionReports"][0]["current"])
+        self.assertEqual(len(detail["decisionReports"]), 2)
+        successor = detail["decisionReports"][-1]
+        comparison = self.get("decisionComparison", key=successor["id"])
+        after = self.get("decisionReport", key=successor["id"])
+        review = self.get("decisionInvestigation", key=successor["id"])
+        self.assertEqual(review["recheck"]["P1"]["state"], "remains")
+        self.assertEqual(review["priorIssues"]["P1"]["question"], audit["findings"][0]["question"])
+        self.assertEqual(comparison["unlinked"], [])
+        self.assertEqual(comparison["sources"], sources)
+        self.assertEqual(original, comparison["prior"])
+        self.assertEqual(original["baseline"], after["baseline"])
+        self.assertEqual(original["inputs"], after["inputs"])
+        self.assertEqual(original["receipts"]["extract"], after["receipts"]["extract"])
+        self.assertFalse(after["businessAccepted"])
+        self.assertNotEqual(original["agent"], after["agent"])
+        self.assertEqual(after["agent"], approval["agent"])
+        self.assertIn("签收凭证", self.fake.prompts[0])
+        for prompt in self.fake.prompts[:2]:
+            for hidden in (BLOCK, "out2@1", "私人细节", "已发出但尚未签收", "expected", "constraints"):
+                self.assertNotIn(hidden, prompt)
+        self.assertIn("只有签收凭证齐全", self.fake.prompts[-1])
+        view = self.get("graph")["reading"]["reviews"][KEY]
+        self.assertEqual(view["logic"][0]["sources"][0]["kind"], "interview")
+        self.assertEqual(view["inputs"][0]["sources"][0]["quote"], "归还")
+        self.assertIn("签收记录", str(view["inputs"]))
+        package = agent_host._package_for(self.store, runs.snapshot(self.state()))
+        self.assertIn("签收记录", str(package["graph"]))
+        self.assertNotIn("out2@1", str(package))
+        self.assertNotIn("thread", str(package))
+        self.assertEqual(len(detail["assessmentQuestions"]), 1)
+        with self.assertRaises(ValueError):
+            self.post("decisionAccept", **params)
+
+    def test_reassessment_is_independent_and_matches_command_line(self):
+        key = self.assessed()
+        s = self.state()
+        source = bridge._session(self.store, s)
+        bundle = agent_host._package_for(self.store, runs.snapshot(s))
+        original = self.get("decisionReport", key=key)
+        path = self.root / "candidate.json"
+        path.write_text(json.dumps(bundle))
+        args = ["decision", "--dir", str(source.path), "--trial", "--agent", str(path),
+                "--pin", bundle["digest"], "--decision", KEY, "--case", "A", "--element", "跟进", "--allow-dsh"]
+        prior = self.root / "report.json"
+        audit = self.root / "audit.json"
+        cli.execute(cli.arguments().parse_args([*args, "--out", str(prior), "--reflection-out", str(audit)]))
+        self.assertEqual(json.loads(prior.read_text()), original)
+        self.assertEqual(json.loads(audit.read_text()), self.get("decisionInvestigation", key=key))
+        target = self.root / "retest.json"
+        self.fake.prompts.clear()
+        cli.execute(cli.arguments().parse_args([*args, "--out", str(target), "--retest-from", str(prior)]))
+        self.assertEqual(len(self.fake.prompts), 2)
+        result = json.loads(target.read_text())
+        self.assertEqual(reassessment.changes(original, result)["changed"], [])
+        for changed in ("value", "inputs", "sources", "answer"):
+            altered = deepcopy(original)
+            if changed == "value":
+                altered["cases"][0]["expected"][0]["value"] += 1
+            elif changed == "answer":
+                altered["answers"]["C1"]["values"]["O1"]["value"] += 1
+            else:
+                altered[changed] = {}
+            with self.subTest(kind=changed), self.assertRaises(ValueError):
+                reassessment.replay(bundle, source, altered, self.root / "tamper")
+        self.assertEqual(len(self.fake.prompts), 2)
+
+        another = self.root / "second-review.json"
+        control = self.root / "fixed.json"
+        self.fake.prompts.clear()
+        cli.execute(cli.arguments().parse_args([*args, "--out", str(control), "--retest-from", str(prior),
+                                                "--fixed-evidence", "--prior-reflection", str(audit),
+                                                "--reflection-out", str(another)]))
+        self.assertTrue(json.loads(control.read_text())["fixedEvidence"])
+        self.assertEqual(json.loads(another.read_text())["recheck"]["P1"]["state"], "remains")
+        self.assertEqual(len(self.fake.prompts), 3)
+        self.assertNotIn("priorIssues", self.fake.prompts[0])
+        self.assertNotIn("priorIssues", self.fake.prompts[1])
+        self.assertIn("priorIssues", self.fake.prompts[2])
+        interrupted = self.root / "interrupted.json"
+        with (patch.object(reassessment, "investigate", side_effect=ValueError("复盘中断")),
+              self.assertRaisesRegex(ValueError, "复盘中断")):
+            cli.execute(cli.arguments().parse_args([*args, "--out", str(interrupted),
+                                                    "--reflection-out", str(self.root / "missing.json")]))
+        self.assertEqual(json.loads(interrupted.read_text()), original)
+        self.assertFalse((self.root / "missing.json").exists())
+
+    def test_stale_proposal_does_not_overwrite_another_expert(self):
+        key = self.assessed()
+        self.reviewed(key)
+        self.post("decisionPropose", key=key, authorized=True)
+        proposal = self.get()["decisionReports"][0]["proposal"]["id"]
+        self.reviewed(key, answer="签收凭证应能关联借出单。")
+        self.assertTrue(self.get()["decisionReports"][0]["proposal"]["stale"])
+        with self.assertRaises(ValueError):
+            self.post("decisionAccept", key=key, proposal=proposal, confirmed=True, authorized=True)
+
+    def test_two_experts_can_answer_one_question_without_sharing_transcripts(self):
+        key = self.assessed()
+        other = Actor("乙", "developer", (TEAM,))
+        with patch.object(self, "person", other):
+            second = self.talk("interview", focus="decision-" + KEY, benchmark=key, finding=0)
+            second = self.talk("send", second, text="乙的私人备注。")
+        self.assertFalse(self.get()["interviews"])
+        self.reviewed(key)
+        self.post("decisionPropose", key=key, authorized=True)
+        with patch.object(self, "person", other):
+            second = self.talk("send", second, text="需要代签人确认。")
+            self.talk("confirmInterview", second, confirmed=True, finding="代签人也可出具凭证。")
+        detail = self.get()
+        self.assertEqual({n["by"] for n in detail["interviewNotes"]}, {"甲", "乙"})
+        self.assertNotIn("乙的私人备注", str(detail))
+        self.assertTrue(detail["decisionReports"][0]["proposal"]["stale"])
+        self.assertFalse(detail["assessmentQuestions"])
+        self.post("decisionPropose", key=key, authorized=True)
+        self.assertIn("代签人也可出具凭证", self.fake.prompts[-1])
+        self.assertNotIn("乙的私人备注", self.fake.prompts[-1])
+        self.assertEqual(self.get()["decisionReports"][0]["proposal"]["unusedNotes"], ["代签人也可出具凭证。"])
+
+    def test_structured_changes_and_evidence_survive_compatible_learning_only(self):
+        key = self.assessed()
+        self.reviewed(key)
+        self.post("decisionPropose", key=key, authorized=True)
+        prior = self.state()
+        edit = prior["decisionReports"][-1]["proposal"]
+        self.post("decisionAccept", key=key, proposal=edit["id"], confirmed=True, authorized=True)
+        revised = self.state()
+        prepared = deepcopy(prior)
+        decision_loop.preserve(revised, prepared)
+        self.assertEqual(prepared["items"], revised["items"])
+        self.assertEqual(prepared["growth"]["decisionSources"], revised["growth"]["decisionSources"])
+        divergence = deepcopy(prior)
+        ident = "decision-" + KEY
+        divergence["items"][ident]["body"] = "改用月初库存。"
+        original = deepcopy(divergence)
+        decision_loop.preserve(revised, divergence)
+        self.assertEqual(divergence, original)
+        self.assertTrue(revised["impacts"][ident]["assessment"])
+        self.assertNotIn("why", revised["impacts"][ident])
+
+    def test_reviewed_object_and_relationship_compile_into_the_same_portable_version(self):
+        key = self.assessed()
+        self.reviewed(key, answer="签收单用单号识别，签收记录须与对应借出单相连。")
+        answer = self.fake.answer
+
+        def respond(prompt):
+            data = answer(prompt)
+            if "最小的通用修订" in prompt:
+                data["objects"] = [{"id": "X1", "label": "签收单", "description": "收到物品的凭证。",
+                                    "identity": "签收单号", "basis": ["E1"]}]
+                data["relations"] = [{"from": "X1", "to": "B1", "label": "核销",
+                                      "description": "单据核对一致时核销。", "basis": ["E1"]}]
+                data["fields"][0]["owner"] = "X1"
+            return data
+
+        with patch.object(self.fake, "answer", side_effect=respond):
+            self.post("decisionPropose", key=key, authorized=True)
+        p = self.get()["decisionReports"][0]["proposal"]
+        self.assertEqual([v["kind"] for v in p["preview"][:2]], ["输入对象", "关系"])
+        self.post("decisionAccept", key=key, proposal=p["id"], authorized=True, confirmed=True)
+        spec = agent_host._package_for(self.store, runs.snapshot(self.state()))
+        self.assertEqual(p["agent"], spec["digest"])
+        target = next(k for k, v in spec["graph"]["objects"].items() if v["label"] == "签收单")
+        self.assertIn(target, spec["graph"]["decisions"][KEY]["inputs"])
+        self.assertIn([target, "核销", "business.loan"], spec["graph"]["relations"])
+        self.assertTrue(any(path.startswith(target + ".") for path in
+                            spec["graph"]["decisions"][KEY]["review"]["reads"]))
+        self.assertNotIn("conversation-", str(spec))
+        self.assertTrue(self.get()["decisionReports"][-1]["current"])
+
+    def test_unanswered_trial_preserved_with_one_independent_supplement(self):
+        answer = self.fake.answer
+        count = 0
+
+        def respond(prompt):
+            nonlocal count
+            if "上一轮在所有范围" in prompt:
+                return {"queries": [{**QUERY, "id": "extra"}], "reason": "补查归还凭证"}
+            response = answer(prompt)
+            if "逐个范围给出可复核" in prompt:
+                count += 1
+                if count == 1:
+                    response["answers"]["C1"]["values"] = {
+                        k: {"value": None, "status": "unknown", "condition": "尚未查询"} for k in ("O1", "O2")}
+            return response
+
+        with patch.object(self.fake, "answer", side_effect=respond):
+            key = self.assessed()
+        before = self.get("decisionReport", key=key)
+        after = self.get("decisionSupplement", key=key)
+        self.assertEqual(count, 2)
+        self.assertTrue(reassessment.inconclusive(before))
+        self.assertFalse(reassessment.inconclusive(after))
+        self.assertEqual(after["previous"], fingerprint(before))
+        self.assertEqual(after["baseline"], before["baseline"])
+        self.assertTrue(self.get()["decisionReports"][0]["hasSupplement"])
+        for prompt in self.fake.prompts[-2:]:
+            for forbidden in ("priorIssues", "findings", BLOCK, "constraints", "expected", "out2@1"):
+                self.assertNotIn(forbidden, prompt)
+        with self.assertRaises(ValueError):
+            self.post("decisionSupplement", key=key, authorized=True)
+
+    def test_recheck_and_preserved_evidence_fail_closed(self):
+        key = self.assessed()
+        s = self.state()
+        report = self.get("decisionReport", key=key)
+        audit = self.get("decisionInvestigation", key=key)
+        draft = agent_host._package_for(self.store, runs.snapshot(s))
+        source = bridge._session(self.store, s)
+        altered = deepcopy(report)
+        altered["evidence"]["queries"]["summary"]["sql"] = "SELECT [A] FROM T1"
+        with self.assertRaisesRegex(ValueError, "无法复现"):
+            reassessment.replay(draft, source, altered, self.root / "mutated", fixed_evidence=True)
+        with self.assertRaises(ValueError):
+            reassessment.replay(draft, source, report, self.root / "again", supplement=True)
+        with self.assertRaises(ValueError):
+            reflection._check({"summary": "复核", "findings": [], "recheck": {}}, {"C1"}, {"P1": {}})
+        evidence = {"E1": {"kind": "interview", "quote": "凭证齐全才算。"}}
+        proposal = self.fake.answer("最小的通用修订")
+        proposal["edits"]["L1"]["writes"] = ["O1"]
+        proposal["edits"]["A1"]["writes"] = ["O1", "O2"]
+        with self.assertRaisesRegex(ValueError, "失去全部判断依据"):
+            remediation.project(s["items"], draft["graph"], KEY, audit, s["growth"]["decisionSources"][KEY],
+                                evidence, remediation.headers(source, "A"), proposal)
+        empty = deepcopy(audit)
+        empty["definition"]["logic"] = {}
+        self.assertCountEqual(reassessment.unlinked(audit, empty, report["outputs"]), ["归还", "待核"])
+
+    def test_provenance_is_scoped_and_never_wipes_another_project(self):
+        key = self.assessed()
+        s = self.state()
+        audit = self.get("decisionInvestigation", key=key)
+        src = bridge._session(self.store, s)
+        graph = agent_host._package_for(self.store, runs.snapshot(s))["graph"]
+        evidence = {"E1": {"kind": "interview", "quote": "要凭证。"}}
+        path = audit["definition"]["inputs"]["I1"]["field"]
+        proof = s["growth"]["decisionSources"][KEY]
+        unrelated = {"ref": "in8@1", "quote": "另一个项目"}
+        proof["inputs"][path].append(unrelated)
+        self.assertFalse(decision_loop.current(s, s["decisionReports"][0]))
+        proof["logic"]["prior"] = [{"audit": "old", "case": "A", "quote": "原复盘 V9，尚无证据。"}]
+        scoped = reflection.project_evidence(src, "A", KEY, {KEY: proof})
+        self.assertNotIn("另一个项目", str(scoped))
+        self.assertNotIn("V9", str(scoped))
+        proposal = self.fake.answer("最小的通用修订")
+        edited = remediation.project(s["items"], graph, KEY, audit, proof, evidence, remediation.headers(src, "A"),
+                                     proposal, input_refs={"in1@1"})
+        self.assertIn(unrelated, edited["proof"]["inputs"][path])
+        self.assertNotIn("另一个项目", str(edited["preview"]))
+
+    def test_audit_cannot_change_scores_or_invent_a_source(self):
+        key = self.assessed()
+        audit = self.get("decisionInvestigation", key=key)
+        for change in ({"refs": ["V98"]}, {"kind": "score"}, {"question": "第一个？第二个？"}):
+            row = {**audit["findings"][0], **change}
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                reflection._check({"summary": "测试", "findings": [row]}, {"I1", "C1", "L1", "V2"})
+        with self.assertRaises(ValueError):
+            remediation.support({**audit, "summary": "改了"}, [], [1])
+        with self.assertRaises(ValueError):
+            self.post("decisionReflect", key=key, authorized=True)
+
+    def test_failed_audit_keeps_result_and_can_resume_without_new_grading(self):
+        answer = self.fake.answer
+        def fail(prompt):
+            if "本次评测后的主动复盘人" in prompt:
+                raise ValueError("复盘不可用")
+            return answer(prompt)
+        with patch.object(self.fake, "answer", side_effect=fail):
+            key = self.assessed()
+        before = self.get("decisionReport", key=key)
+        self.assertEqual(self.get()["decisionReports"][0]["reflection"]["state"], "failed")
+        self.assertFalse(self.get()["assessmentQuestions"])
+        self.fake.prompts.clear()
+        self.post("decisionReflect", key=key, authorized=True)
+        self.assertEqual(len(self.fake.prompts), 2)
+        self.assertEqual(before, self.get("decisionReport", key=key))
+        self.assertEqual(len(self.get()["assessmentQuestions"]), 1)

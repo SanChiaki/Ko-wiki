@@ -16,6 +16,13 @@ SURVEY = """
 再按需跨来源核实对象身份、粒度、单位与可用性。不要把相似对象的数量当作另一种资源的可用量，不要展开无关要素。
 用不超过 16 项查询取证，统一为 {"queries":[...]}。只查输入，不能猜历史答案。"""
 
+CONTINUE = """
+上一轮在所有范围都没有得到可填写的结果。请独立判断原始输入里还有没有可核查的信息。先看已知取证，
+分清没有执行的查询与原材料确实缺少的证据。针对现有疑点自行取证，优先解决能从原输入直接查清的部分。
+请一次给出完整的补查计划，保留代表对象及例外。无可补查时 queries 为空，不强求结论。
+只读本次输入，不能利用历史答案。返回 {"reason":"为什么值得补查或应该停止","queries":[...]}。
+查询须使用未用过的编号，至多 16 条。"""
+
 ANSWER = """
 基于本次只读查询和给定的决策定义，逐个范围给出可复核的决策结果。仅使用这些事实和输入中的条件。
 """ + RESULT_SCOPE + """
@@ -73,7 +80,7 @@ def visible_facts(valid):
     raise ValueError("查询结果过长，请缩小回放范围")
 
 
-def run(session, graph, decision, scopes, outputs, *, element=None):
+def run(session, graph, decision, scopes, outputs, *, element=None, verified_queries=None, supplement=False):
     require(not session.history and all(d["role"] == "input" for d in session.manifest["files"]),
             "回放只接受独立输入目录")
     view = DefinitionView(graph).select([decision])
@@ -88,9 +95,29 @@ def run(session, graph, decision, scopes, outputs, *, element=None):
     inputs = {k: view["objects"][k] for row in brief.values() for k in row.get("inputs", [])}
     question = {"subject": element or brief[decision]["label"], "scopes": scopes, "outputs": outputs}
     survey = {**question, "logic": _logic(brief[decision], outputs), **session.inputs.overview()}
-    chosen = session.call("exercise-queries", QUERY + SURVEY, survey,
-                          check=lambda o: check_queries(o["queries"], 16))
-    result = trial.query_batch(session, "exercise", chosen["queries"])
+    if verified_queries is None:
+        chosen = session.call("exercise-queries", QUERY + SURVEY, survey,
+                              check=lambda o: check_queries(o["queries"], 16))
+        result = trial.query_batch(session, "exercise", chosen["queries"])
+    else:
+        # Diagnostic comparison only. Re-execute the approved read plan, never reuse an answer.
+        jobs, digests = verified_queries
+        check_queries(jobs, 32)
+        result = {k: v for i in range(0, len(jobs), 16) for k, v in session.inputs.run(jobs[i:i+16]).items()}
+        require({k: fingerprint(v) for k, v in result.items()} == digests, "原取证结果无法复现，停止固定取证对照")
+        if supplement:
+            def check(data):
+                check_queries(data["queries"], 16, required=False)
+                require(text(data["reason"]) and len(data["reason"]) <= 1000
+                        and not set(result).intersection(q["id"] for q in data["queries"]),
+                        "请说明补查原因，并为新查询使用新的编号")
+
+            plan = session.call("supplement", QUERY + CONTINUE,
+                                {**survey, "observed": visible_facts(result)}, check=check)
+            extra = trial.query_batch(session, "extra", plan["queries"])
+            if not any("error" not in row for row in extra.values()):
+                return {}, extra, {}
+            result.update(extra)
     valid = {k: v for k, v in result.items() if "error" not in v}
     require(valid, "回放未能读取本次原始输入")
     session.put("exercise-facts", result)

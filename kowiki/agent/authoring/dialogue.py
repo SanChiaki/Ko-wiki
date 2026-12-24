@@ -121,5 +121,17 @@ def turn(goal, topic, messages, *, agenda=None, review=False, ignored=(), invoke
         ],
         "ignored": [r["body"] for r in ignored],
     }
-    prompt = PROMPT + "\n" + encode(context_data)
-    return refinement.request(prompt, lambda raw: _reply(raw, targets, messages, review), invoke)
+    assessment = bool(agenda and agenda.get("assessment"))
+    mode = """
+本次访谈由评测复盘发起。首问已在会话中，围绕这项分歧和专家最近的答复继续。
+核对处理条件、所用证据、例外和结果含义，只问会改变结论的边界。答清即可整理。
+这次只确认纪要，changes 必须为空数组。确认后再单独审阅涉及的属性、依赖和逻辑。
+""" if assessment else ""
+    prompt = PROMPT + mode + "\n" + encode(context_data)
+
+    def parse(raw):
+        answer = _reply(raw, targets, messages, review)
+        require(not assessment or not answer["changes"], "本轮只整理纪要，changes 应留空")
+        return answer
+
+    return refinement.request(prompt, parse, invoke)

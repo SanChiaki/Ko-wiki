@@ -21,6 +21,41 @@
 
 原件可能已经参与学习。这项回放检验指定条件下的决策，不检验能否主动识别场景、复原页面或泛化到其他项目。更改定义后重新回放。报告不改变独立验收或发布状态。
 
+### 从分歧到复测
+
+试答封存后，Agent 阅读当前决策、引用、实际查询、答案和两类对照。它能另行查阅本项目原件。系统保留原始试答、补查记录与未能执行的查询。模型不可用时保留已有分数，稍后可重试复盘。复盘没有发现分歧时，不自动编写访谈问题。
+
+| 复盘结果 | 接下来怎么做 |
+|---|---|
+| 修订建议 | 点开依据核查，可选择纳入提案，默认不选 |
+| 需补资料 | 补核具体事实，留空不代表零 |
+| 请专家判断 | 同一问题进入工作台待办。点「回应访谈」后按实际答复追问。确认的纪要在团队中可见，私人对话留在当前账号 |
+
+核对提案时，可以查看新属性、原文绑定、判断语句和相应的属性关联、校核说明及动作。自动修订限于所选决策及其输入范围。只有引用已确认纪要时才能补充有独立标识的输入对象和对象间关系。新增属性必须被实际引用。候选不能删除已有的结果或改写答案、单位和约束。需要调整这些定义时，应另行评审基准和版本。确认纪要与确认修改分开进行。多人可分别答复同一个问题，其他专家改了定义或补充了纪要时，旧提案不能直接覆盖新内容。注意未被引用的纪要以及不同专家仍有分歧的说法。
+
+点「确认修改并复测」时，工作区编译候选，找出共用修改对象或依赖该决策的决策，重放已有的当前版本基准。任一必要回放失败都保留原草稿。无基准的关联决策名单单列。复测前后锁定输入、原件、条件、结果字段及基准摘要。Agent 在复测作答完成后才看到旧分歧，逐项给出仍存在、尚无法验证或有改善证据的说明。仍需专家取舍时可以再次提问。复盘意见不改变分数，不自动关闭问题或通过发布。
+
+全部结果待核时，Agent 可仅用当前项目输入和本次查询结果自主补查一次。补查与首次作答分别展示。在「固定原取证再对照」中，独立重跑修改前的成功查询，逐个检查结果摘要及可见行数，再由新候选作答。这个对照用来区分取证与判断上的变化，不替代自主回放。两者都有模型波动，单次对照不足以证明因果关系。
+
+### 离开 Studio 回放
+
+下面使用合成的借还物品示例。`STUDY` 指向保留原件的学习目录。`PIN1`、`PIN2` 是两个候选各自的摘要。仅在已授权本机 dsh Flash 处理对应资料时运行。
+
+```bash
+python3 -m kowiki quality decision --agent before.json --pin "$PIN1" --trial \
+  --dir "$STUDY" --decision business.chase --element 跟进 --case A \
+  --out first.json --reflection-out review.json --allow-dsh
+python3 -m kowiki quality decision --agent after.json --pin "$PIN2" --trial \
+  --dir "$STUDY" --decision business.chase --element 跟进 --case A \
+  --retest-from first.json --out retest.json --prior-reflection review.json \
+  --reflection-out review-again.json --allow-dsh
+python3 -m kowiki quality decision --agent after.json --pin "$PIN2" --trial \
+  --dir "$STUDY" --decision business.chase --element 跟进 --case A \
+  --retest-from first.json --fixed-evidence --out control.json --allow-dsh
+```
+
+独立调用只在指定 `--reflection-out` 时整理复盘。调用方应保存受信的原评测文件和摘要。对话、修订生成和复测可分别调用 `agent.authoring.dialogue`、`agent.authoring.remediation` 和 `quality.reassessment`。宿主负责保管对话、核对审阅人和明确授权、保存版本及处理并发。评测材料和纪要不随独立 Agent 包分发。
+
 ## 先看三个有意设计的例子
 
 | 实验 | 观察 | 可得结论 |

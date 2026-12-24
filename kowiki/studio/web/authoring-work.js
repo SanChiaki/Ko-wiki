@@ -52,7 +52,7 @@ export function workspaceTabs(pane, data, interview) {
   return `<nav class="desk-tabs" aria-label="工作台内容">
     ${tab('draft', interview ? 'interview' : 'ppt', interview ? '当前访谈' : '工作稿')}
     ${tab('learn', 'book', '学习资料')}
-    ${tab('gaps', 'chat', '知识缺口', data.waiting)}
+    ${tab('gaps', 'chat', '知识缺口', data.waiting + (space()?.assessmentQuestions?.length || 0))}
     ${tab('team', 'history', '试做记录')}
   </nav>`;
 }
@@ -96,6 +96,8 @@ export function deskStart(d) {
       <button type="button" class="desk-upload" data-act="hPick">
         <i>${ic('upload',19)}</i><span><b>添加新输入</b><span>上传本次使用的表格、文档或 PPT</span></span>${ic('right',16)}</button>
     </div>
+    ${s.assessmentQuestions?.length ? `<div class="desk-gap-line">${ic('chat',18)}<span><b>评测后 Agent 发起了 ${s.assessmentQuestions.length} 项访谈</b>
+      <small>${e(s.assessmentQuestions[0].subject)}</small></span>${link('workPane','查看问题','gaps')}</div>` : ''}
     ${d.waiting ? `<div class="desk-gap-line">${ic('interview',18)}<span><b>${d.waiting} 组访谈待完成</b>
       <small>可以先出稿，再核对分歧对结果的影响。</small></span>${link('workPane','查看分歧','gaps')}</div>` : ''}
     ${recent.length ? `<h3>最近的工作稿</h3>${personalRows(recent)}` : ''}

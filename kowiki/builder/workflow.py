@@ -147,6 +147,23 @@ def prepare(store, s, b, actor, reusable=None):
         from .bridge import benchmark
 
         return benchmark(store, s, b, actor)
+    if op == "decisionReflect":
+        from .decision_loop import reflect
+
+        return reflect(store, s, b)
+    if op == "decisionControl":
+        from .decision_loop import control
+
+        return control(store, s, b)
+    if op == "decisionSupplement":
+        from .decision_loop import supplement
+
+        return supplement(store, s, b)
+    if op in ("decisionPropose", "decisionAccept"):
+        from . import decision_loop
+
+        action = decision_loop.proposal if op == "decisionPropose" else decision_loop.accept
+        return action(store, s, b, actor)
     if op == "bindCapability":
         from ..tasks import binding
 
@@ -534,6 +551,36 @@ def apply(db, s, b, actor, prepared):
     if op == "decisionBenchmark":
         s.setdefault("decisionReports", []).append(prepared)
         return "核对历史案例和客观约束 · " + prepared["name"]
+    if op == "decisionReflect":
+        from .decision_loop import select
+
+        select(s, key)["reflection"] = prepared
+        return "复盘已保存的评测"
+    if op == "decisionControl":
+        from .decision_loop import select
+
+        select(s, key)["control"] = prepared
+        return "已另存固定取证对照，保留原自主试答"
+    if op == "decisionSupplement":
+        from .decision_loop import select
+
+        entry = select(s, key)
+        entry["supplement"] = prepared
+        entry.pop("supplementError", None)
+        return "Agent 已复查本次输入，首轮结果仍然保留"
+    if op in ("decisionPropose", "decisionReject", "decisionAccept"):
+        from . import decision_loop
+
+        record = decision_loop.select(s, key)
+        if op == "decisionPropose":
+            record["proposal"] = prepared
+            return "整理修订供复核 · " + record["name"]
+        if op == "decisionReject":
+            edit = record.get("proposal", {})
+            require(edit.get("status") == "pending" and edit["id"] == b.get("proposal"), "修订已变化")
+            edit.update(status="returned", reviewedBy=actor.name, reviewedAt=now(), reason=short(b.get("reason"), 1000))
+            return "退回修订 · " + record["name"]
+        return decision_loop.commit(s, key, prepared, actor)
     if op == "takeFeedback":
         from .feedback import take
 
@@ -555,8 +602,10 @@ def apply(db, s, b, actor, prepared):
 
         return (bridge.reply if op == "replyGrowth" else bridge.reset)(s, b, actor)
     if op in ("grow", "reflectGrowth"):
+        from . import decision_loop
         from .harness_changes import preserve
 
+        decision_loop.preserve(s, prepared)
         preserve(s, prepared, actor)
         s.update(prepared)
         return "从空白试做 · " + prepared["growth"]["label"]

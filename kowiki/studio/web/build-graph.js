@@ -202,7 +202,7 @@ function tools(type, key) {
     if (citations.length) buttons += small('map-proof', '证据 ' + citations.length, row.id, 'book');
     if (checks.length) buttons += `<small class="checked-by">${e(checks.join('、'))} 已核对</small>`;
     if (!readOnly && s.impacts?.[row.id] && !s.impacts[row.id].why)
-      buttons += small('k-impact', '复核已撤下的依据', row.id, 'alert');
+      buttons += small('k-impact', '复核变更影响', row.id, 'alert');
   }
   if (any && options().length) buttons += small('map-options', '组件选项', '', 'swap');
   if (!readOnly && issue && issue.status !== 'closed')

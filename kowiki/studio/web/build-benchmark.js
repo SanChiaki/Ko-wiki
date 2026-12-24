@@ -4,6 +4,7 @@ import {
   space, canEdit, fetchData, update, select, link, line,
 } from './build-base.js';
 import { address } from './decision-review.js';
+import { auditTitle, comparisonPanel, reflectionPanel, registerAssessment } from './assessment.js';
 
 const status = {
   match: '值相符', mismatch: '值不符', unknown: '待核', conflict: '历史分歧',
@@ -33,7 +34,7 @@ export function benchmarkPanel() {
     </section>`;
 }
 function record(r) {
-  return line('score', r.element || r.name, [r.case, date(r.time), r.by].join(' · '),
+  return line('score', r.element || r.name, [r.case, date(r.time), r.by, r.current && auditTitle(r)].filter(Boolean).join(' · '),
     r.current ? small('benchmarkReport', '查看评测', r.id, 'eye') : '<small>版本已变更</small>',
     r.current ? 'blue' : 'amber') + (r.current ? counts(r) : '');
 }
@@ -47,7 +48,7 @@ function ask(choice) {
   modal('回放决策', form('benchmark', select('selection', '决策或单项要素', keys, choice || keys[0]?.[0]) +
     select('case', '历史项目', cases) +
     notice('仅将场景条件、决策定义和对应输入用于试答。历史结果和规则引文留在评测侧。相同请求可复用已核对的回执。') +
-    check('authorized', '允许本机 dsh Flash 读取这组历史资料和适用的通用资料。结果保存在团队草稿中。'),
+    check('authorized', '允许本机 dsh Flash 读取这组历史资料、适用的通用资料及已确认纪要。回放后自动复盘，提出需要专家判断的问题。全部待核时可再补查一轮。'),
     '开始回放'), 'small-dialog');
 }
 function cite(r, source) {
@@ -104,13 +105,30 @@ function example(r, row, i) {
       }).join('')}</details></details>`;
 }
 export async function openReport(key) {
-  const r = await fetchData('decisionReport', { key });
+  const item = records().find(v => v.id === key);
+  const [r, audit, comparison, extra, sources] = await Promise.all([
+    fetchData('decisionReport', { key }),
+    item.reflection?.state === 'ready' ? fetchData('decisionInvestigation',{key}) : null,
+    item.previous ? fetchData('decisionComparison',{key}) : null,
+    item.hasSupplement ? fetchData('decisionSupplement',{key}) : null,
+    item.proposal?.status === 'pending'
+      ? fetchData('decisionProposalSources',{key, proposal:item.proposal.id}) : null,
+  ]);
   const inputs = Object.entries(r.inputs).map(([ref,v]) => `<div>${e(v.name)}<small>${e(Object.entries(r.evidence.tables)
     .filter(([, t]) => t.ref === ref).map(([id,t]) => id + ' · ' + t.sheet).join('　'))}</small></div>`).join('');
   modal('决策评测 · ' + (r.element || r.name), `<div class="bk-report">
     <div class="bk-info"><b>${e(r.case)}　·　${r.summary.cases} 个案例　·　${r.summary.scopes} 组条件</b>
       <div class="actions">${small('map-show','定位决策', JSON.stringify([r.decision, r.element]), 'graph')}${canEdit() ? small('benchmarkAsk','再次回放', JSON.stringify([r.decision, r.element]),'refresh') : ''}</div></div>
-    ${counts(r)}<p>值相符只表示本项取值与原件或约束一致。请同时核对试答的前提和未确认事项。${e(r.scope)}</p>
+    ${comparison ? comparisonPanel(item,comparison,counts,example) : counts(r)}
+    ${extra ? `<section class="ar-wrap ar-supplement"><h3>Agent 自主补查</h3>
+      <p>首轮各项都待核。Agent 只用当前输入和首轮取证补查一次，未看到历史答案。首轮结果保留在逐项核对中。</p>
+      <p>${e(extra.supplement.reason)}</p>
+      ${extra.supplement.completed ? counts(extra) + `<details><summary>逐项查看补查结果</summary>
+        ${extra.cases.map(v => example(extra, v, 1)).join('')}</details>` : notice('本轮未取得新的有效证据。','amber')}
+    </section>` : item.supplementError ? notice(item.supplementError,'amber') +
+       (canEdit() ? small('auditSupplement', '重试补查',key,'refresh') : '') : ''}
+    ${reflectionPanel(item,r,audit,sources)}
+    <h3>逐项核对</h3><p>值相符只表示本项取值与原件或约束一致。请同时核对试答的前提和未确认事项。${e(r.scope)}</p>
     ${r.summary.history.conflict ? notice('相同标题条件下存在不同历史结果。请核查遗漏条件或原件差异，分歧单独列出。','amber') : ''}
     ${r.cases.map((v, i) => example(r, v, i)).join('')}
     ${r.gaps.length ? `<details class="bk-notes" ${!r.cases.length ? 'open' : ''}><summary>原件覆盖与待核项 · ${r.gaps.length}</summary>
@@ -119,9 +137,10 @@ export async function openReport(key) {
       <small>Agent　${e(r.agent)}<br>基准　${e(r.baseline)}</small></details></div>`, 'bk-dialog');
 }
 
+registerAssessment(openReport);
 handlers({ benchmarkAsk: ask, benchmarkReport: openReport });
 forms({ benchmark: data => {
-  progress('正在核对原文，隔离历史答案并用输入回放…');
+  progress('正在提取原文、隔离试答并复盘证据与分歧…');
   const [decision, element] = JSON.parse(data.selection);
   return update('decisionBenchmark', {decision, element, case: data.case, authorized: data.authorized}, async () => {
     const item = records().findLast(r => r.current && r.case === data.case && r.decision === decision && r.element === element);

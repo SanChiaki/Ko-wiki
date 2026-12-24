@@ -32,10 +32,9 @@ from . import repository as repo
 
 
 def _current_benchmark(s, record):
-    from .bridge import source_key
+    from .decision_loop import current
 
-    return (record["source"] == s.get("growth", {}).get("source") == source_key(s)
-            and record["definition"] == runs.definition(s))
+    return current(s, record)
 
 
 def _public_cards(record):
@@ -90,9 +89,9 @@ def detail(db, s, actor, *, validation=False):
     if s.get("growth"):
         public["growth"] = {k: v for k, v in s["growth"].items() if k != "decisionSources"}
     if s.get("decisionReports"):
-        public["decisionReports"] = [{k: v for k, v in record.items() if k != "report"}
-                                     | {"current": _current_benchmark(s, record)}
-                                     for record in s["decisionReports"]]
+        from .decision_loop import public as assessment
+
+        public.update(assessment(s))
     public["materialOptions"] = docs.options(s)
     public["docs"] = {k: d for k, d in s["docs"].items() if validation or d["use"] not in docs.SEALED}
     if s.get("mode") == "grow" and s.get("items") and not s.get("growth", {}).get("next"):
@@ -237,6 +236,40 @@ def get(store, b, actor, lab):
         record = next((v for v in s.get("decisionReports", []) if v["id"] == b.get("key")), None)
         require(record and _current_benchmark(s, record), "该决策或资料版本已变更，请重新回放")
         return runs.get_json(store, s, record["report"])
+    if op == "decisionInvestigation":
+        from .decision_loop import investigation, select
+
+        return investigation(store, s, select(s, b.get("key")))
+    if op == "decisionProposalSources":
+        from .decision_loop import proposal_sources, select
+
+        return proposal_sources(store, s, select(s, b.get("key")), b.get("proposal"))
+    if op == "decisionSupplement":
+        from .decision_loop import select
+
+        entry = select(s, b.get("key"))
+        require(entry.get("supplement"), "尚未补查本次输入")
+        return runs.get_json(store, s, entry["supplement"])
+    if op == "decisionComparison":
+        from ..quality.reassessment import unlinked
+        from .decision_loop import investigation, proposal_sources, select
+
+        record = select(s, b.get("key"))
+        require(record.get("comparison"), "本次评测没有前后对照")
+        before = next(item for item in s["decisionReports"] if item["id"] == record["previous"])
+        original = next(item for item in s["decisionReports"]
+                        if item.get("proposal", {}).get("id") == record["amendment"])
+        change = original["proposal"]
+        audit = investigation(store, s, original)
+        prior = runs.get_json(store, s, before["report"])
+        lost = []
+        if original == before and record.get("reflection", {}).get("state") == "ready":
+            lost = unlinked(audit, investigation(store, s, record), prior["outputs"])
+        return {**runs.get_json(store, s, record["comparison"]), "prior": prior, "unlinked": lost,
+                "control": runs.get_json(store, s, record["control"]) if record.get("control") else None,
+                "origin": runs.get_json(store, s, original["report"]) if original != before else None,
+                "audit": audit, "sources": proposal_sources(store, s, original, change["id"]),
+                "proposal": {k: v for k, v in change.items() if k != "asset"}}
     if op == "source":
         doc = s["docs"][b["key"]]
         require(doc["use"] in docs.TRAIN or doc["use"] == "trial", "这里只能查阅授权学习和试做资料")

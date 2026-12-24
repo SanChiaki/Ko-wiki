@@ -16,7 +16,7 @@ export function readableSource(text, names = {}) {
 }
 
 export function resumeFor(rows, key) {
-  return rows?.find(r => r.focus === key && r.state === 'open');
+  return rows?.find(r => r.focus === key && r.state === 'open' && !r.benchmark);
 }
 
 export function interviewPicker(data, focus = '', correct = false, issue = '') {
@@ -97,7 +97,7 @@ function topic(d) {
     <div class="di-eyebrow">${ic('target',16)}本次决策</div>
     <h2>${e(lead.title)}</h2>
     ${lead.body ? '<p>' + e(lead.body) + '</p>' : ''}
-    ${d.planned ? `<div class="di-issue"><b>待澄清的分歧</b>
+    ${d.planned || d.benchmark ? `<div class="di-issue"><b>${d.benchmark ? '评测发现 · ' + e(d.agenda.focus) : '待澄清的分歧'}</b>
       <p>${location(d.agenda.case)}</p><small>${location(d.agenda.impact)}</small></div>` : ''}
     ${d.agenda.problem ? '<p>' + e(d.agenda.problem.label) + ' ' + e(d.agenda.problem.why) + '</p>' : ''}
     ${d.items.length > 1 ? '<h3>相关动作</h3>' : ''}
@@ -125,11 +125,16 @@ export function interviewCanvas(h) {
   </div>`;
   let review = '';
   if (d.confirmed) {
+    const retest = d.benchmark && B.s?.decisionReports?.find(r=>r.current && r.previous === d.benchmark);
     review = `<article class="di-saved"><b>${ic('check',16)}${share ? '个人纪要' : '已确认的访谈纪要'}
         ${d.planned ? pill(d.resolved ? '待办已完成' : '待办已保留', d.resolved ? 'green' : 'amber') : ''}</b><p>${e(d.accepted)}</p></article>` +
       (t.suggestions.length || t.merged.length || t.shared.length ?
         reviewPanel(t, t.messages, {share, write:t.canWrite, collect:false, edits:h.edits}) :
-        '<p class="di-none">没有待合入的定义修改。</p>');
+        retest ? `<p class="di-none">本次纪要已进入修订评审。可回看修改依据和复测表现。</p>${btn('benchmarkReport','查看复测对照','score','primary',retest.id)}` :
+        d.benchmark && !t.stale
+          ? `<p class="di-none">纪要已回到原评测。核对修订后，可按相同输入和基准复测。</p>${btn('benchmarkReport', '查看复盘与修订', 'score', 'primary', d.benchmark)}`
+          : d.benchmark ? '<p class="di-none">原评测所用版本已变化，访谈记录已保留。</p>' :
+            '<p class="di-none">没有待合入的定义修改。</p>');
   } else if (d.finding) {
     const note = h.finding ?? [d.finding, ...d.pending.map(v => '待核　' + v)].join('\n');
     review = `<div class="di-summary">

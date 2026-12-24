@@ -407,6 +407,8 @@ def assemble(store, s, pid, name):
         obj.update(label=card["title"], description=card["body"], identity=card.get("identity", ""))
         if card["kind"] == "decision":
             obj["role"] = "decision"
+            if card.get("review"):
+                p.setdefault("decisionNotes", {})[card["key"]] = deepcopy(card["review"])
         for row in card["properties"]:
             prop = obj.setdefault("properties", {}).setdefault(row["key"], {})
             prop.update(label=row["label"], type=row["type"], description=row["description"])
@@ -479,6 +481,10 @@ def assemble(store, s, pid, name):
                     item.update(only_outputs=True, outputs=card["outputs"])
             item["label"] = title
             item["statement" if kind == "function" else "does"] = body
+            if s.get("mode") == "grow" and card.get("origin") == "learned":
+                item["reads"] = deepcopy(card.get("reads", []))
+                if kind == "action" and "result_fields" in card:
+                    item["result_fields"] = deepcopy(card["result_fields"])
     p["guidance"] = "\n\n".join(guidance)
     p["goal"] = s["contract"]["deliver"]
     w = app.delivery.workshop if app else None

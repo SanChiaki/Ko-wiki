@@ -52,6 +52,12 @@ def arguments():
             sub.add_argument("--decision", required=True, help="已选版本中的决策标识")
             sub.add_argument("--element", help="仅核对这项决策中的指定要素")
             sub.add_argument("--case", help="有多个历史项目时选择其中一个")
+            sub.add_argument("--retest-from", type=Path, help="复用已核对的原评测基准，禁止重新摘取答案")
+            evidence = sub.add_mutually_exclusive_group()
+            evidence.add_argument("--fixed-evidence", action="store_true", help="按原报告重新取证，校验一致后只对比判断")
+            evidence.add_argument("--supplement", action="store_true", help="原试答全部待核时仅用同一输入补查一次")
+            sub.add_argument("--prior-reflection", type=Path, help="在复测作答完成后，按原复盘逐条核对变化")
+            sub.add_argument("--reflection-out", type=Path, help="另存评测后 Agent 的自主补查、分歧和访谈问题")
             sub.add_argument("--allow-dsh", action="store_true", required=True,
                              help="授权本机 dsh Flash 分别提取原件基准和回放历史输入")
             continue
@@ -215,12 +221,42 @@ def execute(args):
             }
         elif args.action == "decision":
             from ..agent.authoring.session import Session
-            from . import decision_cases
+            from . import decision_cases, reassessment
 
             require(dsh.configured() and dsh.available(), "请配置可用的本机 dsh Flash")
-            report = decision_cases.run(bundle, Session(args.dir), args.decision, folder, case=args.case,
-                                        element=args.element)
+            source = Session(args.dir)
+            require(not (args.fixed_evidence or args.supplement or args.prior_reflection) or args.retest_from,
+                    "补查或对照须关联原评测")
+            require(not args.prior_reflection or args.reflection_out, "请指定复测复盘输出")
+            previous = ()
+            if args.reflection_out:
+                require(not args.reflection_out.exists() and not args.reflection_out.is_symlink()
+                        and args.reflection_out.resolve() != args.out.resolve(), "请为复盘选择新的独立路径")
+            if args.retest_from:
+                before = cli._json(args.retest_from)
+                require(before["decision"] == args.decision and (not args.case or args.case == before["case"])
+                        and (not args.element or args.element == before["element"]), "请核对复测决策、项目与要素")
+                if args.prior_reflection:
+                    prior = cli._json(args.prior_reflection)
+                    require(prior["report"] == fingerprint(before)
+                            and prior["digest"] == fingerprint({k: v for k, v in prior.items() if k != "digest"}),
+                            "复盘记录与原报告不一致")
+                    previous = prior["findings"]
+                report = reassessment.replay(bundle, source, before, folder / "predict",
+                                             fixed_evidence=args.fixed_evidence, supplement=args.supplement)
+            else:
+                report = decision_cases.run(bundle, source, args.decision, folder, case=args.case,
+                                            element=args.element)
             summary = report["summary"]
+            if args.reflection_out and report["cases"]:
+                # The primary score must survive even if the optional model review is interrupted.
+                write_once(args.out, json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
+                origins = source.get("decision-sources") if (source.path / "decision-sources.json").exists() else {}
+                audit = reassessment.investigate(bundle, source, report, folder / "review", evidence=origins,
+                                                 prior_findings=previous)
+                write_once(args.reflection_out, json.dumps(audit, ensure_ascii=False, allow_nan=False, indent=2))
+                return {"written": True, "report": str(args.out), "businessAccepted": False,
+                        **summary, "reflection": str(args.reflection_out)}
         else:
             report = compare(bundle, args, Store(folder))
             summary = {

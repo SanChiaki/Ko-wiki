@@ -93,8 +93,7 @@ def benchmark(store, s, b, actor):
     """Replay a historical decision, independently of release gates and held-out validation."""
     from ..quality import decision_cases
     from ..workspace.agent_host import _package_for
-    from ..workspace.store import uid
-    from . import runs
+    from . import decision_loop, runs
 
     require(b.get("authorized") is True, "请确认本次历史回放的模型授权")
     require(enabled(s), "当前团队尚未启用 dsh Flash")
@@ -108,11 +107,7 @@ def benchmark(store, s, b, actor):
     folder = source.path / "benchmarks" / fingerprint([decision, case, element])
     with exclusive(("benchmark", str(folder))):
         report = decision_cases.run(bundle, source, decision, folder, case=case, element=element)
-    return {
-        "id": uid("benchmark"), "decision": decision, "case": case,
-        "name": report["name"], "element": report["element"], "summary": report["summary"], "definition": runs.definition(s),
-        "source": source_key(s), "report": runs.put_json(store, s, report), "time": now(), "by": actor.name,
-    }
+    return decision_loop.record(store, s, bundle, source, report, actor)
 
 
 def review_unit(store, s, group):

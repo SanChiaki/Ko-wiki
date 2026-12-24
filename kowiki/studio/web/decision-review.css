@@ -82,3 +82,45 @@ dialog.bk-dialog { width: min(1120px, 96vw); }
 .bench-proof summary, .bk-notes summary { color: var(--primary); cursor: pointer; font-size: 13px; margin: 7px 0; }
 .bench-proof div, .bk-notes div { font-size: 13px; margin-bottom: 10px; }
 .bench-proof pre { font-size: 12px; padding: 10px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Review the cause before drilling into the original rows and the exact frozen comparison. */
+.ar-wrap, .ar-approval { padding: 16px; margin: 14px 0; border: 1px solid var(--line); border-radius: 12px; }
+.ar-wrap { background: #fafcff; overflow-wrap: anywhere; }
+.ar-line, .ar-question, .ar-heading, .ar-entry > summary, .ar-scope summary {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+}
+.ar-line, .ar-question, .ar-scope summary { justify-content: space-between; }
+.ar-line { margin: 4px 0 10px; font-size: 13px; }
+.ar-wrap h3, .ar-wrap h4 { margin: 0; }
+.ar-entry { background: white; padding: 0 14px; margin: 8px 0; border: 1px solid var(--line); border-radius: 9px; }
+.ar-entry summary, .ar-notes summary { cursor: pointer; }
+.ar-entry > summary { padding: 12px 0; flex-wrap: nowrap; font-size: 14px; }
+.ar-entry > summary b { flex: 1; }
+.ar-entry > summary::after { content: '+'; color: var(--muted); font-size: 18px; }
+.ar-entry[open] > summary::after { content: '−'; }
+.ar-wrap p, .ar-question, .ar-patch article { font-size: 13px; margin: 8px 0; line-height: 1.7; }
+.ar-entry[open] { padding-bottom: 10px; }
+.ar-question, .ar-note { background: var(--pale); padding: 12px; border-radius: 8px; font-size: 14px; margin: 10px 0; }
+.ar-note { background: var(--soft); white-space: pre-line; }
+.ar-note b { font-size: 12px; color: var(--muted); }
+.ar-notes, .ar-patch small, .ar-wrap > small { font-size: 12px; color: var(--muted); margin: 6px 0; }
+.ar-approval { background: white; }
+.ar-patch article { padding: 12px 0; border-top: 1px solid var(--line); }
+.ar-heading { margin-bottom: 8px; }
+.bk-report :is(summary, details, article) { scroll-margin-top: 78px; }
+.ar-old, .ar-new { padding: 7px 12px; display: grid; grid-template-columns: 42px 1fr; }
+.ar-old { color: var(--muted); background: var(--soft); }
+.ar-new { background: #eefaf6; color: #135444; }
+.ar-compare { background: white; }
+.ar-score { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ar-score > div > b { font-size: 13px; }
+.ar-score .bk-stats { display: grid; margin-top: 6px; height: calc(100% - 26px); }
+.ar-scope > summary { padding: 10px 0; color: var(--primary); font-size: 13px; border-top: 1px solid var(--line); }
+.ar-compare table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: 13px; }
+.ar-compare td, .ar-compare th { padding: 10px; border: 1px solid var(--line); vertical-align: top; text-align: left; white-space: normal; }
+.ar-compare th { background: var(--soft); }
+.ar-compare th:first-child { width: 19%; }
+.ar-state { display: inline-block; margin-right: 5px; margin-bottom: 5px; padding: 2px 6px; background: var(--pale); color: var(--primary); border-radius: 4px; font-size: 12px; }
+.ar-control { background: #f4f8fc; border-radius: 10px; padding: 14px; margin-top: 14px; font-size: 13px; }
+.ar-control > details > summary { color: var(--primary); cursor: pointer; padding-bottom: 8px; }
+.ar-supplement > details > summary { color: var(--primary); font-size: 13px; cursor: pointer; margin-bottom: 10px; }
