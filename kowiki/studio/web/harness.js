@@ -34,6 +34,15 @@ import { workspaceTabs, deskStart, myDrafts, restoreBrief } from './authoring-wo
 const state = () => B.harness;
 const page = () => state().page;
 const thread = () => state().data.thread;
+// A proposed deck may contain new pages that do not yet exist in the saved draft.
+function chatPage() {
+  return page() < thread()?.project?.pages.length ? page() : (state().preview?.returnPage ?? 0);
+}
+function pageHint() {
+  return state().preview
+    ? `预览第 ${page() + 1} 页 · 对话基于当前稿第 ${chatPage() + 1} 页`
+    : `正在看第 ${page() + 1} 页`;
+}
 function route(key, version = '', conversation = '') {
   if (!version) return '/?agent=' + encodeURIComponent(key) + '#work' + (conversation ? '/chat/' + conversation : '');
   return (
@@ -101,6 +110,7 @@ async function load(params, mounting = false) {
     if (!data.thread?.suggestions.some((r) => r.id === key)) h.edits.delete(key);
   }
   h.preview = null;
+  h.page = Math.min(h.page, (data.thread?.project?.pages.length || 1) - 1);
   h.finding = null;
   const dora = data.thread?.dora;
   if (dora) h.tab = dora.finding || dora.confirmed ? 'review' : 'work';
@@ -218,7 +228,7 @@ function compose(d, t) {
           ? `<button type="button" class="h-plus" data-act="hPick" aria-label="添加输入资料">${ic('add', 16)}添加资料</button>
           <input type="file" id="h-attachments" name="hAttachments" multiple hidden>
           ${d.cases.length ? btn('hCase', '历史输入', 'history', 'link slim') : ''}`
-          : `<small>正在看第 ${page() + 1} 页</small>`
+          : `<small data-chat-page aria-live="polite">${pageHint()}</small>`
       }
         <div class="push"></div><button class="h-send" type="submit" aria-label="发送">${ic('send', 20)}</button>
       </div>
@@ -435,6 +445,8 @@ function render() {
 function canvasOnly() {
   if (state().desk?.content) return B.showDesk('draft');
   $('.desk-view').innerHTML = canvas();
+  const hint = $('[data-chat-page]');
+  if (hint) hint.textContent = pageHint();
 }
 
 async function submit(action, extra = {}, tab) {
@@ -614,16 +626,17 @@ handlers({
     canvasOnly();
   },
   hCancelPreview: () => {
+    state().page = state().preview.returnPage;
     state().preview = null;
-    state().page = 0;
     canvasOnly();
   },
   hPreview: async (turn) => {
     const p = await fetchData('conversationPreview', { ...scope(), turn });
     const h = state();
-    h.preview = { pages: p.pages, turn };
+    h.preview = { pages: p.pages, turn, returnPage: h.preview?.returnPage ?? h.page };
     h.tab = 'work';
-    h.page = Math.max(0, (thread().messages.find((m) => m.id === turn).proposal.changes[0]?.page || 1) - 1);
+    const focus = thread().messages.find((m) => m.id === turn).proposal.changes[0]?.page || 1;
+    h.page = Math.max(0, Math.min(p.pages.length, focus) - 1);
     canvasOnly();
   },
   hDownload: async (format) => {
@@ -693,7 +706,7 @@ forms({
         inputs,
         case: h.selection,
         name: data.scope?.trim() || (inputs.length || h.selection ? '本次输入的全部范围' : '业务讨论'),
-        page: page() + 1,
+        page: chatPage() + 1,
         authorized: true,
       },
       'work'
