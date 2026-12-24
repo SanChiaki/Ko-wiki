@@ -1,0 +1,106 @@
+"""Evidence belongs to a revision. Attribute paths and their dependencies travel with the definition."""
+
+from __future__ import annotations
+
+import re
+
+from ..ontology import require
+from ..sources import fingerprint
+
+
+def clauses(body):
+    return [line.strip() for line in re.split(r"(?<=[。！？；])|\n", body) if line.strip()]
+
+
+def current_rules(row, functions):
+    keys = {fingerprint(line) for k in row.get("functions", []) if functions[k]["kind"] == "logic"
+            for line in clauses(functions[k]["statement"])}
+    note = row["review"]
+    note["rules"] = {sig: link for sig, link in note["rules"].items() if sig in keys}
+
+
+def verify_review(graph):
+    for key, d in graph["decisions"].items():
+        review = d.get("review")
+        if review is None:
+            continue
+        require(type(review) is dict and set(review) == {"elements", "reads", "rules"},
+                "决策索引只能保留可复用定义")
+        elements = review["elements"]
+        require(type(elements) is list and elements, "需提供决策归属要素")
+        for e in elements:
+            require(type(e) is dict and set(e) == {"name", "group", "listed", "results"}
+                    and type(e["results"]) is list
+                    and all(k in {key + "." + name for name in d["results"]} for k in e["results"])
+                    and type(e["listed"]) is bool
+                    and all(type(e[k]) is str and 0 < len(e[k].strip()) <= 120 for k in ("group", "name")),
+                    "决策要素无效")
+        require(len({e["name"] for e in elements}) == len(elements), "同一决策下的要素名称应可区分")
+        inputs, outputs = set(), set()
+        for group, keys in ((inputs, d["inputs"] + d["depends"]), (outputs, [key] + d["outputs"])):
+            for owner in keys:
+                obj = graph["decisions"].get(owner) or graph["objects"].get(owner)
+                require(obj is not None, "决策关联对象缺失")
+                group.update(f"{owner}.{k}" for k in obj.get("results", obj.get("fields", {})))
+        require(type(review["reads"]) is list and all(type(k) is str and k in inputs for k in review["reads"]),
+                "决策输入字段无效")
+        require(type(review["rules"]) is dict, "处理逻辑索引无效")
+        for rule, link in review["rules"].items():
+            require(type(rule) is str and re.fullmatch(r"[a-f0-9]{64}", rule)
+                    and type(link) is dict and set(link) == {"reads", "writes", "basis"}
+                    and link["basis"] in ("stated", "inferred", "open")
+                    and type(link["reads"]) is list and all(k in review["reads"] for k in link["reads"])
+                    and type(link["writes"]) is list and all(type(k) is str and k in outputs for k in link["writes"]),
+                    "处理逻辑或结果字段无效")
+
+
+def detail(key, row, subjects, functions, origins, edits):
+    """One account of the decision for the portable, development and project views."""
+    note = row.get("review", {})
+    proof = origins.get(key, {})
+    functions = [functions.get(f, {}) if isinstance(f, str) else f for f in row.get("functions", [])]
+    texts = [(fn.get("sourceRef"), clause) for fn in functions if fn.get("kind") == "logic"
+             for clause in clauses(fn["statement"])]
+    rules = []
+    for ref, line in texts:
+        sig = fingerprint(line)
+        matched = note.get("rules", {}).get(sig, {})
+        evidence = proof.get("logic", {}).get(sig, []) if matched else []
+        if not matched and ref in edits:
+            evidence = edits[ref]
+        rules.append({"text": line, "basis": matched.get("basis", "open"), "sources": evidence,
+                      "reads": matched.get("reads", []), "writes": matched.get("writes", [])})
+
+    def describe(path):
+        owner, _, name = path.rpartition(".")
+        item = subjects.get(owner, {})
+        labels = item.get("results", item.get("fields", item.get("properties", {})))
+        prop = labels.get(name, {})
+        if isinstance(prop, str):
+            prop = {"label": prop}
+        return {"field": path, "owner": owner, "object": item.get("label", owner),
+                "property": prop.get("label", name), "unit": prop.get("unit", ""),
+                "upstream": owner != key and "results" in item}
+
+    inputs = list(dict.fromkeys([*note.get("reads", []), *(v for f in functions for v in f.get("reads", []))]))
+    results = list(dict.fromkeys([*(f"{key}.{k}" for k in row.get("results", {})),
+                                  *(p for r in rules for p in r["writes"])]))
+    evidence = proof.get("elements", [])
+    outputs = []
+    for path in results:
+        links = [i for i, rule in enumerate(rules) if path in rule["writes"]]
+        reads = list(dict.fromkeys(k for i in links for k in rules[i]["reads"]))
+        outputs.append({**describe(path), "steps": links, "reads": reads})
+
+    def input_item(path):
+        used = {o["field"] for o in outputs if path in o["reads"]}
+        elements = [e["name"] for e in note.get("elements", []) if used.intersection(e["results"])]
+        return {**describe(path), "sources": proof.get("inputs", {}).get(path, []), "elements": elements}
+
+    return {
+        "elements": [{**e, "sources": evidence[i] if i < len(evidence) else []}
+                     for i, e in enumerate(note.get("elements", []))],
+        "inputs": [input_item(p) for p in inputs],
+        "logic": rules,
+        "outputs": outputs,
+    }

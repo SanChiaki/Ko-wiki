@@ -5,6 +5,9 @@ import { label, object, subject } from './definitions.js';
 import { projection, running, statusLabel, resource } from './projection.js';
 
 const state = () => (U.gDirectory ??= { query: '', closed: new Set(), filter: 'all' });
+export function focusElement(id, name) {
+  state().focus = name ? { id, name } : null;
+}
 const compact = matchMedia('(max-width:1199px)');
 const visibilityKey = () => (compact.matches ? 'drawer' : 'open');
 compact.addEventListener('change', () => {
@@ -14,16 +17,18 @@ compact.addEventListener('change', () => {
 });
 export const manyTasks = () =>
   projection().tasks.size > 3 || [...projection().tasks.values()].some((t) => t.name.length > 12);
-function searchable(t) {
+function searchable(t, element) {
   return [
     t.name,
-    t.topic,
+    element?.group || t.topic,
+    element?.name,
     t.key,
     t.id,
     t.q?.question,
     t.q?.acceptance,
     ...t.objects.map(label),
-    ...Object.values(subject(t.id)?.results || {}).map((v) => v.label),
+    ...Object.entries(subject(t.id)?.results || {})
+      .filter(([k]) => !element || element.results.includes(t.id + '.' + k)).map(([, v]) => v.label),
     ...['functions', 'actions'].flatMap((type) => t[type].map((k) => resource(type, k)?.name)),
   ]
     .join(' ')
@@ -54,10 +59,13 @@ export function decisionDirectory(current, objectId) {
   if (!open) return { panel: '', toggle };
   const groups = new Map(),
     duplicates = new Map();
+  const currentElement = active && d.focus?.id === active.id ? d.focus.name : '';
   for (const t of tasks) {
-    const name = topic(t);
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(t);
+    for (const element of t.elements.length ? t.elements : [null]) {
+      const name = element?.group || topic(t);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push({t, element});
+    }
     duplicates.set(t.name, (duplicates.get(t.name) || 0) + 1);
   }
   const count = tasks.filter((t) => t.run.status !== 'absent').length;
@@ -65,20 +73,25 @@ export function decisionDirectory(current, objectId) {
   if (nearby) filters.push(['linked', scoped ? '相关' : '相邻', nearby]);
   if (running()) filters.push(['used', '有记录', count], ['absent', '无记录', tasks.length - count]);
   if (!filters.some(([id]) => id === d.filter)) d.filter = 'all';
-  function row(t) {
+  function row({t, element}) {
     const state = t.run.status,
       side = active?.upstream.includes(t.id) ? '前置' : active?.downstream.includes(t.id) ? '后续' : '';
-    const name = duplicates.get(t.name) > 1 ? t.q?.question || t.key : '';
-    return `<button class="dn-row" data-act="dnChoose" data-arg="${esc(t.key)}" data-type="decisions" data-id="${esc(t.key)}"
-     data-related="${!!linked(t)}" ${running() ? `data-run="${state !== 'absent'}"` : ''} aria-pressed="${t === active}"
+    const name = element ? t.name : (duplicates.get(t.name) > 1 ? t.q?.question || t.key : '');
+    const heading = element?.name || t.name;
+    const selected = t === active && (!element || (currentElement ? element.name === currentElement : element === t.elements[0]));
+    const arg = element ? JSON.stringify([t.key, element.name]) : t.key;
+    return `<button class="dn-row" data-act="dnChoose" data-arg="${esc(arg)}" data-type="decisions" data-id="${esc(t.key)}"
+     data-decision="${esc(t.id)}" data-element="${esc(element?.name || '')}"
+     data-related="${!!linked(t)}" ${running() ? `data-run="${state !== 'absent'}"` : ''} aria-pressed="${selected}"
      title="${esc([t.name, t.q?.question, running() ? statusLabel[state] : ''].filter(Boolean).join(' · '))}">
-     ${ic('target', 14)}<span>${esc(t.name)}${name ? `<small>${esc(name)}</small>` : ''}</span>
+     ${ic('target', 14)}<span>${esc(heading)}${name && heading !== name ? `<small>${esc(name)}</small>` : ''}</span>
      ${running() ? `<small class="lp-status is-${state}">${statusLabel[state]}</small>` : side ? `<small class="dn-side">${side}</small>` : ''}</button>`;
   }
   const ungrouped = !tasks.some(t => t.topic);
+  const byElement = tasks.some(t => t.elements.length);
   const panel = `<aside class="dn-panel card" id="decision-directory" aria-label="决策目录">
- <div class="dn-head"><strong>决策目录</strong><span>${tasks.length}</span><div class="push"></div>${ico('dnToggle', 'left', '收起决策目录')}</div>
- <div class="dn-search">${search('dn-query', '搜索决策、问题或对象', d.query)}</div>
+ <div class="dn-head"><strong>${byElement ? '按要素看决策' : '决策目录'}</strong><span>${tasks.length}${byElement ? ' 项决策' : ''}</span><div class="push"></div>${ico('dnToggle', 'left', '收起决策目录')}</div>
+ <div class="dn-search">${search('dn-query', byElement ? '搜索要素、决策或对象' : '搜索决策、问题或对象', d.query)}</div>
  ${filters.length > 1 ? `<div class="dn-filters">${filters.map(([id, name, n]) => `<button data-dn-filter="${id}" aria-pressed="${id === d.filter}">${name} ${n}</button>`).join('')}</div>` : ''}
  <div class="dn-total"><span aria-live="polite"></span><button data-dn-fold></button></div>
  <div class="dn-list scroll" data-scroll="dn-list" data-flat="${ungrouped}">
@@ -95,7 +108,10 @@ export function mountDirectory() {
     groups = $$('details', list),
     flat = list.dataset.flat === 'true';
   const rows = $$('.dn-row', list),
-    values = rows.map((n) => searchable(projection().tasks.get(n.dataset.id)));
+    values = rows.map((n) => {
+      const t = projection().tasks.get(n.dataset.id);
+      return searchable(t, t.elements.find(e => e.name === n.dataset.element));
+    });
   const selected = $('[aria-pressed=true].dn-row', list);
   const visible = () => groups.filter((g) => !g.hidden);
   const fold = $('[data-dn-fold]', panel);
@@ -129,7 +145,8 @@ export function mountDirectory() {
     }
     $('.dn-empty', list).hidden = !!total;
     $('.dn-total', panel).hidden = flat && !terms.length && d.filter === 'all';
-    $('.dn-total span', panel).textContent = flat ? `匹配 ${total} 项` : `${visible().length} 个主题 · ${total} 项`;
+    $('.dn-total span', panel).textContent = flat ? `匹配 ${total} 项` :
+      rows.some(n => n.dataset.element) ? `${visible().length} 组 · ${total} 条关联` : `${visible().length} 个主题 · ${total} 项`;
     fold.hidden = flat || !total;
     updateFold();
     for (const el of $$('[data-dn-filter]', panel))
@@ -200,13 +217,15 @@ act({
     Object.assign(state(), { [visibilityKey()]: true, filter: 'linked', query: '' });
     U.render();
   },
-  dnChoose: (key) => {
+  dnChoose: (arg) => {
+    const [key, name] = arg.startsWith('[') ? JSON.parse(arg) : [arg];
     const t = projection().tasks.get(key);
     if (!t) return;
     const d = state();
+    focusElement(t.id, name);
     if (d.filter === 'linked') d.filter = 'all';
     if (!manyTasks() || compact.matches) d[visibilityKey()] = false;
-    if (U.gMode !== 'flow') return U.handlers.atTask(key);
+    if (U.gMode !== 'flow') return U.handlers.atTask(key, name ? 'element' : 'directory');
     U.gSelected = t.id;
     U.questionId = projection().shared.has(t.id) || U.questionId === t.qid ? t.qid : '';
     U.gLayer = '';

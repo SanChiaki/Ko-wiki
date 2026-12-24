@@ -530,13 +530,14 @@ function fields(kind, r = {}) {
   );
 }
 function editWording(r, issue) {
-  const action = r.kind === 'action', v = r.wording;
+  const action = r.kind === 'action', logic = r.functionKind === 'logic', v = r.wording;
   modal(
-    action ? '修改动作说明' : '修改决策说明',
+    action ? '修改动作说明' : logic ? '修改处理逻辑' : '修改决策说明',
     form('edit', hidden('key', r.id) + hidden('editAs', 'wording') +
-      input('title', action ? '动作名称' : '决策名称', v.title, '用业务中的说法', 'required maxlength="180"') +
+      (logic ? hidden('title', r.title) : input('title', action ? '动作名称' : '决策名称', v.title, '用业务中的说法', 'required maxlength="180"')) +
       (v.needsWording ? notice('旧说明中含有技术表达。本次提交将替换说明，原始版本会保留。', 'amber') : '') +
-      area('body', action ? '什么时候做，做什么' : '需要作出什么判断', v.description,
+      (logic ? notice('说明判断的条件、例外和依据。改写的条款需重新核对输入、输出和来源。') : '') +
+      area('body', action ? '什么时候做，做什么' : logic ? '处理逻辑' : '需要作出什么判断', v.description,
         '用自己的话说明条件、行动和例外。', 5, 'required maxlength="5200"') +
       (v.outputs?.length ? `<p class="act-impact">影响的内容　${e(v.outputs.join('、'))}</p>` : '') +
       relatedIssue(issue) + area('why', '修改依据', '', '说明依据或举一个实际例子。', 2, 'required maxlength="1200"') +

@@ -1,3 +1,4 @@
+import { address } from './decision-review.js';
 import { outputData } from './adaptive.js';
 import { learned } from './build-delivery.js';
 import {
@@ -269,9 +270,9 @@ async function learn(key) {
   }
   toast('学习记录已保存，请核对候选和原文。');
 }
-export async function source(key, start = 0, query = '') {
+export async function source(key, start = 0, query = '', location = '') {
   const doc = space().docs[key],
-    r = await fetchData('source', { key, start, query });
+    r = await fetchData('source', { key, start, query, location });
   modal(
     doc.name,
     form(
@@ -279,7 +280,7 @@ export async function source(key, start = 0, query = '') {
       hidden('key', key) + input('query', '查找原文', query, '按内容、页码或单元格筛选', 'type="search"'),
       '查找'
     ) +
-      `<div class="doc-body">${r.rows.map((x) => `<div class="quote"><small>${e([x.where, x.label].filter(Boolean).join(' · '))}</small><p>${e(x.value)}</p></div>`).join('') || '<p>没有找到对应文本。</p>'}</div>${r.more ? btn('doc-next', '下一批', 'arrow', '', key + '|' + r.more) : ''}`
+      `<div class="doc-body">${r.rows.map((x) => `<div class="quote"><small>${e([address(x.where), x.label].filter(Boolean).join(' · '))}</small><p>${e(x.value)}</p></div>`).join('') || '<p>没有找到对应文本。</p>'}</div>${r.more ? btn('doc-next', '下一批', 'arrow', '', key + '|' + r.more) : ''}`
   );
 }
 handlers({

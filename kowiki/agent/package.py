@@ -13,7 +13,7 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ common ontology registry sources source_grids source_documents",
-    "agent": "__init__ __main__ cli definition runtime prompt_view briefing separation tools evidence citations canvas review dsh",
+    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence citations canvas review dsh",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word",
 }
 _REQUIREMENTS = "PyYAML>=6.0\nopenpyxl>=3.1\npython-pptx>=1.0\nPillow>=10.0\nlxml>=4.9\nXlsxWriter>=3.0\n"

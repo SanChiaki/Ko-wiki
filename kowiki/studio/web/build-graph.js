@@ -34,6 +34,7 @@ import { graph, afterGraph, graphKey } from './graph.js';
 import { syncInstance } from './atlas.js';
 import { canTrace, isDecision, label, questionTarget, questions, subject } from './definitions.js';
 import { enterGraphView } from './projection.js';
+import { focusElement } from './decision-directory.js';
 import { caseFacts } from './instances.js';
 import { evidenceLink } from './sources.js';
 import { source } from './build-study.js';
@@ -87,7 +88,7 @@ export function resetGraph() {
     questionId: '',
     render() {},
   });
-  B.graphRef = B.mapTarget = B.mapIssue = '';
+  B.graphRef = B.mapTarget = B.mapIssue = B.mapElement = '';
   B.graphRev = 0;
 }
 export function suspendGraph() {
@@ -548,7 +549,13 @@ async function snapshot() {
   if (U.questionId && !questionTarget(U.questionId)) U.questionId = '';
   if (U.gMode === 'flow' && !canTrace(U.gSelected)) U.gSelected = '';
   const target = B.mapTarget;
+  const element = B.mapElement;
+  B.mapElement = '';
   B.mapTarget = '';
+  if (target && element) {
+    const id = space().items[target]?.key || target;
+    if (U.s.reading?.reviews?.[id]?.elements.some(v => v.name === element)) focusElement(id, element);
+  }
   if (target) U.atlas = null;
   focus(target);
 }
@@ -557,6 +564,26 @@ export async function mountGraph(toolbar) {
   if (!$('#builder-graph')) return;
   U.graphHost = {
     user: mine(),
+    citation(ref, where, location) {
+      const doc = space().docs[space().growth?.references?.[ref]];
+      return doc ? link('map-source', doc.name + ' · ' + where, JSON.stringify([doc.id, where, location]), 'file') : '';
+    },
+    logicTools(id) {
+      if (!canEdit() || U.s.archived || !space().runtime) return '';
+      const items = Object.values(space().items).filter(r => r.functionKind === 'logic' && r.target === id);
+      return items.map(r => {
+        const change = pending().find(c => c.item === r.id);
+        return change ? btn('k-review', '待复核', 'eye', 'slim', change.id)
+          : btn('k-edit', items.length > 1 ? '修改 ' + r.title : '修改逻辑', 'edit', 'slim', r.id);
+      }).join('');
+    },
+    benchmark(id, element = '') {
+      if (U.s.archived || !space().runtime) return '';
+      const r = space().decisionReports?.findLast(v => v.current && v.decision === id && (!element || v.element === element));
+      if (r) return btn('benchmarkReport', '查看评测', 'score', 'slim', r.id);
+      return canEdit() ? btn('benchmarkAsk', element ? '评测本要素' : '评测决策', 'score', 'slim',
+        JSON.stringify([id, element])) : '';
+    },
     toolbar,
     tools,
     marker,
@@ -603,6 +630,7 @@ const shared = [
   'atTask',
   'atExplore',
   'atImpl',
+  'reviewDecision',
   'atLink',
   'atGoal',
   'atTerms',
@@ -634,7 +662,11 @@ const shared = [
 ];
 handlers(Object.fromEntries(shared.map((k) => [k, (arg, el) => live() && U.handlers[k](arg, el)])));
 handlers({
-  'map-show': (id) => toGraph(id),
+  'map-show': (arg) => {
+    const [id, element] = arg.startsWith('[') ? JSON.parse(arg) : [arg];
+    B.mapElement = element;
+    return toGraph(id);
+  },
   'map-flow': (id) => toGraph(id, 'flow'),
   'map-trial': (ref) => toGraph('', 'project', ref),
   'map-current': (id) => toGraph(id),
@@ -645,8 +677,8 @@ handlers({
   'map-proof': showCitations,
   'map-options': showOptions,
   'map-source': (arg) => {
-    const [id, q] = JSON.parse(arg);
-    return source(id, 0, q);
+    const [id, q, location] = JSON.parse(arg);
+    return source(id, 0, q, location);
   },
   'map-check': (key) => update('checkItem', { key, checked: !Object.hasOwn(checked(key), mine()) }),
   'map-version': versionInfo,

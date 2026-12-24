@@ -19,6 +19,7 @@ from kowiki.agent import definition, dsh, review
 from kowiki.agent.artifacts import render_check
 from kowiki.agent.authoring import __main__ as author
 from kowiki.agent.authoring.induction import _decision_evidence, catalog
+from kowiki.agent.prompt_view import RESULT_SCOPE
 from kowiki.agent.runtime import Run
 from kowiki.builder import service as builder
 from kowiki.registry import digest
@@ -133,6 +134,15 @@ class PortableAgent(unittest.TestCase):
             self.assertEqual(len(state["waiting"]), 4)
             with self.assertRaises(ValueError):
                 call(*export)
+            preview = root / "preview.json"
+            self.assertEqual(call(*export[:-1], preview, "--preview")["status"], "trial")
+            view = json.loads(preview.read_text())["graph"]["decisions"]["business.chase"]
+            self.assertEqual(view["review"]["elements"][0]["name"], "归还")
+            candidate = json.loads(preview.read_text())
+            run = Run(candidate, INPUTS, "R1", pin=candidate["digest"], allow_trial=True)
+            self.assertIn(RESULT_SCOPE, run.instructions)
+            self.assertIn("review.elements", run.instructions)
+            self.assertEqual(call("status")["waiting"], state["waiting"])
             for decision, field in state["waiting"]:
                 call(
                     "answer",

@@ -1,0 +1,118 @@
+/* Independent synthetic team, real desktop form submits. No private data or external provider. */
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
+const { chromium } = require('playwright');
+const { checkResponses, signIn } = require('./browser_accounts.cjs');
+const server = spawn(process.env.PYTHON || 'python3', ['-u', '-c', `
+import json,sys,threading
+from kowiki.tests.test_decision_cases import DecisionHosts, TEAM
+from kowiki.tests.studio_accounts import account
+from kowiki.studio.server import Server
+x = DecisionHosts()
+try:
+    x.setUp()
+    user = account(x.store, '复核员', 'developer', [TEAM])
+    http = Server(x.store)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    print(json.dumps([http.server_port, user, x.meta['id']]))
+    sys.stdin.readline()
+    http.shutdown()
+    http.server_close()
+finally:
+    x.doCleanups()
+`], {stdio:['pipe', 'pipe', 'inherit']});
+
+let browser, page;
+const errors = [];
+async function main() {
+  const line = (await once(createInterface({input:server.stdout}), 'line'))[0];
+  const [port,user,id] = JSON.parse(line);
+  browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_PATH || undefined});
+  page = await browser.newPage({viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(8500);
+  page.on('pageerror', err => errors.push(err.message));
+  checkResponses(page, errors);
+  const root = `http://127.0.0.1:${port}/?agent=${id}`;
+  const click = selector => page.locator(selector).first().click();
+  const done = () => page.locator('body:not([aria-busy=true])').waitFor();
+  const graph = async () => {
+    await click('#job-rail [data-arg="2"]');
+    await page.locator('.lp-topic').filter({hasText:'归还管理'}).waitFor();
+    await click('[data-act=dnToggle]');
+    assert.match(await page.locator('.dn-panel').innerText(), /归还管理/);
+    assert.equal(await page.locator('.dn-row[data-decision="business.chase"]').count(), 2);
+    await page.locator('#dn-query').fill('待核登记');
+    assert.equal(await page.locator('.dn-row:visible').count(), 1);
+    await click('.dn-panel .dn-row:visible');
+    await page.locator('.dr-topic').filter({hasText:'待核登记'}).waitFor();
+    assert.doesNotMatch(await page.locator('.dr-answer').innerText(), /归还/);
+    await click('[data-act=dnToggle]');
+    await page.locator('#dn-query').fill('跟进');
+    await click('.dn-panel .dn-row[data-element="跟进"]');
+    await page.locator('.dr-topic').filter({hasText:'跟进'}).waitFor();
+  };
+  await page.goto(root + '#work');
+  await signIn(page,user);
+  await graph();
+  await click('.dr-field');
+  const view = page.locator('.dr-dialog[open]');
+  await view.waitFor();
+  assert.match(await view.innerText(), /租约\.数量/);
+  assert.match(await view.innerText(), /证据不足时待核/);
+  assert.equal(await view.locator('.dr-outputs button[aria-pressed=true]').innerText().then(v => v.includes('归还')),true);
+  await view.locator('.dr-tabs button').filter({hasText:'待核登记'}).click();
+  assert.doesNotMatch(await view.locator('.dr-outputs').innerText(), /归还/);
+  assert.match(await view.locator('.dr-outputs').innerText(), /待核/);
+  await view.locator('.dr-tabs button').filter({hasText:'跟进'}).click();
+  assert.match(await view.locator('.dr-outputs').innerText(), /归还/);
+  assert.match(await view.locator('.dr-concern').innerText(), /要素表/);
+  await click('.dr-columns section:first-child .dr-evidence summary');
+  await click('.dr-columns .dr-evidence [data-act=map-source]');
+  await page.locator('.doc-body').filter({hasText:'借出'}).waitFor();
+  await page.keyboard.press('Escape');
+  await click('.dr-tools [data-act=reviewDecision]');
+  await view.locator('.dr-tabs button').filter({hasText:'跟进'}).click();
+  await click('.dr-dialog [data-act=benchmarkAsk]');
+  assert.deepEqual(JSON.parse(await page.locator('[name=selection]').inputValue()), ['business.chase', '跟进']);
+  await page.locator('form[data-form=benchmark] [name=authorized]').check();
+  await click('form[data-form=benchmark] button[type=submit]');
+  await done();
+  await page.locator('dialog[open] .bk-report').waitFor();
+  assert.equal(await page.locator('.bk-case td .bk-mismatch').count(), 2);
+  assert.equal(await page.locator('.bk-case td .bk-match').count(),1);
+  await click('.bench-proof > summary');
+  assert.match(await page.locator('.bench-proof').innerText(),/存量共8件/);
+  await page.keyboard.press('Escape');
+  await click('#job-rail [data-arg="4"]');
+  const key = await page.locator('.bk-panel [data-act=benchmarkReport]').getAttribute('data-arg');
+  await page.goto('about:blank');
+  await page.goto(root + '#work/benchmark/' + key);
+  await page.locator('dialog[open] .bk-report').waitFor();
+  await click('.bk-report [data-act=map-show]');
+  assert.equal((await page.locator('.dr-topic').innerText()).trim(), '跟进');
+  await page.goto('about:blank');
+  await page.goto(root + '#work/decision-business.chase/element/' + encodeURIComponent('待核登记'));
+  await page.locator('.dr-topic').filter({hasText:'待核登记'}).waitFor();
+  assert.doesNotMatch(await page.locator('.dr-answer').innerText(), /归还/);
+  await click('.dr-tools [data-act=reviewDecision]');
+  await click('.dr-dialog [data-act=k-edit]');
+  await page.locator('form[data-form=edit] [name=body]').fill('资料不全时先核实归还数量。');
+  await page.locator('form[data-form=edit] [name=why]').fill('核对归还凭证');
+  await click('form[data-form=edit] button[type=submit]');
+  await done();
+  await click('.dr-tools [data-act=reviewDecision]');
+  await click('.dr-dialog [data-act=k-review]');
+  await page.locator('dialog[open]').filter({hasText:'核对归还凭证'}).waitFor();
+  assert.deepEqual(errors, []);
+  console.log('OK decision evidence, result focus, source, isolated replay, report, logic review');
+}
+main().catch(async err => {
+  console.error(err, errors);
+  if (page) console.error((await page.locator('body').innerText()).slice(-1000));
+  process.exitCode=1;
+}).finally(async () => {
+  await browser?.close();
+  server.stdin.end('\n');
+});

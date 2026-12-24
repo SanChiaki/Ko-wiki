@@ -44,6 +44,7 @@ import { checklistLink, deskPanel, draftChecks, job, openBrief, swapCanvas } fro
 import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
 import { knowledge, mountKnowledge } from './build-knowledge.js';
 import { trial, acceptance, archivedReport, release, hydrate } from './build-verification.js';
+import { benchmarkPanel, openReport } from './build-benchmark.js';
 
 import { modePicker } from './build-growth.js';
 const surfaces = [job, job, knowledge, trial, acceptance, release];
@@ -172,8 +173,12 @@ async function open(id, n) {
     B.nextConversation = session === 'try' ? {trialOf: focus} : {thread: session};
   }
   const focus = location.hash.startsWith('#work/') ? decodeURIComponent(location.hash.slice(6)) : '';
-  if (focus && Object.hasOwn(B.s.items, focus)) {
-    B.mapTarget = focus;
+  const report = B.s.decisionReports?.find(v => v.current && 'benchmark/' + v.id === focus);
+  if (report) n = 4;
+  const [target, element] = focus.split('/element/');
+  if (target && Object.hasOwn(B.s.items, target)) {
+    B.mapTarget = target;
+    B.mapElement = element;
     n = 2;
   }
   B.tab = 'map';
@@ -186,6 +191,7 @@ async function open(id, n) {
   B.presence = [];
   B.focus = '';
   await go(n ?? (B.s.status === 'published' ? 5 : B.s.gates.steps[1].view === 'open' ? 1 : 0));
+  if (report) await openReport(report.id);
   await presence();
 }
 function conversationRoute(target) {
@@ -356,9 +362,9 @@ async function go(step, keep = false) {
   const blocked = `<div class="card pad">${notice(g.steps[g.step].missing[0] || '请核对发布条件。', 'amber', 'lock')}
     <div class="actions">${primary('step', g.steps[g.step].title, g.step)}</div></div>`;
   const body = desk ? '<div id="desk-host"></div>' : redirect
-    ? blocked + (r.view === 'archived' ? archivedReport() : '')
+    ? (validation ? benchmarkPanel() : '') + blocked + (r.view === 'archived' ? archivedReport() : '')
     : (pane || step < 2 ? '' : `<div class="top-title"><h1>${e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}</div>`) +
-      (validation ? draftChecks() : '') + surfaces[step]();
+      (validation ? benchmarkPanel() + draftChecks() : '') + surfaces[step]();
   swapCanvas({
     s, header: logoHead(), body,
     layout: desk ? 'desk-stage' : isGraph ? 'map-stage' : pane ? 'review-stage' : step < 2 ? 'job-stage' : '',

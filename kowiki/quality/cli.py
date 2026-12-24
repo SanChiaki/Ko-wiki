@@ -27,6 +27,7 @@ def arguments():
         ("hosts", "核对独立运行和网页下载的模型回执、输入与 PPT"),
         ("project", "核对本地项目的交付稿与本体"),
         ("exercise", "按独立用例回放指定决策，不向模型提供预期结果"),
+        ("decision", "从历史案例和明示约束核对一项决策"),
     ):
         sub = modes.add_parser(action, help=title)
         sub.add_argument("--out", type=Path, required=True)
@@ -45,6 +46,14 @@ def arguments():
                 action="store_true",
                 help="要求两个入口分别使用当前配置的 Flash",
             )
+            continue
+        if action == "decision":
+            sub.add_argument("--dir", type=Path, required=True, help="有成组输入与历史交付的学习目录")
+            sub.add_argument("--decision", required=True, help="已选版本中的决策标识")
+            sub.add_argument("--element", help="仅核对这项决策中的指定要素")
+            sub.add_argument("--case", help="有多个历史项目时选择其中一个")
+            sub.add_argument("--allow-dsh", action="store_true", required=True,
+                             help="授权本机 dsh Flash 分别提取原件基准和回放历史输入")
             continue
         if action != "exercise":
             sub.add_argument("--dir", type=Path, required=True)
@@ -204,6 +213,14 @@ def execute(args):
                 "passed": report["exercises"]["passed"],
                 "total": report["exercises"]["total"],
             }
+        elif args.action == "decision":
+            from ..agent.authoring.session import Session
+            from . import decision_cases
+
+            require(dsh.configured() and dsh.available(), "请配置可用的本机 dsh Flash")
+            report = decision_cases.run(bundle, Session(args.dir), args.decision, folder, case=args.case,
+                                        element=args.element)
+            summary = report["summary"]
         else:
             report = compare(bundle, args, Store(folder))
             summary = {

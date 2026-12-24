@@ -57,10 +57,12 @@ assert importlib.util.find_spec("kowiki.studio") is None
 assert importlib.util.find_spec("kowiki.viewer") is None
 
 from kowiki.tests import (
+    test_decision_cases,
     test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
     test_reading, test_study_references, test_harness, test_dialogue, test_delivery_budget, test_canvas_feedback,
 )
 modules = (
+    test_decision_cases,
     test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
     test_reading, test_study_references, test_harness, test_dialogue, test_delivery_budget, test_canvas_feedback,
 )
@@ -196,6 +198,12 @@ def main():
             marker="0 项违规",
         ),
         *isolated(),
+        run(
+            "决策要素、输入输出与逻辑溯源、隔离回放与评测",
+            ["node", "kowiki/tests/decision_browser.cjs"],
+            marker="OK decision evidence",
+            timeout=120,
+        ),
         run(
             "桌面浏览器构建、发布、使用、改稿、评测及反馈",
             ["node", "kowiki/tests/agent_browser.cjs"],

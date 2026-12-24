@@ -24,6 +24,7 @@ import { atlas, afterAtlas, showAtlas, syncInstance } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
 import { enterGraphView, running, projection, taskFor, factText } from './projection.js';
 import { decisionDirectory, mountDirectory, manyTasks } from './decision-directory.js';
+import { decisionReview } from './decision-review.js';
 import { functionDescription } from './function-detail.js';
 import { actionList, actionView, actionName, feedbackLinks } from './action-view.js';
 import { questionContext } from './agent.js';
@@ -521,6 +522,7 @@ function detail() {
      ? instanceDetail(id, inList)
      : isDecision
        ? `<div class="io-flow">
+ ${decisionReview(id)}
  ${actionList(taskFor(id) || o, 'flow')}
  <details class="decision-more"><summary>决策说明与关联</summary>
   ${U.s.reading?.decisions?.[id] ? `<p>${esc(U.s.reading.decisions[id])}</p>` : ''}

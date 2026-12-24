@@ -78,6 +78,7 @@ def _agent_changes(before, after):
         ("guidance", "适用说明"),
         ("dependencies", "决策依赖"),
         ("decisionBindings", "决策与函数、动作的绑定"),
+        ("decisionNotes", "要素、决策输入与判断依据"),
     ):
         if before.get(field) != after.get(field):
             updates.append("调整" + label)

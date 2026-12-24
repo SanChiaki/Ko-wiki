@@ -18,7 +18,13 @@ from ..sources import fingerprint
 from . import briefing, canvas, definition, review
 from .artifacts.scene import short
 from .definition import Files, encode
-from .prompt_view import DefinitionView, draft_content, other_page_text, recent_events
+from .prompt_view import (
+    RESULT_SCOPE,
+    DefinitionView,
+    draft_content,
+    other_page_text,
+    recent_events,
+)
 from .tools import Ledger
 
 PROTOCOL = "ko-agent-tools/1"
@@ -172,6 +178,11 @@ class Run:
             capabilities=capabilities,
         )
         self.instructions = _instructions(self.ledger)
+        if any(d.get("review") for d in self.graph["decisions"].values()):
+            self.instructions += (
+                "\n按本次涉及的要素选择决策。review.elements 指明每个要素要回答的结果，review.reads 是候选输入属性。"
+                "按场景条件联合取证，定义中的字段和判断说明不能证明现场取值。\n" + RESULT_SCOPE
+            )
         if not self.chat:
             self.instructions += (
                 "\n多页交付应尽早分批出稿。取得开篇需要的依据就用 draft 生成首批，后续按需补证。"

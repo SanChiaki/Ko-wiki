@@ -14,6 +14,7 @@ from ..registry import digest, identifier, version
 from . import briefing
 from .artifacts import design
 from .artifacts.scene import short
+from .decision_review import verify_review
 
 FORMAT = "ko-agent/1"
 RUN = "ko-agent-run/1"
@@ -135,6 +136,7 @@ def verify(bundle, *, pin=None, allow_trial=False):
         "本体投影无效",
     )
     check_prerequisites(graph["decisions"])
+    verify_review(graph)
     settings = body["delivery"]
     require(
         isinstance(settings, dict)

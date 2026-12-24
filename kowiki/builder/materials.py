@@ -12,7 +12,7 @@ from ..agent.separation import equivalent, input_signature, normal
 from ..ontology import require
 from ..quality import rubric
 from ..registry import digest
-from ..sources import FORMATS, _decode, column, inspect_package
+from ..sources import FORMATS, _decode, column, inspect_package, locate
 from ..workspace import files
 from ..workspace.store import now, short, uid
 
@@ -81,8 +81,15 @@ def read(store, s, doc):
     return decode(store.blob(s["id"], doc["sha"]), doc["ext"])
 
 
-def inspect(store, s, doc, query="", start=0):
+def inspect(store, s, doc, query="", start=0, *, location=None):
     data = read(store, s, doc)
+    if location:
+        # A citation is an exact address. Substring search for !A1 would also return !A10...
+        location = short(location, 240)
+        value, header = locate(data, location)
+        return {"rows": [{"where": location,
+                          "value": "" if value is None else str(value)[:12000],
+                          "label": str(header or "")[:90] if header != value else ""}], "more": False}
     query = short(query, 120, empty=True).casefold()
     result = []
     more = False

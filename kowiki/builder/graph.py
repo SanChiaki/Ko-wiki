@@ -182,6 +182,28 @@ def view(store, db, s, actor, params):
         "guidance": p["guidance"],
         "graph": graph,
         "agent": agent,
-        "reading": reading(graph, agent),
+        "reading": reading(
+            graph, agent, origins=record.get("growth", {}).get("decisionSources", {}),
+            edits=_logic_edits(record),
+        ),
         "itemIds": _item_ids(record, graph, agent),
     }
+
+
+def _logic_edits(record):
+    """Keep authors and review notes scoped to the draft, never a release."""
+    result = {}
+    for change in record.get("changes", {}).values():
+        row = change["after"]
+        if (change["status"] == "merge" and definitions.is_logic(row)
+                and row == record["items"].get(change["item"])):
+            result[row["key"]] = [{"kind": "edit", "quote": change["why"],
+                                   "by": change["by"], "time": change["review"]["time"]}]
+    growth = record.get("growth", {})
+    patches = {p["id"] for p in growth.get("changes", {}).get("patches", [])}
+    for answer in growth.get("answers", []):
+        ref = "business." + answer["decision"] + "-method"
+        if answer["decision"] in patches and (ref not in result or result[ref][0]["kind"] != "edit"):
+            result.setdefault(ref, []).append({"kind": "interview", "quote": answer["answer"], "by": answer["by"],
+                                               "simulated": answer.get("simulated", False)})
+    return result

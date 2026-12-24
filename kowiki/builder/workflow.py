@@ -40,7 +40,7 @@ def _role(s, b, actor):
                 item = s["items"].get(b.get("key"))
                 wording = (
                     op == "change" and b.get("editAs") == "wording"
-                    and item and item["kind"] in ("decision", "action")
+                    and item and (item["kind"] in ("decision", "action") or defs.is_logic(item))
                 )
                 reviewing = op == "review" and s["changes"].get(b.get("key"), {}).get("wordingOnly")
                 require(
@@ -143,6 +143,10 @@ def prepare(store, s, b, actor, reusable=None):
     """Run long tasks against an isolated read snapshot, outside the SQLite writer lock."""
     _role(s, b, actor)
     op = b["op"]
+    if op == "decisionBenchmark":
+        from .bridge import benchmark
+
+        return benchmark(store, s, b, actor)
     if op == "bindCapability":
         from ..tasks import binding
 
@@ -453,6 +457,7 @@ def _seal(db, s, b, actor, plan):
             "published",
             "ontologyLock",
             "agentSpec",
+            "decisionReports",
         ):
             s.pop(key, None)
         s.update(version=v, status="draft", tasks={}, itemChecks={})
@@ -526,6 +531,9 @@ def apply(db, s, b, actor, prepared):
         s["participants"].append(actor.name)
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
+    if op == "decisionBenchmark":
+        s.setdefault("decisionReports", []).append(prepared)
+        return "核对历史案例和客观约束 · " + prepared["name"]
     if op == "takeFeedback":
         from .feedback import take
 

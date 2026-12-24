@@ -230,6 +230,8 @@ def application(skills, goal):
     p["modules"] = {"business": {**catalog(skills["base"], skills["decisions"]), "version": "candidate"}}
     p["methods"] = methods(skills, "candidate")
     p["guidance"] = skills["guidance"]
+    if skills.get("decisionNotes"):
+        p["decisionNotes"] = skills["decisionNotes"]
     p["selection"] = {"definition": fingerprint(skills), "version": "candidate"}
     for r in skills.get("requirements", []):
         p["questions"]["business." + r["id"]] = {"question": r["title"], "acceptance": r["acceptance"]}

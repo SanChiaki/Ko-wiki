@@ -31,6 +31,13 @@ from . import materials as docs
 from . import repository as repo
 
 
+def _current_benchmark(s, record):
+    from .bridge import source_key
+
+    return (record["source"] == s.get("growth", {}).get("source") == source_key(s)
+            and record["definition"] == runs.definition(s))
+
+
 def _public_cards(record):
     """Preserve the opaque card ids and the historical review hashes."""
     decisions = {v["key"] for v in record["items"].values() if v["kind"] == "decision"}
@@ -38,6 +45,9 @@ def _public_cards(record):
     labels = field_labels((v["key"], v) for v in record["items"].values())
 
     def expose(row):
+        if row and defs.is_logic(row):
+            return {**defs.public_card(row), "wording": {"title": prose(row["title"], labels),
+                                                         "description": prose(row["body"], labels)}}
         if row and row["kind"] == "action":
             return {**row, "wording": action_text(row, labels)}
         if row and row["kind"] == "decision":
@@ -77,6 +87,12 @@ def detail(db, s, actor, *, validation=False):
     # A developer can also validate. Only the explicit validation view needs
     # the held-out file metadata, never the learning or trial views.
     public["validationView"] = validation
+    if s.get("growth"):
+        public["growth"] = {k: v for k, v in s["growth"].items() if k != "decisionSources"}
+    if s.get("decisionReports"):
+        public["decisionReports"] = [{k: v for k, v in record.items() if k != "report"}
+                                     | {"current": _current_benchmark(s, record)}
+                                     for record in s["decisionReports"]]
     public["materialOptions"] = docs.options(s)
     public["docs"] = {k: d for k, d in s["docs"].items() if validation or d["use"] not in docs.SEALED}
     if s.get("mode") == "grow" and s.get("items") and not s.get("growth", {}).get("next"):
@@ -217,10 +233,14 @@ def get(store, b, actor, lab):
             return {"rev": s["rev"], "presence": repo.presence(db, s, actor, b.get("step", -1))}
         if op == "library":
             return _library(db, s, actor)
+    if op == "decisionReport":
+        record = next((v for v in s.get("decisionReports", []) if v["id"] == b.get("key")), None)
+        require(record and _current_benchmark(s, record), "该决策或资料版本已变更，请重新回放")
+        return runs.get_json(store, s, record["report"])
     if op == "source":
         doc = s["docs"][b["key"]]
         require(doc["use"] in docs.TRAIN or doc["use"] == "trial", "这里只能查阅授权学习和试做资料")
-        return docs.inspect(store, s, doc, b.get("query", ""), b.get("start", 0))
+        return docs.inspect(store, s, doc, b.get("query", ""), b.get("start", 0), location=b.get("location"))
     if op == "sourceOptions":
         actor.check("developer")
         from ..tasks import binding

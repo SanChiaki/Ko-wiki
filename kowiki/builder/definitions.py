@@ -81,6 +81,8 @@ def _cards(p, app):
                 obj.get("description"),
                 identity=obj.get("identity", ""),
                 properties=_properties(obj),
+                **({"review": p["decisionNotes"][owner + "." + name]}
+                   if owner + "." + name in p.get("decisionNotes", {}) else {}),
             )
         for i, link in enumerate(m.get("links", [])):
             target = qualify(owner, link["to"])
@@ -255,7 +257,7 @@ def proposed(s, b, old=None):
     if b.get("editAs") == "wording":
         from ..agent.reading import prose
 
-        require(old and old["kind"] in ("decision", "action"), "请选择已有决策或动作")
+        require(old and (old["kind"] in ("decision", "action") or is_logic(old)), "请选择已有决策、判断逻辑或动作")
         require(not set(b).intersection(("target", "reads", "properties", "outputs", "result_fields",
                                          "criteria", "functionKind")),
                 "文字修订不能变更关联、校验或结果字段")
