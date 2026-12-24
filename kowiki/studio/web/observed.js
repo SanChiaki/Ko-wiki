@@ -2,15 +2,7 @@
 // links to the original evidence, including manual revisions and pending values.
 import { U, act, esc, btn, ic, opts, pill, cut } from './ui.js';
 import { decisionItems, graphData, title } from './definitions.js';
-import {
-  capabilities,
-  evidence,
-  factText,
-  projection,
-  statusLabel,
-  taskFor,
-  ownersOf,
-} from './projection.js';
+import { evidence, factText, projection, statusLabel, taskFor, ownersOf } from './projection.js';
 import { runFacts } from './atlas.js';
 
 export function observed() {
@@ -78,33 +70,23 @@ U.changes['run-task'] = (key) => {
 export function observedDetails(m) {
   const t = m.task;
   if (!t) return `<p>当前对象没有匹配的决策记录。</p>${btn('gMode', '浏览本体', 'graph', 'slim', 'atlas')}`;
-  const rows = capabilities
-    .map((type) => {
-      const [name, icon] = decisionItems[type];
-      if (!t[type].length) return '';
-      const list = t[type].map((k) => [k, evidence(type, k, t)]);
-      return `<section class="lp-run-list"><h3>${name}</h3>
-   ${list
-     .map(([k, ev]) => {
-       const why =
-         {
-           absent:
-             type === 'actions'
-               ? '未记录执行'
-               : graphData().functions[k]?.sourceRef
-                 ? '未记录引用'
-                 : '无结果',
-           used: '有结果',
-           linked: '稿件引用',
-         }[ev.state] || statusLabel[ev.state];
-       return `<button data-act="runCapability" data-arg="${esc(type + ':' + k)}">${ic(icon, 15)}<span>${esc(cut(title(graphData()[type][k], k), 42))}</span><small class="lp-status is-${ev.state}">${esc(why)}</small></button>`;
-     })
-     .join('')}</section>`;
-    })
-    .join('');
+  const record = (type, k) => {
+    const ev = evidence(type, k, t);
+    const why =
+      {
+        absent:
+          type === 'actions' ? '未记录执行' : graphData().functions[k]?.sourceRef ? '未记录引用' : '无结果',
+        used: '有结果',
+        linked: '稿件引用',
+      }[ev.state] || statusLabel[ev.state];
+    return `<button data-act="runCapability" data-arg="${esc(type + ':' + k)}">${ic(decisionItems[type][1], 15)}<span>${esc(cut(title(graphData()[type][k], k), 42))}</span><small class="lp-status is-${ev.state}">${esc(why)}</small></button>`;
+  };
+  const rows = t.actions.length
+    ? `<section class="lp-run-list"><h3>动作</h3>${t.actions.map((k) => record('actions', k)).join('')}</section>`
+    : '';
   return `<div class="detail-heading"><div class="pushrow">${pill('本次判断', 'green')}${btn('gMode', '核对项目实例', 'file', 'slim', 'project')}</div>
  <h2>${esc(t.name)}</h2>${t.q ? `<p>${esc(t.q.question)}</p>` : ''}
- <div class="actions">${U.s.controls?.[t.id] ? btn('trial', '试改条件', 'swap', 'slim primary', t.id) : ''}${U.graphHost ? '' : btn('askObject', '发起访谈', 'interview', 'slim', t.id)}</div></div>
+ <div class="actions">${U.s.controls?.[t.id] ? btn('trial', '试改条件', 'swap', 'slim primary', t.id) : ''}${U.graphHost || U.s.role !== 'developer' ? '' : btn('askObject', '发起访谈', 'interview', 'slim', t.id)}</div></div>
  ${U.graphHost?.tools('objects', t.id) || ''}
  <div class="g-body lp-run-info">${runFacts(t)}${rows}
  ${t.run.pages.size ? btn('traceObject', '核对页面血缘', 'flow', 'slim', t.id) : ''}</div>`;

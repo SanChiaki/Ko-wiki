@@ -1,67 +1,6 @@
-// The overview groups by module, then follows adjacent objects. These groups
-// are navigation only: they add neither objects nor links to a definition.
 import { esc, ic } from './ui.js';
 import { object, label, graphData, linkName } from './definitions.js';
 import { evidence, factText, running, statusLabel } from './projection.js';
-
-export const pageSize = 9;
-let source, index;
-export function clusters() {
-  const graph = graphData();
-  if (source === graph) return index;
-  const ids = Object.keys(graph.objects);
-  const adjacent = new Map(ids.map((k) => [k, new Set()]));
-  const links = Object.values(graph.links);
-  if (ids.length <= pageSize * 2) return [];
-  for (const l of links) {
-    adjacent.get(l.from)?.add(l.to);
-    adjacent.get(l.to)?.add(l.from);
-  }
-  const modules = new Map(),
-    groups = [],
-    member = new Map();
-  for (const k of ids) {
-    const name = k.split('.')[0];
-    if (!modules.has(name)) modules.set(name, []);
-    modules.get(name).push(k);
-  }
-  for (const [name, keys] of modules) {
-    const order = keys.sort((a, b) => adjacent.get(b).size - adjacent.get(a).size);
-    const remaining = new Set(order);
-    // Start each neighbourhood at its best-connected remaining object.
-    let cursor = 0;
-    while (remaining.size) {
-      const members = [];
-      while (members.length < pageSize && remaining.size) {
-        while (!remaining.has(order[cursor])) cursor++;
-        const queue = new Set([order[cursor]]);
-        for (const k of queue) {
-          remaining.delete(k);
-          members.push(k);
-          if (members.length >= pageSize) break;
-          for (const v of adjacent.get(k)) if (remaining.has(v)) queue.add(v);
-        }
-      }
-      const first = members[0];
-      const group = { id: first, name, members, internal: 0, external: 0 };
-      groups.push(group);
-      for (const k of members) member.set(k, group);
-    }
-  }
-  for (const l of links) {
-    const a = member.get(l.from),
-      b = member.get(l.to);
-    if (!a || !b) continue;
-    if (a === b) a.internal++;
-    else {
-      a.external++;
-      b.external++;
-    }
-  }
-  source = graph;
-  index = groups;
-  return index;
-}
 
 function symbol(name, size, x, y) {
   return ic(name, size).replace('<svg ', `<svg x="${x}" y="${y}" `);
@@ -79,7 +18,7 @@ export const fit = (str, limit) => {
   return str;
 };
 
-export function objectCard(k, p, task, pressed) {
+export function objectCard(k, p, task, pressed, icons) {
   const { w, h } = p;
   const o = object(k),
     name = label(k),
@@ -96,12 +35,22 @@ export function objectCard(k, p, task, pressed) {
   const current = scopes.size > 1 ? scopes.size + ' 个范围 · ' + values.length + ' 项记录' : caption[0];
   const hint = running()
     ? current || (task?.objects.includes(k) ? '本次未见依赖' : '未记录取值')
-    : usage || props.slice(0, 2).join(' · ') || o.description || p.degree + ' 条链接';
+    : usage || props.slice(0, 2).join(' · ') || o.description || (p.degree || 0) + ' 条链接';
   const summary = [name, ...(running() ? caption : props), usage, running() && statusLabel[state]]
     .filter(Boolean)
     .join(' · ');
-  const roomy = w >= 143,
-    start = roomy ? 50 : 12;
+  // Keep the full object name legible before spending space on an icon
+  // or sample properties. Long titles wrap within the card, never over a link.
+  const roomy = icons && fit(name, (w - 58) / 14) === name,
+    start = roomy ? 50 : 11;
+  const cap = (w - start - 8) / 14;
+  const wrap = fit(name, cap) !== name;
+  const chars = Array.from(name);
+  const split = Math.min(Math.ceil(chars.length / 2), Array.from(fit(name, cap + 1)).length - 1);
+  const heading = wrap
+    ? `<text class="ob-name" x="${start}" y="${h / 2 - 4}">${esc(chars.slice(0, split).join(''))}</text>
+       <text class="ob-name" x="${start}" y="${h / 2 + 14}">${esc(fit(chars.slice(split).join(''), cap))}</text>`
+    : `<text class="ob-name" x="${start}" y="24">${esc(name)}</text>`;
   const limit = (w - start - 8) / 12;
   // On a compact instance card preserve the value and unit. The full field
   // name remains available in the tooltip and the accessible label.
@@ -112,8 +61,8 @@ export function objectCard(k, p, task, pressed) {
  <title>${esc(summary)}</title><g transform="translate(${-w / 2} ${-h / 2})">
  <rect class="core" width="${w}" height="${h}" rx="10"/>
  ${roomy ? `<rect class="ob-icon" x="11" y="13" width="32" height="32" rx="8"/>${symbol(['cube', 'form', 'layout', 'file'][p.band], 18, 18, 20)}` : ''}
- <text class="ob-name" x="${start}" y="24">${esc(fit(name, (w - start - 8) / 14))}</text>
- <text class="ob-props" x="${start}" y="44">${esc(fit(subtitle, limit))}</text>
+ ${heading}
+ ${wrap ? '' : `<text class="ob-props" x="${start}" y="44">${esc(fit(subtitle, limit))}</text>`}
  ${tone ? `<circle cx="${w - 3}" cy="3" r="5" class="lp-dot is-${state}"/>` : ''}
  </g></g>`;
 }
@@ -139,7 +88,7 @@ export function relationshipLabels(svg, model) {
     const line = group.querySelector('.at-line');
     const length = line.getTotalLength();
     if (length < 38) continue;
-    const name = group.dataset.caption || linkName(graphData().links[group.dataset.id]);
+    const name = linkName(graphData().links[group.dataset.id]);
     if (!name || name.length > 10) continue;
     const w = name.length * 12 + 10,
       h = 20;

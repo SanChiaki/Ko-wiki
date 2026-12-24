@@ -5,28 +5,22 @@ from __future__ import annotations
 import json
 import sys
 import traceback
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
+from .. import builder
 from ..ontology import require
-from ..registry import identifier
-from . import (
-    applications,
-    assistant,
-    bindings,
-    builder,
-    files,
-    projects,
-    scenarios,
-    service,
-    tooling,
-    visual,
-)
+from ..workspace import applications, commands, files
+from ..workspace.store import Actor, Conflict, Forbidden, encode
 from .cli import DEMO_USERS
-from .store import Actor, Conflict, Forbidden, encode, uid
 
 WEB = Path(__file__).parent / "web"
+
+
+class NotSignedIn(Forbidden):
+    """Sign-in required. An authenticated user without permission still receives a 403."""
 
 
 class Server(ThreadingHTTPServer):
@@ -36,7 +30,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, store, port=0, *, demo=False, origin=None, render_local=False, builder_lab=False):
         require(not builder_lab or (not demo and not origin), "构建演练只能在独立的本机服务上运行")
-        self.lab_keys = builder.laboratory(store, builder_lab)
+        self.lab_actors = builder.laboratory(store, builder_lab)
         self.registry = applications.current()
         self.store = store
         self.demo = demo
@@ -53,11 +47,22 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def _send(self, status, mime, raw, filename=None):
+    def _send(self, status, mime, raw, filename=None, *, session=None):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        if session is not None:
+            # No Domain attribute. A shared deployment terminates TLS at its trusted proxy.
+            cookie = SimpleCookie()
+            cookie["ko_studio"] = session
+            value = cookie["ko_studio"]
+            value["path"], value["samesite"], value["httponly"] = "/api", "Strict", True
+            if self.server.origin:
+                value["secure"] = True
+            if not session:
+                value["max-age"] = 0
+            self.send_header("Set-Cookie", value.OutputString())
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header(
@@ -72,18 +77,70 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _json(self, data, status=200):
-        self._send(status, "application/json; charset=utf-8", encode(data).encode())
+    def _json(self, data, status=200, *, session=None):
+        self._send(status, "application/json; charset=utf-8", encode(data).encode(), session=session)
+
+    def _session(self):
+        jar = SimpleCookie()
+        try:
+            jar.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        return jar["ko_studio"].value if "ko_studio" in jar else ""
 
     def _actor(self, projects):
-        key = self.headers.get("Authorization", "")
-        if key.startswith("Bearer "):
-            return self.server.store.login(key[7:])
+        key = self._session()
+        expected = self.headers.get("X-Ko-Actor")
+        if key:
+            try:
+                actor = self.server.store.session_actor(key)
+            except Forbidden:
+                raise NotSignedIn("登录已过期，请重新登录") from None
+            if expected and actor.name != unquote(expected):
+                raise NotSignedIn("其他窗口已切换账号，请刷新后继续")
+            return actor
         if self.server.demo:
-            role = self.headers.get("X-Demo-Role", "author")
+            role = self.headers.get("X-Demo-Role", "user")
             require(role in DEMO_USERS, "演示身份不存在")
+            if expected and unquote(expected) != DEMO_USERS[role]:
+                raise NotSignedIn("当前账号已退出，请重新登录")
             return Actor(DEMO_USERS[role], role, tuple(p["project"] for p in projects if p["demo"]))
-        raise Forbidden("请输入项目访问凭证")
+        raise NotSignedIn("请使用账号和密码登录")
+
+    def _account(self, path, body):
+        store = self.server.store
+        old = self._session()
+        if path == "/api/studio/logout":
+            if old and self.headers.get("X-Ko-Actor"):
+                self._actor([])
+            if old:
+                store.sign_out(old)
+            return self._json({"ok": True}, session="")
+        if path == "/api/studio/password":
+            self._actor([])
+            if not old or self.server.lab_actors:
+                raise Forbidden("演练身份无法修改密码")
+            try:
+                key = store.change_password(old, body.get("currentPassword"), body.get("newPassword"))
+            except Forbidden:
+                return self._json({"error": "当前密码错误或尝试次数过多，请稍后再试"}, 400)
+            return self._json({"ok": True}, session=key)
+        if path == "/api/studio/laboratory":
+            name = body.get("name")
+            if not isinstance(name, str) or name not in self.server.lab_actors:
+                raise Forbidden("当前服务未开放演练身份")
+            key = store.issue_session(self.server.lab_actors[name])
+        else:
+            if self.server.lab_actors:
+                raise Forbidden("请在独立演练空间选择演练身份")
+            try:
+                key = store.sign_in(body.get("username"), body.get("password"))
+            except (Forbidden, ValueError):
+                raise NotSignedIn("账号或密码不正确，连续失败请稍后再试") from None
+        actor = store.session_actor(key)
+        if old and old != key:
+            store.sign_out(old)
+        return self._json({"name": actor.name, "role": actor.role}, session=key)
 
     def _route(self):
         url = urlsplit(self.path)
@@ -100,7 +157,9 @@ class Handler(BaseHTTPRequestHandler):
             if url.path in self.server.registry.assets:
                 mime = "text/javascript" if url.path.endswith(".js") else "text/css"
                 return self._send(200, mime + "; charset=utf-8", self.server.registry.assets[url.path])
-            file = WEB / ("index.html" if url.path == "/" else url.path.lstrip("/"))
+            # The workbench URL selects a shell only. The account API checks draft access.
+            entry = "builder.html" if "agent" in dict(parse_qsl(url.query)) else "index.html"
+            file = WEB / (entry if url.path == "/" else url.path.lstrip("/"))
             if (
                 file.parent != WEB
                 or not file.is_file()
@@ -127,32 +186,40 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
             raise Forbidden("仅允许同源请求")
         write = self.command == "POST"
+        account = url.path in (
+            "/api/studio/login", "/api/studio/logout", "/api/studio/password", "/api/studio/laboratory"
+        )
+        if account and (url.query or (not write and url.path != "/api/studio/laboratory")):
+            return self._json({"error": "账号请求仅接受 JSON 表单"}, 400)
+        if self.headers.get("Authorization"):
+            raise NotSignedIn("请改用账号和密码登录")
         if write:
             length = int(self.headers.get("Content-Length", 0))
             require(
                 self.headers.get_content_type() == "application/json"
-                and 0 < length <= files.LIMIT * 4 // 3 + 8192,
+                and 0 < length <= (8192 if account else files.LIMIT * 4 // 3 + 8192),
                 "请求格式或大小无效",
             )
-            body = json.loads(self.rfile.read(length), parse_constant=lambda x: None)
+            try:
+                body = json.loads(self.rfile.read(length), parse_constant=lambda x: None)
+            except (ValueError, RecursionError):
+                return self._json({"error": "请求格式错误"}, 400)
             require(isinstance(body, dict), "请求格式错误")
         else:
             body = dict(parse_qsl(url.query, max_num_fields=20))
         store = self.server.store
-        if url.path == "/api/studio/laboratory":
+        if account:
             if not write:
-                return self._json({"users": builder.LAB_USERS if self.server.lab_keys else {}})
-            if body.get("name") not in self.server.lab_keys:
-                raise Forbidden("当前服务未开放演练身份")
-            return self._json({"key": self.server.lab_keys[body["name"]]})
+                return self._json({"users": builder.LAB_USERS if self.server.lab_actors else {}})
+            return self._account(url.path, body)
         listing = store.projects()
         actor = self._actor(listing)
         if url.path in ("/api/studio/builder", "/api/studio/build-file"):
-            from .builder import service as building
+            from ..builder import service as building
 
-            if self.server.demo or not self.headers.get("Authorization", "").startswith("Bearer "):
-                raise Forbidden("请使用有团队权限的个人凭证或独立的构建演练工作区")
-            lab = bool(self.server.lab_keys)
+            if self.server.demo:
+                raise Forbidden("请使用有团队权限的账号或独立的构建演练工作区")
+            lab = bool(self.server.lab_actors)
             if url.path.endswith("/build-file"):
                 require(not write, "下载请使用只读请求")
                 filename, data = building.download(store, body, actor, lab)
@@ -161,126 +228,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(building.write(store, body, actor, lab, lambda: self._actor([])))
             return self._json(building.get(store, body, actor, lab))
         if not write and url.path == "/api/info":
-            visible = []
-            unavailable = 0
-            for row in listing:
-                if not actor.allows(row["project"]):
-                    continue
-                pin, template = row.pop("app"), row.pop("template")
-                if applications.is_compatible(row["kind"], json.loads(pin) if pin else None, template):
-                    visible.append(row)
-                else:
-                    unavailable += 1
-            return self._json(
-                {
-                    "projects": visible,
-                    "builder": not self.server.demo
-                    and any(k.startswith("team-") for k in actor.projects)
-                    and actor.role != "viewer",
-                    "unavailable": unavailable,
-                    "name": actor.name,
-                    "role": actor.role,
-                    "applications": applications.choices(),
-                    "demoUser": not self.headers.get("Authorization"),
-                    "model": assistant.available(),
-                    "canRender": self.server.render_local and visual.available(),
-                    "canCreate": "*" in actor.projects and actor.role == "reviewer",
-                }
+            result = commands.directory(
+                listing, actor, demo=self.server.demo, render_local=self.server.render_local
             )
+            return self._json({
+                **result,
+                "demoUser": self.server.demo and not self._session(),
+                "lab": bool(self.server.lab_actors),
+            })
         if write and url.path == "/api/create":
-            actor.check("reviewer")
-            if "*" not in actor.projects:
-                raise Forbidden("需要工作区创建权限")
-            s = projects.new(store, uid("project"), body["name"], kind=body.get("type"))
-            store.create(s, actor.name)
-            return self._json({"id": s["id"]})
+            return self._json(commands.create(store, actor, body))
         _, _, pid, op = url.path.split("/")
-        identifier(pid)
-        if not actor.allows(pid):
-            raise Forbidden("没有项目权限")
-        if write and op == "upgrade":
-            from . import versions
-            from .builder import repository
-
-            repository.initialize(store)
-            return self._json(
-                versions.upgrade(store, pid, body, actor, lambda: self._actor(store.projects()))
-            )
-        if write and op == "op":
-            return self._json(
-                service.modify(store, pid, body, actor, reauthorize=lambda: self._actor(store.projects()))
-            )
-        s = store.get(pid, int(body["rev"]) if not write and body.get("rev") else None)
-        applications.for_state(s)
-        if write and op == "caseEvidence":
-            from .growth import case_audit
-
-            actor.check("author", "reviewer", "expert")
-            require(body.get("rev") == s["rev"], "项目版本已变化，请重新打开")
-            return self._json(case_audit.find(store, pid, s.get("caseIndex"), body.get("entity")))
-        if write and op == "tool":
-            return self._json(
-                tooling.preview(store, s, body, actor, reauthorize=lambda: self._actor(store.projects()))
-            )
-        if not write and op == "receipt":
-            return self._json(tooling.receipt(store, pid, body["id"], actor))
-        if write and op == "trial":
-            return self._json(scenarios.trial(s, body))
-        if write and op == "previewDelivery":
-            from . import narrative
-
-            actor.check("author", "reviewer")
-            require(body.get("rev") == s["rev"], "项目版本已更新，请刷新")
-            return self._json(narrative.preview(s, body["turn"], actor.name))
-        if write and op == "previewBindings":
-            require(body.get("rev") == s["rev"], "版本已更新，请刷新后再预览")
-            return self._json(bindings.preview(store, s, body["profile"], actor))
-        if write and op == "assess":
-            if body.get("render") is True:
-                actor.check("reviewer")
-                require(
-                    self.server.render_local and not body.get("submission") and body.get("rev") == s["rev"],
-                    "只允许对当前修订的内部工作稿执行本机渲染",
-                )
-                visual.render_generated(store, s)
-            return self._json(service.assess(store, s, body, actor))
-        if not write:
-            if op == "deliveryCheck":
-                from . import composition
-
-                return self._json(composition.inspect(s))
-            if op == "state":
-                return self._json(service.state(store, s, actor))
-            if op == "file":
-                filename, data = service.download(store, s, actor, body)
-                return self._send(200, "application/octet-stream", data, filename)
-            if op == "image":
-                if not service.assessor(s, actor):
-                    raise Forbidden("没有评测权限")
-                raw = visual.image(
-                    store, pid, store.report(pid, body["id"]), int(body["index"]), body["side"]
-                )
-                return self._send(200, "image/png", raw)
-            if op == "report":
-                if not service.assessor(s, actor):
-                    raise Forbidden("没有评测权限")
-                return self._json(store.report(pid, body["id"]))
-            if op == "preview":
-                service.doc_allowed(s, actor, body["ref"])
-                return self._json(
-                    files.preview(
-                        store,
-                        s,
-                        body["ref"],
-                        body.get("sheet", ""),
-                        body.get("start", 1),
-                        body.get("left", 1),
-                        body.get("query", ""),
-                    )
-                )
-            if op == "suggest":
-                return self._json(service.suggestions(store, s, body["ref"], body["sheet"], int(body["row"])))
-        self._json({"error": "没有这个操作"}, 404)
+        result = commands.project(
+            store, actor, pid, op, body, write=write,
+            reauthorize=lambda: self._actor(store.projects()), render_local=self.server.render_local,
+        )
+        if isinstance(result, commands.Download):
+            return self._send(200, result.mime, result.data, result.filename)
+        if result is None:
+            return self._json({"error": "没有这个操作"}, 404)
+        return self._json(result)
 
     def do_GET(self):
         try:
@@ -288,6 +255,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._route()
         except (TimeoutError, BrokenPipeError, ConnectionResetError):
             pass
+        except NotSignedIn as e:
+            self._json({"error": str(e)}, 401)
         except Forbidden as e:
             self._json({"error": str(e)}, 403)
         except Conflict as e:

@@ -1,0 +1,181 @@
+.h-elapsed { display:block; font-size:12.5px; font-variant-numeric:tabular-nums; color:#335da8; line-height:1.6 }
+.chat-side .compose .h-elapsed { padding-top:4px; color:#335da8 }
+#progress span:has(.h-elapsed) { max-width:90vw; flex-wrap:wrap }
+.h-entry { text-decoration:none; white-space:nowrap }
+.quick-tools .btn.h-entry { color:white; background:var(--primary); border-color:var(--primary) }
+.h-workspace { padding:0 24px 22px; height:calc(100dvh - 70px); min-height:540px; display:flex; flex-direction:column; color:var(--ink) }
+.h-workspace :is(button,a):focus-visible,.hr-panel :is(button,textarea):focus-visible { outline:3px solid #80a7ff; outline-offset:2px }
+.h-title,.h-title>div,.h-chatbar,.h-tools,.h-assistant,.h-version,.h-version b,.h-suggestions,.h-quick button,.h-tabs,.h-tabs button,.h-deckbar,.h-paging,.h-origin,.h-case,.h-history button,.hr-toolbar,.hr-caption,.hr-foot,.h-accept { display:flex; align-items:center; gap:10px }
+.h-title { min-height:76px; justify-content:space-between }
+.h-title h1 { font-size:21px; line-height:1.4; margin:0; max-width:58vw; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.h-title small,.h-workspace small { color:#61728e; font-size:12px }
+.h-layout { flex:1; min-height:0; display:grid; grid-template-columns:clamp(375px,31vw,490px) minmax(0,1fr); gap:18px }
+.h-canvas,.h-chat { display:flex; flex-direction:column; background:white; border-radius:16px; border:1px solid #dce4ef; overflow:hidden; min-width:0; box-shadow:0 2px 5px #14223c05 }
+.h-chatbar,.h-tabs { height:62px; flex:none; padding:0 20px; border-bottom:1px solid #e5ebf3; gap:8px }
+.h-chatbar b { display:flex; align-items:center; gap:8px; font-size:16px; margin-right:auto }
+.h-stream,.h-content { flex:1; overflow:auto; min-height:0; scrollbar-gutter:stable; overscroll-behavior:contain }
+.h-stream { padding:24px 14px 18px 20px; font-size:14px; line-height:1.8; overflow-wrap:anywhere }
+.h-assistant,.h-turn>b { font-size:14px; color:#2047a6; font-weight:650 }
+.h-assistant>span { border-radius:11px; display:grid; place-items:center; color:white; background:linear-gradient(145deg,#3d75f1,#4d4ec6); width:34px; height:34px }
+.h-stream p { margin:12px 0; color:#314869 }
+.h-stream p.h-info { color:#657693; font-size:13px }
+.h-turn { margin:22px 0 8px; color:#213550 }
+.h-turn>div:first-of-type { white-space:pre-wrap }
+.h-turn>b { display:flex; align-items:center; gap:6px; margin-bottom:6px }
+.h-mine { display:flex; justify-content:flex-end }
+.h-mine>div { max-width:92%; padding:11px 15px; border-radius:15px 15px 4px 15px; background:#edf3ff; color:#17396f }
+.h-version,.h-suggestions { width:100%; margin-top:12px; padding:12px; border:1px solid #dbe4f1; border-radius:11px; justify-content:space-between }
+.h-version { font-size:13px }
+.h-suggestions { color:#174bb7; background:#f5f8ff; font-weight:550; border-color:#cfddfb; justify-content:start }
+.h-suggestions .icon:last-child { margin-left:auto }
+.h-suggestions:hover { background:#eaf1ff }
+.h-compose,.h-locked { flex:none; padding:12px 16px 15px; color:#506783 }
+.h-textbox { border:1px solid #cbd8ec; border-radius:14px; padding:10px; box-shadow:0 2px 6px #14326c08 }
+.h-textbox:focus-within { border-color:#507fe3; box-shadow:0 0 0 3px #eef4ff }
+.h-textbox textarea,.h-textbox textarea:focus,.h-textbox textarea:focus-visible { min-height:76px; max-height:180px; display:block; background:none; resize:none; width:100%; padding:4px; border:0; font:inherit; line-height:1.65; box-shadow:none; outline:none }
+.h-compose>small { display:block; margin-top:9px; font-size:11.5px; text-align:center }
+.h-plus,.h-send { display:inline-flex; align-items:center; justify-content:center; border:none; gap:4px; border-radius:8px; color:#37527b; font-size:13px; background:#f1f5fb; padding:7px 10px }
+.h-plus:hover { background:#e9effc }
+.h-tools .push,.h-tabs .push,.h-deckbar .push { flex:1 }
+.h-send { background:#2758d5; border-radius:10px; width:35px; height:35px; padding:0; color:white }
+.h-send:hover { background:#123fb2 }
+.h-selected:empty { display:none }
+.h-chips { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px; max-height:90px; overflow:auto }
+.h-chips>span { display:flex; align-items:center; gap:5px; padding:4px 7px; background:#eff5fc; border:1px solid #e0e8f6; font-size:12px; border-radius:8px; max-width:100% }
+.h-chips span span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.h-chips .ib { width:18px;height:18px }
+.h-tabs { background:#fff; gap:18px }
+.h-tabs button[aria-pressed] { height:100%; font-weight:550; padding:0 3px; background:none; border:0; border-bottom:3px solid transparent; color:#566b88; border-radius:0; white-space:nowrap; gap:6px }
+.h-tabs button[aria-pressed=true] { border-bottom-color:#2958d5; color:#2151c9 }
+.h-tabs em { background:#e8efff; font-style:normal; font-size:12px; color:#2559c8; padding:1px 7px; border-radius:12px }
+.h-welcome,.hr-empty { min-height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:28px; text-align:center }
+.h-welcome { max-width:720px; margin:auto }
+.h-sample { display:grid;position:relative;place-items:center; margin-bottom:22px; background:#eaf1ff;color:#275bd6;width:62px; height:62px; border-radius:20px }
+.h-sample span { position:absolute;right:-6px;top:-3px;background:#305de1; color:white; border:3px solid #fff; border-radius:10px; display:grid; place-items:center; padding:4px }
+.h-welcome h2 { margin:0 0 10px; font-size:24px; font-weight:650; line-height:1.35 }
+.h-welcome p,.hr-empty p { margin:0; color:#64758d; line-height:1.7; }
+.h-quick { display:grid; gap:10px; width:min(100%,485px); margin-top:27px; }
+.h-quick button,.h-history button { width:100%; background:white; border-radius:12px; border:1px solid #dfe7f2; padding:15px 17px; font:inherit; color:#142c4c; text-align:left; gap:14px }
+.h-quick button:hover,.h-history button:hover { background:#f6f9ff; border-color:#b8cdf6 }
+.h-quick button>.icon:first-child,.h-history .icon { color:#3260c4; flex:none }
+.h-quick button>.icon:last-child { color:#8a9bb6; margin-left:auto }
+.h-quick small,.h-history small { display:block; margin-top:3px; color:#62738e }
+.h-history { display:grid; gap:10px }
+.h-history span { flex:1; overflow-wrap:anywhere }
+.h-deck,.h-evidence,.hr-panel { padding:20px 24px; max-width:1140px; margin:auto; font-size:14px; line-height:1.65; color:#253855; overflow-wrap:anywhere }
+.h-deckbar { min-height:36px; margin-bottom:14px }
+.h-deckbar b { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.h-artwork { background:white; border:1px solid #dfe7f1; border-radius:8px; overflow:hidden; box-shadow:0 4px 14px #142e5210 }
+.h-artwork .art { display:block; width:100%; height:auto; aspect-ratio:16/9 }
+.h-paging { justify-content:center; padding:10px 0; color:#536784; font-size:13px }
+.h-origin { color:#5e7392; font-size:13px; border-top:1px solid #e5ebf2; padding:14px 0 }
+.h-origin span { flex:1 }
+.h-compare,.hr-change,.hr-record,.hr-inbox { padding:17px 19px; border:1px solid #dbe4ef; border-radius:12px; background:white; margin-top:14px }
+.h-compare del,.h-compare strong { display:block; padding:4px 12px; margin:6px 0; border-radius:5px }
+.h-compare del { background:#fff2ef; color:#99452e }
+.h-compare strong { background:#eaf8f3; color:#04775e }
+.h-accept,.hr-foot,.hr-toolbar { justify-content:space-between }
+.h-accept { padding:12px 16px; border-radius:10px; margin-bottom:16px; background:#edf4ff; border:1px solid #d5e4fe }
+.h-accept small { display:block }
+.h-accept button { flex:none }
+.h-scope { display:block; width:100%; border:1px solid #cbd8ec; border-radius:10px; padding:8px 12px; margin-bottom:7px; font-size:13px; color:#214067 }
+.h-title>div:first-child { min-width:0 }
+.h-title>div:first-child :is(.pill,small) { flex:none }
+.h-title .actions { flex:none }
+.h-fact { padding:12px 0; border-bottom:1px solid #e6edf5; line-height:1.65 }
+.h-fact small { display:block; margin-top:4px }
+.hr-panel { max-width:850px }
+.hr-note,.hr-warn { padding:9px 14px; border-radius:9px; background:#f1f5ff; margin:10px 0 }
+.hr-warn { color:#8c431c; background:#fff3db }
+.hr-empty { gap:10px; min-height:230px; color:#587299 }
+.hr-caption { margin-bottom:12px }
+.hr-before { padding:9px 13px; margin-bottom:12px; color:#65738a; border-radius:8px; background:#f5f7fb }
+.hr-words b,.hr-test b { color:#566786; font-size:12.5px; margin-right:9px }
+.hr-words p,.hr-record p,.hr-test,.hr-reason { margin:4px 0 9px;white-space:pre-wrap; line-height:1.65 }
+.hr-record .pill { margin-right:8px }
+.hr-words label { display:block }
+.hr-words textarea { display:block; padding:10px 12px; margin:4px 0 8px; border-radius:9px; font:inherit; width:100%; color:#143b73; background:#f7fbff; border:1px solid #b1cbef; min-height:82px; resize:vertical }
+.hr-words textarea:focus { border-color:#5081d1 }
+.hr-words textarea { field-sizing:content; max-height:330px }
+.hr-confirm { position:sticky; bottom:0; padding:14px 4px; background:white; border-top:1px solid #e1e8f3; z-index:1 }
+.hr-reason,.hr-test,.hr-change details,.hr-foot,.hr-confirm { font-size:13px }
+.hr-change details { color:#50688d }
+.hr-change blockquote { margin:8px 0; padding:7px 12px; white-space:pre-wrap; border-left:3px solid #bfceed; background:#f3f7ff }
+.hr-foot { border-top:1px solid #e2e9f2; margin-top:14px; padding-top:10px }
+.hr-confirm { margin-top:18px; display:flex; align-items:center; flex-wrap:wrap; gap:12px }
+.hr-confirm label,.hr-foot label { display:flex; gap:8px; align-items:center; cursor:pointer }
+.hr-confirm input,.hr-foot input { width:16px; height:16px; flex:none; accent-color:#2658d6 }
+.hr-confirm small { color:#6d7c96; flex-basis:100% }
+.hr-toolbar>b { font-size:16px }
+.hr-inbox>small { display:block; margin-bottom:10px; color:#687894 }
+.hr-project-button { display:flex; justify-content:center; flex:none; margin:8px 12px; }
+.hr-project-button .btn { max-width:100%; color:#2455bb;background:#f3f7ff; font-size:13px }
+#modal.hr-dialog { width:min(780px,90vw) }
+#modal.hr-dialog .modal-body { padding:0 0 14px }
+@media(max-width:1230px) {
+ .h-workspace { padding:0 14px 14px }
+ .h-layout { grid-template-columns:345px minmax(0,1fr); gap:12px }
+ .h-tabs { gap:12px; padding:0 14px }
+ .h-chatbar { padding:0 15px }
+ .h-title h1 { max-width:42vw; font-size:19px }
+ .h-title .actions { flex-shrink:0 }
+ .h-quick button { padding:12px }
+ .h-title small { max-width:165px }
+ .h-quick { margin-top:18px }
+ .h-title { min-height:68px }
+ .h-compose>small { font-size:11px }
+}
+
+
+/* The left pane retains the whole private conversation. Only approved notes leave it. */
+.h-interview .h-layout { grid-template-columns:minmax(390px, .95fr) minmax(0, 1.05fr) }
+.h-interview .h-title h1 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:52vw }
+.h-interview .h-stream { padding:22px 28px 18px; font-size:15px }
+.h-interview .h-stream>p:first-of-type { color:#657693; font-size:13px; border-bottom:1px solid #ebeff6; padding-bottom:16px }
+.h-interview .h-turn:not(.h-mine)>div { max-width:42em }
+.h-interview .h-locked { border-top:1px solid #ebeff6; font-size:14px; line-height:1.7 }
+.h-interview .h-locked p { margin:2px 0 10px }
+.di-next { display:flex; gap:7px; flex-wrap:wrap }
+.h-trial { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 16px; background:#f4f7ff; border-bottom:1px solid #e2eaff }
+.h-trial>div { min-width:0 }
+.h-trial b,.h-trial small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.h-trial b { font-size:14px; color:#24479e; margin-bottom:4px }
+.h-trial button { flex:none }
+.di-links { margin:12px 0 16px }
+.di-links a { text-decoration:none }
+.di-topic,.di-summary,.di-list,.di-saved,.di-none { color:#324863; font-size:14px; line-height:1.75; overflow-wrap:anywhere }
+.di-topic,.di-summary { max-width:820px; padding:26px 28px; margin:auto }
+.di-topic .di-eyebrow,.di-action>b,.di-saved>b { display:flex; align-items:center; gap:8px; color:#193a74 }
+.di-eyebrow { font-size:13px; font-weight:600 }
+.di-topic h2 { margin:6px 0; color:#132c51; font-size:22px; line-height:1.5 }
+.di-topic h3,.di-summary h3,.di-list h3 { font-size:15px; margin:20px 0 8px; color:#1b3150 }
+.di-topic p,.di-list p,.di-saved p,.di-summary p { margin:5px 0; white-space:pre-wrap }
+.di-saved,.di-issue,.di-action,.di-list article { padding:13px 17px; margin-top:10px; border:1px solid #dfe7f2; border-radius:11px }
+.di-issue { background:#fff8ec; border-color:#f7e3bd; color:#895216; margin:16px 0 }
+.di-action.current { background:#f4f8ff; border-color:#b6cdfb }
+.di-action.current .pill { margin-left:auto; flex:none }
+.di-action>b>.icon { color:#3060c9; flex:none }
+.di-action small,.di-issue small { display:block; margin:4px 0 1px }
+.di-related { margin-top:20px; border-top:1px solid #e6ebf3; padding-top:12px }
+.di-related p { display:flex; gap:14px }
+.di-related b { color:#587090; flex:none }
+.di-topic details { margin-top:15px; font-size:13px; color:#536986; padding-top:12px }
+.di-topic summary { cursor:pointer; color:#325daa; font-weight:600 }
+.di-saved { margin:18px 22px 0; background:#effaf6; color:#215e52; border-color:#cfece3 }
+.di-saved>b { color:#15725b }
+.di-summary form { display:grid; gap:12px; padding-bottom:20px; border-bottom:1px solid #dee7f1 }
+.di-summary form .field { margin:0 }
+.di-summary form .field span { font-size:16px; font-weight:650; color:#173762 }
+.di-summary form textarea { background:#f7fbff; padding:12px; line-height:1.7; min-height:120px; max-height:360px; field-sizing:content }
+.di-summary form p,.di-start small { font-size:13px; line-height:1.7; color:#576c8a }
+.di-summary form .btn { justify-self:start }
+.di-list { display:grid; justify-items:start; gap:8px }
+.di-list article { width:100%; margin:0 }
+.di-list .btn { max-width:100%; white-space:normal; height:auto; min-height:34px; text-align:left }
+.di-start .di-list { margin-top:15px; border-top:1px solid #e4eaf4; padding-top:14px }
+.di-none { padding:12px 24px }
+@media(max-width:1150px) {
+ .di-summary,.di-topic,.h-interview .h-stream { padding:18px }
+ .h-interview .h-tabs { padding:0 12px; gap:4px }
+ .h-interview .h-title h1 { max-width:40vw }
+}

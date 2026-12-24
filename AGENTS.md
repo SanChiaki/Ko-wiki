@@ -8,6 +8,13 @@
 
 ## 开发和评审
 
+先读 [Agent、工作区与 Studio 的边界](docs/architecture.md)。提交前在仓库根目录运行 `python3 -IB ci/check.py`，首次运行按文档安装浏览器依赖。
+
+- 业务能力要有脱离 Studio 的调用路径。先实现独立调用与测试，再接入网页。Agent 负责学习与执行，评测器负责独立验收，工作区负责权限、版本和持久化。
+- Studio 负责交互、展示、会话和请求转发。模型提示、工具决策、结果推导、文件生成、自动补答和评分逻辑都要留在可独立调用的模块。构建向导和工作台共用同一份结果。
+- 新增 Agent 运行或评测行为时，补齐双入口对照和失败测试。页面改进要能通过桌面浏览器真实操作。模型不可用时保留已确认版本，明确显示失败。
+- 评审检查规则本身的变更时，检查对应的越界反例。禁止为单个示例、站点或验收答案增加分支，禁止为通过测试删减检查或自动采纳模拟访谈。
+
 - 在仓库根目录运行 `python3 -m unittest discover -s kowiki/tests`。示例、文档和公开测试只使用合成资料。
 - 对 `kowiki/AGENTS.md`、`kowiki/protocols/` 及 Wiki 应用的对应规则、协议和标准模板的更新要经过人工审批。标准模板现在位于 `kowiki/wiki/template/schema/ontology.yaml`。更改其内容时增加版本号，并同步 `kowiki/tests/fixtures/mini/schema/ontology.yaml`。
 - 不得把用户的实际项目、模型日志、原始对照或私有路径提交到本仓库。

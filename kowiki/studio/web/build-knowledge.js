@@ -2,6 +2,7 @@ import { pinText } from './version-summary.js';
 import { delivery } from './build-delivery.js';
 import { U } from './ui.js';
 import { mountGraph, toGraph } from './build-graph.js';
+import { startDora } from './harness.js';
 import {
   B,
   $,
@@ -29,8 +30,7 @@ import {
   check,
   modal,
   space,
-  expert,
-  reviewer,
+  canEdit,
   mine,
   who,
   hints,
@@ -56,11 +56,14 @@ const names = {
   option: 'swap',
 };
 const tint = (k) => ({ decision: 'violet', function: 'green', option: 'amber' })[k] || 'blue';
-const cardTable = () => Object.values(space().items);
+const forExperts = (k) => !['function', 'option'].includes(k);
+const cardTable = () => Object.values(space().items).filter(r => forExperts(r.kind)).map((r) =>
+  r.wording ? { ...r, title: r.wording.title || '待补充名称', body: r.wording.description } : r
+);
 const objects = () => cardTable().filter((x) => ['object', 'decision'].includes(x.kind));
 const targets = () => objects().map((x) => [x.key, x.kind === 'decision' ? '决策 · ' + x.title : x.title]);
 const objectName = (key) => finder(key)?.title || key || '没有关联对象';
-const kinds = () => Object.keys(names);
+const kinds = () => Object.keys(names).filter(forExperts);
 const choiceText = (r) => r.options?.find(([v]) => v === r.value)?.[1] || r.value;
 const relations = (r) => cardTable().filter((x) => x.target === r.key || x.start === r.key);
 const pending = () => Object.values(space().changes).filter((r) => r.status === 'pending');
@@ -79,7 +82,7 @@ const hintStatus = (h) =>
     ? '待核对'
     : { link: '已有定义', adopt: '已合入', pending: '待复核', skip: '仅留证据' }[h.resolution.type];
 const tabList = () => [
-  ['hints', '学习候选', space().gates.pending],
+  ...(space().mode === 'grow' && !hints().length ? [] : [['hints', '学习候选', space().gates.pending]]),
   ['definition', '业务定义', cardTable().length],
   ...(space().publication ? [['delivery', '交付定义', space().publication.confirmed ? 0 : 1]] : []),
   [
@@ -103,7 +106,7 @@ function candidates() {
   const selected = items.find((h) => h.id === B.focus) || items[0];
   if (!selected) return empty('暂无候选', '请先学习一组资料。', 'book');
   const resolved = selected.resolution,
-    can = expert() && (!resolved || ['skip', 'link'].includes(resolved.type));
+    can = canEdit() && (!resolved || ['skip', 'link'].includes(resolved.type));
   const conflict = space().conflicts.find((c) => c.ids.includes(selected.id));
   const doc = space().docs[selected.evidence[0].doc];
   const text =
@@ -129,6 +132,13 @@ function candidates() {
  </div></div>`;
 }
 function detail(r, mini = false) {
+  if (r.wording) {
+    const text = r.wording;
+    return `<div class="card-detail">${pill(kindName(r.kind), tint(r.kind))}<h3>${e(text.title || '待补充名称')}</h3>
+    <p class="prose">${e(text.description || '待补充业务说明')}</p>
+    ${text.needsWording && text.description ? '<small>处置说明待核实</small>' : ''}
+    ${text.outputs?.length ? `<small>影响的内容　${e(text.outputs.join('、'))}</small>` : ''}</div>`;
+  }
   const desc = ['relation', 'dependency'].includes(r.kind)
     ? objectName(r.start) +
       ' → ' +
@@ -167,10 +177,10 @@ function cardFocus(row) {
   return `<div class="focus-card">${detail(row)}
  ${issue && !issue.why ? notice('原始资料 ' + issue.doc + ' 已撤下，需复核影响。', 'amber') + small('k-impact', '记录复核', row.id) : ''}
  <div class="actions">
- ${pendingChange ? primary('k-review', '复核这项修改', pendingChange.id, 'eye') : expert() ? primary('k-edit', row.kind === 'option' ? '调整计算方式' : '提出修改', row.id, 'edit') : ''}
+ ${pendingChange ? primary('k-review', '复核这项修改', pendingChange.id, 'eye') : canEdit() ? primary('k-edit', row.kind === 'option' ? '调整计算方式' : '提出修改', row.id, 'edit') : ''}
  ${!['option', 'guidance'].includes(row.kind) ? link('map-show', '在图谱中定位', row.id, 'graph') : ''}
  ${row.kind === 'decision' ? link('map-flow', '查看决策流', row.key, 'flow') : ''}
- ${expert() && row.kind === 'decision' ? btn('dora', '发起 DORA 访谈', 'interview', '', row.key) : ''}${who(row.id)}</div>
+ ${canEdit() && row.kind === 'decision' ? btn('dora', '发起 DORA 访谈', 'interview', '', row.key) : ''}${who(row.id)}</div>
  ${mates.length ? `<h4>相关定义 · ${mates.length}</h4><div class="chips">${mates.map((m) => small('k-item', m.title, m.id, names[m.kind])).join('')}</div>` : ''}
  ${sources.length ? `<h4>采用的证据</h4>${sources.map((h) => link('k-hint', cut(h.title, 42), h.id, 'book')).join('')}` : ''}</div>`;
 }
@@ -197,7 +207,7 @@ function definitions() {
   ]);
   return `<div class="toolbar"><label class="search">${ic('search')}<input id="query" type="search" placeholder="查找定义或属性" aria-label="查找定义或属性" value="${e(B.query)}"></label>
  <select name="filter" aria-label="定义分类">${opts([['all', '全部定义'], ...filter], B.listFilter)}</select>
- ${expert() ? btn('k-new', '新增定义', 'add') + btn('dora', 'DORA 访谈', 'interview') : ''}</div>
+ ${canEdit() ? btn('k-new', '新增定义', 'add') + btn('dora', 'DORA 访谈', 'interview') : ''}</div>
  <div id="def-list">${browserBody()}</div>`;
 }
 function openInterviews() {
@@ -206,7 +216,7 @@ function openInterviews() {
     .map((r) => {
       const count = ['D', 'O', 'R', 'A'].filter((k) => r.responses[k]?.text).length;
       const actions =
-        who(r.id, '请同事补充') + (expert() ? small('resume-dora', '继续访谈', r.id, 'interview') : '');
+        who(r.id, '请同事补充') + (canEdit() ? small('resume-dora', '继续访谈', r.id, 'interview') : '');
       return line(
         'interview',
         r.responses.title?.text || r.subject,
@@ -234,9 +244,7 @@ function reviewRows() {
           ) +
             link(
               'k-review',
-              c.status === 'pending' && c.by !== mine() && !c.interview?.contributors?.includes(mine())
-                ? '复核'
-                : '查看',
+              c.status === 'pending' ? '复核' : '查看',
               c.id
             ),
           tint(c.after.kind)
@@ -248,19 +256,23 @@ function reviewRows() {
 function definitionTools(modes = '') {
   const s = space(),
     step = s.gates.steps[2];
+  if (step.view === 'preview')
+    return `<div class="definition-tools">${modes}${pill((s.growth?.waiting?.length ? '待访谈' : '待生成') + (s.runtime && canEdit() ? ' · 可修订说明' : ' · 只读预览'), 'blue')}<div class="push"></div>
+      ${s.runtime && s.gates.changes ? small('preview-reviews', '待复核 ' + s.gates.changes, '', 'eye') : ''}
+      ${small('step', s.growth?.waiting?.length ? '访谈待办' : '回到作业', 1, 'chat')}</div>`;
   const drafts = Object.values(s.sessions || {}).filter((r) => r.status === 'open').length;
   const archive = modes && U.s.archived;
   const sign = archive
     ? primary('map-current', '返回本版', U.gSelected, 'back')
     : step.done
-      ? primary('step', s.status === 'draft' ? '继续试做' : '查看试做', 3, 'arrow')
-      : s.gates.confirmable && expert()
+      ? ''
+      : s.gates.confirmable && canEdit()
         ? primary('k-confirm', '确认本版', '', 'check')
         : s.gates.pending && modes
           ? primary('k-tab', '核对候选 · ' + s.gates.pending, 'hints', 'book')
           : drafts || pending().length
             ? primary('k-tab', '查看待办 · ' + (drafts + pending().length), 'changes', 'eye')
-            : s.publication && !s.publication.confirmed && B.tab !== 'delivery' && expert()
+            : s.publication && !s.publication.confirmed && B.tab !== 'delivery' && canEdit()
               ? primary('k-tab', '核对交付', 'delivery', 'ppt')
               : small('map-todo', '确认条件', '', 'check');
   const subnav = tabList()
@@ -270,11 +282,11 @@ function definitionTools(modes = '') {
     )
     .join('');
   return `<div class="definition-tools">
-   ${modes || btn('map-show', '本体图谱', 'graph', 'slim')}${s.mode === 'grow' ? small('step', '学习记录', 1, 'book') : ''}
+   ${modes || btn('map-show', '本体图谱', 'graph', 'slim')}
    <div class="subnav">${subnav}</div>
    <div class="push"></div>
    <div class="map-actions">
-    ${archive ? pill('旧版试做 · v' + U.s.version + ' · 只读', 'amber') : `${modes && expert() ? ico('map-add', 'add', '新增定义') : ''}${step.done ? (s.mode === 'grow' ? pill('学习候选', 'blue') : pill('已确认', 'green')) : ''}${ico('map-todo', 'guide', '本体核对清单')}`}
+    ${archive ? pill('旧版试做 · v' + U.s.version + ' · 只读', 'amber') : `${modes && canEdit() ? ico('map-add', 'add', '新增定义') : ''}${step.done ? (s.mode === 'grow' ? pill('学习候选', 'blue') : pill('已确认', 'green')) : ''}${ico('map-todo', 'guide', '本体核对清单')}`}
     ${sign}
    </div></div>`;
 }
@@ -303,7 +315,7 @@ function mapTodo() {
             small('k-tab', '核对交付', 'delivery')
           )
         : '') +
-      line('book', '学习候选', s.gates.pending + ' 条待核对', small('k-tab', '查阅', 'hints')) +
+      (s.mode !== 'grow' || hints().length ? line('book', '学习候选', s.gates.pending + ' 条待核对', small('k-tab', '查阅', 'hints')) : '') +
       line(
         'graph',
         '定义与来源',
@@ -321,10 +333,10 @@ function mapTodo() {
         .join('') +
       openInterviews() +
       line('eye', '待复核的修改', s.gates.changes + ' 项', small('k-tab', '查看修改', 'changes')) +
-      (s.selectable && expert() && (B.index.offerings.length > 1 || publishedSets())
+      (s.selectable && canEdit() && (B.index.offerings.length > 1 || publishedSets())
         ? link('reselect', '重选交付组件')
         : '') +
-      (expert() && !r.done && s.gates.confirmable ? primary('k-confirm', '确认本版', '', 'check') : '')
+      (canEdit() && !r.done && s.gates.confirmable ? primary('k-confirm', '确认本版', '', 'check') : '')
   );
 }
 function afterChange() {
@@ -372,8 +384,8 @@ export function knowledge() {
     return notice('请先用历史交付完成一次试做。') + primary('step', '学习与试做', 1);
   if (!s.connector)
     return `<section class="card pad">${title('学习得到 ' + hints().length + ' 条候选', '先选用已接入的取数、计算和交付组件。系统会把组件自带定义与本次学习候选分开展示。')}
- ${B.index.offerings.map((a) => line('stack', a.label + ' · v' + a.version, a.description, expert() ? primary('connect', '选择组件', a.id, 'add') : '')).join('') || notice('宿主尚未注册可用的交付组件，请联系部署人员。', 'amber')}
- ${expert() && publishedSets() ? `<h4>复用已发布 Agent 的本体</h4>${publishedSets()}` : ''}
+ ${B.index.offerings.map((a) => line('stack', a.label + ' · v' + a.version, a.description, canEdit() ? primary('connect', '选择组件', a.id, 'add') : '')).join('') || notice('宿主尚未注册可用的交付组件，请联系部署人员。', 'amber')}
+ ${canEdit() && publishedSets() ? `<h4>复用已发布 Agent 的本体</h4>${publishedSets()}` : ''}
  <h4>来自资料的候选</h4>${hints()
    .map((h) => line(names[h.kind], h.title, cut(h.body, 95), pill(kindName(h.kind), tint(h.kind))))
    .join('')}</section>`;
@@ -488,7 +500,9 @@ function fields(kind, r = {}) {
           ''
         )
       : '') +
-    (isObj || kind === 'guidance' ? '' : endpoints('target', target, r.target)) +
+    (isObj || kind === 'guidance' ? '' : kind === 'action' && r.target && !r.id
+      ? hidden('target', r.target) + `<small>所属决策　${e(objectName(r.target))}</small>`
+      : endpoints('target', target, r.target)) +
     area(
       'body',
       l,
@@ -510,21 +524,33 @@ function fields(kind, r = {}) {
         `<div class="headrow"><h3>${kind === 'decision' ? '结果字段' : '属性'}</h3>${small('prop-add', kind === 'decision' ? '增加结果字段' : '增加属性', '', 'add')}</div><div id="prop-list">${(r.properties || []).map(propRow).join('')}</div><small>锁图标表示交付组件已绑定该字段的类型与单位。</small>`
       : '') +
     (kind === 'action' && !r.key ? input('output', '动作产出', '', '本次产生的结果名称') : '') +
-    (['function', 'action'].includes(kind)
-      ? notice('这里只提交定义。文本可供模型参考，实际执行由已登记的实现负责。', 'amber')
-      : '')
+    (kind === 'function' ? notice('定义需要经过验证后才能使用。', 'amber') : '')
   );
 }
-function edit({ item, hint, issue, kind } = {}) {
+function editWording(r, issue) {
+  const action = r.kind === 'action', v = r.wording;
+  modal(
+    action ? '修改动作说明' : '修改决策说明',
+    form('edit', hidden('key', r.id) + hidden('editAs', 'wording') +
+      input('title', action ? '动作名称' : '决策名称', v.title, '用业务中的说法', 'required maxlength="180"') +
+      (v.needsWording ? notice('旧说明中含有技术表达。本次提交将替换说明，原始版本会保留。', 'amber') : '') +
+      area('body', action ? '什么时候做，做什么' : '需要作出什么判断', v.description,
+        '用自己的话说明条件、行动和例外。', 5, 'required maxlength="5200"') +
+      (v.outputs?.length ? `<p class="act-impact">影响的内容　${e(v.outputs.join('、'))}</p>` : '') +
+      relatedIssue(issue) + area('why', '修改依据', '', '说明依据或举一个实际例子。', 2, 'required maxlength="1200"') +
+      '<small>复核后生效。关联对象和已有计算保持不变。</small>', '提交复核'), 'small-dialog');
+}
+function edit({ item, hint, issue, kind, target } = {}) {
   const r = space().items[item],
     h = hintBy(hint);
+  if (r?.wording) return editWording(r, issue);
   kind = r?.kind || kind || h?.kind || 'object';
-  const seed = r || { title: h?.title, body: h?.body, functionKind: h?.functionKind };
+  const seed = r || { target, title: h?.title, body: h?.body, functionKind: h?.functionKind };
   const selectType = r
     ? hidden('kind', kind)
-    : select('kind', '定义类别', Object.entries(B.index.types), kind);
+    : target ? hidden('kind', 'action') : select('kind', '定义类别', Object.entries(B.index.types).filter(([k]) => forExperts(k)), kind);
   modal(
-    r ? '修改' + kindName(kind) : '提炼为可复用定义',
+    r ? '修改' + kindName(kind) : target ? '补充动作' : '提炼为可复用定义',
     form(
       'edit',
       hidden('key', item || '') +
@@ -541,7 +567,7 @@ function edit({ item, hint, issue, kind } = {}) {
           2,
           'required maxlength="1200"'
         ),
-      '提交给同事复核',
+      '提交复核',
       btn('close', '取消')
     ),
     'wide-dialog'
@@ -576,8 +602,7 @@ function linkCandidate(key) {
 function review(key) {
   const c = space().changes[key],
     isMe = c.by === mine(),
-    participated = c.interview?.contributors?.includes(mine()),
-    open = c.status === 'pending' && (expert() || reviewer()) && (isMe || !participated);
+    open = c.status === 'pending' && canEdit();
   const h = hintBy(c.hint),
     issue = space().issues[c.issue];
   const changed = `<div class="compare"><div><small>修改前</small>${c.before ? detail(c.before, true) : '<p>本版尚未定义</p>'}</div><div><small>提交内容</small>${detail(c.after, true)}</div></div>`;
@@ -591,10 +616,12 @@ function review(key) {
     ? form(
         'review',
         hidden('key', key) +
-          area('why', isMe ? '撤回原因' : '复核意见', '', '请核对证据、口径、例外与影响。', 2) +
-          hidden('outcome', isMe ? 'cancel' : 'merge'),
-        isMe ? '撤回待复核修改' : '复核并合入',
-        isMe ? '' : '<button type="submit" value="return" class="btn warn">退回修改</button>'
+          area('why', '处理说明', '', '请核对证据、口径、例外与影响。', 2) +
+          hidden('outcome', 'merge'),
+        '复核并合入',
+        isMe
+          ? '<button type="submit" value="cancel" class="btn">撤回修改</button>'
+          : '<button type="submit" value="return" class="btn warn">退回修改</button>'
       )
     : '';
   modal(
@@ -611,8 +638,7 @@ function review(key) {
          .join('')}</details>`
      : ''
  }
- ${!isMe && participated ? notice('你参与了这次访谈的答复，请由其他同事复核。', 'amber') : ''}
- ${open && isMe ? notice('已交给其他人复核。你可以撤回，也可处理同事在其他条目上的修改。') : ''}${reviewers + button}`,
+ ${open && isMe ? notice('这是你提交的修改。请核对依据后合入，也可以撤回或请其他开发者复核。') : ''}${reviewers + button}`,
     'wide-dialog'
   );
 }
@@ -640,6 +666,7 @@ function dora(target = '', issue = '', session = '') {
   const responses = record?.responses || {};
   const decisions = objects().filter((o) => o.kind === 'decision');
   if (!decisions.length) return edit({ kind: 'decision' });
+  if (!record && space().runtime) return startDora(decisions.find(o => o.key === target)?.id || '', issue);
   if (!decisions.some((o) => o.key === target)) target = decisions[0].key;
   const problem = space().issues[issue];
   const rs = [
@@ -667,9 +694,9 @@ function dora(target = '', issue = '', session = '') {
         `<div id="dora-map">${doraHints(target)}</div>` +
         input(
           'title',
-          '函数名称',
+          '经验主题',
           responses.title?.text,
-          '例如，核对电源线利旧范围',
+          '例如，核对这项判断的适用范围',
           'required maxlength="110"'
         ) +
         rs
@@ -688,7 +715,7 @@ function dora(target = '', issue = '', session = '') {
         ) +
         (record ? hidden('issue', record.issue) : relatedIssue(issue)) +
         area('why', '建议采纳的依据', responses.why?.text, '说明资料依据或经验范围，不写入原项目答案。', 2),
-      '提交函数定义供同事复核',
+      '提交访谈供复核',
       (record?.by === mine() ? btn('discard-dora', '结束访谈', '', 'warn', session) : '') +
         '<button class="btn" type="submit" formnovalidate value="draft">保存草稿</button>'
     ),
@@ -759,6 +786,7 @@ handlers({
   },
   connect: (key) => update('connect', { kind: key }, () => toGraph()),
   'map-add': () => edit({ issue: issueOnMap() }),
+  'add-action': (target) => edit({ kind: 'action', target, issue: issueOnMap() }),
   'map-todo': mapTodo,
   'k-tab': (k) => tab(k),
   'k-item': (id) => tab('definition', id),
@@ -807,12 +835,14 @@ handlers({
       { key },
       notice('答复将归档，不会生成本版函数定义。', 'amber')
     ),
+  'preview-reviews': () => modal('复核修改', reviewRows()),
   'k-review': review,
   'k-confirm': confirm,
   dora: (key) => dora(key, issueOnMap()),
 });
 forms({
   edit: async (data) => {
+    if (data.editAs === 'wording') return update('change', data, afterChange);
     data.properties = $$('.prop-edit').map((row) => ({
       key: row.dataset.key,
       label: $('[name=propLabel]', row).value,

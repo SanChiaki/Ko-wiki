@@ -6,7 +6,6 @@ import {
   ico,
   btn,
   pill,
-  badge,
   esc,
   opts,
   act,
@@ -29,14 +28,17 @@ import {
   byId,
   empty,
 } from './ui.js';
-import { editor, afterEditor, editorKey } from './editor.js';
+import { accountActions, accountForms, accountInfo, connectionError, destination, setupAccount } from './account.js';
+import { editor, afterEditor, editorKey, initialChatMode } from './editor.js';
 import { agent, afterAgent } from './agent.js';
 import { graph, afterGraph, graphKey } from './graph.js';
 import { trace, afterTrace } from './trace.js';
 import { report, afterReport } from './report.js';
 import { knowledge, dora, afterLibrary } from './knowledge.js';
+import { topicRoute } from './action-view.js';
 import { install, unload, extensionTour, extensionKey } from './extensions.js';
 import './sources.js';
+import './office.js';
 import './scenarios.js';
 
 const routes = {
@@ -49,21 +51,24 @@ const routes = {
   dora: ['访谈', 'interview', dora, afterLibrary],
 };
 const logo = `<img src="/mark.svg" class="logo" alt=""><b>Ko-wiki</b>`;
+const hasView = (key) => (key === 'dora' && U.s.agentRun) ? !!topicRoute() :
+  (key === 'report' && U.s.agentRun) || U.s.role === 'developer' || !['report', 'dora'].includes(key);
 function shell() {
   const s = U.s;
-  const link = ([k, [n, i]]) =>
+  const link = ([k, [n, i]]) => k === 'dora' && topicRoute()
+    ? `<a class="rail-link" data-dora-launch href="${esc(topicRoute())}" target="_blank" rel="noopener" title="在新窗口访谈这版 Agent">${ic(i, 21)}<span>访谈</span></a>` :
     `<a class="rail-link" href="#${k}" aria-current="${U.view === k ? 'page' : 'false'}" title="${esc(n)}">${ic(i, 21)}<span>${k === 'agent' ? 'Agent<em> 定义</em>' : esc(n)}</span></a>`;
   return `<header class="mast"><a class="brand" href="#work">${logo}<span>Studio</span></a>
  <i class="slash"></i><button class="proj" data-act="projects"><span>${esc(s.name)}</span>${s.selection.ontology?`<small class="vc-version-chip">Agent v${esc(s.selection.version)}</small>`:''}${ic('down', 15)}</button>
- ${s.demo ? pill('合成示例', 'warm') : ''}
+ ${s.selection.trialRev ? pill('试做 r' + s.selection.trialRev + ' · 未发布', 'warm') : s.demo ? pill('合成示例', 'warm') : ''}
  <div class="push"></div>
- ${U.info.builder ? `<a href="/builder.html" class="revision" title="进入 Agent 中心">${ic('cube', 16)}${U.info.role==='author'?'使用 Agent':'构建向导'}</a>` : ''}
+ ${U.info.builder ? `<a href="/builder.html" class="revision" title="进入 Agent 中心">${ic('cube', 16)}${U.info.role==='user'?'使用 Agent':'开发 Agent'}</a>` : ''}
  <button class="revision" data-act="history" title="查看修订历史">${ic('time', 16)}<span>修订 </span>r${s.rev}</button>
  <div class="mast-actions">${ico('journey', 'guide', '使用指南')}${btn('docs', '资料', 'project', 'plain')}${btn('exports', '导出', 'download', 'primary')}</div>
- <button class="profile" data-act="account" title="${esc(s.user)} · ${roleNames[s.role]}" aria-label="账户与身份">${esc(roleNames[s.role].slice(0, 1))}</button>
+ <button class="profile" data-act="account" title="${esc(s.user)} · ${roleNames[s.role]}" aria-label="账号与身份">${esc(roleNames[s.role].slice(0, 1))}</button>
  </header>
  <div class="layout"><nav aria-label="工作区" class="rail">${Object.entries(routes)
-   .filter(([key]) => key !== 'tour')
+   .filter(([key]) => key !== 'tour' && hasView(key))
    .map(link)
    .join(
      ''
@@ -71,7 +76,7 @@ function shell() {
 }
 function render() {
   if (!U.s) return;
-  if (!Object.hasOwn(routes, U.view)) {
+  if (!Object.hasOwn(routes, U.view) || !hasView(U.view)) {
     U.view = U.view === 'center' ? 'graph' : 'work';
     historyReplace(U.view);
   }
@@ -91,33 +96,21 @@ function render() {
   if (v[3]) v[3]();
 }
 U.render = render;
-function lock(message) {
+function clearWorkspace() {
   unload();
-  close();
   U.s = null;
-  $('#root').innerHTML = `<section class="entrance"><article class="card">
- <div class="brand">${logo}<span>Studio</span></div><h1>登录工作区</h1>
- <p>${esc(message || '使用管理员分配的个人凭证访问项目。')}</p>${loginForm()}
- ${U.key ? btn('logout', '清除凭证，重新连接', 'back', 'plain') : ''}</article></section>`;
+  U.info = null;
+  U.pid = '';
+  U.confirmAction = null;
+  resetView();
 }
-function loginForm() {
-  return `<form data-form="login" class="vform">${label('访问凭证', '<input type="password" name="key" required autocomplete="off" placeholder="仅保存到当前浏览器会话">')}${label('或选择本机凭证文件', '<input type="file" id="key-file" accept=".key,.txt">')}${submit('连接工作区')}</form>`;
-}
-U.changes['key-file'] = async (_v, el) => {
-  const file = el.files[0];
-  if (!file) return;
-  if (file.size > 512) {
-    toast('请选择管理员提供的凭证文件', true);
-    return;
-  }
-  el.form.elements.key.value = (await file.text()).trim();
-};
 function resetView() {
+  U.referenceScore = false;
   Object.assign(U, {
     sub: 'ppt',
     item: '',
     page: '',
-    mode: 'local',
+    mode: initialChatMode(U.s),
     trace: '',
     trPage: '',
     trFilter: '',
@@ -171,7 +164,22 @@ function resetView() {
 }
 async function boot(reset = false) {
   try {
-    U.info = await call('/api/info');
+    U.info = await accountInfo();
+    if (!U.info) return;
+    const project = destination('project');
+    if (project) {
+      if (!U.info.projects.some((item) => item.project === project)) {
+        close();
+        $('#root').innerHTML = `<section class="entrance"><article class="card">
+          <div class="brand">${logo}<span>Studio</span></div>
+          ${empty('无法打开指定项目', '项目不可用或当前账号没有访问权限。', 'lock')}
+          <div class="actions"><a class="btn primary" href="/">返回工作台</a>${btn('account', '查看账号', 'user')}</div>
+        </article></section>`;
+        return;
+      }
+      U.pid = project;
+      window.history.replaceState(null, '', location.pathname + location.hash);
+    }
     if (!U.info.projects.length) {
       if (U.info.builder) {
         location.replace('/builder.html');
@@ -181,7 +189,7 @@ async function boot(reset = false) {
       U.s = null;
       close();
       $('#root').innerHTML =
-        `<section class="entrance"><article class="card"><div class="brand">${logo}</div>${empty('当前身份没有可用项目', U.info.unavailable ? '项目需要其他应用或版本。请使用对应的企业仓和版本锁启动。' : '请创建项目，或联系管理员分配权限。', 'project')}<div class="actions">${U.info.canCreate ? btn('create', '新建项目', 'add', 'primary') : ''}${btn('logout', '切换账户')}</div></article></section>`;
+        `<section class="entrance"><article class="card"><div class="brand">${logo}</div>${empty('当前账号没有可用项目', U.info.unavailable ? '项目需要其他应用或版本。请使用对应的企业仓和版本锁启动。' : '请创建项目，或联系管理员分配权限。', 'project')}<div class="actions">${U.info.canCreate ? btn('create', '新建项目', 'add', 'primary') : ''}${btn('account', '查看账号', 'user')}</div></article></section>`;
       return;
     }
     if (!U.info.projects.some((p) => p.project === U.pid)) {
@@ -191,11 +199,13 @@ async function boot(reset = false) {
     localStorage.koProject = U.pid;
     const old = U.s;
     U.s = await call('state');
-    if (reset || old?.id !== U.pid) resetView();
+    if (reset || old?.id !== U.pid || old?.user !== U.s.user || old?.role !== U.s.role) resetView();
+    if (!U.s.model) U.mode = 'local';
     try {
       await install();
     } catch (e) {
-      lock('界面扩展加载失败，请检查宿主版本。' + e.message);
+      clearWorkspace();
+      connectionError(Error('界面扩展加载失败，请检查宿主版本。' + e.message));
       return;
     }
     if (U.s.extension.tour) routes.tour = [U.s.extension.tour, 'play', extensionTour];
@@ -205,7 +215,7 @@ async function boot(reset = false) {
       U.report = null;
       U.previous = null;
     }
-    if (U.s.role !== 'expert' && U.s.role !== 'reviewer' && !U.s.demo) {
+    if (U.s.role !== 'developer') {
       U.doc = '';
       U.entry = '';
       U.thread = '';
@@ -213,8 +223,10 @@ async function boot(reset = false) {
     close();
     render();
   } catch (e) {
+    if (e.expired) return;
     if (e.status === 403) {
-      lock(e.message);
+      clearWorkspace();
+      connectionError(e);
       return;
     }
     throw e;
@@ -225,23 +237,6 @@ export function roleButton(role) {
   return U.info.demoUser && U.s.role !== role
     ? btn('switch', '切换为演示' + roleNames[role], 'swap', '', role)
     : '';
-}
-function account() {
-  modal(
-    '账户与身份',
-    `<div class="identity"><b>${esc(U.s.user)}</b>${badge(U.s.role)}</div>
- ${
-   U.info.demoUser
-     ? `<p>演示身份用于体验不同职责。所有操作都记在示例项目中。请勿上传内部资料。</p>
- <div class="grid2 roles">${Object.entries(roleNames)
-   .filter(([r]) => r !== 'publisher')
-   .map(([r, n]) => btn('switch', n, r === U.s.role ? 'check' : 'user', r === U.s.role ? 'active' : '', r))
-   .join('')}</div>`
-     : btn('logout', '退出此账户', 'lock')
- }
- <hr><details><summary>使用个人凭证登录</summary>${loginForm()}</details>`,
-    'small'
-  );
 }
 function history() {
   modal(
@@ -258,6 +253,15 @@ function exportsMenu() {
     ['traceHtml', 'book', '血缘阅读版', '按页面查看原文与判断依据，点击字段反查影响。'],
     ['lineage', 'flow', '血缘数据', '逐项导出原文位置、依赖、版本和修改记录。'],
   ];
+  if (s.deliveryPlan?.formats) {
+    items.splice(1, 0, ['docx','file','Word 文稿','按本次交付内容组织可编辑的说明与依据。'], ['xlsx','form','Excel 工作簿','包括本次生成的明细、清单来源及待核项。']);
+    const order = s.deliveryPlan.formats;
+    items.find(([key]) => key === 'bundle')[3] = order.join('、').toUpperCase() + ' 和离线血缘说明、JSON 与证据清单 CSV。';
+    items.sort(([a], [b]) => (order.includes(a) ? order.indexOf(a) : 9) - (order.includes(b) ? order.indexOf(b) : 9));
+  }
+  if (s.agentRun && s.reviewCurrent)
+    items.push(['agentReview','score','交付评测 JSON','当前稿的成品回读、引用情况和待人工确认项。']);
+  if (s.deliveryPlan && Object.keys(s.facts).length) items.push(['formal-template','layout','套用正式模板','选择空白 PPT、Word 或 Excel，明确指定保留和填充的区域。']);
   for (const item of s.extension.exports.filter((x) => x.area === 'export'))
     items.push([item.key, 'download', item.label, item.description]);
   const risks = Object.values(s.trace).filter((t) =>
@@ -265,7 +269,7 @@ function exportsMenu() {
   ).length;
   modal(
     '导出当前修订 · r' + s.rev,
-    `${risks ? tip('有 ' + risks + ' 个要素待核、手工改写或缺依据。导出用于复核，不代表验收通过。', 'warn') : ''}<div class="action-list">${items.map(([k, i, t, d]) => `<button data-act="file" data-arg="${k}">${ic(i, 22)}<div><b>${esc(t)}</b><small>${esc(d)}</small></div>${ic('download')}</button>`).join('')}</div>`,
+    `${risks ? tip('有 ' + risks + ' 个要素待核、手工改写或缺依据。导出用于复核，不代表验收通过。', 'warn') : ''}<div class="action-list">${items.map(([k, i, t, d]) => `<button data-act="${k==='formal-template'?'office':'file'}" data-arg="${esc(k)}">${ic(i, 22)}<div><b>${esc(t)}</b><small>${esc(d)}</small></div>${ic('download')}</button>`).join('')}</div>`,
     'small'
   );
 }
@@ -273,7 +277,7 @@ act({
   close,
   confirm: () => U.confirmAction?.(),
   nav: (n) => navigate(n),
-  account,
+  ...accountActions,
   history,
   exports: exportsMenu,
   reload: async () => {
@@ -283,7 +287,7 @@ act({
   projects: () =>
     modal(
       '项目',
-      `<div class="action-list">${U.info.projects.map((p) => `<button data-act="choose" data-arg="${esc(p.project)}">${ic('project', 20)}<div><b>${esc(p.name)}</b><small>${esc(p.agentName ? p.agentName+' · v'+p.agentVersion : (U.info.applications.find(([k]) => k === p.kind)?.[1] || '通用交付')+' · 独立项目')} · ${p.demo ? '合成示例' : '项目空间'}</small></div>${p.project === U.pid ? ic('check') : ic('right')}</button>`).join('')}</div><div class="actions end">${U.info.canCreate ? btn('create', '新建项目', 'add', 'primary') : ''}${btn('account', '账户与凭证', 'user')}</div>`,
+      `<div class="action-list">${U.info.projects.map((p) => `<button data-act="choose" data-arg="${esc(p.project)}">${ic('project', 20)}<div><b>${esc(p.name)}</b><small>${esc(p.agentName ? p.agentName+' · v'+p.agentVersion : (U.info.applications.find(([k]) => k === p.kind)?.[1] || '通用交付')+' · 独立项目')} · ${p.demo ? '合成示例' : '项目空间'}</small></div>${p.project === U.pid ? ic('check') : ic('right')}</button>`).join('')}</div><div class="actions end">${U.info.canCreate ? btn('create', '新建项目', 'add', 'primary') : ''}${btn('account', '账号与身份', 'user')}</div>`,
       'small'
     ),
   choose: async (pid) => {
@@ -297,15 +301,10 @@ act({
       'small'
     ),
   switch: async (role) => {
+    if (!U.info.demoUser || !Object.hasOwn(roleNames, role)) return;
     sessionStorage.koDemo = U.role = role;
     await boot();
     toast('当前身份为演示' + roleNames[role]);
-  },
-  logout: async () => {
-    U.key = '';
-    delete sessionStorage.koKey;
-    resetView();
-    await boot(true);
   },
   restore: (r) =>
     confirmDo(
@@ -326,10 +325,7 @@ act({
   revFile: (r) => download('pptx', { rev: r }),
 });
 form({
-  login: async (f) => {
-    sessionStorage.koKey = U.key = f.key.trim();
-    await boot(true);
-  },
+  ...accountForms,
   create: async (f) => {
     const { id } = await call('/api/create', f);
     U.pid = id;
@@ -380,6 +376,7 @@ window.addEventListener('hashchange', () => {
   close();
   render();
 });
-$('#modal').addEventListener('cancel', close);
+setupAccount('工作台', clearWorkspace);
+destination('project');
 U.view = location.hash.slice(1) || 'work';
-run(() => boot(true).catch((e) => lock(e.message)));
+run(() => boot(true).catch(connectionError));

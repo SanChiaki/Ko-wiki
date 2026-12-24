@@ -1,3 +1,7 @@
+import { feedbackEntry } from './harness-project.js';
+import { withChatWait } from './harness-review.js';
+import { summary as agentSummary, proposalCard } from './agent-run.js';
+import { driver, steps, runText, answerSources } from './run-details.js';
 import {
   U,
   $,
@@ -33,6 +37,15 @@ import { extensionPanel, toolButtons } from './extensions.js';
 import { workButton } from './work-orders.js';
 import { artwork, tokenItem } from './drawing.js';
 
+function localChoice(s) {
+  return 'koLocalChat:' + JSON.stringify([s.user, s.id]);
+}
+
+export function initialChatMode(s) {
+  if (s?.agentRun) return s.model ? 'model' : 'local';
+  return s?.model && s.preferDshChat && !sessionStorage.getItem(localChoice(s)) ? 'model' : 'local';
+}
+
 function previewProposal(p) {
   if (p.kind === 'presentation') return planList(p);
   if (p.kind === 'tool')
@@ -61,8 +74,11 @@ function messages() {
   return s.messages
     .map((m) => {
       if (m.role === 'user') return `<div class="msg user-msg"><div class="prose">${esc(m.text)}</div></div>`;
+      if (m.run)
+        return `<div class="msg agent-msg"><small>${ic('spark', 15)} ${esc(driver(m.run))}</small>
+          <div class="prose">${runText(m.text)}</div>${answerSources(m.run)}${steps(m.run,s.facts)}${proposalCard(m)}</div>`;
       let accepted = m.accepted,
-        expired = m.rev !== s.rev;
+        expired = m.rev !== s.rev || (s.deliveryPlan && m.proposal?.kind === 'generate');
       let change = m.proposal
         ? `<div class="proposal">${!accepted && !expired ? previewProposal(m.proposal) : ''}
    ${accepted ? pill('已应用 · r' + (accepted.rev || accepted), 'green') : expired ? pill('项目已更新，请重新推演') : canWrite() ? (m.proposal.kind === 'presentation' ? proposalActions(m) : m.proposal.kind === 'tool' ? btn('previewTool', '运行预览', 'fn', 'primary', m.proposal.capability) : btn('accept', '确认应用', 'check', 'primary', m.id)) : ''}</div>`
@@ -72,6 +88,7 @@ function messages() {
     .join('');
 }
 function intro() {
+  if (U.s.agentRun) return agentSummary(U.s);
   const s = U.s,
     f = s.facts,
     inputs = Object.values(s.docs).filter((d) => d.role === 'input'),
@@ -95,21 +112,58 @@ function intro() {
  </div>`;
   return first;
 }
+function generationButton(compact = false) {
+  if (!canWrite()) return '';
+  if (!U.s.deliveryPlan)
+    return compact ? ico('generate', 'refresh', '更新交付稿') : btn('generate', '生成方案', 'spark', 'tint');
+  const label = U.s.canRepeatRelease ? '同版另建工作稿' : '更换输入说明';
+  const icon = U.s.canRepeatRelease ? 'add' : 'info';
+  return compact ? ico('replaceInputs', icon, label) : btn('replaceInputs', label, icon, 'tint');
+}
+
+function replaceInputs() {
+  const { agent, version, releaseHash, candidate } = U.s.selection;
+  if (U.s.canRepeatRelease && agent && version && releaseHash) {
+    const url = '/builder.html#use/' + [agent, version, releaseHash].map(encodeURIComponent).join('/');
+    if (U.chatDraft?.trim() || Object.keys(U.fieldDraft || {}).length)
+      return confirmDo(
+        '离开当前工作稿',
+        '未发送的对话与未保存的表单会丢失。已保存的工作稿和资料将保留。',
+        () => location.assign(url),
+        '继续另建'
+      );
+    return location.assign(url);
+  }
+  const explanation = releaseHash
+    ? '已锁定 Agent v' + esc(version) + '。当前账号可使用本项目，另建工作稿还需相应团队的发布版授权。'
+    : '这份工作稿来自候选试做' + (candidate ? '（' + esc(candidate) + '）' : '') +
+      '。请由开发者在原构建任务中更换试做输入，或从原候选另行回放。';
+  modal(
+    '更换项目输入',
+    '<p>' + explanation + '</p><p>可在「资料」中添加依据并手工绑定字段。补充资料不会替换生成时的输入。</p>' +
+      btn('docs', '查看项目资料', 'project', 'primary'),
+    'small'
+  );
+}
+
 function chat() {
   const s = U.s,
-    write = canWrite();
+    write = canWrite() && (!s.agentRun || s.model);
   const prompts = s.extension.prompts;
+  const choice = s.agentRun
+    ? `<span class="model-choice" title="将问题、原始输入与当前稿交给 dsh"><i></i>${s.modelName === 'deepseek-flash' ? 'dsh · Flash' : esc(s.modelName)}</span>`
+    : `${ico('upload', 'add', '导入项目资料', 'input')}<button class="model-choice" data-act="mode" type="button"><i></i>${U.mode === 'local' ? '本地推演' : U.s.modelName === 'deepseek-flash' ? 'dsh · Flash' : '模型对话'}${ic('down', 13)}</button>`;
   return `<aside class="chat-side ${U.mobileChat ? 'mobile-on' : ''}">
- <div class="chat-head"><div class="minirow">${ic('chat', 18)}<b>对话</b></div><div class="actions">${ico('generate', 'refresh', '更新交付稿', '', '', write ? '' : 'disabled')}${ico('togglePanel', 'close', '返回画布', '', 'chat-fold')}</div></div>
- ${deliverySummary()}
+ <div class="chat-head"><div class="minirow">${ic('chat', 18)}<b>对话</b></div><div class="actions">${generationButton(true)}${ico('togglePanel', 'close', '返回画布', '', 'chat-fold')}</div></div>
+ ${s.agentRun?feedbackEntry(s):deliverySummary()}
  <div class="chat-stream scroll" data-scroll="chat">${intro()}${messages()}
  ${write ? `<div class="prompts"><small>${s.messages.length ? '继续推演' : '可以这样问'}</small>${prompts.map((a) => btn('suggestChat', a, '', 'suggestion', a)).join('')}</div>` : ''}</div>
  ${
    write
-     ? `<div class="compose">${deliveryPrompt()}<form data-form="speak"><textarea rows="3" id="draft-msg" name="text" maxlength="2400" placeholder="说说你的要求，或询问当前页面…" aria-label="给方案助手发送消息" required>${esc(U.chatDraft)}</textarea>
- <div class="pushrow"><div class="minirow">${ico('upload', 'add', '导入项目资料', 'input')}<button class="model-choice" data-act="mode" type="button"><i></i>${U.mode === 'local' ? '本地推演' : U.s.modelName === 'deepseek-flash' ? 'dsh · Flash' : '模型对话'}${ic('down', 13)}</button></div>
- <button class="send" type="submit" aria-label="发送消息">${ic('send', 20)}</button></div></form><small>Enter 发送 · Shift + Enter 换行</small></div>`
-     : `<div class="compose">${tip('当前身份只读，切换为设计人可编辑。')}</div>`
+     ? `<div class="compose">${s.agentRun?'':deliveryPrompt()}<form data-form="speak"><textarea rows="3" id="draft-msg" name="text" maxlength="2400" placeholder="说说你的要求，或询问当前页面…" aria-label="给方案助手发送消息" required>${esc(U.chatDraft)}</textarea>
+ <div class="pushrow"><div class="minirow">${choice}</div>
+ <button class="send" type="submit" aria-label="发送消息">${ic('send', 20)}</button></div></form><small>${U.mode === 'model' && s.modelName === 'deepseek-flash' ? '发送时由 dsh Flash 读取对话与项目，整理修改建议' : 'Enter 发送 · Shift + Enter 换行'}</small></div>`
+     : `<div class="compose">${tip(s.agentRun && !s.model ? '此版本未启用 dsh 对话。仍可手工编辑和检查交付物。' : '当前身份只读。')}</div>`
  }
  </aside>`;
 }
@@ -179,7 +233,7 @@ export function editor() {
   return `<div class="editor ${U.fold ? 'folded' : ''}">${chat()}<section class="workpane"><div class="editor-top">
  ${ico('openChat', 'panel', '展开对话', '', 'chat-open')}
  ${tabbar('viewEdit', tabs, U.sub)}
- <div class="actions end no-mobile">${workButton()}${U.s.publication && canWrite() ? btn('dv-open', '交付设置', 'layout', 'slim') : `<span class="autosave">${ic('check', 14)} 已保存</span>`}${canWrite() ? btn('generate', '生成方案', 'spark', 'tint') : ''}</div></div>
+ <div class="actions end no-mobile">${workButton()}${U.s.publication && canWrite() ? btn('dv-open', '交付设置', 'layout', 'slim') : `<span class="autosave">${ic('check', 14)} 已保存</span>`}${generationButton()}</div></div>
  ${U.sub === 'form' ? formEditor() : U.sub === 'extension' ? extensionPanel() : slides()}</section></div>`;
 }
 
@@ -432,9 +486,10 @@ const movePage = async (id, d) => {
 async function chatSend(text) {
   if (!canWrite() || !text.trim()) return;
   U.sent = true;
-  await op({ kind: 'chat', text, page: active().id, model: U.mode === 'model' }, '', () => {
+  const pending = op({ kind: 'chat', text, page: active().id, model: !!U.s.agentRun || U.mode === 'model' }, '', () => {
     U.chatDraft = '';
   });
+  await (U.s.agentRun ? withChatWait(pending) : pending);
 }
 function showFull() {
   const p = active();
@@ -456,6 +511,7 @@ function step(n, full = false) {
   } else goPage(page.id);
 }
 function generate() {
+  if (U.s.deliveryPlan) return replaceInputs();
   modal(
     '生成方案',
     `<p>将根据当前输入和项目采用的函数说明生成 ${U.s.pages.length} 页工作稿。已绑定要素会自动同步数值。</p><div class="action-list">
@@ -483,6 +539,7 @@ act({
   pageMove: (id) => movePage(id, -1),
   pageDown: (id) => movePage(id, 1),
   generate,
+  replaceInputs,
   pageNew: () =>
     modal(
       '添加空白页',
@@ -568,6 +625,11 @@ act({
       'small'
     ),
   chatMode: (mode) => {
+    if (mode === 'model' && !U.s.model) return;
+    if (U.s.preferDshChat) {
+      if (mode === 'local') sessionStorage.setItem(localChoice(U.s), '1');
+      else sessionStorage.removeItem(localChoice(U.s));
+    }
     U.mode = mode;
     close();
     U.render();

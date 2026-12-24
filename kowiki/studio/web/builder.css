@@ -639,47 +639,10 @@ header {
   width: 30px;
   height: 30px;
 }
-.landing,
 .center {
   margin: 0 auto;
   max-width: 1220px;
   width: 92%;
-}
-.landing {
-  min-height: calc(100dvh - 76px);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 408px;
-  align-items: center;
-  gap: 7%;
-  max-width: 1100px;
-  padding: 40px 0;
-}
-.landing h1 {
-  font-size: clamp(38px, 4.5vw, 60px);
-  letter-spacing: -1.5px;
-  line-height: 1.21;
-  margin: 20px 0 22px;
-}
-.landing .intro > p {
-  max-width: 490px;
-  font-size: 17px;
-  color: #516683;
-}
-.journey {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 11px 15px;
-  margin: 32px 0 0;
-  max-width: 425px;
-}
-.journey span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 550;
-}
-.journey svg {
-  color: #3862d1;
 }
 .eyebrow {
   font-size: 12px;
@@ -687,23 +650,6 @@ header {
   letter-spacing: 1.6px;
   color: var(--primary);
 }
-.signin {
-  padding: 30px;
-  box-shadow: 0 12px 40px #213c7510;
-}
-.signin h2 {
-  font-size: 22px;
-  margin-bottom: 9px;
-}
-.signin p,
-.people-picker p {
-  font-size: 13px;
-  color: var(--muted);
-}
-.signin .primary {
-  width: 100%;
-}
-.people-picker,
 .team {
   margin: 17px 0 0;
   display: grid;
@@ -1516,6 +1462,9 @@ dialog.upload-dialog {
   justify-content: center;
   position: fixed;
   inset: 0;
+  /* The shared project progress bar is three pixels high. This host shows a message. */
+  height: auto;
+  overflow: visible;
   z-index: 100;
   background: rgb(248 251 255 / 61%);
 }
@@ -1586,10 +1535,6 @@ dialog > .notice {
   }
 }
 @media (max-width: 1080px) {
-  .landing {
-    gap: 5%;
-    grid-template-columns: 1fr 360px;
-  }
   .online,
   .crumb.name,
   .crumb + .slash {
@@ -1600,20 +1545,6 @@ dialog > .notice {
   }
 }
 @media (max-width: 790px) {
-  .landing {
-    display: block;
-    max-width: 490px;
-    padding: 35px 0;
-  }
-  .landing h1 {
-    font-size: 34px;
-    margin: 10px 0;
-  }
-  .landing .intro > p {
-    font-size: 14px;
-    margin: 0 0 22px;
-  }
-  .journey,
   .crumb,
   .slash,
   .person > span:not(.avatar),
@@ -1747,18 +1678,6 @@ dialog > .notice {
   }
 }
 @media (max-width: 510px) {
-  .landing h1 br {
-    display: none;
-  }
-  .landing h1 {
-    font-size: 27px;
-  }
-  .landing .intro > p {
-    font-size: 13.5px;
-  }
-  .signin {
-    padding: 20px;
-  }
   .tabs {
     gap: 10px;
   }

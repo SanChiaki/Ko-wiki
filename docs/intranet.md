@@ -7,7 +7,7 @@
 | 单独验证底座 | `ko-runtime/run.py` 和 `source/examples/check_batch.py` | 空白项目、盘点示例、回环模型替身和回放检查 |
 | 开发受控业务应用 | 单独的企业仓，参考 `source/docs/extensions.md` | 企业入口显式注册应用、工具、界面和交付评测 |
 | 使用已有业务应用 | 对应企业仓的 `run.py` 及锁定的底座 | 打开该应用的模板、工作区与工具 |
-| 让多位业务专家一起开发 | 使用登记了交付组件的宿主，打开 `/builder.html` | 个人凭证和团队授权见运行包内 `source/docs/builder.md`。提供知识学习、定义修改、独立验收和团队内版本发布 |
+| 让多位业务专家一起开发 | 使用登记了交付组件的宿主，打开 `/builder.html` | 个人账号和团队授权见运行包内 `source/docs/builder.md`。提供知识学习、定义修改、独立验收和团队内版本发布 |
 | 从真实材料学习 | `ko-runtime/batch.py` 或 `python -m kowiki batch` | 按项目隔离的业务证据和待审候选 |
 
 站点方案 LLD 应用、站点模板和该应用的案例验收随企业仓维护。通用发行包保留协议、教学资料和回归测试。`blank/` 中没有预设站点结论，正式运行只向学习过程提供本批次批准的材料。
@@ -42,7 +42,7 @@ python3.12 -I -B "$R/run.py" install "$BASE/venv"
 (cd "$R/source" && "$PY" -B -m kowiki studio serve --dir "$BASE/demo" --demo --port 8765)
 ```
 
-打开 `http://127.0.0.1:8765/`。示例默认提供盘点复核。点右上角使用指南，分别查看使用者、开发者及审核人的入口。演示身份只能使用合成数据。按 Ctrl+C 退出。
+打开 `http://127.0.0.1:8765/`。示例默认提供盘点复核。点右上角使用指南，查看用户和开发者两条路径。演示身份只能使用合成数据。按 Ctrl+C 退出。
 
 使用另一个目录创建正式项目。新项目默认使用通用工作台。企业应用使用自己的启动入口，例如 `"$PY" -I -B "$E/run.py" --runtime "$R" studio ...`。位于 `$E` 的应用需要与当前底座兼容，不能把应用文件复制进运行目录。
 
@@ -50,21 +50,20 @@ python3.12 -I -B "$R/run.py" install "$BASE/venv"
 W="$BASE/private"
 cd "$R/source"
 "$PY" -B -m kowiki studio create --dir "$W" --id first --name '业务试点' --type generic
-"$PY" -B -m kowiki studio grant --dir "$W" --project first --role author --user designer --out "$BASE/designer.key"
-"$PY" -B -m kowiki studio grant --dir "$W" --project first --role expert --user developer --out "$BASE/expert.key"
-"$PY" -B -m kowiki studio grant --dir "$W" --project first --role reviewer --user checker --out "$BASE/checker.key"
+"$PY" -B -m kowiki studio account --dir "$W" --project first --project team-example --role developer --user editor
+"$PY" -B -m kowiki studio account --dir "$W" --project first --project team-example --role user --user designer
 "$PY" -B -m kowiki studio serve --dir "$W" --port 8766
 ```
 
-各人使用独立凭证。演示与正式目录分开。凭证轮换、备份、访问日志、加密和离职回收由内部部署方管理。Linux 单机试点可参考 `ops/` 中的服务与反向代理示例，使用独立账户和 HTTPS 源，禁止共享入口启用演示模式。服务默认只监听本机。企业入口可通过 `ops.serve.main(registry)` 复用同一组服务限制。
+开发者可构建、验收、审核、发布及使用。用户可用团队已发布的版本新建项目，并操作已授权的工作稿。每人使用独立账号。管理员按命令行提示设置密码。升级时核对[旧版账号迁移](studio.md#旧版账号迁移)。演示与正式目录分开。账号管理、备份、访问日志、加密和离职回收由内部部署方管理。Linux 单机试点可参考 `ops/` 中的服务与反向代理示例，使用独立账户和 HTTPS 源，禁止共享入口启用演示模式。服务默认只监听本机。企业入口可通过 `ops.serve.main(registry)` 复用同一组服务限制。
 
 ## 3　从空白到项目选版
 
 1. 按原项目而非页码划分学习、校准和独立留出。每个训练目录分别准备 `input/`、可选 `reference/` 和 `history/`。评测原件、标准答案单独保管。用 `batch check-split` 协助查重，另查派生副本和同源项目。
 2. 先执行 `batch prepare`。只在允许的内网环境配置模型，按项目运行 `learn`，再 `freeze` 固定候选。`index`、`propose`、`combine` 用于跨项目归纳。批量命令中只有 `learn` 和 `propose` 请求推理端点。各子命令参数见 `"$PY" -I -B "$R/batch.py" 子命令 --help`。
 3. 开发者用 `studio import --candidate` 加载候选，按业务问题核对原文、对象、链接、函数、动作和决策影响，在 Agent 定义记录本体核对意见。发现冲突时回到候选修订。DORA 围绕具体证据补充专家说明和反例。
-4. 授权审核人独立复核和回放。访谈提炼的函数定义经复核发布后，由项目单独选用。确认记录只对本次定义有效。完整业务候选通过独立发布流程进入注册表，按项目锁定版本后用 `studio import --lock` 试用。步骤见 `source/docs/workflow.md`、`source/docs/ontology-decisions.md`。
-5. 使用者绑定新项目输入，试算、编辑和导出。由审核人独立保管要素表、参照交付件和反例，分别验收工作稿和本体。缺少独立原件时记录未完成。模型建议、合成演练和专家核对记录不能替代业务审批。
+4. 开发者复核并用独立案例回放。访谈提炼的函数定义经复核发布后，由项目单独选用。确认记录只对本次定义有效。完整业务候选通过独立发布流程进入注册表，按项目锁定版本后用 `studio import --lock` 试用。步骤见 `source/docs/workflow.md`、`source/docs/ontology-decisions.md`。
+5. 用户绑定新项目输入，试算、编辑和导出。开发者单独保管要素表、参照交付件和反例，分别验收工作稿和本体。缺少独立原件时记录未完成。模型建议、合成演练和专家核对记录不能替代业务审批。
 
 ## 4　升级与恢复
 

@@ -75,12 +75,13 @@ export function decisionDirectory(current, objectId) {
      ${ic('target', 14)}<span>${esc(t.name)}${name ? `<small>${esc(name)}</small>` : ''}</span>
      ${running() ? `<small class="lp-status is-${state}">${statusLabel[state]}</small>` : side ? `<small class="dn-side">${side}</small>` : ''}</button>`;
   }
+  const ungrouped = !tasks.some(t => t.topic);
   const panel = `<aside class="dn-panel card" id="decision-directory" aria-label="决策目录">
  <div class="dn-head"><strong>决策目录</strong><span>${tasks.length}</span><div class="push"></div>${ico('dnToggle', 'left', '收起决策目录')}</div>
  <div class="dn-search">${search('dn-query', '搜索决策、问题或对象', d.query)}</div>
  ${filters.length > 1 ? `<div class="dn-filters">${filters.map(([id, name, n]) => `<button data-dn-filter="${id}" aria-pressed="${id === d.filter}">${name} ${n}</button>`).join('')}</div>` : ''}
  <div class="dn-total"><span aria-live="polite"></span><button data-dn-fold></button></div>
- <div class="dn-list scroll" data-scroll="dn-list">
+ <div class="dn-list scroll" data-scroll="dn-list" data-flat="${ungrouped}">
  ${[...groups].map(([name, items]) => `<details data-topic="${esc(name)}" open><summary>${ic('down', 13)}<b>${esc(name)}</b><small>${items.length}</small></summary>${items.map(row).join('')}</details>`).join('')}
  <div class="dn-empty" hidden>没有匹配的决策<button data-dn-clear>清除筛选</button></div></div></aside>`;
   return { panel, toggle: '' };
@@ -91,7 +92,8 @@ export function mountDirectory() {
   const d = state(),
     input = $('#dn-query', panel),
     list = $('.dn-list', panel),
-    groups = $$('details', list);
+    groups = $$('details', list),
+    flat = list.dataset.flat === 'true';
   const rows = $$('.dn-row', list),
     values = rows.map((n) => searchable(projection().tasks.get(n.dataset.id)));
   const selected = $('[aria-pressed=true].dn-row', list);
@@ -123,11 +125,12 @@ export function mountDirectory() {
       const count = $$('.dn-row:not([hidden])', g).length;
       g.hidden = !count;
       $('summary small', g).textContent = count;
-      g.open = !!terms.length || d.filter !== 'all' || !d.closed.has(g.dataset.topic) || g.contains(selected);
+      g.open = flat || !!terms.length || d.filter !== 'all' || !d.closed.has(g.dataset.topic) || g.contains(selected);
     }
     $('.dn-empty', list).hidden = !!total;
-    $('.dn-total span', panel).textContent = `${visible().length} 个主题 · ${total} 项`;
-    fold.hidden = !total;
+    $('.dn-total', panel).hidden = flat && !terms.length && d.filter === 'all';
+    $('.dn-total span', panel).textContent = flat ? `匹配 ${total} 项` : `${visible().length} 个主题 · ${total} 项`;
+    fold.hidden = flat || !total;
     updateFold();
     for (const el of $$('[data-dn-filter]', panel))
       el.setAttribute('aria-pressed', String(el.dataset.dnFilter === d.filter));

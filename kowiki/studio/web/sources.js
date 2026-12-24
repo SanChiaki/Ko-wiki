@@ -30,17 +30,15 @@ import {
 const sizes = (n) =>
   n > 1024 * 1024 ? (n / (1024 * 1024)).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const roles = () =>
-  U.s.role === 'reviewer'
+  U.s.role === 'developer'
     ? ['input', 'reference', 'history', 'rubric', 'probes', 'gold', 'submission']
-    : U.s.role === 'expert'
-      ? ['history']
-      : canWrite()
-        ? ['input', 'reference']
-        : [];
+    : canWrite()
+      ? ['input', 'reference']
+      : [];
 const spec = {
-  input: ['.xlsx,.csv,.md,.txt,.pptx', '业务输入可绑定字段。导入后，打开原文选择单元格、文稿页或文本行。'],
-  reference: ['.xlsx,.csv,.md,.txt,.pptx', '可作为项目参考依据，需明确指定引用位置。'],
-  history: ['.xlsx,.csv,.md,.txt,.pptx', '用于知识梳理和访谈，工作稿与出稿模型不能直接使用历史答案。'],
+  input: ['.xlsx,.csv,.md,.txt,.pptx,.docx,.pdf', '业务输入可绑定字段。导入后，打开原文选择单元格、文稿页或文本行。'],
+  reference: ['.xlsx,.csv,.md,.txt,.pptx,.docx,.pdf', '可作为项目参考依据，需明确指定引用位置。'],
+  history: ['.xlsx,.csv,.md,.txt,.pptx,.docx,.pdf', '用于知识梳理和访谈，工作稿与出稿模型不能直接使用历史答案。'],
   gold: ['.pptx', '按页对比的参考原稿。文件只进入评测区。'],
   submission: ['.pptx', '外部交付件。可按页比对并按可解析的锚点评分，不推断外部文件的原始证据。'],
   probes: ['.json,.xlsx', '独立于本体定义的能力用例，支持存在性、链接、边界和行为检查。'],
@@ -73,11 +71,13 @@ function docs() {
   modal(
     '项目资料',
     `<div class="vstack">${U.s.demo ? tip('合成示例可在本机切换身份查看。请勿在演示空间导入内部资料。', 'warn') : ''}
+ ${U.s.deliveryPlan ? tip('新增资料可供手工核对和字段绑定，不会替换生成时的输入。更换输入后重新出稿，请另建工作稿。') : ''}
  <div class="actions">${roles().length ? btn('upload', '导入文件', 'upload', 'primary', roles()[0]) : ''}${U.s.extension.exports
    .filter((x) => x.area === 'inputs')
    .map((x) => btn('file', x.label, 'download', '', x.key))
    .join('')}
  ${canWrite() ? btn('mapping', '跨表取数', 'link') : ''}
+ ${U.s.deliveryPlan ? btn('replaceInputs', U.s.canRepeatRelease ? '同版另建工作稿' : '更换输入说明', U.s.canRepeatRelease ? 'add' : 'info') : ''}
  ${btn('nav', '知识总览', 'book', '', 'knowledge')}</div>
  ${
    ['input', 'reference', 'history', 'gold', 'rubric', 'probes', 'submission']
@@ -104,7 +104,7 @@ function upload(role) {
   if (!r.includes(role)) {
     modal(
       '导入权限',
-      `<p>此类资料需要对应的操作身份。</p>${U.info.demoUser ? btn('switch', '切换为演示审核人', 'swap', 'primary', 'reviewer') : ''}`,
+      `<p>此类资料需要对应的操作身份。</p>${U.info.demoUser ? btn('switch', '切换为演示开发者', 'swap', 'primary', 'developer') : ''}`,
       'small'
     );
     return;
@@ -119,6 +119,7 @@ function upload(role) {
      role
    )}</select>`
  )}<div id="upload-help">${tip(spec[role][1])}</div>
+ ${U.s.deliveryPlan ? tip('这里添加的是补充材料。已生成的结论和原始输入保持不变。') : ''}
  <label class="upload-zone">${ic('upload', 28)}<b>从本机选择文件</b><small id="format">${esc(spec[role][0])} · 单个文件不超过 24 MB</small><input type="file" name="raw" id="upload-raw" accept="${spec[role][0]}" required multiple></label>
  ${U.s.demo ? tip('示例项目允许切换身份，请只使用合成数据。', 'warn') : ''}
  <small>同名文件会保留新版本。已有绑定继续指向旧版本，选择新位置后才会变更。</small>
@@ -146,8 +147,8 @@ function position(doc, loc) {
     for (const a of m[2]) c = c * 26 + a.charCodeAt(0) - 64;
     return { sheet: m[1], start: Math.max(1, +m[3] - 3), left: Math.max(1, c - 2) };
   }
-  const line = String(loc || '').match(/^(slide|line):(\d+)$/);
-  return { sheet: Object.hasOwn(doc.sheets, loc) ? loc : '', start: line ? +line[2] : 1, left: 1 };
+  const line = String(loc || '').match(/^(slide|line|paragraph|page):(\d+)(?:\/|$)/);
+  return { sheet: Object.hasOwn(doc.sheets, loc) ? loc : '', start: line ? +line[2] : 1, left: 1, ...(line && /^slide:\d+\/(?:shape|table):\d+(?:-\d+)?(?:\/R\d+C\d+)?$/.test(loc) ? {location: loc} : {}) };
 }
 async function preview(ref, loc = null, extend = {}) {
   const doc = U.s.docs[ref];
@@ -163,39 +164,42 @@ async function preview(ref, loc = null, extend = {}) {
   const table = data.kind === 'table',
     n = data.rows.at(-1)?.row || data.start;
   const columns = table ? Math.min(12, Math.max(0, data.columns - data.left + 1)) : 1;
+  const sheets = Object.keys(doc.sheets).length ? Object.keys(doc.sheets) : [['','原始文稿'], ...Object.keys(doc.grids || {}).map((key) => [key, '提取表格 · ' + key])];
+  const selector = sheets.length > 1 || table ? `<select id="preview-sheet" aria-label="工作表">${opts(sheets, data.sheet)}</select>` : '';
   const sel = table
-    ? `<select id="preview-sheet" aria-label="工作表">${opts(Object.keys(doc.sheets), data.sheet)}</select>` +
+    ? selector +
       ico('prevCol', 'left', '前一组列', '', '', data.left <= 1 ? 'disabled' : '') +
       pill(data.headings[0] + ' – ' + (data.headings[columns - 1] || '')) +
       ico('nextCol', 'right', '后一组列', '', '', data.left + 11 >= data.columns ? 'disabled' : '')
-    : '';
+    : selector;
   modal(
     doc.name,
     `<div class="vstack">
  <div class="pushrow"><div class="inline">${badge(doc.role)}${pill(ref)}<small class="mono" title="SHA-256 ${doc.sha}">${doc.sha.slice(0, 12)}…</small></div>${ico('downloadDoc', 'download', '下载原件', ref)}</div>
+ ${data.focused ? `<div class="quote-source"><b>${esc(data.focused.header || '原文位置')}</b> · ${esc(data.focused.location)}<br><button data-act="chooseCell" data-arg="${esc(data.focused.location)}">${esc(data.focused.value) || '空值'}</button></div>` : ''}
  <div class="pushrow source-tools"><div class="inline">${sel}</div><form class="inline" data-form="findSource"><input type="search" name="q" placeholder="搜索原文" value="${esc(params.query)}" aria-label="搜索原文">${submit('搜索', 'slim')}</form></div>
  ${
    data.rows.length
      ? `<div class="data-grid scroll"><table class="source-table ${table ? '' : 'copy-table'}"><thead><tr><th>${table ? '行' : data.kind === 'slide' ? '页码' : '行号'}</th>${(table ? data.headings.slice(0, columns) : ['原文']).map((k, i) => `<th>${esc(k)}${data.headers?.[i] ? `<div title="${esc(data.headers[i])}">${esc(cut(data.headers[i], 32))}</div>` : ''}</th>`).join('')}</tr></thead>
- <tbody>${data.rows.map((r) => `<tr><th>${canBind && table && r.row > 1 ? `<button data-act="bulk" data-arg="${r.row}" title="匹配整行字段">${r.row} ${ic('link', 13)}</button>` : r.row}</th>${r.cells.map((c) => `<td class="${loc === c.location ? 'found' : ''}"><button data-act="chooseCell" data-arg="${esc(c.location)}" title="${esc(c.location)}">${esc(c.value) || '　'}</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+ <tbody>${data.rows.map((r) => `<tr><th>${canBind && table && !doc.grids && r.row > 1 ? `<button data-act="bulk" data-arg="${r.row}" title="匹配整行字段">${r.row} ${ic('link', 13)}</button>` : r.row}</th>${r.cells.map((c) => `<td class="${loc === c.location ? 'found' : ''}"><button data-act="chooseCell" data-arg="${esc(c.location)}" title="${esc(c.location)}">${esc(c.value) || '　'}</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>`
      : empty('未找到符合条件的原文')
  }
  <div class="pushrow source-tools"><small>${data.rows.length ? data.rows[0].row + ' – ' + n : '0'} / ${data.total} ${data.kind === 'slide' ? '页' : '行'}</small>
  <form class="inline" data-form="jumpSource">${ico('prevRow', 'left', '前一组', '', '', data.start === 1 ? 'disabled' : '')}<input type="number" name="target" min="1" max="${data.total}" placeholder="位置" aria-label="行或页" style="width:90px" required>${submit('跳转', 'slim')}${ico('nextRow', 'right', '后一组', '', '', n >= data.total || !data.rows.length ? 'disabled' : '')}</form></div>
- ${tip(canBind ? (table ? '点单元格绑定单项。点击行号旁的按钮，预览与表头同名的整行字段。' : '点击原文行选取依据并绑定字段。') : '点击内容查看具体位置。历史交付仅供学习与核查。')}
+ ${tip(canBind ? (table && !doc.grids ? '点单元格绑定单项。点击行号旁的按钮，预览与表头同名的整行字段。' : '点击原文行选取依据并绑定字段。') : '点击内容查看具体位置。历史交付仅供学习与核查。')}
  <div class="actions end">${btn('docs', '全部资料', 'back')}${btn('close', '完成', '', 'primary')}</div></div>`,
     'wide'
   );
   $('.found')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
-const turn = (delta) => preview(U.previewParams.ref, U.location, { ...U.previewParams, ...delta });
+const turn = (delta) => preview(U.previewParams.ref, U.location, { ...U.previewParams, location: '', ...delta });
 function chooseCell(loc) {
   const ref = U.previewParams.ref,
     d = U.s.docs[ref];
   U.location = loc;
-  const v = U.previewData.rows.flatMap((r) => r.cells).find((v) => v.location === loc);
+  const v = U.previewData.focused?.location === loc ? U.previewData.focused : U.previewData.rows.flatMap((r) => r.cells).find((v) => v.location === loc);
   const edit = canWrite() && d.role !== 'history',
-    expert = ['expert', 'reviewer'].includes(U.s.role);
+    developer = U.s.role === 'developer';
   const fields = Object.entries(U.s.fields).map(([k, v]) => [k, v.label + (v.unit ? ' · ' + v.unit : '')]);
   const obj = Object.entries(U.s.graph.objects).map(([k, v]) => [k, v.label || k]);
 
@@ -211,8 +215,8 @@ function chooseCell(loc) {
  <div id="binding-old"></div><div class="actions end">${submit('确认绑定')}</div></form>`
      : ''
  }
- <div class="actions">${btn('prevSource', '返回原文', 'back')}${expert ? btn('noteSource', '记录知识', 'book', '', addrArg(ref, loc)) : ''}
- ${U.s.role === 'expert' ? btn('interviewSource', '就此访谈', 'interview', '', addrArg(ref, loc)) : ''}</div></div>`
+ <div class="actions">${btn('prevSource', '返回原文', 'back')}${developer ? btn('noteSource', '记录知识', 'book', '', addrArg(ref, loc)) : ''}
+ ${developer ? btn('interviewSource', '就此访谈', 'interview', '', addrArg(ref, loc)) : ''}</div></div>`
   );
 }
 async function bulk(row) {

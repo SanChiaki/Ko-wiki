@@ -56,12 +56,10 @@ export const statusLabel = {
 };
 export function stateOf(rows) {
   if (!rows.length) return 'absent';
-  if (rows.some(([, f]) => f.conflict)) return 'conflict';
-  if (rows.some(([, f]) => f.pending || f.value == null || f.value === '待核')) return 'missing';
-  if (rows.some(([, f]) => f.kind === 'proposal')) return 'proposed';
-  if (rows.some(([, f]) => f.source?.type === 'manual' || f.evidence?.some((e) => e.type === 'manual')))
-    return 'manual';
-  return 'result';
+  const states = U.s.factStates;
+  if (!states) return 'absent';
+  const present = new Set(rows.map(([id]) => states.values[id]));
+  return states.priority.find((state) => present.has(state)) || 'absent';
 }
 const grouped = (map, k, v) => {
   if (!map.has(k)) map.set(k, []);
@@ -74,6 +72,7 @@ const rowsFor = (ids, rows) => ids.map((k) => [k, rows[k]]).filter(([, v]) => v)
 function indexEvidence(rows) {
   const indexes = {
     functions: new Map(),
+    citedFunctions: new Map(),
     actions: new Map(),
     citations: new Map(),
     objects: new Map(),
@@ -87,6 +86,7 @@ function indexEvidence(rows) {
     if (v.kind === 'note' || v.kind === 'method') continue;
     if (v.object) grouped(indexes.objects, v.object, row);
     if (v.function) grouped(indexes.functions, v.function, row);
+    for (const id of v.judgment?.functions || []) grouped(indexes.citedFunctions, id, row);
     if (v.selectedAction) grouped(indexes.actions, v.selectedAction, row);
     const citations = new Set();
     const refs = [v.methodRefs, v.judgment?.methodRefs].flatMap((v) => v || []);
@@ -244,6 +244,13 @@ export function taskFor(id, qid = U.questionId) {
 export function resource(type, key) {
   return projection().resources.get(type + ':' + key);
 }
+// A shared rule on a decision is not proof of an action-specific check.
+// Keep it discoverable without assigning it to every action in that scope.
+export function decisionBasis(scope) {
+  if (!scope) return [];
+  const checks = new Set((scope.actions || []).flatMap((k) => resource('actions', k)?.criteria || []));
+  return distinct(scope.functions || []).filter((k) => resource('functions', k) && !checks.has(k));
+}
 export function ownersOf(type, key) {
   return [...projection().tasks.values()].filter((task) => task[type]?.includes(key));
 }
@@ -260,6 +267,8 @@ export function evidence(type, key, task = null) {
     return { state: rows.length ? 'used' : 'absent', rows };
   }
   const fn = type === 'functions' && graphData().functions[key];
+  const cited = fn && idx.citedFunctions.get(key);
+  if (cited?.length) return { state: 'seen', rows: cited };
   if (fn?.sourceRef) {
     const name = fn.sourceRef + '@' + fn.version;
     const refs = idx.citations.get(name) || [];

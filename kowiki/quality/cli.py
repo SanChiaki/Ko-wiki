@@ -1,0 +1,241 @@
+"""Offline business comparisons. Never load an HTTP host or send the oracle to the generator."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from ..agent import canvas, cli, definition, dsh, review
+from ..ontology import require
+from ..registry import digest, write_once
+from ..sources import fingerprint, same
+from ..workspace import files, projects_cli
+from ..workspace.store import Store
+from . import assessment, hosts, policy, rubric, validation, visual
+
+
+def arguments():
+    p = argparse.ArgumentParser(
+        prog="kowiki quality", description="离线复核已冻结的运行记录、项目或函数"
+    )
+    modes = p.add_subparsers(dest="action", required=True)
+    for action, title in (
+        ("run", "用独立要素表和参考稿对照便携运行的 PPT"),
+        ("hosts", "核对独立运行和网页下载的模型回执、输入与 PPT"),
+        ("project", "核对本地项目的交付稿与本体"),
+        ("exercise", "按独立用例回放指定决策，不向模型提供预期结果"),
+    ):
+        sub = modes.add_parser(action, help=title)
+        sub.add_argument("--out", type=Path, required=True)
+        if action != "project":
+            sub.add_argument("--agent", type=Path, required=True)
+            sub.add_argument("--pin", required=True)
+            sub.add_argument(
+                "--trial", action="store_true", help="允许未发布的试做定义"
+            )
+        if action == "hosts":
+            sub.add_argument("--dir", type=Path, required=True)
+            sub.add_argument("--web-report", type=Path, required=True)
+            sub.add_argument("--web-pptx", type=Path, required=True)
+            sub.add_argument(
+                "--dsh-flash",
+                action="store_true",
+                help="要求两个入口分别使用当前配置的 Flash",
+            )
+            continue
+        if action != "exercise":
+            sub.add_argument("--dir", type=Path, required=True)
+            sub.add_argument("--gold", type=Path)
+            sub.add_argument("--rubric", type=Path)
+            modes_ = ["content", "index"] + (
+                ["definition"] if action == "project" else []
+            )
+            sub.add_argument("--alignment", choices=modes_, default="content")
+        if action == "project":
+            sub.add_argument("--id", required=True)
+            sub.add_argument("--probes", type=Path)
+            sub.add_argument("--submission", type=Path)
+            sub.set_defaults(studio="evaluate")
+        elif action == "run":
+            sub.add_argument("--gold-images", type=Path, help="参考稿逐页 PNG 或 JPEG")
+            sub.add_argument("--actual-images", type=Path, help="成品逐页 PNG 或 JPEG")
+        else:
+            sub.add_argument("--cases", type=Path, required=True)
+            sub.add_argument(
+                "--allow-dsh",
+                action="store_true",
+                required=True,
+                help="授权本机 dsh Flash 读取函数定义和用例的输入",
+            )
+    return p
+
+
+def read_file(path):
+    require(
+        path.is_file() and path.stat().st_size <= files.LIMIT,
+        "资料不存在或超过文件上限",
+    )
+    return path.read_bytes()
+
+
+def compare(bundle, args, store):
+    require(args.gold or args.rubric, "请提供独立参考稿或要素表")
+    require(
+        bool(args.actual_images) == bool(args.gold_images)
+        and (not args.actual_images or args.gold),
+        "请一起提供两组逐页图片及参考稿",
+    )
+    state, run, saved, native, reread, changed = cli.read_result(args.dir, bundle)
+    require(not changed, "成品与冻结评测记录不符，请核对版本")
+    require("pptx" in native, "本轮未交付 PPT")
+    data = canvas.resolve(state)
+    require(
+        fingerprint(data) == fingerprint(cli._json(args.dir / "lineage.json")),
+        "血缘文件与冻结的工作稿不符",
+    )
+    # Only the derived view and original input digests enter the comparison.
+    # Do not trust paths, project metadata or an evaluator supplied by the artifact.
+    s = {
+        "id": "comparison", "checks": {}, "baseline": {},
+        "docs": dict(state["docs"]), "deliveryGuards": bundle["guards"],
+    }
+    style = bundle["delivery"].get("reference")
+    if style:
+        s["styleSources"] = [style["source"]]
+    raw = native["pptx"]
+    for name in ("gold", "rubric"):
+        path = getattr(args, name)
+        if path:
+            content = read_file(path)
+            require(name != "gold" or content != raw, "不能以成品自身作为独立参考")
+            assessment.install(
+                store, s, files.register(store, s, path.name, content, name)
+            )
+    if args.gold_images:
+        visual.attach(
+            store,
+            s["id"],
+            store.blob(s["id"], s["checks"]["gold"]["sha"]),
+            args.gold_images,
+        )
+        visual.attach(store, s["id"], raw, args.actual_images)
+    delivery, _, _ = assessment.delivery_score(
+        store, s, data, raw, trusted=True, alignment=args.alignment
+    )
+    sources = {k: v["sha"] for k, v in s["checks"].items()}
+    return {
+        "engine": assessment.VERSION,
+        "agent": bundle["digest"],
+        "run": run["id"],
+        "trial": bundle["status"] == "trial",
+        "inputDigest": run["inputDigest"],
+        "fileDigest": digest(raw),
+        "sources": sources,
+        "policy": policy.describe(),
+        "recordedStatus": saved["status"],
+        "technical": review.summary(reread),
+        "incomplete": run["incomplete"],
+        "delivery": delivery,
+        "businessAccepted": False,
+        "ontology": {"state": "unmeasured"},
+        "scope": "离线交付对照。仅核实文件、记录和血缘的一致性。独立性与业务正确性须另行确认。",
+    }
+
+
+def exercise(bundle, args, folder):
+    require(dsh.configured() and dsh.available(), "请配置可用的本机 dsh Flash")
+    raw = read_file(args.cases)
+    cases = rubric.parse_probes(raw)
+    require(
+        all(c["kind"] == "behavior" for c in cases), "独立函数回放只接受 behavior 用例"
+    )
+    results = validation.exercises(bundle["graph"], cases, folder)
+    rows = []
+    for index, case in enumerate(cases):
+        response = results[index]
+        rows.append(
+            {
+                **case,
+                "actual": response,
+                "pass": "error" not in response
+                and same(response["value"], case["expected"]),
+            }
+        )
+    return {
+        "engine": assessment.VERSION,
+        "agent": bundle["digest"],
+        "trial": bundle["status"] == "trial",
+        "cases": digest(raw),
+        "exercises": assessment.summary(rows),
+        "businessAccepted": False,
+        "scope": "仅回放所选决策，不能替代整体验收。",
+    }
+
+
+def execute(args):
+    require(not args.out.exists() and not args.out.is_symlink(), "报告路径已存在")
+    if args.action == "project":
+        require((args.dir / "studio.sqlite").is_file(), "未找到本地工作区")
+        return projects_cli.command(Store(args.dir), args)
+    bundle = cli._json(args.agent, 4_000_000)
+    definition.verify(bundle, pin=args.pin, allow_trial=args.trial)
+    with TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        if args.action == "hosts":
+            _, run, saved, native, _, changed = cli.read_result(args.dir, bundle)
+            require(not changed and "pptx" in native, "请核对独立交付的 PPT")
+            web = cli._json(args.web_report)
+            report = hosts.compare(
+                bundle,
+                (run, saved, native["pptx"]),
+                (web["run"], web["review"], read_file(args.web_pptx)),
+                flash=args.dsh_flash,
+            )
+            summary = {
+                k: report[k]
+                for k in ("conditionsMatch", "bothComplete", "flashChecked")
+            }
+        elif args.action == "exercise":
+            report = exercise(bundle, args, folder)
+            summary = {
+                "passed": report["exercises"]["passed"],
+                "total": report["exercises"]["total"],
+            }
+        else:
+            report = compare(bundle, args, Store(folder))
+            summary = {
+                "delivery": report["delivery"]["state"],
+                "technical": report["technical"]["status"],
+                "incomplete": report["incomplete"],
+            }
+    write_once(
+        args.out, json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2)
+    )
+    return {
+        "written": True,
+        "report": str(args.out),
+        "businessAccepted": False,
+        **summary,
+    }
+
+
+def main(argv=None):
+    try:
+        result = execute(arguments().parse_args(argv))
+        print(json.dumps(result, ensure_ascii=False))
+        if result.get("bothComplete") is False:
+            return 2
+        return 0
+    except (
+        OSError,
+        TypeError,
+        KeyError,
+        ValueError,
+        IndexError,
+        AttributeError,
+    ) as exc:
+        print(f"无法复核，{exc}", file=sys.stderr)
+        return 1

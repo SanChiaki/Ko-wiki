@@ -6,17 +6,17 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from kowiki.studio import deck, model, service
-from kowiki.studio.store import Actor, Store
-from kowiki.studio.tasks import reasoning
+from kowiki.tasks import reasoning
+from kowiki.workspace import deck, model, service
+from kowiki.workspace.store import Actor, Store
 
 
 class Changes(TestCase):
     def setUp(self):
         self.store = Store(Path(self.enterContext(TemporaryDirectory())))
         self.pid = "missing-items"
-        self.author = Actor("张", "author", (self.pid,))
-        self.reviewer = Actor("黄", "reviewer", (self.pid,))
+        self.author = Actor("张", "user", (self.pid,))
+        self.reviewer = Actor("黄", "developer", (self.pid,))
         s = model.empty(self.pid, "图书借阅复验")
         for k, scope, kind, val in [
             ("arrange", "C1", "decision", "直接交给申请人"),
@@ -113,8 +113,6 @@ class Changes(TestCase):
         with self.assertRaises(ValueError):
             self.review(plan, eligible, self.author)
         with self.assertRaises(ValueError):
-            self.review(plan, eligible, self.reviewer._replace(name="张"))
-        with self.assertRaises(ValueError):
             self.review(plan, ["two/secret"])
         state = self.review(plan, eligible)
         prior = model.resolve(old)
@@ -133,6 +131,15 @@ class Changes(TestCase):
         )
         with self.assertRaises(ValueError):
             self.review(plan, eligible)
+
+    def test_developer_can_review_own_plan_but_must_confirm_the_selected_tokens(self):
+        self.author = self.reviewer
+        plan = self.analyze()
+        self.assertEqual(plan["by"], self.reviewer.name)
+        with self.assertRaises(ValueError):
+            self.review(plan, ["two/secret"])
+        changed = self.review(plan, ["one/goal"])
+        self.assertEqual(changed["impactPlans"][-1]["review"]["by"], self.reviewer.name)
 
     def test_manual_expression_and_new_quantities_are_read_only(self):
         self.edits += [self.row("manual", "由专人复核"), self.row("count", "已到馆 19 本")]

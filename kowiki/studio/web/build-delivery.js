@@ -19,7 +19,7 @@ import {
   forms,
   watch,
   update,
-  expert,
+  canEdit,
   date,
 } from './build-base.js';
 import {
@@ -100,7 +100,7 @@ function history(p, v) {
   if (!incoming.length)
     return (
       notice('没有可用的参考 PPT。可使用组件主题，也可以单独导入模板或学习历史交付件。') +
-      (v.source && expert() ? btn('dv-sample', '清除已撤下的样本', 'close', 'small') : '')
+      (v.source && canEdit() ? btn('dv-sample', '清除已撤下的样本', 'close', 'small') : '')
     );
   const row = incoming.find((r) => r.sample.sha === v.source),
     selected = row?.sample;
@@ -109,13 +109,13 @@ function history(p, v) {
   return `<div class="dv-history-list">${incoming
     .map(({ sample: s, source }) => {
       const doc = space().docs[source];
-      return `<button type="button" data-act="dv-sample" data-arg="${e(s.sha)}" aria-pressed="${v.source === s.sha}" ${expert() ? '' : 'disabled'}><b>${e([doc.case, doc.name].filter(Boolean).join('　'))}</b>${sampleLine(s)}</button>`;
+      return `<button type="button" data-act="dv-sample" data-arg="${e(s.sha)}" aria-pressed="${v.source === s.sha}" ${canEdit() ? '' : 'disabled'}><b>${e([doc.case, doc.name].filter(Boolean).join('　'))}</b>${sampleLine(s)}</button>`;
     })
     .join('')}</div>
  ${
    selected
      ? `<div class="dv-hits">${matches.length ? sourceGuide(p, session.key, selected) : '未识别到可对应的章节'}<small>${selected.layout ? '图文页建议' + e(p.layouts[selected.layout]) + '。' : ''}${selected.accentSource === 'page' ? '配色来自页面。' : '页面色彩样本有限，使用主题或默认色。'}${matches.length < 2 ? '匹配不足两页，保留当前页序。' : '只调整匹配章节，其他页保留原位。'}</small>
- <div class="actions">${expert() && matches.length >= 2 ? btn('dv-from-order', '采用参考页序', 'swap', 'small') : ''}${expert() ? btn('dv-sample', '取消关联', '', 'link') : ''}${expert() && detachable ? btn('dv-retire', '撤下样本', 'close', 'link', row.source) : ''}</div></div>`
+ <div class="actions">${canEdit() && matches.length >= 2 ? btn('dv-from-order', '采用参考页序', 'swap', 'small') : ''}${canEdit() ? btn('dv-sample', '取消关联', '', 'link') : ''}${canEdit() && detachable ? btn('dv-retire', '撤下样本', 'close', 'link', row.source) : ''}</div></div>`
      : v.source
        ? notice('原样本已撤下。请换用其他样本或清除引用。', 'amber') +
          btn('dv-sample', '清除引用', 'close', 'small')
@@ -127,7 +127,7 @@ function body() {
   const s = space(),
     p = publication(),
     v = target(),
-    can = expert();
+    can = canEdit();
   const extra = [...new Set(p.catalog.variants[v.variant].pages.flatMap((pg) => pg.facts))].filter(
     (k) => !p.catalog.required[k]
   );

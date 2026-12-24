@@ -1,1 +1,1 @@
-"""Evidence-driven Studio builds. The training adapter has no application registry."""
+"""Legacy invocation path. Use python -m kowiki.adaptive."""

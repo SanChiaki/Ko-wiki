@@ -23,7 +23,7 @@ export async function showProjectVersion(details) {
   const sel = project.selection,
     source = project.upgradedFrom;
   const pinned = !!sel.ontology;
-  const mayUpgrade = pinned && project.role === 'author' && U.info.builder;
+  const mayUpgrade = pinned && ['user', 'developer'].includes(project.role) && U.info.builder;
   modal(
     '项目选版',
     `

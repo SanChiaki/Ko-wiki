@@ -17,7 +17,7 @@ import {
   modal,
   close,
   space,
-  expert,
+  canEdit,
   handlers,
   forms,
   progress,
@@ -28,13 +28,12 @@ import {
   update,
   toast,
 } from './build-base.js';
+import { outputFields, formatNames } from './adaptive.js';
 import { documentRow } from './build-study.js';
 import { capabilityInfo } from './requirements.js';
 import { toGraph } from './build-graph.js';
+import { readableSource, resumeFor } from './harness-interview.js';
 
-const stages = ['定义任务', '学习与试做', '验证能力', '发布版本'];
-const landing = [0, 1, 4, 5];
-const phase = (i) => [0, 1, 1, 1, 2, 3, 4][i];
 const dimensions = { D: '决定什么', O: '核对哪些依据', R: '条件与例外', A: '影响和动作' };
 const versions = {
   initial: '从初稿归纳',
@@ -53,46 +52,12 @@ export function modePicker() {
   );
 }
 
-export function growthPicker() {
-  const active = phase(B.step),
-    done = phase(space().gates.done);
-  return `<button class="step-trigger" data-current="${B.step}" data-act="growthStages" aria-haspopup="dialog" aria-label="构建步骤，当前${stages[active]}，已完成 ${done} / 4 步">
-  <span class="step-caption"><small>0${active + 1}</small><b>${stages[active]}</b>${ic('down', 15)}</span>
-  <span class="mini-steps growth-dots" aria-hidden="true">${stages.map((_, i) => `<i class="${i < done ? 'done' : i === done ? 'now' : ''} ${i === active ? 'picked' : ''}"></i>`).join('')}</span></button>`;
-}
-
-export function growthStages() {
-  const s = space(),
-    g = s.gates,
-    done = phase(g.done);
-  const intro = [
-    '说明交付给谁、需要什么结果。',
-    '用历史材料试做，找出分歧后再请专家判断。',
-    '换一组独立输入，由验收人分别检查交付与函数逻辑。',
-    '审核本版定义、适用范围与证据后开放给团队。',
-  ];
-  modal(
-    '构建步骤',
-    `<div class="step-progress"><strong>已完成 ${done} / 4 步</strong>${link('gates', '发布条件')}</div><nav class="steps">${stages
-      .map(
-        (
-          v,
-          i
-        ) => `<button class="step ${i < done ? 'done' : ''}" data-act="step" data-arg="${landing[i]}" aria-current="${phase(B.step) === i ? 'step' : 'false'}">
-  <span class="step-no">${i < done ? ic('check', 15) : '0' + (i + 1)}</span><span><b>${v}</b><small>${e(i === done ? g.steps[g.step].missing[0] || intro[i] : intro[i])}</small></span>${pill(i < done ? '已完成' : i === done ? '待处理' : '未开始', i < done ? 'green' : i === done ? 'blue' : 'gray')}</button>`
-      )
-      .join('')}</nav>
-  ${s.connector ? `<div class="actions footer">${small('step', '学习记录', 1, 'book')}${!s.growth?.next ? small('growthMap', '本体图谱', '', 'graph') : ''}${s.attempts.length ? small('step', '试做稿', 3, 'ppt') : ''}</div>` : ''}`,
-    'small-dialog'
-  );
-}
-
 export function growthContract() {
   const s = space(),
     c = s.contract;
-  const editable = expert() && !s.growth;
-  return `<section class="card pad growth"><div class="headrow"><h2>需要交付什么？</h2>${pill(s.growth ? '学习已启动' : '零项预置业务定义', 'blue')}</div>
- <p>给出交付目标。系统会读历史输入与成品，先尝试回答，再从差异里找出需要稳定区分的对象与判断。</p>
+  const editable = canEdit() && !s.growth;
+  return `<section class="card pad growth"><div class="headrow"><h2>交付目标</h2>${pill(s.growth ? '学习已启动' : '零项预置业务定义', 'blue')}</div>
+
  ${
    editable
      ? form(
@@ -105,73 +70,105 @@ export function growthContract() {
            4,
            'required maxlength="800"'
          ) +
+           outputFields(s.outputPolicy) +
            `<details><summary>补充使用范围和验收要求</summary>${input('users', '使用者', c.users, '业务评审人', 'maxlength="800"')}${area('criteria', '验收要求', c.criteria, '关键结论可追溯，缺失和冲突显式保留', 2, 'maxlength="800"')}${area('boundary', '使用边界', c.boundary, '仅生成待复核的交付稿', 2, 'maxlength="800"')}</details>`,
-         '保存并添加资料'
+         '保存交付目标'
        )
-     : `<h3>${e(c.deliver || '等待填写')}</h3><p>${e(c.criteria || '')}</p><small>${e(c.boundary || '')}</small>`
+     : `<h3>${e(c.deliver || '等待填写')}</h3><p>${e(c.criteria || '')}</p><small>${e(c.boundary || '')}</small>${canEdit() && s.growth ? form('adaptiveSettings', outputFields(s.outputPolicy, s.growth.deliveryExamples) + '<small>更改表达要求后保留已学的本体与函数，需要重新试做。</small>', '保存交付要求') : `<p>${e(formatNames(s.outputPolicy))}　${e(s.outputPolicy?.expression || '')}</p>${(s.outputPolicy?.units||[]).map(u=>`<p>${e(u.name)}　${e(u.purpose)}</p>`).join('')}`}`
  }</section>`;
 }
 
 function sources(s) {
-  const add = expert() && !s.growth;
+  const add = canEdit() && !s.growth;
   const html = s.groups
     .map(
       (g) =>
-        `<section class="growth-source"><b>${g.key.startsWith('case-') ? '历史项目 · ' + e(g.key.slice(5)) : '通用资料'}</b>${g.docs.map((k) => documentRow(s.docs[k], add)).join('')}</section>`
+        `<section class="growth-source"><b>${g.history ? '历史项目 · ' + e(g.case) : '通用资料'}</b>${!g.complete ? pill('资料未配齐', 'amber') : ''}${g.docs.map((k) => documentRow(s.docs[k], add)).join('')}</section>`
     )
     .join('');
   return `<div class="card pad"><div class="headrow"><h2>学习资料</h2>${pill(Object.keys(s.docs).filter((k) => s.groups.some((g) => g.docs.includes(k))).length + ' 份')}</div>
- ${!s.growth ? '<p>同一项目的输入表和交付件使用相同项目编号。产品文档、方案包和手册可以另加。独立验证材料由验收人另行保管。</p>' : ''}
- ${add ? `<div class="actions">${primary('upload', '添加历史项目', 'past', 'add')}${small('upload', '补充通用资料', 'guide', 'book')}${small('library', '团队资料库', '', 'project')}</div>` : ''}
+ ${!s.growth ? '<p>同一项目的输入资料和交付件共用项目编号。PPT 可作为项目输入，请按实际用途选择。专家要素表可以补充学习重点。验收对照请单独保留。</p>' : ''}
+ ${add ? `<div class="actions">${primary('upload', '添加历史项目', 'past', 'add')}${small('upload', '专家要素表', 'elements', 'form')}${small('upload', '通用资料', 'guide', 'book')}${small('library', '团队资料库', '', 'project')}</div>` : ''}
+ <details><summary>参考样式（选填）</summary><p>只取配色、字体和布局，样本里的内容不会用于判断。</p>
+ ${
+   Object.values(s.docs)
+     .filter((d) => d.use === 'template')
+     .map((d) => documentRow(d, canEdit()))
+     .join('') || (canEdit() ? small('upload', '添加参考 PPT', 'template', 'upload') : '未指定')
+ }</details>
  ${html}${s.conflicts
    .filter((c) => c.key && !c.resolution)
    .map((c) => small('editions', '说明资料版本', c.key, 'history'))
    .join('')}
- ${s.growth && expert() && !Object.keys(s.changes || {}).length && !Object.keys(s.issues).length && !Object.keys(s.sessions || {}).length ? link('restartGrowth', '更换目标或学习材料', '', 'refresh') : ''}</div>`;
+ ${s.canResetGrowth && canEdit() ? link('restartGrowth', '更换目标或学习材料', '', 'refresh') : ''}</div>`;
 }
 
-function timeline(s) {
+function activity(s) {
   const g = s.growth;
-  const items = g?.steps ? Object.entries(g.steps) : [];
-  return `<aside class="card pad growth-status"><div class="headrow"><b>处理进度</b>${pill('dsh Flash', 'blue')}</div>
- ${items.length ? `<ol>${items.map(([key, name], i) => `<li class="${g.done.includes(key) ? 'complete' : g.next === key ? 'current' : ''}"><i>${g.done.includes(key) ? ic('check', 14) : i + 1}</i>${e(name)}</li>`).join('')}</ol>` : '<p>从历史成品提取交付要求，独立试做，再比较候选与真实结果。只有未决判断需要访谈。</p>'}
- ${
-   !g?.next && g
-     ? `<div class="growth-actions">${primary('growthMap', '查看本体图谱', '', 'graph')}${btn('step', s.attempts.length ? '查看试做稿' : '生成试做稿', 'ppt', '', 3)}</div>`
-     : g?.waiting?.length
-       ? notice('有 ' + new Set(g.waiting.map((x) => x[0])).size + ' 个判断需要回答。', 'amber')
-       : expert() && s.groups.some((g) => g.key.startsWith('case-'))
-         ? primary(
-             'askGrowth',
-             !g
-               ? '开始学习与试做'
-               : g.next === 'improve'
-                 ? '生成补访后候选'
-                 : g.next === 'distill'
-                   ? '生成访谈后候选'
-                   : '继续学习',
-             '',
-             'play'
-           )
-         : ''
- }
- </aside>`;
+  const items = Object.entries(g?.steps || {});
+  const pending = new Set((g?.waiting || []).map(([key]) => key)).size;
+  const status = pending ? '有 ' + pending + ' 项判断等你回答'
+    : !g ? '从历史样例中学习' : g.next ? g.nextLabel || '可以继续学习' : '已生成本体候选';
+  const run = !g?.next && g
+    ? `<div class="growth-actions">${primary('growthMap', '查看本体图谱', '', 'graph')}${btn('step', s.attempts.length ? '查看试做稿' : '生成试做稿', 'ppt', '', 3)}</div>`
+    : !pending && canEdit() && s.groups.some((group) => group.history)
+      ? primary('askGrowth', !g ? '开始学习与试做' : g.next === 'improve' ? '生成补访后候选'
+         : g.next === 'distill' ? '生成访谈后候选' : '继续学习', '', 'play') : '';
+  return `<section class="card pad job-activity">
+    <div class="job-kicker">${ic('spark', 16)} dsh Flash</div><h2>${e(status)}</h2>
+    ${!g ? '<p>登记同一个项目的输入和交付件。学习中遇到影响结果的分歧，Agent 会在这里提问。</p>' : ''}
+    ${run}
+    ${s.gates.steps[2].view === 'preview' ? `${small('growthMap', '预览本体候选', '', 'graph')}
+      <p>${s.runtime ? '选中决策或动作，即可直接访谈、修改说明并复核。' : '完成访谈并生成候选后，可在图谱中修改动作说明。'}</p>` : ''}
+    ${items.length ? `<details><summary>处理记录 · ${g.done.length} 项已完成</summary>
+      ${items.filter(([key]) => g.done.includes(key) || g.next === key).map(([key, name]) =>
+        `<div class="job-event">${ic(g.done.includes(key) ? 'check' : 'time', 14)}${e(name)}</div>`).join('')}
+    </details>` : ''}
+  </section>`;
 }
 
 function decisionTitle(s, k) {
   return s.items['decision-business.' + k]?.title || k;
 }
 const rounds = (g) => [...(g.followUp?.sessions || []), ...(g.interview?.sessions || [])];
+const canReply = (g, key) => canEdit() && g.waiting?.some(([decision]) => decision === key);
+
+function readableLocation(s, text) {
+  const names = Object.fromEntries(Object.entries(s.growth.references || {}).map(([ref, id]) => [ref, s.docs[id]?.name]));
+  return readableSource(text, names);
+}
+const contextText = (s, text) => e(readableLocation(s, text));
+
+function pendingEvidence(s, g) {
+  const items = [...new Set([...(g.interview?.pending || []), ...(g.followUp?.pending || [])])];
+  if (!items.length) return '';
+  return `<details class="job-section job-evidence"><summary>待补依据 ${pill(items.length + ' 项', 'amber')}</summary>
+    <div class="card pad"><small>这些内容需要原始资料或现场核实。仅有要素名称，无法确认项目事实。</small>
+    <ol>${items.map(item => `<li>${contextText(s, item)}</li>`).join('')}</ol></div></details>`;
+}
 
 function sessions(s, g) {
   const sessions = rounds(g);
   if (!sessions.length) return '';
-  return `<section class="card pad"><div class="headrow"><h2>需要专家说明的判断</h2>${pill(sessions.length + ' 次 DORA', 'blue')}</div>
+  return `<section class="card pad"><div class="headrow"><h2>专家访谈</h2>${pill(sessions.length + ' 项决策', 'blue')}</div>
  ${sessions
    .map((r) => {
-     const answered = g.answers?.some((a) => a.decision === r.decision);
-     return `<div class="growth-talk"><div class="headrow"><h3>${g.followUp?.sessions.includes(r) ? '补访 · ' : ''}${e(decisionTitle(s, r.decision))}</h3><div class="actions">${!g.next ? link('growthMap', '查看判断', 'business.' + r.decision) : ''}${answered ? small('doraGrowth', '查看问答', r.decision, 'chat') : expert() ? primary('doraGrowth', '回答问题', r.decision, 'chat') : pill('待回答', 'amber')}</div></div>
- <p>${e(r.case)}</p><small>${e(r.impact)}</small></div>`;
+     const waiting = canReply(g, r.decision);
+     const answer = !waiting && g.answers?.filter((a) => a.decision === r.decision).at(-1);
+     const focus = 'decision-business.' + r.decision;
+     const resume = resumeFor(s.interviews, focus);
+     const action = answer
+       ? pill(answer.by + (answer.simulated ? ' · 模拟答复' : ' · 已答复')) +
+         small('doraGrowth', answer.field === 'dialogue' ? '查看纪要' : '查看问答', r.decision, 'chat')
+       : waiting && s.runtime
+         ? !s.canConverse ? pill('待接通 dsh Flash', 'amber') : resume
+           ? primary('hDoraRead', '继续访谈', resume.id, 'chat')
+           : primary('hDoraStart', '发起访谈', focus, 'chat')
+       : waiting
+         ? primary('doraGrowth', '回答问题', r.decision, 'chat')
+         : pill('待回答', 'amber');
+     return `<div class="growth-talk"><div class="headrow"><h3>${g.followUp?.sessions.includes(r) ? '补访 · ' : ''}${e(decisionTitle(s, r.decision))}</h3><div class="actions">${s.connector ? link('growthMap', '查看决策', 'business.' + r.decision) : ''}${action}</div></div>
+ <details><summary>分歧与影响</summary><p>${contextText(s, r.case)}</p><small>${contextText(s, r.impact)}</small></details></div>`;
    })
    .join('')}</section>`;
 }
@@ -185,14 +182,14 @@ function history(s, g) {
       ? `<details><summary>${label}<span>${rows.length}</span></summary>${rows.join('')}</details>`
       : '';
   return `<section class="card pad growth-changes"><h2>从试做到候选</h2>
- ${counts.length ? `<table><thead><tr><th>候选</th><th>对象</th><th>链接</th><th>决策</th><th>函数</th><th>动作</th></tr></thead><tbody>${counts.map(([v, x]) => `<tr><td>${versions[v]}</td>${['objects', 'relations', 'decisions', 'functions', 'actions'].map((k) => `<td>${k === 'functions' ? (x.functions || 0) + (x.methods || 0) : x[k]}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
+ ${counts.length ? `<table><thead><tr><th>候选</th><th>对象</th><th>关系</th><th>决策</th><th>函数</th><th>动作</th></tr></thead><tbody>${counts.map(([v, x]) => `<tr><td>${versions[v]}</td>${['objects', 'relations', 'decisions', 'functions', 'actions'].map((k) => `<td>${k === 'functions' ? (x.functions || 0) + (x.methods || 0) : x[k]}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
  ${more(
    '试做复盘',
    g.followUp?.gaps?.map((r) => row(r.miss, r.cause, r.check))
  )}
  ${more(
    '访谈带来的修改',
-   g.changes?.patches.map((r) => row(decisionTitle(s, r.id), r.change, r.method))
+   g.changes?.patches.map((r) => row(decisionTitle(s, r.id), r.change))
  )}
  ${more(
    '尚需核实',
@@ -244,29 +241,28 @@ function enableTools(s) {
    <p>${e(p.reason)}</p>`
        : ''
    }
-   ${expert() ? `<div class="actions">${c ? small('work-bind', '核对并关联', key, 'link') : ''}${p ? link('work-unbind', '移除关联', key) : ''}</div>` : ''}
+   ${canEdit() ? `<div class="actions">${c ? small('work-bind', '核对并关联', key, 'link') : ''}${p ? link('work-unbind', '移除关联', key) : ''}</div>` : ''}
    </details>`;
    })
    .join('')}</section>`;
 }
-function samples({ card, projects, total }) {
-  const eligible = projects.some((p) => p.identities);
+function samples({ card, projects, total, hasIdentities }) {
   return (
     capabilityInfo(card) +
     notice(
-      eligible
+      hasIdentities
         ? '在 ' +
             total +
             ' 个历史项目中，' +
             projects.length +
             ' 个项目找到唯一的工作表和所需列。新项目将按列名重新定位。'
         : '没有匹配全套字段与标识的历史输入，请核对来源或选择其他映射。',
-      eligible ? 'blue' : 'amber'
+      hasIdentities ? 'blue' : 'amber'
     ) +
     projects
       .map(
         (p, n) => `<details ${n === 0 ? 'open' : ''}><summary>${e(p.case)} · ${p.identities} 个标识</summary>
- <p>缺少标识 ${p.missing} 行，${p.multiple} 个标识对应多行。${!card.source.many && p.multiple ? '多行标识需先消除歧义。' : ''}</p>
+ <p>缺少标识 ${p.missing} 行，${p.multiple} 个标识对应多行。${p.ambiguous ? '多行标识需先消除歧义。' : ''}</p>
  <small>首个可识别标识的记录</small>${Object.entries(p.sample)
    .map(([k, v]) => '<p>' + e(v.address + '　' + k + '　' + (v.value ?? '缺失')) + '</p>')
    .join('')}</details>`
@@ -315,13 +311,41 @@ async function pickTool(key) {
   );
 }
 
+function historyPreview(g) {
+  if (!g?.previews) return '';
+  const hint = notice(
+    '历史资料较长，部分步骤使用了抽样原文。请核对未覆盖的例外，不能依据样本认定全量。',
+    'amber'
+  );
+  const sections = Object.entries(g.previews).map(([step, report]) => {
+    const rows = report.sources.map(
+      (r) => `<p>${e(r.source)}　${e(r.sampled)} / ${e(r.visible)} 处，节选 ${e(r.shortened)} 处</p>`
+    );
+    return `<h4>${e(step === 'references' ? '通用资料' : g.steps[step] || step)}</h4>${rows.join('')}`;
+  });
+  return hint + `<details><summary>查看各步骤的抽样范围</summary>${sections.join('')}</details>`;
+}
+
 export function learning() {
-  const s = space(),
-    g = s.growth;
-  return `<div class="growth-grid growth"><section class="growth-content">
- ${s.simulationOnly ? notice('本候选含模拟专家答复，仅供试做。需由真实专家重新评审，当前记录不能用于生产发布。', 'amber') : ''}
- ${g ? sessions(s, g) + history(s, g) : ''}${enableTools(s)}${sources(s)}
- </section>${timeline(s)}</div>`;
+  const s = space(), g = s.growth;
+  const active = g?.waiting?.length;
+  const samples = g?.deliveryExamples?.filter(v => v.unit).length || 0;
+  const details = (name, body, open = false) => body
+    ? `<details class="job-section" ${open ? 'open' : ''}><summary>${e(name)}</summary>${body}</details>` : '';
+  return `<div class="growth-grid growth">
+    <section class="growth-content">
+      ${s.simulationOnly ? notice(g?.answers?.some(a => a.simulated) ? '含模拟答复，只能用于试做。发布前需要真实专家评审。' : '当前为演练工作区，候选仅供试做。', 'amber') : ''}
+      ${g && active ? sessions(s, g) : ''}
+      ${g ? pendingEvidence(s, g) : ''}
+      ${!g ? sources(s) : ''}
+      ${samples && canEdit() ? `<div class="card pad headrow"><b>样例中有 ${samples} 项编排建议</b>${small('brief', '查看交付要求', '', 'form')}</div>` : ''}
+      ${g ? details('历史资料与参考样式', sources(s)) : ''}
+      ${g && !active ? details('访谈记录', sessions(s, g)) : ''}
+      ${g ? details('试做和学习记录', historyPreview(g) + history(s, g)) : ''}
+      ${enableTools(s)}
+    </section>
+    <aside class="job-side">${activity(s)}</aside>
+  </div>`;
 }
 
 function askGrowth() {
@@ -357,16 +381,38 @@ function doraGrowth(key) {
     g = s.growth,
     row = rounds(g).find((r) => r.decision === key);
   const answers = g.answers?.filter((a) => a.decision === key) || [];
-  const prompt = notice(row.case) + `<p>${e(row.impact)}</p>`;
+  if (!row || (!answers.length && !canReply(g, key))) return toast('访谈已变化，请读取新版', true);
+  const questionContext = `<details class="interview-evidence"><summary>查看分歧与影响</summary>
+    <p>${contextText(s, row.case)}</p><p>${contextText(s, row.impact)}</p></details>`;
+  const note = answers.findLast(a => a.field === 'dialogue');
+  if (note) return modal('访谈纪要 · ' + decisionTitle(s, key), questionContext +
+    `<section class="di-saved"><b>${e(note.by)} · ${note.simulated ? '模拟答复' : '已确认'}</b><p>${e(note.answer)}</p>
+    ${btn('hDoraLogs','访谈记录','history','slim','decision-business.' + key)}</section>`);
+  if (row.focus && !answers.length) {
+    return modal('登记已核对的访谈纪要', questionContext +
+      form('replyGrowth', hidden('key', key) + hidden('revision', s.rev) +
+        area('dialogue', readableLocation(s, row.focus), '', '填写专家核对的结论、例外和待补事项。', 5, 'required maxlength="4000"'),
+        '确认纪要并答复'));
+  }
   const parts = Object.entries(dimensions)
     .map(([dim, label]) => {
       const a = answers.find((a) => a.field === dim);
-      return `<section class="growth-prompt"><b>${dim}　${label}</b>${a ? `<p>${e(row.questions[dim])}</p><div>${e(a.answer)}</div><small>${e(a.by)} · ${a.simulated ? '模拟答复' : '已记录'}</small>` : area(dim, row.questions[dim], '', '说明依据。不确定时写清需补取的资料。', 3, 'required maxlength="4000"')}</section>`;
+      return `<section class="growth-prompt"><b>${dim}　${label}</b>${a ? `<p>${contextText(s, row.questions[dim])}</p><div>${e(a.answer)}</div><small>${e(a.by)} · ${a.simulated ? '模拟答复' : '已记录'}</small>` : area(dim, readableLocation(s, row.questions[dim]), '', '说明依据。不确定时写清需补取的资料。', 3, 'required maxlength="4000"')}</section>`;
     })
     .join('');
   modal(
     'DORA · ' + decisionTitle(s, key),
-    prompt + (answers.length ? parts : form('replyGrowth', hidden('key', key) + parts, '提交四项答复'))
+    questionContext +
+      (answers.length
+        ? parts
+        : form(
+            'replyGrowth',
+            hidden('key', key) +
+              hidden('revision', s.rev) +
+              '<small>多人可以同时回答不同判断。同一判断的四项答复由一人提交，保存后无法覆盖。</small>' +
+              parts,
+            '提交四项答复'
+          ))
   );
 }
 handlers({
@@ -381,7 +427,6 @@ handlers({
       ),
       'small-dialog'
     ),
-  growthStages,
   askGrowth,
   inspectTrial: () =>
     modal(
@@ -436,6 +481,6 @@ forms({
   'work-unbind': (v) => update('bindCapability', { ...v, remove: true }),
   continueGrowth,
   reflectGrowth: (v) => update('reflectGrowth', v, () => B.go(1)),
-  replyGrowth: ({ key, ...fields }) => update('replyGrowth', { key, fields }),
+  replyGrowth: ({ key, revision, ...fields }) => update('replyGrowth', { key, rev: Number(revision), fields }),
   resetGrowth: (v) => update('resetGrowth', v),
 });

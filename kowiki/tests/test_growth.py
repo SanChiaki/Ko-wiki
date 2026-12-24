@@ -14,20 +14,13 @@ from unittest.mock import patch
 from pptx import Presentation
 
 from kowiki import registry
-from kowiki.studio import applications, dsh
-from kowiki.studio.builder import service
-from kowiki.studio.growth import (
-    author,
-    cases,
-    execution,
-    exhibit,
-    families,
-    interview,
-    judgments,
-    pipeline,
-)
-from kowiki.studio.growth.session import Session, start
-from kowiki.studio.store import Actor, Store
+from kowiki.adaptive import author, cases, execution, exhibit, judgments, planning
+from kowiki.agent import dsh
+from kowiki.agent.authoring import families, interview, pipeline
+from kowiki.agent.authoring.session import Session, start
+from kowiki.builder import service
+from kowiki.workspace import applications, deck
+from kowiki.workspace.store import Actor, Store
 
 TABLE = "租约,借出,归还\nR1,8,5\nR2,3,3\n"
 HISTORY = "历史承诺R1尚有三件未归还，标待核。\n封存金标R2无需跟进。"
@@ -331,8 +324,22 @@ class Growth(unittest.TestCase):
         self.assertEqual([f["kind"] for f in legacy["functions"]], ["check"])
         clean.put("brief", original)
         check = exhibit.explain(clean, p, "R1", {"T1": "A"}, "变化")
+        check["after"] = [
+            {**check["after"][0], "start": "存放柜AB9876（有条件再次借出）", "end": "库位" * 9}
+            for _ in range(5)
+        ]
+        p["deliveryPlan"] = {"style": {"style": {"palette": {"accent": "#004A70"}}}}
         delivery = exhibit.attach(Store(self.root / "studio"), p, clean, "R1", {"T1": "A"}, check)
         self.assertEqual(len(delivery["pages"]), 3)
+        self.assertTrue(all(pg["style"]["accent"] == "#004A70" for pg in p["pages"]))
+        self.assertFalse(any(i.get("overflow") for i in delivery["pages"][0]["items"]))
+        raw = deck.powerpoint(p, delivery)
+        self.assertEqual(deck.inspect_pptx(raw, delivery)["errors"], [])
+        doc = Presentation(BytesIO(raw))
+        tables = [shape.table for shape in doc.slides[0].shapes if shape.has_table]
+        self.assertEqual(len(tables), 1)
+        self.assertEqual(len(tables[0].columns), 3)
+        self.assertEqual(tables[0].cell(1, 1).text.strip(), check["rows"][0]["result"])
         self.assertIn("contrast/item0c1", delivery["trace"])
         self.assertGreater(len(self.fake.prompts), before)
         for prompt in self.fake.prompts[before:]:
@@ -381,11 +388,22 @@ class Growth(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, expected):
                 exhibit.attach(store, p, clean, "R1", match, check, book={ref: {**book[ref], **change}})
         check["rows"][0].update(judgment="forged", state="fact")
-        delivery = exhibit.attach(store, p, clean, "R1", match, check, book=book)
+        delivery = exhibit.attach(store, p, clean, "R1", match, check, book=book, standalone=True)
+        self.assertEqual(delivery["pages"][0]["id"], "cover")
+        self.assertIn(ref, delivery["trace"]["cover/subtitle"]["path"])
+        self.assertEqual(delivery["trace"]["contrast/folio"]["value"], "02")
         self.assertEqual(check["rows"][0]["judgment"], ref)
         self.assertTrue(p["records"]["item1"]["pending"])
         self.assertEqual(p["records"]["item1"]["parents"], [ref])
         self.assertIn(ref, delivery["trace"]["contrast/item0c1"]["path"])
+        uses = planning.judgment_pages(delivery)
+        self.assertIn(1, uses[ref]["context"])
+        self.assertNotIn(1, uses[ref]["direct"])
+        self.assertIn(2, uses[ref]["direct"])
+        subjects = {"pool": [{"entity": "R1", "topics": ["变化"]}]}
+        usage = planning.example_usage(subjects, delivery, uses)[0]
+        self.assertEqual(usage["pages"], list(range(2, len(delivery["pages"]) + 1)))
+        self.assertEqual(usage["judgments"][0]["usage"], "direct")
         self.assertEqual(p["records"][ref]["evidence"][0]["location"].split("!")[-1], "C2")
 
     def test_review_delta_keeps_unmatched_and_duplicate_arithmetic(self):
@@ -419,7 +437,7 @@ class Growth(unittest.TestCase):
                 judgments.arithmetic({**row, **invalid})
 
     def test_sample_window_is_not_a_missing_row(self):
-        from kowiki.studio.growth.execution import sample_warnings
+        from kowiki.adaptive.execution import sample_warnings
 
         s = self.session()
         match = {"T1": "A"}
@@ -441,7 +459,7 @@ class Growth(unittest.TestCase):
         self.assertIn("1031", sample_warnings(s, match, "R1")[0])
 
     def test_coverage_uses_complete_values_even_when_previews_match(self):
-        from kowiki.studio.growth import criteria
+        from kowiki.adaptive import criteria
 
         s = self.session()
         match = {"T1": "A"}
@@ -468,7 +486,7 @@ class Growth(unittest.TestCase):
         self.assertEqual(selected["picked"], ["r3"])
 
     def test_explain_omitted_peer_from_frozen_unabridged_values(self):
-        from kowiki.studio.growth import case_audit
+        from kowiki.adaptive import case_audit
 
         s = self.session()
         s.put("turns/survey", {"match": {"T1": "A"}})
@@ -509,12 +527,34 @@ class Growth(unittest.TestCase):
         index["selection"]["representatives"]["r2"] = 2
         self.assertIsNone(case_audit.selection(index, "r1")["group"]["representative"])
 
+    def test_dimension_budget_preserves_independent_facets(self):
+        from types import SimpleNamespace
+
+        fields = [{"table": "T1", "column": c, "label": c} for c in "BCDEFGHIJKLMNOPQRSTUV"]
+        proposal = {"needed": True, "core": ["T1"], "reason": "用于选例", "dimensions": fields, "examples": 3}
+
+        def answer(*args, check):
+            check(proposal)
+            return proposal
+
+        inputs = SimpleNamespace(
+            profile={"T1": {"columns": {f["column"]: [] for f in fields}}}, overview=dict
+        )
+        match = {"T1": "A"}
+        selected = cases.dimensions(SimpleNamespace(call=answer, inputs=inputs), {}, {"x": {"T1": [2]}}, match)
+        goal = {"fields": [{"table": "T1", "column": "W", "facet": True, "status": "candidate", "label": "批次"}]}
+        facets = planning.facets(goal, match, selected)["dimensions"]
+        self.assertEqual([d["column"] for d in facets], list("BCDEFGHIJKLMNOPQRSTUVW"))
+        self.assertEqual(proposal["dimensions"], fields)
+
     def test_only_reads_and_real_addresses(self):
         s = self.session()
         for bad in (
             "DELETE FROM T1",
             "SELECT 1",
             "SELECT * FROM sqlite_master",
+            "SELECT (SELECT COUNT(*) FROM sqlite_schema), A FROM T1",
+            "WITH src AS (SELECT 1) SELECT COUNT(*) FROM src",
             "SELECT load_extension(A) FROM T1",
             "SELECT [A] FROM T1; UPDATE T1 SET [A]='x'",
             "SELECT * FROM T1 JOIN pragma_table_info('T1')",
@@ -523,6 +563,13 @@ class Growth(unittest.TestCase):
         results = s.inputs.run([{**QUERY, "sql": 'SELECT "租约",_row FROM T1'}])["summary"]
         self.assertEqual(results["rows"][0], ["R1", 2])
         self.assertTrue(results["reads"])
+        sql = (
+            "WITH grp AS (SELECT DISTINCT A FROM T1) "
+            "SELECT (SELECT COUNT(*) FROM grp),(SELECT COUNT(*) FROM grp)"
+        )
+        grouped = s.inputs.run([{**QUERY, "sql": sql}])["summary"]
+        self.assertEqual(grouped["reads"], [["T1", "A"]])
+        self.assertEqual(grouped["rows"][0][0], grouped["rows"][0][1])
         self.assertEqual(s.inputs.run([QUERY])["summary"]["rows"][0], ["R1", 3, 2])
         match = {"T1": "A"}
         index = author.keyed(s.inputs, match)
@@ -539,9 +586,9 @@ class Growth(unittest.TestCase):
 
     def test_studio_no_registry_no_approval_no_answers_in_runtime(self):
         store = Store(self.root / "studio")
-        one = Actor("甲", "expert", (TEAM,))
-        two = Actor("乙", "expert", (TEAM,))
-        self.enterContext(applications.Registry(examples=False).activate())
+        one = Actor("甲", "developer", (TEAM,))
+        two = Actor("乙", "developer", (TEAM,))
+        self.enterContext(applications.Registry(examples=False, legacy_builds=True).activate())
         self.enterContext(
             patch.dict(os.environ, {"KOWIKI_MODEL_PROVIDER": "dsh", "KOWIKI_BUILDER_MODEL_TEAMS": TEAM})
         )
@@ -551,7 +598,7 @@ class Growth(unittest.TestCase):
         def post(b, who=one):
             return service.write(store, b, who, False, lambda: who)
 
-        base = {"op": "create", "mode": "grow", "name": "归还复核", "team": TEAM}
+        base = {"op": "create", "mode": "grow", "runtime": "adaptive-delivery/1", "name": "归还复核", "team": TEAM}
         with (
             patch.dict(os.environ, {"KOWIKI_BUILDER_MODEL_TEAMS": "team-other"}),
             self.assertRaises(ValueError),
@@ -574,6 +621,7 @@ class Growth(unittest.TestCase):
             ("表.csv", "pastIn", TABLE),
             ("交付.txt", "pastOut", HISTORY),
             ("手册.txt", "guide", "通用手册内容"),
+            ("清单.txt", "elements", "专家关注归还方式"),
         ]:
             update(
                 "upload",
@@ -592,6 +640,14 @@ class Growth(unittest.TestCase):
             update("grow", authorized=True)
         self.assertTrue(get()["growth"]["waiting"])
         self.assertTrue(any("通用手册内容" in p for p in self.fake.prompts))
+        self.assertTrue(any("专家关注归还方式" in p and "elements" in p for p in self.fake.prompts))
+        self.assertTrue(any("动作说明写给业务专家" in p for p in self.fake.prompts))
+        self.assertEqual(get()["gates"]["steps"][2]["view"], "preview")
+        self.assertFalse(get()["gates"]["canRunTrial"])
+        self.assertTrue(get("graph")["agent"]["decisions"])
+        with self.assertRaisesRegex(ValueError, "本轮学习"):
+            update("change", kind="object", title="不应落库", body="待访谈", why="预览")
+        self.assertFalse(get()["changes"])
         with self.assertRaises(ValueError):
             update("grow", authorized=True)
         update("replyGrowth", two, key="chase", fields={x: "审阅记录原文" for x in "DORA"})

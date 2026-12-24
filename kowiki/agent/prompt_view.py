@@ -1,0 +1,142 @@
+"""Read-only projection for a model turn. The ledger always uses the sealed graph."""
+
+from __future__ import annotations
+
+from ..ontology import require
+from .definition import encode
+
+
+def _pick(entry, keys):
+    return {k: entry[k] for k in keys if k in entry}
+
+
+def _deduplicate(graph):
+    # Only elide exact aliases. Object-only functions, for instance, can have no
+    # corresponding entry on a decision and must still be discoverable.
+    view = dict(graph)
+    for kind in ("functions", "actions"):
+        if not isinstance(graph.get(kind), dict):
+            continue
+        entries = dict(graph[kind])
+        for decision in graph["decisions"].values():
+            for item in decision.get(kind, ()):
+                if isinstance(item, dict) and item.get("id") in entries:
+                    key = item["id"]
+                    if {k: v for k, v in item.items() if k != "id"} == entries[key]:
+                        entries.pop(key)
+        view[kind] = entries
+    objects = {}
+    for key, obj in graph["objects"].items():
+        entry = dict(obj)
+        fields = obj.get("fields", {})
+        if (
+            isinstance(fields, dict)
+            and all(isinstance(v, dict) for v in fields.values())
+            and obj.get("properties")
+            == {k: v.get("label", k) for k, v in fields.items()}
+        ):
+            entry.pop("properties")
+        objects[key] = entry
+    view["objects"] = objects
+    return view
+
+
+class DefinitionView:
+    """Keep all decision rules visible. Expand structure with the next tool result."""
+
+    def __init__(self, graph):
+        self.full = _deduplicate(graph)
+        self.index = self.full
+        self.keys = set(graph["decisions"]) | set(graph["objects"])
+        if len(encode(self.full)) > 20_000:
+            decisions = {}
+            for key, row in self.full["decisions"].items():
+                entry = _pick(row, ("label", "goal", "depends", "inputs", "outputs"))
+                entry["functions"] = [
+                    _pick(f, ("id", "kind", "label", "statement"))
+                    if isinstance(f, dict)
+                    else f
+                    for f in row.get("functions", ())
+                ]
+                entry["actions"] = [
+                    _pick(a, ("id", "label", "does")) if isinstance(a, dict) else a
+                    for a in row.get("actions", ())
+                ]
+                decisions[key] = entry
+            self.index = {
+                **self.full,
+                "objects": {
+                    k: _pick(
+                        o, ("label", "description", "identity", "functions", "actions")
+                    )
+                    for k, o in self.full["objects"].items()
+                },
+                "decisions": decisions,
+                "indexed": True,
+            }
+
+    def select(self, keys):
+        require(
+            isinstance(keys, list)
+            and len(keys) <= 32
+            and all(isinstance(k, str) and k in self.keys for k in keys),
+            "focus 仅接受当前定义中的对象或决策 id 列表，一次至多 32 项",
+        )
+        if self.full is self.index or not keys:
+            return self.index
+        selected = set(keys)
+        pending = list(keys)
+        while pending:
+            decision = self.full["decisions"].get(pending.pop())
+            if not decision:
+                continue
+            pending.extend(k for k in decision.get("depends", ()) if k not in selected)
+            for field in ("depends", "inputs", "outputs"):
+                selected.update(decision.get(field, ()))
+        return {
+            **self.index,
+            **{
+                group: {
+                    k: self.full[group][k] if k in selected else entry
+                    for k, entry in self.index[group].items()
+                }
+                for group in ("objects", "decisions")
+            },
+            "expanded": sorted(selected & self.keys),
+        }
+
+
+def recent_events(memory):
+    """A rejected page is useful on its retry, never as evidence for later turns."""
+    events = []
+    seen_preview = False
+    for i, event in enumerate(reversed(memory[-10:])):
+        if not event["ok"] and i:
+            continue
+        if event["ok"] and event["tool"] in ("draft", "edit"):
+            if seen_preview:
+                continue
+            seen_preview = True
+        events.append(event)
+    return events[::-1]
+
+
+def draft_content(view, *, limit=9_000):
+    """Bound, resolved text for a scope review. This is not an acceptance verdict."""
+    rows = []
+    remaining = limit
+    truncated = False
+    for page in view["pages"]:
+        for item in page["items"]:
+            if not item["value"]:
+                continue
+            token = item["token"]
+            value = str(item["value"])
+            references = view["trace"][token]["direct"]
+            row = [token, value[:600], references[:12]]
+            remaining -= len(encode(row)) + 1
+            if remaining < 0:
+                return {"rows": rows, "truncated": True}
+            truncated |= len(value) > 600 or len(references) > 12
+            rows.append(row)
+    return {"rows": rows, "truncated": truncated}

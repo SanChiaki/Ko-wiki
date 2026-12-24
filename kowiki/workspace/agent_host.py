@@ -1,0 +1,442 @@
+"""Bind an authorized project to a portable run and persist its unmodified results."""
+
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+
+from ..agent import briefing, definition, dsh, review
+from ..agent.runtime import Run
+from ..builder import bridge, materials
+from ..ontology import require
+from ..registry import identifier, write_once
+from ..sources import fingerprint
+from ..workspace import providers
+from . import center, files, model
+from .store import encode, now, short, uid
+
+
+def bundle(s, p):
+    require(
+        s.get("runtime") == definition.FORMAT and s.get("mode") == "grow",
+        "该版本使用旧版生成器，请另建草稿切换并重新验收",
+    )
+    from ..agent.projection import portable_graph
+
+    graph = portable_graph(p)
+    prefs = briefing.options(
+        {**s["contract"], **s.get("outputPolicy", {})}, sample=s.get("styleReference")
+    )
+    return definition.seal(
+        agent_id=s["id"],
+        edition=s["version"],
+        name=s["name"],
+        goal=s["contract"]["deliver"],
+        graph=graph,
+        ontology=p["selection"]["ontology"],
+        delivery=prefs,
+        guards=s.get("inputGuards", []),
+        released=bool(
+            s.get("ontologyLock") and not s.get("lab") and not s.get("simulationOnly")
+        ),
+    )
+
+
+def _package_for(store, s):
+    from ..builder import definitions
+
+    project = definitions.assemble(store, s, s["id"], s["name"])
+    return bundle(s, project)
+
+
+def download(store, s, *, archive):
+    spec = _package_for(store, s)
+    prefix = f"{s['id']}-{s['version']}"
+    if spec["status"] == "trial":
+        prefix += "-trial"
+    if archive:
+        from ..agent.package import portable
+
+        return prefix + ".zip", portable(spec)
+    return prefix + ".agent.json", encode(spec).encode()
+
+
+def _options(instructions):
+    attachment = instructions.get("style")
+    if attachment:
+        require(
+            isinstance(attachment, dict) and attachment.get("authorized") is True,
+            "请确认获准参考该样式",
+        )
+    return {
+        "style": materials.raw_bytes(attachment.get("data")) if attachment else None,
+        "instruction": instructions.get("request", ""),
+        "formats": instructions.get("format", []),
+        "history": instructions.get("history", ()),
+    }
+
+
+def _run(store, s, p, runtime, *, sealed):
+    """Freeze a blind submission once. Human grading must not cause a second generation."""
+    if not sealed:
+        return runtime.drive_flash()
+    key = fingerprint(
+        [
+            p["id"],
+            runtime.bundle["digest"],
+            runtime.files.docs,
+            runtime.scope,
+            runtime.preferences,
+        ]
+    )
+    target = store.root / "deliveries" / identifier(s["id"]) / "agent" / (key + ".json")
+    with bridge.exclusive((store.root, key)):
+        if target.is_file():
+            sha = target.read_text()
+            record = json.loads(store.blob(s["id"], sha))
+            require(
+                record["key"] == key
+                and record["run"]["agent"]["digest"] == runtime.bundle["digest"],
+                "独立验收稿与当前版本不一致",
+            )
+            return record
+        result = runtime.drive_flash()
+        entry = {"key": key, **{k: result[k] for k in ("run", "project", "review")}}
+        write_once(target, store.put(s["id"], encode(entry).encode()))
+        return entry
+
+
+def set_review(p, report):
+    p["agentReview"] = report
+    gaps = [
+        {"title": "成品复核", "reason": row["reason"]}
+        for row in report["issues"]
+        if row["severity"] == "error"
+    ]
+    if p["agentRun"]["incomplete"]:
+        gaps.append({"title": "交付未完成", "reason": p["agentRun"]["message"][:600]})
+    p["deliveryCoverage"] = {"coverage": [], "gaps": gaps}
+
+
+def install(p, result):
+    project = result["project"]
+    require(project and project["id"] == p["id"], "Agent 未返回本项目工作稿")
+    for k in ("pages", "records", "deliveryPlan"):
+        p[k] = deepcopy(project[k])
+    if p.get("agentRun"):
+        p.setdefault("initialAgentRun", p["agentRun"])
+    p["agentRun"] = result["run"]
+    set_review(p, result["review"])
+    p["growthRun"] = result["run"]["id"]
+    p["announcement"] = "Agent 已提交候选稿，请核对当前修订的评测和依据。"
+    require(review.revision(p) == result["review"]["basis"], "候选稿与回读的成品不一致")
+
+
+def _keep_files(store, result):
+    """A conversation must download the exact reviewed bytes, even after further questions."""
+    artifacts = result["review"]["artifacts"]
+    require(set(result["files"]) == set(artifacts), "交付文件与成品检查不一致")
+    for fmt, raw in result["files"].items():
+        require(
+            store.put(result["project"]["id"], raw) == artifacts[fmt]["sha256"],
+            "交付文件与成品检查记录不一致",
+        )
+
+
+def generate(store, s, p, attachments, scope, instructions=None, *, sealed=False, on_scene=None, keep_files=False):
+    # An explicitly enabled release must work on a run-only host with no authoring grants.
+    allowed = (s.get("ontologyLock") and not s.get("lab")
+               and providers.release_allowed(s["team"], s["id"], s["version"]))
+    require(allowed or bridge.enabled(s), "当前团队未启用 dsh Flash，未生成替代稿")
+    require(not sealed or (on_scene is None and not keep_files), "独立验收的封存稿不得转作试做附件")
+    spec = bundle(s, p)
+    runtime = Run(
+        spec,
+        attachments,
+        scope,
+        pin=spec["digest"],
+        allow_trial=True,
+        project_id=p["id"],
+        name=p["name"],
+        revision=p["rev"],
+        **_options(instructions or {}),
+    )
+    result = _run(store, s, p, runtime, sealed=sealed)
+    if keep_files:
+        _keep_files(store, result)
+    if on_scene is not None:
+        on_scene(result["project"])
+    for ref, (name, raw) in zip(runtime.files.refs(), attachments, strict=True):
+        files.register(store, p, name, raw, "input", ref)
+    p["bindingProfile"] = {
+        "scope": scope,
+        "inputs": {ref.split("@")[0]: ref for ref in runtime.files.refs()},
+    }
+    p["selection"].update(runtime=definition.FORMAT, agentDigest=spec["digest"])
+    p["deliveryGuards"] = spec["guards"]
+    install(p, result)
+    return p
+
+
+def _pinned(store, s):
+    sel = s["selection"]
+    if sel.get("trialRev"):
+        require(s["demo"] and (store.root / ".builder-lab").is_file(), "该试做稿只能在演练区使用")
+        spec = json.loads(store.blob(s["id"], s["trialDefinition"]))
+        definition.verify(spec, pin=sel["agentDigest"], allow_trial=True)
+        require(spec["status"] == "trial" and spec["id"] == sel["agent"]
+                and spec["ontology"] == fingerprint(sel["trialOntology"]), "试做版本不一致")
+        return spec
+    with store.connection() as db:
+        edition = center.released(
+            db, sel["agent"], sel["version"], s["demo"], sel["releaseHash"]
+        )
+    spec = bundle(edition, s)
+    require(
+        spec["digest"] == sel.get("agentDigest"),
+        "项目锁定的 Agent 定义已改变，已中止本次操作",
+    )
+    return spec
+
+
+def status(s):
+    if not s.get("agentRun"):
+        return {}
+    current = s.get("agentReview", {}).get("basis") == review.revision(s)
+    counts = s["agentReview"]["counts"]
+    display = "待业务复核"
+    if not current:
+        display = "内容已修改，请重新检查"
+    elif counts["error"]:
+        display = f"{counts['error']} 项错误待修正"
+    elif s["agentRun"]["incomplete"]:
+        display = "仍有交付缺口"
+    elif counts["review"]:
+        display = f"{counts['review']} 项需复核"
+    return {
+        "reviewLabel": display,
+        "agentRun": s["agentRun"],
+        "agentReview": s.get("agentReview"),
+        "reviewCurrent": current,
+        "initialAgentRun": s.get("initialAgentRun"),
+    }
+
+
+def check(store, s):
+    """Re-read the actual bytes from the same exporters used by the download endpoints."""
+    from ..adaptive import companion
+    from . import deck
+
+    graph = _pinned(store, s)["graph"]
+    view = model.resolve(s)
+    exports = {
+        fmt: deck.powerpoint(s, view)
+        if fmt == "pptx"
+        else companion.export(s, fmt, rendered=view)
+        for fmt in s["deliveryPlan"]["formats"]
+    }
+    checked, _, _ = review.report(s, graph, rendered=view, exports=exports)
+    return checked
+
+
+def _change_set(before, after):
+    def index(data):
+        return {
+            k: (v["page"], v["label"], v["value"]) for k, v in data["trace"].items()
+        }
+
+    old, new = index(before), index(after)
+    rows = []
+    for token in dict.fromkeys([*new, *old]):
+        if old.get(token) != new.get(token):
+            page, label, _ = new.get(token) or old[token]
+            rows.append(
+                {
+                    "token": token,
+                    "page": page,
+                    "label": label,
+                    "before": old.get(token, (None, None, ""))[-1][:200],
+                    "after": new.get(token, (None, None, ""))[-1][:200],
+                }
+            )
+    return len(rows), rows[:18]
+
+
+def chat(store, s, body, actor):
+    if s["selection"].get("trialRev"):
+        actor.check("developer")
+    require(
+        providers.available(s) and dsh.configured(),
+        "未授权此项目使用 dsh Flash，工作稿保持不变",
+    )
+    return converse(store, s, body, actor, _pinned(store, s), allow_trial=bool(s["demo"]))
+
+
+def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False):
+    """Shared run for a project or a private development conversation, after host authorization."""
+    require(spec["digest"] == s["selection"]["agentDigest"], "会话与 Agent 版本不一致")
+    question = short(body.get("text"), 2400)
+    docs = [s["docs"][ref] for ref in s["bindingProfile"]["inputs"].values()]
+    require(all(d["role"] == "input" for d in docs), "只能读取本次已绑定的输入")
+    inputs = [(d["name"], store.blob(s["id"], d["sha"])) for d in docs]
+    current = {
+        k: s[k]
+        for k in ("id", "rev", "name", "kind", "records", "pages", "deliveryPlan")
+    }
+    if status(s)["reviewCurrent"]:
+        current["review"] = review.summary(s["agentReview"])
+    history = [
+        {"role": m["role"], "text": m["text"][:1600]}
+        for m in s["messages"][-8:]
+        if m.get("role") in ("assistant", "user") and m.get("by") == actor.name
+    ]
+    engine = Run(
+        spec,
+        inputs,
+        s["bindingProfile"]["scope"],
+        pin=spec["digest"],
+        allow_trial=allow_trial,
+        instruction=s["deliveryPlan"].get("instruction", ""),
+        formats=s["deliveryPlan"]["formats"],
+        project_id=s["id"],
+        name=s["name"],
+        revision=s["rev"] + 2,
+        current=current,
+        page=body.get("page") or 1,
+        history=history,
+        question=question,
+    )
+    require(
+        fingerprint(engine.files.docs) == s["agentRun"]["inputDigest"],
+        "原始输入已变化，请从对应版本另建工作稿",
+    )
+    result = engine.drive_flash()
+    run = result["run"]
+    proposal = None
+    if run["kind"] == "proposal":
+        if keep_files:
+            _keep_files(store, result)
+        count, changes = _change_set(model.resolve(s), result["view"])
+        snapshot = {k: result[k] for k in ("project", "review", "run")}
+        sha = store.put(s["id"], encode(snapshot).encode())
+        proposal = {
+            "kind": "agentDraft",
+            "by": actor.name,
+            "asset": sha,
+            "basis": review.revision(s),
+            "count": count,
+            "changes": changes,
+            "pages": len(result["project"]["pages"]),
+            "review": review.summary(result["review"]),
+            "replacesEdits": any(
+                i.get("origin") or i.get("geometryChange")
+                for p in s["pages"]
+                for i in p["items"]
+            ),
+        }
+    return [
+        {
+            "id": uid("turn"),
+            "role": "user",
+            "text": question,
+            "page": body.get("page") or 1,
+            "time": now(),
+            "by": actor.name,
+        },
+        {
+            "id": uid("turn"),
+            "role": "assistant",
+            "text": run["message"],
+            "time": now(),
+            "by": actor.name,
+            "proposal": proposal,
+            "model": dsh.MODEL,
+            "run": run,
+            "rev": s["rev"] + 1,
+        },
+    ]
+
+
+def accept(store, s, body, actor):
+    row = next((m for m in s["messages"] if m["id"] == body.get("turn")), None)
+    require(
+        row and (row.get("proposal") or {}).get("kind") == "agentDraft"
+        and not row.get("accepted") and row["rev"] == s["rev"] - 1,
+        "提案已失效，请按当前条件重新推演",
+    )
+    draft = row["proposal"]
+    require(draft["by"] == actor.name, "需要由本次发起人确认")
+    require(
+        draft["basis"] == review.revision(s) and s["rev"] == row["rev"] + 1,
+        "当前内容已改变，请重新推演",
+    )
+    require(
+        not draft["replacesEdits"] or body.get("replace") is True,
+        "当前稿含已有编辑，请确认后再应用",
+    )
+    record = json.loads(store.blob(s["id"], draft["asset"]))
+    require(
+        record["run"] == row["run"]
+        and record["run"]["agent"]["digest"] == s["selection"]["agentDigest"]
+        and record["project"]["rev"] == s["rev"],
+        "修订或 Agent 版本不一致",
+    )
+    install(s, record)
+    row["accepted"] = s["rev"]
+    return "确认采用 Agent 改稿"
+
+
+def proposal(store, s, turn, actor):
+    row = next((v for v in s["messages"] if v["id"] == turn), {})
+    draft = row.get("proposal") or {}
+    require(
+        draft.get("kind") == "agentDraft"
+        and draft.get("by") == actor.name
+        and s["rev"] == row.get("rev"),
+        "该提案不可用或已过期",
+    )
+    result = json.loads(store.blob(s["id"], draft["asset"]))
+    from ..agent import canvas
+
+    return canvas.resolve(result["project"])
+
+
+def replay_context(store, s, trial):
+    """Only the visible historical trial, never the paired exam, can inform a follow-up."""
+    from ..agent.evidence import Inputs
+    from ..builder import runs
+
+    view = runs.get_json(store, s, trial["rendered"])
+    docs = [(d["name"], store.blob(s["id"], d["sha"])) for d in trial["inputs"]]
+    sources = definition.Files(docs, [])
+    require(
+        fingerprint(sources.docs) == trial["agentRun"]["inputDigest"],
+        "复盘输入与本次运行不一致",
+    )
+    pages = [
+        {
+            "title": pg["title"],
+            "items": [
+                [
+                    item["label"],
+                    item["value"],
+                    item["token"],
+                    view["trace"][item["token"]]["direct"],
+                ]
+                for item in pg["items"][:180]
+            ],
+        }
+        for pg in view["pages"][:72]
+    ]
+    return {
+        "selection": trial["growthSelection"],
+        "headers": Inputs(sources).profile,
+        "pages": pages,
+        "evidence": {
+            k: {
+                field: row.get(field)
+                for field in ("label", "value", "parents", "logic", "pending")
+            }
+            for k, row in list(view["facts"].items())[:200]
+        },
+    }

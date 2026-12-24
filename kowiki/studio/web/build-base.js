@@ -1,9 +1,8 @@
 import { $, $$, ic, esc, date, cut, btn, ico, pill, opts, modal, close, toast } from './ui.js';
+import { request as studioRequest } from './session.js';
 export { $, $$, ic, esc as e, date, cut, btn, ico, pill, opts, modal, close, toast };
 
 export const B = {
-  session: sessionStorage.koKey || '',
-  labUsers: {},
   index: null,
   s: null,
   step: 0,
@@ -29,8 +28,7 @@ export const space = () => B.s;
 export const mine = () => B.index.actor;
 export const role = () => B.index.role;
 export const draft = () => space()?.status === 'draft';
-export const expert = () => role() === 'expert' && draft();
-export const reviewer = () => space()?.assessor && draft();
+export const canEdit = () => role() === 'developer' && draft();
 export const finder = (id) => Object.values(space().items).find((x) => x.key === id);
 export const hints = () => space().groups.flatMap((g) => g.study?.suggestions || []);
 export const hintBy = (id) => hints().find((h) => h.id === id);
@@ -88,7 +86,7 @@ export const reason = (
 
 export const who = (key, noun = '分工') => {
   const task = space().tasks[key];
-  if (!expert() && !reviewer()) return task ? pill(task.name) : '';
+  if (!canEdit()) return task ? pill(task.name) : '';
   return btn('assign', task?.name || noun, 'user', task ? 'soft small' : 'small', key);
 };
 
@@ -107,27 +105,20 @@ export function file64(file) {
   });
 }
 
-async function request(path, params = {}, post = false, download = false) {
-  const opts = { headers: { 'X-Ko-Studio': '1' } };
-  if (B.session) opts.headers.Authorization = 'Bearer ' + B.session;
-  if (post) {
-    opts.method = 'POST';
-    opts.headers['Content-Type'] = 'application/json';
-    opts.body = JSON.stringify(params);
-  } else path += '?' + new URLSearchParams(params);
-  const res = await fetch('/api/studio/' + path, opts);
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw Object.assign(new Error(data.error || '服务暂时不可用'), { status: res.status });
-  }
-  return download ? res : res.json();
+function request(path, params = {}, post = false, download = false) {
+  if (!post) path += '?' + new URLSearchParams(params);
+  return studioRequest('/api/studio/' + path, post ? params : undefined, download);
 }
 export const fetchData = (op, data = {}) =>
   request('builder', { op, ...(B.s ? { id: B.s.id } : {}), ...data });
 export const send = (body) => request('builder', body, true);
-export const laboratory = (name) => request('laboratory', name ? { name } : {}, !!name);
 export async function file(what, key = '', variant = '') {
-  const res = await request('build-file', { id: B.s.id, what, key, variant }, false, true);
+  const section = B.step === 4 ? 'validation' : '';
+  const params = ['agentZip', 'agentJson'].includes(what)
+    ? { what, id: key, version: variant }
+    : { id: B.s.id, rev: B.s.rev, what, key, variant, section };
+  if (what === 'report' || what === 'checked') params.reportId = B.s.validation.id;
+  const res = await request('build-file', params, false, true);
   const filename = decodeURIComponent(
     (res.headers.get('Content-Disposition') || '').split("''")[1] || '导出文件'
   );
@@ -145,7 +136,7 @@ export function progress(text) {
 export async function current() {
   if (!B.s) return;
   const old = B.s;
-  const s = await fetchData('detail');
+  const s = await fetchData('detail', B.step === 4 ? { section: 'validation' } : {});
   if (old.id !== B.s?.id) return;
   B.s = s;
   if (old.attempts.at(-1)?.id !== latest()?.id) {
@@ -166,6 +157,7 @@ export async function update(op, data = {}, after) {
   await current();
   close();
   if (after) await after(reply);
+  else if (op === 'confirm' && B.s.runtime) await B.go(3);
   else await B.go(B.step, true);
   toast(reply.message + (reply.updated ? ' · 已合并其他人的不同条目' : ''));
   return reply;
@@ -183,7 +175,7 @@ export function watch(obj) {
 
 async function conflict(err) {
   const latest = await fetchData('detail');
-  const f = $('#modal[open] form') || $('#root form[data-form="contract"]');
+  const f = $('#modal[open] form:not(.auth-form)') || $('#root form[data-form="contract"]');
   const key = f?.elements?.namedItem('key')?.value;
   const other =
     latest.changes && Object.values(latest.changes).find((c) => c.item === key && c.status === 'pending');
@@ -196,7 +188,8 @@ async function conflict(err) {
           el.tagName === 'SELECT' ? el.selectedOptions[0]?.textContent : el.value,
         ])
     : [];
-  const comparison = item
+  let label = (other?.by || latest.history[0].actor) + ' 保存的版本';
+  let comparison = item
     ? [
         item.title,
         item.options?.find((row) => row[0] === item.value)?.[1] || item.body,
@@ -204,6 +197,11 @@ async function conflict(err) {
         ...(item.properties || []).map((p) => [p.label, p.unit, p.description].join(' ')),
       ].join('\n')
     : latest.history[0].event;
+  if (f?.dataset.form === 'replyGrowth') {
+    const answers = latest.growth?.answers?.filter((a) => a.decision === key) || [];
+    label = answers.length ? answers[0].by + (answers[0].simulated ? ' 的模拟答复' : ' 保存的答复') : '本轮访谈';
+    comparison = answers.map((a) => a.question + '  ' + a.answer).join('\n') || '问题或版本已变化，请先查看新版。';
+  }
   B.change = latest;
   const target = $('#modal[open] .modal-body') || f || $('.stage');
   if (!target) return toast(err.message, true);
@@ -212,7 +210,7 @@ async function conflict(err) {
     'afterbegin',
     `<div class="conflict" id="conflict" role="alert">
     <b>这项内容有新修订 · r${latest.rev}</b><p>${esc(err.message)}</p>
-    <div class="compare"><div><small>${esc(other?.by || latest.history[0].actor)} 保存的版本</small><p>${esc(comparison)}</p></div><div><small>你的填写</small><p>${esc(edits.map(([label, v]) => label + '  ' + v).join('\n'))}</p></div></div>
+    <div class="compare"><div><small>${esc(label)}</small><p>${esc(comparison)}</p></div><div><small>你的填写</small><p>${esc(edits.map(([name, v]) => name + '  ' + v).join('\n'))}</p></div></div>
     <div class="actions">${btn('draft-copy', '复制我的填写', 'copy') + btn('draft-open', '保留草稿并看新版', 'refresh', 'primary')}</div></div>`
   );
   B.localDraft = {
@@ -238,6 +236,7 @@ export async function run(fn, word = '正在处理，请稍候…') {
   try {
     await fn();
   } catch (err) {
+    if (err.expired) return;
     if (err.status === 409 && B.s) await conflict(err);
     else toast(err.message || '操作未完成', true);
   } finally {
@@ -276,7 +275,6 @@ handlers({
   assign: (key) => {
     const s = space(),
       t = s.tasks[key];
-    const roles = { validation: ['reviewer'], release: ['reviewer', 'publisher'] }[key] || ['expert'];
     modal(
       '分配任务',
       form(
@@ -288,9 +286,7 @@ handlers({
             '交给谁',
             [
               ['', '暂不分配'],
-              ...s.members
-                .filter((m) => roles.includes(m.role))
-                .map((m) => [m.name, m.name + ' · ' + B.index.roles[m.role]]),
+              ...s.members.map((m) => [m.name, m.name]),
             ],
             t?.name || '',
             ''

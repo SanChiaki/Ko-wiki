@@ -11,7 +11,10 @@ from io import BytesIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-INCLUDE = ("AGENTS.md", "CLAUDE.md", "README.md", "kowiki", "docs", "examples", "deploy/offline")
+INCLUDE = (
+    "AGENTS.md", "CLAUDE.md", "README.md", "kowiki", "docs", "examples", "deploy/offline",
+    "ci", ".github/CODEOWNERS", ".github/PULL_REQUEST_TEMPLATE.md",
+)
 
 
 def git(*args):

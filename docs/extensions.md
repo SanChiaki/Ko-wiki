@@ -1,6 +1,6 @@
 # 四个扩展接口 · Studio SDK v1
 
-底座提供注册、身份与项目隔离、版本检查、证据和评测引擎。业务团队在单独的代码仓中实现 Agent，通过 `kowiki.studio.sdk` 注册。一个进程可装入多个应用。每台 Studio 服务使用启动时的注册表，各项目只选择其中一个应用版本。
+底座提供注册、身份与项目隔离、版本检查、证据和评测引擎。业务团队在单独的代码仓中实现 Agent，通过 `kowiki.sdk` 注册。只有启动网页服务时才需要导入 `kowiki.studio.sdk.run`。一个进程可装入多个应用。每台 Studio 服务使用启动时的注册表，各项目只选择其中一个应用版本。
 
 | 业务团队要做的事 | 接口 | 底座负责什么 |
 | --- | --- | --- |
@@ -8,6 +8,8 @@
 | 提供计算与绘图 | `Tool` | 匹配当前模块的计算函数，限制项目和身份，校验版本并留回执 |
 | 改造工作台 | `UI` | 装入受信任的界面模块和样式，切换应用时注销按钮与样式 |
 | 定义输出和验收要求 | `Delivery`、`Export`、`Check` | 生成可编辑稿和血缘，提供额外下载入口，对两条评测结论分别施加约束 |
+
+`sdk.ROLE_IDS` 只读列出本版可用的角色标识。`developer` 可构建、审核、发布和使用，`user` 可使用获授权的项目。扩展依然要核对 `actor.allows(pid)` 和业务范围。升级时请为已有账号明确设置密码和角色，不得把旧权限静默升级为开发者。
 
 ## 最小可运行的企业入口
 
@@ -19,7 +21,7 @@ from pathlib import Path
 
 source = Path(sys.argv[1]).resolve(strict=True)
 sys.path.insert(0, str(source))
-from kowiki.studio import sdk
+from kowiki import sdk
 
 
 def init(store, pid, name, demo):
@@ -85,7 +87,9 @@ app = sdk.Application(
                   api.esc(api.display(api.state().facts.total.value)) + '</article>'};
               }"""),
 )
-raise SystemExit(sdk.run(sdk.Registry(app, examples=False), sys.argv[2:]))
+from kowiki.studio.sdk import run
+
+raise SystemExit(run(sdk.Registry(app, examples=False), sys.argv[2:]))
 ```
 
 ```sh
@@ -94,7 +98,7 @@ W="$(mktemp -d)"
 "$PY" -I -B run.py "$CORE" studio serve --dir "$W" --demo
 ```
 
-在「工作台 → 核对」看印量，在参数表里点「复算印量」，在「导出」取文本。`--demo` 只用于隔离演练。正式项目执行 `studio create --dir "$W" --id batch --name 批次 --type orders` 并逐人签发访问凭证。在生产项目中还应为印量单位、来源、反例及交付物单独建立验收用例。
+在「工作台 → 核对」看印量，在参数表里点「复算印量」，在「导出」取文本。`--demo` 只用于隔离演练。正式项目执行 `studio create --dir "$W" --id batch --name 批次 --type orders` 并逐人创建账号。在生产项目中还应为印量单位、来源、反例及交付物单独建立验收用例。
 
 ## 接口约定
 
@@ -108,9 +112,36 @@ W="$(mktemp -d)"
 
 ### 2　工具与动作
 
-- `Tool(binding, label, load, calculate, allowed=None)` 对应完整的 `模块.函数@模块版本`。只有当前本体中带返回属性的 `calculation` 可预览。用户要有项目权限和设计人或审核人身份，并通过可选的 `allowed(actor, project_id)`。底层使用 `Host.tools`，函数输入、输出仍按本体检查。
-- 工作台只提交 `rev`、`capability` 和当前项目的 `target`。`load(facts)` 从本次已保存的项目读取可信参数，`calculate(operands)` 返回值或图元。模型只能建议，用户选择后才运行。并发换版或权限变化时丢弃结果，回执登记输入、结果摘要和版本。回执可由执行人或项目审核人查看。
+- `Tool(binding, label, load, calculate, allowed=None)` 对应完整的 `模块.函数@模块版本`。只有当前本体中带返回属性的 `calculation` 可预览。用户和开发者都需要项目权限，并通过可选的 `allowed(actor, project_id)`。底层使用 `Host.tools`，函数输入、输出仍按本体检查。
+- 工作台只提交 `rev`、`capability` 和当前项目的 `target`。`load(facts)` 从本次已保存的项目读取可信参数，`calculate(operands)` 返回值或图元。模型只能建议，用户选择后才运行。并发换版或权限变化时丢弃结果，回执登记输入、结果摘要和版本。回执仅执行人和获该项目授权的开发者可查看。身份判断使用 `actor.role` 的 `user` 或 `developer`。
 - 连接外部系统时，适配器还须负责真实对象授权、单位、远端版本与超时。若远端数据会独立换版，在适配器内复核远端快照。预览不得产生业务写入。采用或写入由审批后的 `Host.dispatch` 单独负责，保留幂等与审计记录。
+
+#### 接入绘图工具或 Skill
+
+普通示意图可以直接用 `sdk.add` 和 `sdk.wire`。有专业画法或校验要求的图，优先由企业应用调用已登记的绘图工具，或由受信的 Skill 适配器交付同样的结构化结果。应用负责把项目范围、资料版本、调用回执和校验结果写入项目记录。把图放到交付物时，统一调用 `sdk.add_diagram`。该接口不运行脚本、不读取工具地址，也不替模型选择工具。
+
+例如一张发货路线图，同一个库房对象可以作为多条线的起点。企业宿主已在 `route_preview` 记录中保存本次核实的结果和来源。示例省略了调用外部服务的部分。
+
+```python
+graph = {
+    "nodes": [
+        {"id": "hub", "label": "库房", "x": 0, "y": 50, "w": 100, "h": 50},
+        {"id": "a", "label": "甲站", "x": 220, "y": 0, "w": 100, "h": 50},
+        {"id": "b", "label": "乙站", "x": 220, "y": 100, "w": 100, "h": 50},
+    ],
+    "edges": [["hub", "a"], ["hub", "b"]],
+}
+nodes, wires = sdk.add_diagram(
+    page, "route", graph, frame=(80, 210, 320, 150),
+    deps=["route_preview"], fact_map=sdk.facts(s),
+)
+nodes["hub"]["bold"] = True
+wires[0]["label"] = "甲站运输路线"
+```
+
+- `frame` 为页面上的左、上、宽、高，使用 1280 × 720 画布单位。节点坐标相对图框左上角，`kind` 可选，供宿主选样式。标签只接受文本。每条线按起止 ID 绑定，名称相同的节点仍有独立身份。
+- 先由宿主核对授权、输入摘要、设备或物料清单、应有的连线和布局。缺证据或工具失败时标记待核，不能把示意图当成核实过的工程图。底座检查图框、节点标识、端点、名称和绑定的依据，整张图通过后一起写入。缺线是否违反业务要求需由宿主或验收用例判断。
+- 返回原生节点和连线，可在交付定义中设置外观。通过 `deps` 追溯到项目事实和工具回执。需要细到单个节点时，宿主可为相应图元设置更具体的 `deps`。导出后应核对真实文件中的起止点与工具结果。
 
 ### 3　工作台
 
@@ -130,12 +161,12 @@ W="$(mktemp -d)"
 
 底座镜像只接收上游代码。企业代码、发行锁、Agent 回归和工具适配在另一仓管理。每次升级先核对移交包与镜像 SHA，再用只读运行目录跑企业用例。失败时保留旧锁、旧部署和原工作区。升级需要迁移数据时，在副本上迁移并留存回滚快照。身份凭据、工作区、原件、评测集和业务发布库均不进入源码仓。
 
-## 在构建向导中提供交付组件
+## 在开发工作台中提供交付组件
 
-在现有 `Delivery` 上注册可选的 `workshop`。原有应用不声明时继续保留原有入口。宿主可继续使用 SDK v1，新增能力需要含 `Workshop` 的底座发行版。参见[协作流程与发布范围](builder.md)和[盘点复核示例](../kowiki/studio/stock.py)。
+在现有 `Delivery` 上注册可选的 `workshop`。原有应用不声明时继续保留原有入口。宿主可继续使用 SDK v1，新增能力需要含 `Workshop` 的底座发行版。参见[协作流程与发布范围](builder.md)和[盘点复核示例](../kowiki/samples/stock.py)。
 
 ```python
-from kowiki.studio.sdk import Delivery, Workshop
+from kowiki.sdk import Delivery, Workshop
 
 delivery = Delivery(
     build=build_pages,

@@ -43,7 +43,7 @@ function refresh() {
   try {
     sessionStorage.setItem(key, JSON.stringify({ plain, placements: [...placements] }));
   } catch {}
-  Object.assign(U.atlas, { folded: [], z: 1, x: 0, y: 0 });
+  Object.assign(U.atlas, { z: 1, x: 0, y: 0 });
   U.render();
 }
 export function layerButton() {

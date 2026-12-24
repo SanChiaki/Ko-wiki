@@ -1,3 +1,4 @@
+import { report as agentReport } from './agent-run.js';
 import { subject, isDecision } from './definitions.js';
 import { layoutChecks } from './delivery-view.js';
 import {
@@ -18,6 +19,8 @@ import {
   submit,
   label,
   opts,
+  reviewOptions,
+  selectedPercent,
   tabbar,
   empty,
   words,
@@ -69,18 +72,18 @@ const groups = {
   output: '检查交付位置',
   unknown: '还不能定位',
 };
-const review = () => U.s.role === 'reviewer';
+const review = () => U.s.role === 'developer';
 const combine = () => r()?.delivery.rendering?.combined;
 const current = () => r()?.rev === U.s.rev;
 const tokenValid = (t) => current() && r().delivery.trusted && t && Object.hasOwn(U.s.trace, t);
 const num = (v, suffix = '') => (v == null ? '未测' : fmt(v) + suffix);
-const paint = (n) => (n == null ? 'muted' : n >= r().threshold ? 'ok' : n >= 60 ? 'warn' : 'bad');
+const paint = (n) => (n == null ? 'muted' : n >= r().threshold ? 'ok' : 'warn');
 const bar = (s, cls = '') =>
   `<div class="meter ${cls}"><div style="width:${Math.max(0, Math.min(100, s || 0))}%"></div></div>`;
 const percent = (s) => (s == null ? '未测' : fmt(s) + '%');
 const chooseReport = (x) =>
   `r${x.rev}　${x.alignment === 'index' ? '按页码' : x.alignment === 'content' ? '按内容' : x.alignment === 'definition' ? '按交付定义' : '评测'}　${date(x.time)}　${cut(x.target, 22)}`;
-const access = () => review() || U.s.demo;
+const access = review;
 function setup() {
   const s = U.s;
   const blocks = [
@@ -88,7 +91,7 @@ function setup() {
     ['gold', '参照 PPT', '按内容或固定页序对齐，展示缺页和每一页的差异。'],
     ['probes', '本体能力用例', '声明应能查到的业务定义、输出依赖和改变结论的反例。'],
   ];
-  return `<section class="setup card"><div class="setup-intro"><span class="kicker">交付与能力分别验收</span><h2>建立独立对照，再决定什么可以交付</h2><p>缺少评测材料时，仅报告已测范围和缺口。原件、专家答案与测试用例只对审核人可见。</p></div>
+  return `<section class="setup card"><div class="setup-intro"><span class="kicker">交付与能力分别验收</span><h2>建立独立对照，再决定什么可以交付</h2><p>缺少评测材料时，仅报告已测范围和缺口。原件、专家答案与测试用例只对开发者可见。</p></div>
  <div class="grid3">${blocks
    .map(
      (
@@ -98,7 +101,7 @@ function setup() {
  <div class="actions">${review() ? btn('upload', '导入', 'upload', 'slim', k) : ''}${k === 'rubric' || (k === 'probes' && U.s.extension.samples) ? btn('file', '下载样表', 'download', 'slim', k) : ''}</div></article>`
    )
    .join('')}</div>
- <div class="actions">${review() ? btn('assessStart', '开始评测', 'play', 'primary') : U.info.demoUser ? btn('switch', '切换为演示审核人', 'swap', 'primary', 'reviewer') : ''}</div>
+ <div class="actions">${review() ? btn('assessStart', '开始评测', 'play', 'primary') : U.info.demoUser ? btn('switch', '切换为演示开发者', 'swap', 'primary', 'developer') : ''}</div>
  </section>`;
 }
 function header() {
@@ -137,7 +140,7 @@ function context() {
     a.demo ? '合成示例' : '',
     d.alignment === 'definition' ? '按所选交付定义逐页核对，无原稿还原分' : '',
     d.regression ? '初始稿版式回归，不能替代独立客户验收' : '',
-    d.trainingOverlap ? '参照与学习或输入资料重复，只计回归观察，需另备独立对照' : '',
+    d.referenceCaution || (d.trainingOverlap ? '参照与学习或输入资料重复，只计回归观察，需另备独立对照' : ''),
     !d.trusted ? '外部文稿没有可信血缘' : '',
     !current() ? '本次为 r' + a.rev + ' 的快照，当前项目已更新至 r' + U.s.rev : '',
   ].filter(Boolean);
@@ -286,13 +289,13 @@ function ruleTable(group) {
   );
 }
 function judging(row) {
-  if (!review()) return tip('请使用审核人身份判读。');
+  if (!review()) return tip('请使用开发者身份判读。');
   if (!current()) return tip('项目已经更新，请先运行新评测。');
   return `<form data-form="judge" class="vform judge-form">
  <input type="hidden" name="row" value="${row.row}"><input type="hidden" name="report" value="${esc(r().id)}">
  <div class="pushrow"><h3>${row.review ? '重新判读' : '按要素表判读'}</h3>${pill('P' + row.pageNumber + ' · 第 ' + row.row + ' 行')}</div>
- <small>明确指出依据和缺口。关键项仅在完全满足时通过。每次判读都生成新报告。</small>
- ${label('满足程度', '<select required name="percent"><option value="">请选择</option><option value="100">完全满足 · 100%</option><option value="50">部分满足 · 50%</option><option value="0">未满足 · 0%</option></select>')}
+ <small>明确指出依据和缺口。每次判读都生成新报告。</small>
+ ${label('满足程度', `<select required name="percent">${opts(reviewOptions(U.s.scoringPolicy), '')}</select>`)}
  ${label('判读理由', '<textarea required name="reason" rows="3" maxlength="900" placeholder="引用页面证据，说明哪些条件已满足、哪些还缺失。"></textarea>')}
  <div class="actions end">${submit('记录判读并复算')}</div></form>`;
 }
@@ -333,7 +336,7 @@ function pageComparison() {
     extra = d.pages.filter((x) => !x.gold).length;
   const rows = d.pages.map((p, i) => ({ ...p, i })).filter((v) => !U.pageFailures || v.score < 100);
   if (U.pageOrder) rows.sort((a, b) => a.score - b.score);
-  return `<div class="page-check-header"><div><h3>${combine() ? '原稿与实际渲染对照' : '文稿结构对照'}</h3><p>${combine() ? '匹配成功的页面按结构 70% 和渲染 30% 计分，点击查看差异图。' : '当前仅核对原生文字、布局与图形。示意缩略图没有还原实际字体和图片。'}</p></div><div class="actions">${pill('缺页 ' + missed, missed ? 'red' : '')}${pill('额外页 ' + extra, extra ? 'amber' : '')}</div></div>
+  return `<div class="page-check-header"><div><h3>${combine() ? '原稿与实际渲染对照' : '文稿结构对照'}</h3><p>${combine() ? esc(r().policy?.rendering || '请查看当次评分规则。') + '点击查看差异图。' : '当前仅核对原生文字、布局与图形。示意缩略图没有还原实际字体和图片。'}</p></div><div class="actions">${pill('缺页 ' + missed, missed ? 'red' : '')}${pill('额外页 ' + extra, extra ? 'amber' : '')}</div></div>
  <div class="pushrow rule-tools"><span>${d.alignment === 'content' ? '按内容一对一匹配' : '按页序比较'} · ${d.pages.length} 组</span><div class="actions"><label class="check"><input id="only-page-diff" type="checkbox" ${U.pageFailures ? 'checked' : ''}>只看差异</label>${btn('pageOrder', U.pageOrder ? '恢复页序' : '低分优先', 'filter', 'slim')}</div></div>
  <div class="page-scores">${
    rows
@@ -466,9 +469,11 @@ function appChecks(rep) {
     )
     .join('')}<small>单独判定，不重复计分。</small></section>`;
 }
+const agentBoard = () => U.s.agentRun && (U.s.role !== 'developer' || !U.referenceScore);
 export function report() {
+  if (agentBoard()) return agentReport();
   if (!access())
-    return `${titlebar('双轨评测', '对照与报告由独立审核人保管。')}<div class="blocked">${empty('需要审核权限', '提交当前工作稿后，请由审核人对照独立验收资料。', 'lock')}${btn('account', '账户与凭证', 'user')}</div>`;
+    return `${titlebar('双轨评测', '对照与报告由开发者保管。')}<div class="blocked">${empty('需要审核权限', '提交当前工作稿后，请由开发者对照独立验收资料。', 'lock')}${btn('account', '账号与身份', 'user')}</div>`;
   const rep = r();
   let body = !rep
     ? U.s.reports.length
@@ -479,10 +484,12 @@ export function report() {
       appChecks(rep);
   return (
     header() +
-    `<div class="report-body scroll" data-scroll="report-${U.reportTab}-${rep?.id || 'start'}"><div class="report-limit">${body}</div></div>`
+    (U.s.agentRun ? `<div class="ar-back">${btn('leaveReference','返回交付评测','back','link slim')}</div>` : '') +
+    `<div class="report-body scroll"  data-scroll="report-${U.reportTab}-${rep?.id || 'start'}"><div class="report-limit">${body}</div></div>`
   );
 }
 export function afterReport() {
+  if (agentBoard()) return;
   const key = U.s.reports[0]?.id;
   if (!access() || r() || !key || U.reportLoading) return;
   const pid = U.pid;
@@ -501,8 +508,8 @@ export function afterReport() {
 function setupRun() {
   if (!review()) {
     modal(
-      '评测资料由审核人管理',
-      `<p>审核人可单独导入专家要素表、参考文稿、独立能力用例和外部作品，运行并保存报告。</p><div class="actions end">${U.info.demoUser ? btn('reviewMode', '切换为演示审核人', 'swap', 'primary') : btn('account', '登录审核账户', 'lock', 'primary')}</div>`,
+      '评测资料由开发者管理',
+      `<p>开发者可单独导入专家要素表、参考文稿、独立能力用例和外部作品，运行并保存报告。</p><div class="actions end">${U.info.demoUser ? btn('reviewMode', '切换为演示开发者', 'swap', 'primary') : btn('account', '登录开发者账号', 'lock', 'primary')}</div>`,
       'small'
     );
     return;
@@ -536,7 +543,7 @@ function setupRun() {
        : r()?.delivery.alignment || (selected.gold ? 'content' : 'definition')
    )}</select>`
  )}
- ${label('通过线（两轨分别适用）', `<input type="number" name="threshold" min="1" max="100" step="0.1" value="${r()?.threshold || 85}" required>`)}</div>
+ ${label('通过线（两轨分别适用）', `<input type="number" name="threshold" min="1" max="100" step="0.1" value="${r()?.threshold ?? U.s.scoringPolicy?.threshold ?? ''}" required>`)}</div>
  ${U.info.canRender ? `<label class="check"><input type="checkbox" name="render" id="render-local" ${U.submission ? 'disabled' : 'checked'}>使用本机渲染当前工作稿（已有页面图会复用）</label>` : ''}
  ${tip('外部 PPTX 直接核对文稿结构。已登记两侧页面图时，自动增加渲染相似度。外部文件不会由网页服务启动 Office 打开。')}
  <div class="actions end">${btn('close', '取消')}${submit('开始评测')}</div><div id="run-feedback" role="status" hidden>正在解析文稿、核对依据并回放用例…</div></form>`
@@ -560,18 +567,19 @@ function basis() {
   );
 }
 function methodology() {
+  const policy = r() ? r().policy : U.s.scoringPolicy;
+  const details = (rows) => rows.filter(Boolean).map((v) => '<p>' + esc(v) + '</p>').join('');
   modal(
     '评分方法',
-    `<article class="scoring-note"><h3>交付物　这份东西能不能交？</h3>
- <p><b>65% 专家要素。</b>按专家表逐项查 PPTX，使用权重和绝对容差。每项只判通过或失败。数值、单位、连接方向、跨页一致性和待核标记分别判断。</p>
- <p><b>25% 编排与样式或逐页还原。</b>有交付定义的工作稿可按当前版本核对章节、必答内容、原生连线、位置与可读性。每页四项等权，缺失与多余页计零，按页平均。这种模式不比较参考稿的页码、布局和文案。每个必答项必须可溯源，未通过会阻断交付。</p>
- <p><b>选择原件对照时，</b>优先使用唯一稳定页标。其余页面按内容一对一匹配，需结构相似度达到 35%，有文字时还需文字相似度达到 15%。也可按页码独立复查。未匹配的参照页和额外页分别计零。结构分由文字和数字 50%、位置与尺寸 30%、类型颜色和图像 20% 组成，缺少的比较通道不占分。两侧均有页面图时，再按结构 70% 和渲染 30% 综合。渲染同时核对前景颜色、轮廓、整体画布和长宽比。空白相似不能证明业务正确。</p>
- <p><b>10% 原始依据。</b>计算业务要素中有可核对原文的占比。版式装饰另记，人工覆盖、待核、未绑定不算已核实。外部文稿只有与本次导出文件摘要完全相同时才沿用血缘。</p>
- <h3>本体　业务问题能不能回答？</h3>
- <p>定义 20%、依赖与接口 25%、交付反查 20%、独立回放 35%。组内按用例权重计分。回放不补用当前项目值，核对缺项、极值、反例和未知值。定义检查针对项目当前选版，决策回放同时检验宿主实现。还要核对判断结果。</p>
- <h3>得分、覆盖与验收相互独立</h3>
- <p>各轨按已测权重归一到百分制。未测显示缺口。没有关键项失败、覆盖完整且每个分项均达到阈值，才记为通过。关键项即便数值正确，若依据被改写或待核，也会阻断交付。明确要求标注待核的项目除外。缺失参照页或当前文稿文字溢出同样会阻断交付。每个决策点至少需要一对其他输入相同、仅一个输入改变且预期结果不同的用例。对照只呈现已有测试，不重复计分。两轨不相互补分。</p>
- ${tip('示例权重和通过线只用于演示。正式交付需替换为独立专家标准、冻结参考版本，并验证新项目。结构提醒只提供复核线索，不直接罚分。', 'warn')}</article>`
+    '<article class="scoring-note">' +
+      (policy
+        ? '<h3>交付物</h3>' +
+          details([policy.delivery, policy.alignment, policy.structure, policy.rendering]) +
+          '<h3>本体</h3>' + details([policy.ontology]) +
+          '<h3>放行条件</h3>' + details([policy.gates])
+        : details(['这份旧报告没有附带评分说明。请查看当次记录的分项权重与通过线。'])) +
+      tip('结构和还原度仅用于定位差异。请独立核实业务结论和原始依据。', 'warn') +
+      '</article>'
   );
 }
 function sketch(p) {
@@ -665,7 +673,7 @@ act({
   printReport: () => download('reportHtml', { id: r().id }),
   assessStart: setupRun,
   reviewMode: async () => {
-    await U.handlers.switch('reviewer');
+    await U.handlers.switch('developer');
     setupRun();
   },
   sceneInfo,
@@ -735,7 +743,7 @@ form({
     try {
       U.report = await call('assess', {
         rev: U.s.rev,
-        adjudicate: { report: f.report, row: +f.row, percent: +f.percent, reason: f.reason },
+        adjudicate: { report: f.report, row: +f.row, percent: selectedPercent(f.percent), reason: f.reason },
       });
       U.previous = null;
       U.onlyFail = false;

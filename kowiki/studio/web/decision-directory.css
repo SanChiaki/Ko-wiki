@@ -136,6 +136,14 @@
   scroll-padding-block: 40px 15px;
   overscroll-behavior: contain;
 }
+.dn-panel .dn-total[hidden],
+.dn-panel [data-dn-fold][hidden],
+.dn-panel [data-flat="true"] summary {
+  display: none;
+}
+.dn-panel [data-flat="true"] {
+  padding-top: 8px;
+}
 .dn-panel details {
   border: none;
   margin: 0;
@@ -174,6 +182,8 @@
   transform: rotate(-90deg);
 }
 .dn-panel button.dn-row {
+  justify-content: flex-start;
+  text-align: left;
   width: 100%;
   line-height: 1.5;
   min-height: 36px;

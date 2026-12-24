@@ -58,7 +58,7 @@ const allRefs = () =>
   Object.keys(lib().index).sort(
     (a, b) => Number(U.s.docs[b]?.role === 'history') - Number(U.s.docs[a]?.role === 'history')
   );
-const hasRights = () => ['expert', 'reviewer'].includes(U.s.role);
+const hasRights = () => U.s.role === 'developer';
 const entries = () => Object.values(lib().entries);
 const items = (ref) => {
   const ids = lib().index[ref] || [];
@@ -163,7 +163,7 @@ function article() {
 export function knowledge() {
   if (!lib())
     return `${titlebar('知识总览', '当前身份可查看项目采用的本体和函数。', btn('nav', '去本体图谱', 'graph', '', 'graph'))}
- <div class="scroll vstack" style="padding:0 var(--pad) var(--pad)"><div>${tip('历史原件与学习记录限定专家、审核人访问。下方只展示项目已选用的函数定义。')}</div>${
+ <div class="scroll vstack" style="padding:0 var(--pad) var(--pad)"><div>${tip('历史原件与学习记录仅开发者可查看。下方只展示项目已选用的函数定义。')}</div>${
    Object.entries(U.s.graph.functions)
      .map(
        ([k, m]) =>
