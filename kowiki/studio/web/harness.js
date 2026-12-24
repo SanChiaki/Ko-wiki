@@ -454,7 +454,11 @@ async function submit(action, extra = {}, tab) {
     const {id, version, progressId} = request;
     readProgress = () => fetchData('conversationProgress', {id, version, progressId});
   }
-  const pending = send(request);
+  const pending = send(request).catch((err) => {
+    if (readProgress && !err.expired && !err.status)
+      throw Error('未收到完整响应。生成可能仍在继续，请恢复连接后先查看原对话或历史工作稿，避免重复提交。');
+    throw err;
+  });
   const result = await (['send', 'summarize', 'repeat','retryInterview'].includes(action)
     ? withChatWait(pending, readProgress) : pending);
   if (result.saved) return location.assign('/?project=' + encodeURIComponent(result.saved) + '#work');

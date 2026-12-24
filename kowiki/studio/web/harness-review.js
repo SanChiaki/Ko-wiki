@@ -13,29 +13,34 @@ export async function withChatWait(request, readProgress) {
   const clock = document.createElement('small');
   clock.className = 'h-elapsed';
   const start = performance.now();
-  let completed = '', reading = false;
+  let completed = '', reading = false, due = 2, unavailable = false;
   async function refresh() {
     if (!readProgress || reading || document.hidden) return;
     reading = true;
     try {
       const status = await readProgress();
+      unavailable = false;
       if (status.step) {
         const summary = [`第 ${status.step} 轮`, status.label + (status.ok ? '完成' : '需修正')];
         if (status.records) summary.push(`已登记 ${status.records} 条记录`);
         if (status.pages) summary.push(`已回读 ${status.pages} 页`);
         completed = summary.join(' · ') + '\n';
       }
-    } catch {
-      // Progress is best effort. It must never replace the actual submission result.
-      readProgress = null;
+    } catch (err) {
+      // Retry only the read after a connection change. Never replay the submission.
+      if (err.expired || (err.status >= 400 && err.status < 500)) readProgress = null;
+      unavailable = !!readProgress;
     } finally {
       reading = false;
     }
   }
   const interval = setInterval(() => {
     const s = Math.floor((performance.now() - start) / 1000);
-    if (s % 5 === 2) void refresh();
-    clock.textContent = completed +
+    if (s >= due && !document.hidden) {
+      due = s + 5;
+      void refresh();
+    }
+    clock.textContent = completed + (unavailable ? '进度暂时不可用，正在重连 · ' : '') +
       '已等待 ' + (s >= 60 ? Math.floor(s / 60) + ' 分 ' : '') + (s % 60) + ' 秒 · 请保持页面打开';
     if (!clock.isConnected) target.append(clock);
   }, 1000);

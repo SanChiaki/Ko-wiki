@@ -112,8 +112,17 @@ async function authorFromBlank(table, history) {
   await click('workPane', 'gaps');
   assert.equal(await field('text').inputValue(), '这一次只用历史输入试做。');
   assert.equal(await p.locator('.h-chips>span').count(), 1);
+  let submissions = 0;
+  const track = r => {
+    if (r.method() === 'POST' && r.postData()?.includes('"op":"conversation"')) submissions++;
+  };
+  p.on('request', track);
+  await p.route('**/api/studio/builder?*op=conversationProgress*', r => r.abort(), { times: 1 });
   await submit('hTalk');
-  await p.locator('#progress .h-elapsed').filter({hasText: '已回读 1 页'}).waitFor();
+  await p.locator('#progress .h-elapsed').filter({hasText: '正在重连'}).waitFor();
+  await p.locator('#progress .h-elapsed').filter({hasText: '已回读 1 页'}).waitFor({ timeout: 10000 });
+  p.off('request', track);
+  assert.equal(submissions, 1);
   await shot('generating');
   server.stdin.write('resume\n');
   await p.locator('#job-canvas .h-artwork').waitFor();
