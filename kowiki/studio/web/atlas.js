@@ -1,5 +1,6 @@
 // A single focus for the hierarchy, the layered canvas and the detail panel.
 import { U, $, $$, act, btn, cut, esc, ic, ico, modal, navigate, pill, search } from './ui.js';
+import { decisionReview } from './decision-review.js';
 import {
   arc,
   canTrace,
@@ -273,8 +274,10 @@ const projectLink = () =>
 function taskDetail(t) {
   const recorded = t.run.status !== 'absent';
   const project = U.gMode === 'project';
+  const choice = U.gDirectory?.focus;
+  const group = (choice?.id === t.id && t.elements.find(v => v.name === choice.name)?.group) || t.topic;
   const header = `<div class="at-ins-head action-heading">
-    <div class="inline">${kind('decisions')}${project ? chip(t.run.status) : t.topic ? pill(t.topic) : ''}</div>
+    <div class="inline">${kind('decisions')}${project ? chip(t.run.status) : group ? pill(group) : ''}</div>
     <h2>${esc(t.name)}</h2></div>`;
   if (project) {
     const selected = t.actions.filter(k => evidence('actions', k, t).state !== 'absent');
@@ -287,6 +290,7 @@ function taskDetail(t) {
   const groups = [['输入', t.reads], ['影响', t.writes], ['前置决策', t.upstream], ['后续决策', t.downstream]];
   return `${header}
     ${U.graphHost?.tools(obj(t.id) ? 'objects' : 'decisions', t.id) || feedbackLinks(t.id)}
+    ${decisionReview(t.id)}
     ${actionList(t)}
     <div class="at-tools decision-links">${btn('openFlow', '决策流', 'flow', 'slim plain', t.id)}${projectLink()}
       ${U.s.controls?.[t.id] ? btn('trial', '试算', 'swap', 'slim', t.id) : ''}
@@ -724,9 +728,9 @@ act({
     section.querySelector('button')?.focus({ preventScroll: true });
   },
   atProject: () => U.handlers.gMode('project'),
-  atTask: (key) => {
+  atTask: (key, origin) => {
     const task = projection().tasks.get(key);
-    if (!task || unlock('decisions', key)) return;
+    if (!task || (origin !== 'element' && unlock('decisions', key))) return;
     const keepQuestion = U.questionId === task.qid || projection().shared.has(task.id);
     select(task.id, 'decisions', key, keepQuestion ? task.qid : '', getA().focus);
   },

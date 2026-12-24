@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
+from .decision_review import detail
+
 _EXPRESSION = re.compile(
     r"[\x60={}<>≤≥≠∑×÷]|(?<![a-z0-9_])(?:min|max|sum|round|if|ceil|floor|abs|count|coalesce)\s*[(（]"
     r"|(?<![a-z0-9_.])[a-z_][a-z0-9_]*(?:[._][a-z_][a-z0-9_]*)+"
@@ -172,7 +174,7 @@ def _context(row, subjects, functions, links, labels):
     }
 
 
-def reading(graph, agent):
+def reading(graph, agent, *, origins=None, edits=None):
     decisions = agent.get("decisions", graph.get("decisions", {}))
     subjects = {**graph.get("objects", {}), **decisions}
     functions = graph.get("functions", {})
@@ -192,6 +194,10 @@ def reading(graph, agent):
         },
         "decisions": {
             key: prose(row.get("description") or row.get("goal"), labels)
+            for key, row in decisions.items()
+        },
+        "reviews": {
+            key: detail(key, row, subjects, functions, origins or {}, edits or {})
             for key, row in decisions.items()
         },
     }

@@ -5,6 +5,10 @@ from __future__ import annotations
 from ..ontology import require
 from .definition import encode
 
+# Apply the same scope guidance when producing an actual deliverable and when replaying one decision.
+RESULT_SCOPE = """先说明结果针对单个实例、可重复的典型配置还是整组汇总。以题目和定义的业务对象为准，不能用查询的汇总粒度替代结果粒度。
+当题目描述一种场景时，命中多条记录可以用来核对这种场景的典型实例。只有明确要求整组结果时才将多实例的总和作为答案。"""
+
 
 def _pick(entry, keys):
     return {k: entry[k] for k in keys if k in entry}
@@ -52,6 +56,10 @@ class DefinitionView:
             decisions = {}
             for key, row in self.full["decisions"].items():
                 entry = _pick(row, ("label", "goal", "depends", "inputs", "outputs"))
+                if "review" in row:
+                    entry["review"] = _pick(row["review"], ("elements", "reads"))
+                    entry["results"] = {k: v.get("label", k) for k, v in row["results"].items()}
+                    entry["resultTypes"] = {k: v.get("type", "string") for k, v in row["results"].items()}
                 entry["functions"] = [
                     _pick(f, ("id", "kind", "label", "statement"))
                     if isinstance(f, dict)

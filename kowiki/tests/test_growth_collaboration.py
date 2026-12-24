@@ -26,6 +26,8 @@ class TwoRounds(Fake):
 
     def answer(self, p):
         data = super().answer(p)
+        if "专家审阅索引" in p:
+            data["reviews"] = [{**data["reviews"][0], "id": key} for key in self.initial + self.follow_up]
         if "归纳需要业务权衡" in p:
             for key, label in (("receipt", "签收"), ("stock", "入库"), ("deposit", "押金")):
                 data["decisions"].append(

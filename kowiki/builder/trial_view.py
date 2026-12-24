@@ -1,0 +1,115 @@
+"""Bind the execution, per-element review and final artefact to one immutable trial."""
+
+from __future__ import annotations
+
+from ..agent import instances
+from ..ontology import require
+from ..quality import element_review, page_review, vision_model, visual
+from ..workspace import model, population
+from . import definitions, materials, repository, runs
+
+
+def _edition(store, s, params, actor, lab):
+    require(str(s["rev"]) == str(params.get("rev", s["rev"])), "草稿已更新，请刷新")
+    key = params.get("key")
+    trial = runs.trial_now(s)
+    if key:
+        trial = next((v for v in s["attempts"] if v["id"] == key), None)
+        require(trial, "请选择本 Agent 的试做")
+    if not trial:
+        return s, None
+    with store.connection() as db:
+        record = repository.load(db, s["id"], actor, lab, trial["rev"])
+    require(runs.definition(record) == trial["definition"], "本次记录缺少对应版本")
+    return record, trial
+
+
+def _original(record, trial, params):
+    docs = [d for d in materials.pick(record, {"pastOut"})
+            if d.get("ext") == ".pptx" and trial.get("historicalCase") and d["case"] == trial["historicalCase"]]
+    key = params.get("original")
+    if key:
+        doc = next((x for x in docs if x["id"] == key), None)
+        require(doc, "请选择同一历史项目的交付参考")
+    else:
+        doc = docs[0] if len(docs) == 1 else None
+    return doc, [{"id": d["id"], "name": d["name"]} for d in docs]
+
+
+def page_file(store, s, params, actor, lab):
+    record, trial = _edition(store, s, params, actor, lab)
+    require(trial, "请先生成试做稿")
+    doc, _ = _original(record, trial, params)
+    side = params.get("side")
+    require(side == "actual" or (side == "gold" and doc), "请指定试做稿或同项目原稿")
+    sha = trial["deck"] if side == "actual" else doc["sha"]
+    info = visual.read(store, s["id"], sha)
+    n = int(params["number"])
+    require(info and 1 <= n <= len(info["pages"]), "此页没有已登记的渲染图")
+    return f"{side}-{n}.png", store.blob(s["id"], info["pages"][n-1])
+
+
+def pages(store, s, params, actor, lab, *, run=False, render_local=False):
+    record, trial = _edition(store, s, params, actor, lab)
+    require(trial, "请先选择试做稿")
+    doc, options = _original(record, trial, params)
+    pid = s["id"]
+    original = store.blob(pid, doc["sha"]) if doc else None
+    candidate = store.blob(pid, trial["deck"])
+    if run:
+        require(vision_model.settings(), "未配置本机多模态模型")
+        require(doc or not options, "请先选定同项目参考稿")
+        require(not doc or visual.read(store, pid, doc["sha"]), "请先离线登记参考稿的逐页图片")
+        if not visual.read(store, pid, trial["deck"]):
+            require(render_local and trial.get("agentRun"), "请先登记生成稿的逐页图片或启用本机渲染")
+            # Render only a verified original Agent output, never an uploaded reference.
+            runs.trial_receipt(store, record, trial)
+            visual.render_trial(store, pid, candidate, trial["agentReview"])
+    inspect = ()
+    if params.get("referencePage") or params.get("actualPage"):
+        inspect = (int(params.get("referencePage", 0)), int(params.get("actualPage", 0)))
+    result = page_review.compare(store, pid, original, candidate, run=run, inspect=inspect)
+    for row in result["pages"]:
+        for side in ("actual", "gold"):
+            if row[side]:
+                row[side].pop("shapes", None)
+    return {**result, "options": options, "original": doc and doc["id"],
+            "trial": trial["id"], "referenceReady": bool(doc and result["rendering"]["gold"]),
+            "enabled": bool(vision_model.settings()), "regression": bool(doc)}
+
+
+def read(store, s, params, actor, lab):
+    if params["op"] == "trialPages":
+        return pages(store, s, params, actor, lab)
+    record, trial = _edition(store, s, params, actor, lab)
+    p = definitions.assemble(store, record, record["id"], record["name"])
+    graph, agent = model.definition_views(p)
+    index = None
+    if trial:
+        index = population.recover(store, s["id"], graph, trial["inputs"],
+                                   trial.get("deliveryPlan", {}).get("instancePlan"))
+    if params["op"] == "trialInstances":
+        return population.selection(index, params, runs.get_json(store, s, trial["rendered"])["facts"])
+    code = record.get("growth", {})
+    refs = {k: record["docs"][v]["name"] for k, v in code.get("references", {}).items() if v in record["docs"]}
+    docs = [(doc, materials.read(store, record, doc)) for doc in materials.pick(record, {"elements"})]
+    view = runs.get_json(store, s, trial["rendered"]) if trial else {}
+    result = element_review.report(
+        {**graph, "decisions": agent["decisions"]}, view, documents=docs,
+        run=trial.get("agentRun", {}).get("id", "") if trial else "", scope=trial["scope"] if trial else "",
+        origins=code.get("decisionSources"), sources=refs,
+    )
+    targets = {}
+    if index:
+        for key in {k for d in result["decisions"] for k in d["targets"]}:
+            group = index["groups"].get(key)
+            entity = index["entities"].get(key)
+            if group:
+                view = group["view"]
+                targets[key] = {"group": key, "view": view, "label": index["views"][view]["label"],
+                                "values": group["values"], "count": len(group["members"])}
+            elif entity:
+                targets[key] = {"term": key, "label": str(entity["key"]), "values": [], "count": 1}
+    return {**result, "trial": trial and trial["id"], "rev": record["rev"],
+            "archived": bool(trial and trial != runs.trial_now(s)),
+            "targets": targets, "population": instances.summary(index, limit=100) if index else None}

@@ -517,7 +517,7 @@ def parse_probes(raw):
         )
         require(
             not any(
-                k in r for k in ("review", "op", "deduction", "pass", "why", "actual")
+                k in r for k in ("review", "op", "deduction", "pass", "why", "actual", "covered")
             ),
             "用例不得指定判读记录或判定结果",
         )
@@ -585,6 +585,7 @@ def run_probes(s, cases, *, replays=None, probe_schema=2):
         t, obj = r["kind"], r.get("object")
         key = r.get("key")
         actual, want, passed, note = "", "", False, ""
+        covered = False
         try:
             if t == "discover":
                 ids = [d["object"] for d in cat.discover(r["output"])]
@@ -602,8 +603,10 @@ def run_probes(s, cases, *, replays=None, probe_schema=2):
                     for l in cat.links
                 )
                 actual = want if passed else "没有匹配方向和角色的链接或依赖"
+                covered = passed
             elif t == "field":
                 value = cat.fields.get(obj, {}).get(r["field"])
+                covered = value is not None
                 specs = {k: r[k] for k in ("type", "unit", "required") if k in r}
                 passed = value is not None and all(
                     value.get(k) == v for k, v in specs.items()
@@ -611,6 +614,7 @@ def run_probes(s, cases, *, replays=None, probe_schema=2):
                 actual, want = value, {r["field"]: specs}
             elif t == "object":
                 value = cat.objects.get(obj)
+                covered = value is not None
                 passed = value is not None and (
                     not r.get("role") or value.get("role") == r["role"]
                 )
@@ -666,6 +670,7 @@ def run_probes(s, cases, *, replays=None, probe_schema=2):
                     if k not in schema or not values_match(v, schema[k].get("type"))
                 ]
                 actual = not (wrong or missing)
+                covered = True
                 want = r["expected"]
                 passed = actual is want
                 note = (
@@ -731,7 +736,11 @@ def run_probes(s, cases, *, replays=None, probe_schema=2):
                 actual = row.get("value")
                 passed = same(actual, want)
                 note = row.get("logic", "")
+            if t in ("mapping_case", "behavior"):
+                # An explicitly expected unknown is a valid answer. A failed replay is never one.
+                covered = actual is not None or passed
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            covered = False
             actual, passed, note = str(exc), False, str(exc)
             want = r.get("expected", want)
         reason = "查询或回放结果与独立期望不符"
@@ -741,6 +750,7 @@ def run_probes(s, cases, *, replays=None, probe_schema=2):
             {
                 **r,
                 **({"methodReplay": replays[n]} if replays and n in replays else {}),
+                "covered": covered,
                 "pass": passed,
                 "actual": actual,
                 "expected": want,

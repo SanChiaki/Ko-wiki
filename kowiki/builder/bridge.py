@@ -9,7 +9,7 @@ from .. import learning, sources
 from ..adaptive import author, pages
 from ..agent import dsh
 from ..agent.authoring import interview, pipeline, review
-from ..agent.authoring.session import ACTION_STYLE, Session, save
+from ..agent.authoring.session import ACTION_STYLE, DECISION_STUDY, Session, save
 from ..ontology import require
 from ..registry import digest, identifier
 from ..sources import fingerprint
@@ -80,12 +80,34 @@ def _session(store, s):
                     "hold": [],
                     "preset": 0,
                     "actionStyle": ACTION_STYLE,
+                    "decisionStudy": DECISION_STUDY,
                     "groups": mapping,
                     "contract": s["contract"],
                 },
             )
             base.rename(folder)
     return Session(folder)
+
+
+def benchmark(store, s, b, actor):
+    """Replay a historical decision, independently of release gates and held-out validation."""
+    from ..quality import decision_cases
+    from ..workspace.agent_host import _package_for
+    from . import decision_loop, runs
+
+    require(b.get("authorized") is True, "请确认本次历史回放的模型授权")
+    require(enabled(s), "当前团队尚未启用 dsh Flash")
+    require(s.get("mode") == "grow" and s.get("learned")
+            and s.get("growth", {}).get("source") == source_key(s), "需要当前学习版本和对应的历史输入与交付件")
+    decision = short(b.get("decision"), 200)
+    element = short(b.get("element", ""), 120, empty=True)
+    case = short(b.get("case"), 180)
+    bundle = _package_for(store, runs.snapshot(s))
+    source = _session(store, s)
+    folder = source.path / "benchmarks" / fingerprint([decision, case, element])
+    with exclusive(("benchmark", str(folder))):
+        report = decision_cases.run(bundle, source, decision, folder, case=case, element=element)
+    return decision_loop.record(store, s, bundle, source, report, actor)
 
 
 def review_unit(store, s, group):
@@ -167,7 +189,7 @@ def package(s, session, status, actor):
     p["modules"]["business"]["version"] = "1.0.0"
     for item in p["methods"].values():
         item["version"] = s["version"]
-    keys = ("modules", "questions", "methods", "guidance", "decisions", "dependencies", "decisionBindings")
+    keys = ("modules", "questions", "methods", "guidance", "decisions", "dependencies", "decisionBindings", "decisionNotes")
     learned = {k: deepcopy(p[k]) for k in keys if k in p}
     cards = definitions._cards(model.editable_template(p), None)
     profile = intake(session)
@@ -294,6 +316,7 @@ def reset(s, b, actor):
         "validation",
         "witness",
         "interviewNotes",
+        "decisionReports",
     ):
         s.pop(key, None)
     s.update(items={}, itemChecks={}, studies={}, resetAt=s["rev"] + 1)

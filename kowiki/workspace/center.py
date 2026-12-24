@@ -23,6 +23,7 @@ SPEC = (
     "decisions",
     "dependencies",
     "decisionBindings",
+    "decisionNotes",
     "methods",
     "delivery",
 )

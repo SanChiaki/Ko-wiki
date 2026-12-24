@@ -142,6 +142,7 @@ export function report() {
         <div><small>非版式要素可追溯</small><b>${t.linked} / ${t.elements}</b><small>${t.excludedTemplates == null ? '不计版式要素' : '另有 ' + e(t.excludedTemplates) + ' 项按版式处理'}</small></div>
         <div><small>错误 · 需复核 · 提示</small><b>${r.counts.error} · ${r.counts.review} · ${r.counts.notice}</b><small>按问题分别处理</small></div>
       </div>
+      ${s.execution?.counts.total?'<section class="xr card"><div class="xr-head xr-line"><h2>要素评测</h2><span>按当前项目的执行记录核对</span></div><div id="project-execution"></div></section>':''}
       <div class="ar-columns"><div>
         <section class="card ar-block"><h2>检查发现</h2>
           ${open.map(issue).join('') || `<p>未发现需要修正的结构错误。请核对业务判断与适用条件。</p>`}
@@ -158,9 +159,10 @@ export function report() {
               : ''
           }
         </section>
-        <section class="card ar-block"><h2>决策在本稿中的使用</h2>
+        <section class="card ar-block"><details><summary>决策在本稿中的使用</summary>
           <p>引用表示交付物用到了该判断，具体条件与结论仍需核对。</p>
           ${r.decisions.map(record).join('') || '<small>这份交付定义没有指定决策。</small>'}
+          </details>
         </section>
       </div><div>
         <section class="card ar-block"><h2>成品与运行记录</h2>

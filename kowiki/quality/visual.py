@@ -171,6 +171,12 @@ def render_generated(store, s):
     return _local(store, s["id"], deck.powerpoint(s))
 
 
+def render_trial(store, pid, raw, report):
+    require(report.get("artifacts", {}).get("pptx", {}).get("sha256") == digest(raw),
+            "试做稿与生成回执不符")
+    return _local(store, pid, raw)
+
+
 def install_cli(store, s, ref, folder=None, trust_local=False):
     if ref == "current":
         raw = deck.powerpoint(s)

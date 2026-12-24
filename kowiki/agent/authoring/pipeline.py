@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 from ...ontology import require
-from . import families, induction, interview, trial
+from . import decisions, families, induction, interview, trial
 from .session import discover
 
 STAGES = {
@@ -44,7 +44,7 @@ def step(s, stage):
     elif stage == "families":
         families.investigate(s)
     elif stage == "reconcile":
-        induction.freeze(s, families.reconcile(s), "contrasted")
+        induction.freeze(s, decisions.organize(s, families.reconcile(s)), "contrasted")
     elif stage == "interview":
         interview.prepare(s)
     else:
@@ -107,6 +107,8 @@ def describe(s, done):
         status["changes"] = s.get("turns/distill")
     if version:
         candidate = s.get(version)
+        if candidate.get("decisionNotes"):
+            status["decisionSources"] = s.get("decision-sources")
         status["evidence"] = {"business." + d["id"]: d["evidence"] for d in candidate["decisions"]}
         status["counts"] = {
             v: counts(s.get(v))

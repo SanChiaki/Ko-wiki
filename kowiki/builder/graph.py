@@ -100,6 +100,31 @@ def _history(s, key):
     require(group and all(d["use"] in materials.HISTORY for d in group), "请选择已登记的历史项目")
     docs = {d["id"]: d for d in group}
     facts = {}
+    # Growth binds attributes to the documented schema. Do not turn a column
+    # header or historical excerpt into a value for a particular instance.
+    growth = s.get("growth", {})
+    business_objects = {row["key"] for row in s["items"].values() if row["kind"] == "object"}
+    for decision, origins in growth.get("decisionSources", {}).items():
+        for path, citations in origins.get("inputs", {}).items():
+            obj, _, field = path.rpartition(".")
+            if obj not in business_objects:
+                continue
+            for ev in citations:
+                ref = growth.get("references", {}).get(ev.get("ref"))
+                if ref not in docs:
+                    continue
+                doc = docs[ref]
+                address = ev.get("location", "")
+                k = fingerprint([path, ref, address])[:20]
+                item = facts.setdefault(k, {
+                    "label": ("字段来源 · " if ev.get("column") else "资料摘录 · ") + address,
+                    "object": obj, "field": field, "kind": "excerpt", "value": ev.get("quote", ""),
+                    "decisions": [], "parents": [], "headerOnly": bool(ev.get("column")),
+                    "evidence": [{"name": doc["name"], "ref": ref, "location": address,
+                                  "header": ev.get("quote", ""), "quote": ev.get("quote", "")}],
+                })
+                if decision not in item["decisions"]:
+                    item["decisions"].append(decision)
     source = s["studies"].get(study.source_key(s, group), {})
     for h in source.get("suggestions", []):
         ref = h.get("resolution", {})
@@ -161,6 +186,8 @@ def view(store, db, s, actor, params):
             kind="trial",
             variant=variant or t.get("variant", ""),
             scope=t["scope"],
+            trialId=t["id"],
+            hasPopulation=bool(t.get("deliveryPlan", {}).get("instancePlan")),
             archived=t["id"] != (runs.trial_now(s) or {}).get("id"),
             docs=docs,
             facts=data["facts"],
@@ -182,6 +209,28 @@ def view(store, db, s, actor, params):
         "guidance": p["guidance"],
         "graph": graph,
         "agent": agent,
-        "reading": reading(graph, agent),
+        "reading": reading(
+            graph, agent, origins=record.get("growth", {}).get("decisionSources", {}),
+            edits=_logic_edits(record),
+        ),
         "itemIds": _item_ids(record, graph, agent),
     }
+
+
+def _logic_edits(record):
+    """Keep authors and review notes scoped to the draft, never a release."""
+    result = {}
+    for change in record.get("changes", {}).values():
+        row = change["after"]
+        if (change["status"] == "merge" and definitions.is_logic(row)
+                and row == record["items"].get(change["item"])):
+            result[row["key"]] = [{"kind": "edit", "quote": change["why"],
+                                   "by": change["by"], "time": change["review"]["time"]}]
+    growth = record.get("growth", {})
+    patches = {p["id"] for p in growth.get("changes", {}).get("patches", [])}
+    for answer in growth.get("answers", []):
+        ref = "business." + answer["decision"] + "-method"
+        if answer["decision"] in patches and (ref not in result or result[ref][0]["kind"] != "edit"):
+            result.setdefault(ref, []).append({"kind": "interview", "quote": answer["answer"], "by": answer["by"],
+                                               "simulated": answer.get("simulated", False)})
+    return result

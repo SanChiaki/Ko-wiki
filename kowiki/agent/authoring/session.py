@@ -19,6 +19,15 @@ from ..evidence import Inputs, visible
 
 # New sessions opt in at intake. Older sessions must still replay their exact requests.
 ACTION_STYLE = "semantic-v2"
+DECISION_STUDY = "elements-v1"
+DECISION_WORDING = """
+按业务要素识别需要交代的结果。逐项检查历史原件中的小表、短段和多个实例，关注跨专业复用的对象。
+输入对象的 fields 要能区分原始观测、适用范围、资格核验和目标需求。决策的 fields 必须为下游要分别取用的
+结论提供独立属性和单位，即使本次资料还不能确定取值。不要用一个笼统的数量或状态代替多个不同语义。
+判断与动作分开。判断说明如何取舍和何时保留待核。动作仅描述可组合的业务变更能力，不枚举结果方案，
+不需要为每个结果预先编排动作。对于一项权衡，应同时保留判断依据、适用边界、必要输入与输出。
+计算所用属性、自然语言判断与结果的业务口径必须一致。遇到定义缺口先补足，不能用相邻属性代替。
+"""
 ACTION_WORDING = """
 动作名称要短、清晰。动作说明写给业务专家，直接用自然语言说清何时做、做什么和例外。
 动作与产出使用业务名称，保留会改变处理方式的门槛及单位。比较关系用文字表达。
@@ -181,6 +190,7 @@ def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(),
                 "hold": list(hold),
                 "preset": 0,
                 "actionStyle": ACTION_STYLE,
+                "decisionStudy": DECISION_STUDY,
                 **({"elementRefs": [item["ref"] for item in manifest[-len(elements):]]} if elements else {}),
                 **({"contract": contract} if contract else {}),
             },
@@ -323,6 +333,8 @@ class Session:
 
     def call(self, tag, instruction, data, *, check=None, attempts=3):
         style = self.manifest.get("actionStyle")
+        if self.manifest.get("decisionStudy") == DECISION_STUDY and tag in ("objects", "decisions", "reconcile"):
+            instruction += DECISION_WORDING
         if style in ("semantic-v1", ACTION_STYLE) and tag in ("decisions", "reconcile"):
             instruction += ACTION_GUIDE if style == ACTION_STYLE else ACTION_GUIDE_V1
         data = historical_preview(data)

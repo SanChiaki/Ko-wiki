@@ -175,7 +175,7 @@ function cardFocus(row) {
   const sources = hints().filter((h) => h.resolution?.item === row.id);
   const issue = space().impacts?.[row.id];
   return `<div class="focus-card">${detail(row)}
- ${issue && !issue.why ? notice('原始资料 ' + issue.doc + ' 已撤下，需复核影响。', 'amber') + small('k-impact', '记录复核', row.id) : ''}
+ ${issue && !issue.why ? notice(issue.message || '原始资料 ' + issue.doc + ' 已撤下，需复核影响。', 'amber') + small('k-impact', '记录复核', row.id) : ''}
  <div class="actions">
  ${pendingChange ? primary('k-review', '复核这项修改', pendingChange.id, 'eye') : canEdit() ? primary('k-edit', row.kind === 'option' ? '调整计算方式' : '提出修改', row.id, 'edit') : ''}
  ${!['option', 'guidance'].includes(row.kind) ? link('map-show', '在图谱中定位', row.id, 'graph') : ''}
@@ -330,7 +330,7 @@ function mapTodo() {
       ) +
       stale
         .map(([key, d]) =>
-          line('alert', s.items[key].title, d.doc + ' 的依据已撤下', link('k-item', '复核影响', key), 'amber')
+          line('alert', s.items[key].title, d.message || d.doc + ' 的依据已撤下', link('k-item', '复核影响', key), 'amber')
         )
         .join('') +
       openInterviews() +
@@ -396,7 +396,7 @@ export function knowledge() {
   if (B.tab === 'delivery' && s.publication) return definitionTools() + delivery();
   const stale = Object.entries(s.impacts || {}).filter(([, i]) => !i.why);
   return `${definitionTools()}<section class="card work-card">
-  ${stale.map(([key, d]) => line('alert', s.items[key].title, d.doc + ' 的依据已撤下', link('k-item', '复核影响', key), 'amber')).join('')}
+  ${stale.map(([key, d]) => line('alert', s.items[key].title, d.message || d.doc + ' 的依据已撤下', link('k-item', '复核影响', key), 'amber')).join('')}
   <div class="work-body">${B.tab === 'definition' ? definitions() : B.tab === 'changes' ? openInterviews() + reviewRows() : candidates()}</div>
   <div class="work-foot">${g.steps[2].done ? (s.mode === 'grow' ? pill('学习候选', 'blue') : pill('定义已确认', 'green')) : `<span>${e(g.steps[2].missing[0])}</span>`} ${link('map-show', '回到本体图谱', '', 'graph')}</div></section>`;
 }
@@ -530,13 +530,14 @@ function fields(kind, r = {}) {
   );
 }
 function editWording(r, issue) {
-  const action = r.kind === 'action', v = r.wording;
+  const action = r.kind === 'action', logic = r.functionKind === 'logic', v = r.wording;
   modal(
-    action ? '修改动作说明' : '修改决策说明',
+    action ? '修改动作说明' : logic ? '修改处理逻辑' : '修改决策说明',
     form('edit', hidden('key', r.id) + hidden('editAs', 'wording') +
-      input('title', action ? '动作名称' : '决策名称', v.title, '用业务中的说法', 'required maxlength="180"') +
+      (logic ? hidden('title', r.title) : input('title', action ? '动作名称' : '决策名称', v.title, '用业务中的说法', 'required maxlength="180"')) +
       (v.needsWording ? notice('旧说明中含有技术表达。本次提交将替换说明，原始版本会保留。', 'amber') : '') +
-      area('body', action ? '什么时候做，做什么' : '需要作出什么判断', v.description,
+      (logic ? notice('说明判断的条件、例外和依据。改写的条款需重新核对输入、输出和来源。') : '') +
+      area('body', action ? '什么时候做，做什么' : logic ? '处理逻辑' : '需要作出什么判断', v.description,
         '用自己的话说明条件、行动和例外。', 5, 'required maxlength="5200"') +
       (v.outputs?.length ? `<p class="act-impact">影响的内容　${e(v.outputs.join('、'))}</p>` : '') +
       relatedIssue(issue) + area('why', '修改依据', '', '说明依据或举一个实际例子。', 2, 'required maxlength="1200"') +
@@ -814,10 +815,10 @@ handlers({
   'k-impact': (key) =>
     reason(
       'impact',
-      '复核原依据变化',
+      '复核变更影响',
       '记录复核意见',
       { key },
-      notice(space().items[key].title),
+      notice(space().impacts?.[key]?.message || space().items[key].title),
       '核对当前依据是否足够，必要时先提出修改。'
     ),
   'k-adopt': (hint) => edit({ hint }),

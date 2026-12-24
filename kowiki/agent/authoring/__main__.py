@@ -14,14 +14,15 @@ from . import interview, pipeline
 from .session import Session, start
 
 
-def candidate(session, *, name, agent_id, version):
-    require((session.path / "progress.json").is_file(), "请先执行 learn 完成学习与访谈")
-    progress = session.get("progress")
+def candidate(session, *, name, agent_id, version, preview=False):
+    require((session.path / "progress.json").is_file(), "请先执行 learn 形成候选")
+    stages = list(pipeline.STAGES)
+    done = session.get("progress")["done"]
     require(
-        progress["done"] == list(pipeline.STAGES),
-        "完成学习并核对 DORA 答复后方可导出候选",
+        done == stages or (preview and "reconcile" in done and done == stages[:len(done)]),
+        "完成学习并核对 DORA 答复后方可导出候选，原件对照后可用 --preview 试评",
     )
-    draft = pipeline.projection(session, "revised")
+    draft = pipeline.projection(session, "revised" if done == stages else "contrasted")
     graph = projection.portable_graph(draft)
     guards = []
     for meta in session.manifest["files"]:
@@ -76,6 +77,7 @@ def main():
     export.add_argument("--name", required=True)
     export.add_argument("--version", default="1.0.0")
     export.add_argument("--out", type=Path, required=True)
+    export.add_argument("--preview", action="store_true", help="允许试评已对照、尚未完成访谈的草稿")
     a = parser.parse_args()
     if a.action == "init":
         start(
@@ -90,7 +92,7 @@ def main():
         return {"status": "registered"}
     session = Session(a.dir)
     if a.action == "export":
-        result = candidate(session, name=a.name, agent_id=a.id, version=a.version)
+        result = candidate(session, name=a.name, agent_id=a.id, version=a.version, preview=a.preview)
         write_once(a.out, definition.encode(result))
         return {"status": "trial", "digest": result["digest"]}
     if a.action == "answer":

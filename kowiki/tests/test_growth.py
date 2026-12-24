@@ -47,6 +47,12 @@ class Fake:
         }
 
     def answer(self, p):
+        if "专家审阅索引" in p:
+            return {"reviews": [{
+                "id": "chase", "elements": [{"group": "核查", "name": "归还"}],
+                "inputs": {"I1": ["H2"]},
+                "logic": {"L1": {"basis": "inferred", "reads": ["I1"], "writes": ["O1"], "sources": ["P1"]}},
+            }]}
         if "你从空白开始" in p:
             return {
                 "requirements": [{"title": "对账", "acceptance": "逐约说明缺口", "sources": [LOC]}],
@@ -662,6 +668,11 @@ class Growth(unittest.TestCase):
         graph = get("graph")
         self.assertEqual(len(graph["graph"]["objects"]), 2)
         self.assertIn("business.chase", graph["agent"]["decisions"])
+        wording = graph["reading"]["reviews"]["business.chase"]["logic"][0]
+        self.assertEqual(wording["text"], "核对日期及实物，未到期不能视为逾期。")
+        self.assertEqual({v["kind"] for v in wording["sources"]}, {"interview"})
+        self.assertEqual(wording["sources"][0]["quote"], "审阅记录原文")
+        self.assertFalse(wording["writes"])
         with self.assertRaises(ValueError):
             update("trial", scope="范围")
         update("trial", scope="范围", consent=True)

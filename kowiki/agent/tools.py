@@ -15,6 +15,7 @@ from .artifacts.scene import ancestors, short
 from .citations import _source, query_evidence
 from .definition import encode
 from .evidence import Inputs
+from . import instances
 
 _KEY = re.compile(r"[a-z][a-zA-Z0-9_]{0,48}")
 _CELL = re.compile(r"(T[1-9]\d*)!([A-Z]{1,3})([1-9]\d{0,8})")
@@ -132,6 +133,7 @@ class Ledger:
     def __init__(self, files, graph, scope, *, initial=None, capabilities=None):
         self.files = files
         self.inputs = Inputs(files)
+        self.instances = None
         self.graph = graph
         self.scope = scope
         self.facts = deepcopy(initial or {})
@@ -317,6 +319,8 @@ class Ledger:
                 error = str(result["error"])
                 if mode == "sql" and "no such" in error:
                     error += "。只用 job.inputs.tables 中该表 columns 列出的真实列字母，先查原行。"
+                if mode == "sql" and "syntax error" in error:
+                    error += '。列字母可能是 SQL 关键字，使用双引号包住每个列字母，例如 t."AS"。'
                 raise ValueError(error)
             require(len(encode(result).encode()) < 64000, "查询内容过长，请缩小选区")
             citations = list(
@@ -338,6 +342,14 @@ class Ledger:
                 queryId=k,
                 complete=result["complete"],
             )
+            if rows and not scalar:
+                # A bounded, original excerpt survives the model's conversation window.
+                # The result hash in the citation still identifies the full query result.
+                preview = {"columns": result.get("columns", [])[:12],
+                           "rows": [r[:12] for r in rows[:5]],
+                           "partial": not result["complete"] or len(rows) > 5 or len(rows[0]) > 12}
+                if len(encode(preview).encode()) <= 4000:
+                    row["sample"] = preview
             visible.update(
                 {
                     q: result[q]
@@ -435,6 +447,11 @@ class Ledger:
                         "decision": ref,
                         "title": title,
                         "entity": scope,
+                        **({"targets": instances.targets(self.instances, task["targets"])}
+                           if "targets" in task else {}),
+                        **({"results": instances.result_fields(decision, ref, task["results"])}
+                           if "results" in task else {}),
+                        **({"applicability": "outside"} if state == "outside" else {}),
                         "status": "unknown" if unresolved else "conditional",
                         "outcome": value,
                         "premises": logic,
@@ -484,6 +501,13 @@ class Ledger:
             require(isinstance(task, dict), "每条记录需使用对象")
             try:
                 modes.append(self._mode(task))
+                if modes[-1] == "decision":
+                    decision = self.graph["decisions"].get(task["decision"])
+                    require(decision, "决策必须引用当前版本中的完整 id")
+                    if "results" in task:
+                        instances.result_fields(decision, task["decision"], task["results"])
+                    if "targets" in task:
+                        instances.targets(self.instances, task["targets"])
             except ValueError as exc:
                 errors.setdefault(str(exc), []).append(i)
         if errors:

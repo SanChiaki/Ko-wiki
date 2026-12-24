@@ -7,7 +7,7 @@ from copy import deepcopy
 from ..agent.artifacts import fidelity
 from ..agent.reading import action_text, field_labels, prose
 from ..ontology import require
-from ..quality import policy, reports, rubric
+from ..quality import capability, policy, reports, rubric
 from ..quality import validation as evidence_review
 from ..tasks import catalog as capabilities
 from ..workspace import providers as assistant
@@ -31,6 +31,43 @@ from . import materials as docs
 from . import repository as repo
 
 
+def _current_benchmark(s, record):
+    from .decision_loop import current
+
+    return current(s, record)
+
+
+def _scoped(report):
+    """Compute display counts for legacy replays without replacing their stored evidence."""
+    if "scopeMetrics" in report:
+        return report
+    return {**report, "scopeMetrics": capability.history(report["cases"])}
+
+
+def _replay_overview(store, s, result):
+    """Keep the latest autonomous replay separate from held-out scores and controls."""
+    records = result.get("decisionReports", [])
+    sources = {v["id"]: v["report"] for v in s.get("decisionReports", [])}
+
+    def metrics(entry):
+        if not entry.get("scopeMetrics"):
+            prior = runs.get_json(store, s, sources[entry["id"]])
+            entry["scopeMetrics"] = _scoped(prior)["scopeMetrics"]
+        return entry["scopeMetrics"]
+
+    for entry in records[-4:]:
+        if entry["current"]:
+            metrics(entry)
+    latest = next((r for r in reversed(records) if r["current"]), None)
+    if not latest or result["gates"]["validation"]:
+        return
+    metrics(latest)
+    # A version change alone does not establish a comparable before/after pair.
+    previous = next((r for r in records if r["id"] == latest.get("previous")
+                     and r["baseline"] == latest["baseline"]), None)
+    result["replayOverview"] = {"id": latest["id"], "prior": metrics(previous) if previous else None}
+
+
 def _public_cards(record):
     """Preserve the opaque card ids and the historical review hashes."""
     decisions = {v["key"] for v in record["items"].values() if v["kind"] == "decision"}
@@ -38,6 +75,9 @@ def _public_cards(record):
     labels = field_labels((v["key"], v) for v in record["items"].values())
 
     def expose(row):
+        if row and defs.is_logic(row):
+            return {**defs.public_card(row), "wording": {"title": prose(row["title"], labels),
+                                                         "description": prose(row["body"], labels)}}
         if row and row["kind"] == "action":
             return {**row, "wording": action_text(row, labels)}
         if row and row["kind"] == "decision":
@@ -77,6 +117,12 @@ def detail(db, s, actor, *, validation=False):
     # A developer can also validate. Only the explicit validation view needs
     # the held-out file metadata, never the learning or trial views.
     public["validationView"] = validation
+    if s.get("growth"):
+        public["growth"] = {k: v for k, v in s["growth"].items() if k != "decisionSources"}
+    if s.get("decisionReports"):
+        from .decision_loop import public as assessment
+
+        public.update(assessment(s))
     public["materialOptions"] = docs.options(s)
     public["docs"] = {k: d for k, d in s["docs"].items() if validation or d["use"] not in docs.SEALED}
     if s.get("mode") == "grow" and s.get("items") and not s.get("growth", {}).get("next"):
@@ -125,6 +171,14 @@ def detail(db, s, actor, *, validation=False):
             if k not in ("scope", "deck", "report", "exports") or validation
         }
     progress = gates.statuses(s)
+    # Only expose counts, never the held-out cases, on the authoring dashboard.
+    card = s["validation"]["ontology"].get("capability") if progress["validation"] else None
+    if card is None:
+        card = capability.independent([], {"objects": {}})
+        if s.get("validation"):
+            card["reasons"] = ["之前的报告未记录四项指标，请重新验收" if progress["validation"]
+                               else "上次报告已失效，请对当前版本重新验收"]
+    public["scorecard"] = card
     public.update(
         feedbackInbox=feedback.inbox(db,s),
         suggestionInbox=harness_changes.inbox(db, s),
@@ -207,6 +261,8 @@ def get(store, b, actor, lab):
             return _public_cards(repo.published_record(db, actor, lab, b["id"], b["version"]))
         if op == "detail":
             result = detail(db, s, actor, validation=b.get("section") == "validation")
+            if result["validationView"]:
+                _replay_overview(store, s, result)
             if "submit" in result["releaseActions"]:
                 preview = defs.assemble(store, s, s["id"], s["name"])
                 result["plannedOntology"] = preview["selection"]["ontology"]
@@ -217,10 +273,55 @@ def get(store, b, actor, lab):
             return {"rev": s["rev"], "presence": repo.presence(db, s, actor, b.get("step", -1))}
         if op == "library":
             return _library(db, s, actor)
+    if op in ("trialOverview", "trialInstances", "trialPages"):
+        from . import trial_view
+
+        return trial_view.read(store, s, b, actor, lab)
+    if op == "decisionReport":
+        record = next((v for v in s.get("decisionReports", []) if v["id"] == b.get("key")), None)
+        require(record and _current_benchmark(s, record), "该决策或资料版本已变更，请重新回放")
+        return _scoped(runs.get_json(store, s, record["report"]))
+    if op == "decisionInvestigation":
+        from .decision_loop import investigation, select
+
+        return investigation(store, s, select(s, b.get("key")))
+    if op == "decisionProposalSources":
+        from .decision_loop import proposal_sources, select
+
+        return proposal_sources(store, s, select(s, b.get("key")), b.get("proposal"))
+    if op == "decisionSupplement":
+        from .decision_loop import select
+
+        entry = select(s, b.get("key"))
+        require(entry.get("supplement"), "尚未补查本次输入")
+        return _scoped(runs.get_json(store, s, entry["supplement"]))
+    if op == "decisionComparison":
+        from ..quality.reassessment import unlinked
+        from .decision_loop import investigation, proposal_sources, select
+
+        record = select(s, b.get("key"))
+        require(record.get("comparison"), "本次评测没有前后对照")
+        before = next(item for item in s["decisionReports"] if item["id"] == record["previous"])
+        original = next(item for item in s["decisionReports"]
+                        if item.get("proposal", {}).get("id") == record["amendment"])
+        change = original["proposal"]
+        audit = investigation(store, s, original)
+        prior = runs.get_json(store, s, before["report"])
+        lost = []
+        if original == before and record.get("reflection", {}).get("state") == "ready":
+            lost = unlinked(audit, investigation(store, s, record), prior["outputs"])
+        control = runs.get_json(store, s, record["control"]) if record.get("control") else None
+        if control:
+            control["run"] = _scoped(control["run"])
+        return {**runs.get_json(store, s, record["comparison"]), "prior": _scoped(prior), "unlinked": lost,
+                "control": control,
+                "origin": runs.get_json(store, s, original["report"]) if original != before else None,
+                "audit": audit, "sources": proposal_sources(store, s, original, change["id"]),
+                "proposal": {k: v for k, v in change.items() if k != "asset"}}
     if op == "source":
         doc = s["docs"][b["key"]]
         require(doc["use"] in docs.TRAIN or doc["use"] == "trial", "这里只能查阅授权学习和试做资料")
-        return docs.inspect(store, s, doc, b.get("query", ""), b.get("start", 0))
+        return docs.inspect(store, s, doc, b.get("query", ""), b.get("start", 0), location=b.get("location"))
     if op == "sourceOptions":
         actor.check("developer")
         from ..tasks import binding
@@ -288,6 +389,10 @@ def download(store, b, actor, lab):
         return agent_host.download(store, payload, archive=what.endswith("Zip"))
     with store.connection() as db:
         s = repo.load(db, b["id"], actor, lab)
+    if what == "trialPage":
+        from . import trial_view
+
+        return trial_view.page_file(store, s, b, actor, lab)
     if what in ("trialReview", "trialResult"):
         t = _attempt(s, b)
         require(not b.get("variant"), "请选择原始试做稿")
@@ -332,9 +437,21 @@ def download(store, b, actor, lab):
     raise Forbidden("该文件不允许下载")
 
 
-def write(store, b, actor, lab, reauthorize):
+def write(store, b, actor, lab, reauthorize, *, render_local=False):
     repo.initialize(store)
     op = b["op"]
+    if op == "trialVision":
+        from . import trial_view
+
+        actor.check("developer")
+        require(b.get("confirm") is True, "请确认执行本地视觉评测")
+        with store.connection() as db:
+            s = repo.load(db, b["id"], actor, lab)
+        require(b.get("rev") == s["rev"] and b.get("key"), "请重新选择试做稿")
+        result = trial_view.pages(store, s, b, actor, lab, run=True, render_local=render_local)
+        if reauthorize() != actor:
+            raise Forbidden("身份已改变，请重新打开")
+        return result
     if op == "conversation":
         from . import progress
 

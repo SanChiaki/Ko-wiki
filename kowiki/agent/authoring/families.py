@@ -5,7 +5,7 @@ from itertools import combinations
 from ...ontology import require, text
 from ...sources import compact
 from . import unit_learning
-from .session import QUERY
+from .session import DECISION_STUDY, QUERY
 from .trial import query_batch
 
 
@@ -131,6 +131,16 @@ def reconcile(s):
     if not families:
         return s.put("contrasted", original)
     history = s.history
+    review = s.manifest.get("decisionStudy") == DECISION_STUDY
+    fields = """
+逐项核对同一范围内经常同时出现的分项数量、总量、条件和业务结论。已有决策只记录笼统建议、缺少可分别核验的分项时，
+为原决策补足必要的独立结果字段，由原决策直接给出。实际观测和前提字段可补在相关的输入对象上。
+当同一行同时给出了总量、多个不同处置的分量，须能逐项核验各分量，不能用“状态”或中间缺口代替最终数量。
+检查其上游输入是否明确区分目标、现有观测、经核实可用的量以及限制条件。如果缺字段，补在对应的业务对象上，
+不要只写进说明文字。相邻的不同业务要素需能分别追溯。修订 method 时明确对应的读写口径及无法判断的条件。
+数值要用 integer 或 number 并标明单位。补字段只新增，不生成原件取值，不要加入项目特定分类。
+在顶层另加 "addFields":[{"owner":"已有决策或对象的id","key":"新属性英文标识","spec":["中文名","类型","单位或空串"]}]，无变化填 []。
+""" if review else ""
 
     def apply(answer):
         b = deepcopy(original)
@@ -142,6 +152,12 @@ def reconcile(s):
             target.update(label=item["label"], description=item["description"])
         b["base"]["objects"].extend(answer["objects"])
         b["base"]["relations"].extend(answer["relations"])
+        if review:
+            owners = {**objs, **index}
+            for item in answer.get("addFields", []):
+                props = owners[item["owner"]]["fields"]
+                require(item["key"] not in props, "补充字段不应替换已有定义")
+                props[item["key"]] = item["spec"]
         for patch in answer["changes"]:
             d = index[patch["id"]]
             require(text(patch["reason"]) and text(patch["method"]), "说明对照后为什么改变判断")
@@ -173,7 +189,7 @@ def reconcile(s):
 对象、属性、函数中禁止放历史数量、具体组合、型号、客户、项目、页码、表号或站名。只在证据中保留原文。原文引用用给定材料位置键与逐字连续的极短原文。新增项用原候选格式，已有修改只能用给定 id。不足时留待访谈。精简输出。
 只输出 {"records":[{"id":"需澄清的已有记录对象id","label":"结果记录中文名","description":"稳定含义"}],"objects":[新增必要对象，结构同 candidate.base.objects],"relations":[["对象id","关系名","对象id"]],
 "changes":[{"id":"原决策id","reason":"补齐什么","method":"替换后的完整函数逻辑","inputs":["仅新增的对象id"],"outputs":["仅新增的对象id"],"depends":["新增的前置决策id"],"evidence":[{"source":"给定位置键","quote":"连续极短原文"}]}],
-"add":[新增决策，结构严格同candidate.decisions，fields、functions、actions 允许为空字典或数组，每项 evidence 必填],"unknown":["关键反例还有哪些解释未排除"]}。无变化的数组留空。""",
+"add":[新增决策，结构严格同candidate.decisions，fields、functions、actions 允许为空字典或数组，每项 evidence 必填],"unknown":["关键反例还有哪些解释未排除"]}。无变化的数组留空。""" + fields,
         {
             "candidate": original,
             "comparisons": families,

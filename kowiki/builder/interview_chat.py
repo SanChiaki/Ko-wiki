@@ -23,6 +23,9 @@ def topics(s):
 
 def index(db, t):
     d = t["dora"]
+    if d.get("benchmark"):
+        db.execute("INSERT OR REPLACE INTO build_assessment_threads VALUES(?,?,?)",
+                   (t["id"], d["benchmark"], d["findingIndex"]))
     state = "merged" if t["merged"] else "recorded" if d.get("confirmed") else "open"
     db.execute(
         """INSERT OR REPLACE INTO build_interview_threads
@@ -36,8 +39,9 @@ def index(db, t):
 def listing(db, s, actor, version=""):
     return [
         dict(row) for row in db.execute(
-            """SELECT id,focus,decision,state,updated,base FROM build_interview_threads
-            WHERE agent=? AND lab=? AND owner=? AND version=? ORDER BY updated DESC,rowid DESC LIMIT 160""",
+            """SELECT t.id,focus,decision,state,updated,base,a.benchmark,a.finding FROM build_interview_threads t
+            LEFT JOIN build_assessment_threads a ON t.id=a.id
+            WHERE agent=? AND lab=? AND owner=? AND version=? ORDER BY updated DESC,t.rowid DESC LIMIT 160""",
             (s["id"], s["lab"], actor.name, version),
         )
     ]
@@ -52,7 +56,7 @@ def _waiting(s, decision):
     return plan, next(row for row in plan["sessions"] if row["decision"] == key)
 
 
-def basis(s, focus, issue=""):
+def basis(s, focus, issue="", benchmark=""):
     """Unrelated edits may proceed. Changing this decision, its source or its plan expires the turn."""
     cards = s["items"]
     if focus not in cards:
@@ -68,7 +72,8 @@ def basis(s, focus, issue=""):
                         s.get("issues", {}).get(issue) if issue else None,
                         g.get("source"), g.get("next"), g.get("evidence", {}).get(key),
                         parent, attached, _waiting(s, key), dialogue.context(cards, focus),
-                        [n for n in s.get("interviewNotes", []) if n["decision"] == key]])
+                        [n for n in s.get("interviewNotes", []) if n["decision"] == key
+                         and not (benchmark and n.get("benchmark") == benchmark)]])
 
 
 def begin(s, t, body):
@@ -100,7 +105,7 @@ def begin(s, t, body):
             agenda["problem"] = {k: str(item.get(k, ""))[:400] for k in ("label", "why", "expected")}
     linked = body.get("issue", "") if not t["version"] else ""
     t.update(
-        basis=basis(s, key, linked), name="访谈 · " + label[:85],
+        basis=basis(s, key, linked, body.get("benchmark")), name="访谈 · " + label[:85],
         dora={
             "focus": key, "decision": name, "title": label, "topic": topic,
             "agenda": agenda, "issue": linked, "references": names,
@@ -109,10 +114,40 @@ def begin(s, t, body):
             "finding": "", "pending": [], "confirmed": False,
         },
     )
+    if body.get("benchmark"):
+        from .decision_loop import select
+
+        require(not t["version"] and not linked and not body.get("correction"),
+                "评测访谈只能从当前草稿的复盘问题发起")
+        rec = select(s, body["benchmark"])
+        audit = rec.get("reflection", {})
+        index = body.get("finding")
+        require(rec["decision"] == name and key == "decision-" + name and audit.get("state") == "ready"
+                and type(index) is int and 0 <= index < len(audit["findings"]), "请从关联决策选择复盘问题")
+        item = audit["findings"][index]
+        require(item["kind"] == "ask", "这项复盘没有需要专家判断的问题")
+        # The actual first question already exists, even if no one has opened the inbox yet.
+        agenda = {"assessment": True, "focus": item["title"], "case": item["why"], "impact": item["impact"],
+                  "prior": [n["answer"][:1400] for n in s.get("interviewNotes", [])
+                            if n["decision"] == name and n.get("case", "") in ("", rec["case"])][-3:]}
+        t["dora"].update(agenda=agenda, planned=False, plan="", references={}, benchmark=rec["id"], case=rec["case"],
+                         findingIndex=index, audit=audit["digest"], question=item["question"])
+        t["name"] = "评测访谈 · " + item["title"][:85]
+        t["messages"].append({"id": uid("turn"), "by": t["owner"], "role": "assistant", "time": rec["time"],
+                              "text": item["question"], "audit": audit["digest"]})
 
 
 def current(s, t):
-    return t["basis"] == basis(s, t["dora"]["focus"], t["dora"].get("issue"))
+    d = t["dora"]
+    if d.get("benchmark"):
+        from .decision_loop import current as same_revision
+
+        report = next((r for r in s.get("decisionReports", []) if r["id"] == d["benchmark"]), None)
+        if not report or not same_revision(s, report) or report.get("reflection", {}).get("digest") != d["audit"]:
+            return False
+    # Multiple experts can complete independent conversations against the same sealed question.
+    # Any new confirmed note still invalidates a pending amendment before it can be approved.
+    return t["basis"] == basis(s, d["focus"], d.get("issue"), d.get("benchmark"))
 
 
 def advance(s, t, *, review=False):
@@ -169,6 +204,9 @@ def confirm(s, t, body, actor):
         "answer": note, "simulated": d["simulated"], "base": t["base"],
         "field": interview.NOTE, "question": d["title"], "resolved": resolved,
     }
+    if d.get("benchmark"):
+        record.update(benchmark=d["benchmark"], audit=d["audit"], findingIndex=d["findingIndex"], case=d.get("case", ""),
+                      question=d["question"])
     s.setdefault("interviewNotes", []).append(record)
     if resolved:
         g = s["growth"]
@@ -179,7 +217,7 @@ def confirm(s, t, body, actor):
         g["waiting"] = [r for r in g["waiting"] if r[0] != k]
     if d["simulated"]:
         s["simulationOnly"] = True
-    t["basis"] = basis(s, d["focus"], d.get("issue"))
+    t["basis"] = basis(s, d["focus"], d.get("issue"), d.get("benchmark"))
 
 
 def public(t):

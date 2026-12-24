@@ -187,7 +187,7 @@ def statuses(s):
         misses[2].append(f"还有 {len(waiting)} 项修改待复核")
     stale = sum(1 for r in s.get("impacts", {}).values() if not r.get("why"))
     if stale:
-        misses[2].append(f"有 {stale} 条定义的原依据已撤下，请复核影响")
+        misses[2].append(f"有 {stale} 条定义或依据发生变化，请复核影响")
     confirmable = not any(misses[:3])
     confirmed = prepared(s)
     if not confirmed and (not grow or s.get("runtime")):

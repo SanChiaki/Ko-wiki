@@ -676,10 +676,12 @@ forms({
   hInterview: async (data) => {
     if (!data.focus) throw Error('请先选择决策或动作。');
     const d = state()?.data || B.s;
-    progress(data.correction ? '正在核对你提出的修改…' : 'dsh Flash 正在阅读决策和动作，准备第一个问题…');
+    progress(data.benchmark ? '正在打开评测提出的问题…' :
+      data.correction ? '正在核对你提出的修改…' : 'dsh Flash 正在阅读决策和动作，准备第一个问题…');
     const result = await withChatWait(send({
       op: 'conversation', action: 'interview', id: d.id, rev: d.rev, version: state() ? d.version : '',
       authorized: true, focus: data.focus, issue: data.issue, correction: data.correction,
+      ...(data.benchmark ? {benchmark:data.benchmark, finding:Number(data.finding)} : {}),
     }));
     close();
     if (!state()) await current();

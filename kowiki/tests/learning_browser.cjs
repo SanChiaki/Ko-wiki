@@ -110,6 +110,7 @@ async function main() {
   if (process.argv.includes('--archived')) {
     await visit('developer', 4);
     await page.getByText('上一次验收 · 只读', { exact: true }).waitFor();
+    assert.match(await page.locator('.ac-total').innerText(), /未测/);
     assert.equal(await f('validate').count(), 0);
     assert.equal(await page.locator('[data-act=attest], [data-act=submit]').count(), 0);
     const receipt = page.waitForResponse((r) => r.url().includes('op=reportReview') && r.ok());
@@ -145,6 +146,9 @@ async function main() {
   await visit('developer', 4);
   const section = page.locator('details').filter({ hasText: '验收资料与对照' }).first();
   await section.locator('summary').first().click();
+  assert.equal(await page.locator('.ac-grid .ac-rate').count(), 4);
+  assert.match(await page.locator('.ac-total strong').innerText(), /100\s*\/ 100/);
+  await snap('02-capability');
   await visible('[data-act="criteria"][data-arg=probes]').click();
   const editor = f('rule');
   await editor.locator('[name=testKind]').selectOption('behavior');
@@ -161,6 +165,7 @@ async function main() {
     const response = await route.fetch();
     const result = await response.json();
     assert.equal(result.signable.length, 2);
+    assert.equal(result.report.ontology.capability.total, 100);
     await route.fulfill({response, json: {...result, signable: []}});
   }, {times: 1});
   await click('report');

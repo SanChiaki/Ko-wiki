@@ -225,7 +225,8 @@ class Handler(BaseHTTPRequestHandler):
                 filename, data = building.download(store, body, actor, lab)
                 return self._send(200, "application/octet-stream", data, filename)
             if write and body.get("op") != "caseEvidence":
-                return self._json(building.write(store, body, actor, lab, lambda: self._actor([])))
+                return self._json(building.write(store, body, actor, lab, lambda: self._actor([]),
+                                                 render_local=self.server.render_local))
             return self._json(building.get(store, body, actor, lab))
         if not write and url.path == "/api/info":
             result = commands.directory(

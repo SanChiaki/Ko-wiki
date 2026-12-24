@@ -44,6 +44,8 @@ import { checklistLink, deskPanel, draftChecks, job, openBrief, swapCanvas } fro
 import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
 import { knowledge, mountKnowledge } from './build-knowledge.js';
 import { trial, acceptance, archivedReport, release, hydrate } from './build-verification.js';
+import { assessmentOverview, benchmarkPanel, openReport } from './build-benchmark.js';
+import { executionShell, mountExecution } from './build-execution.js';
 
 import { modePicker } from './build-growth.js';
 const surfaces = [job, job, knowledge, trial, acceptance, release];
@@ -56,10 +58,10 @@ function logoHead(label = 'Agent 中心') {
   const s = B.s;
   const revision = s?.history[0];
   return `<header class="${s ? 'build-head' : ''}">
-  ${logo}<span class="slash">/</span>
+  ${logo}<span class="slash" aria-hidden="true"></span>
   ${
     s
-      ? `<button class="crumb" data-act="home">Agent 中心</button><span class="slash">/</span>
+      ? `<button class="crumb" data-act="home">Agent 中心</button><span class="slash" aria-hidden="true"></span>
     <div class="build-name"><b class="crumb name" title="${e(s.name)}">${e(s.name)}</b>
       <small class="stamp" title="${e(revision.actor + ' 更新于 ' + date(revision.time))}">v${e(s.version)} · r${s.rev}${B.index.lab ? ' · 合成演练' : ''}</small></div>
     <div class="push"></div>
@@ -172,8 +174,20 @@ async function open(id, n) {
     B.nextConversation = session === 'try' ? {trialOf: focus} : {thread: session};
   }
   const focus = location.hash.startsWith('#work/') ? decodeURIComponent(location.hash.slice(6)) : '';
-  if (focus && Object.hasOwn(B.s.items, focus)) {
-    B.mapTarget = focus;
+  const report = B.s.decisionReports?.find(v => v.current && 'benchmark/' + v.id === focus);
+  if (report) n = 4;
+  const routeMatch = /^review(?:\/(pages|population|decisions)(?:\/(.+))?)?$/.exec(focus);
+  if (routeMatch) {
+    n = 4;
+    const [, tab, value] = routeMatch;
+    const requested = new URLSearchParams(location.search).get('trial');
+    const key = B.s.attempts.find(x => x.id===requested && x.agentRun)?.id;
+    B.reviewFocus = {tab, key, target: tab==='pages' ? {side:'gold',page:Number(value)} : value};
+  }
+  const [target, element] = focus.split('/element/');
+  if (target && Object.hasOwn(B.s.items, target)) {
+    B.mapTarget = target;
+    B.mapElement = element;
     n = 2;
   }
   B.tab = 'map';
@@ -186,6 +200,7 @@ async function open(id, n) {
   B.presence = [];
   B.focus = '';
   await go(n ?? (B.s.status === 'published' ? 5 : B.s.gates.steps[1].view === 'open' ? 1 : 0));
+  if (report) await openReport(report.id);
   await presence();
 }
 function conversationRoute(target) {
@@ -330,7 +345,7 @@ async function go(step, keep = false) {
   if (!s) return;
   step = Number.isInteger(step) && step >= 0 && step <= 5 ? step : s.gates.step;
   const validation = step === 4;
-  if (validation !== s.validationView && s.sealedCount) {
+  if (validation !== s.validationView && (s.sealedCount || s.decisionReports?.length)) {
     const scoped = await fetchData('detail', validation ? { section: 'validation' } : {});
     if (s !== space()) return;
     s = B.s = scoped;
@@ -355,10 +370,14 @@ async function go(step, keep = false) {
   suspendGraph();
   const blocked = `<div class="card pad">${notice(g.steps[g.step].missing[0] || '请核对发布条件。', 'amber', 'lock')}
     <div class="actions">${primary('step', g.steps[g.step].title, g.step)}</div></div>`;
-  const body = desk ? '<div id="desk-host"></div>' : redirect
-    ? blocked + (r.view === 'archived' ? archivedReport() : '')
-    : (pane || step < 2 ? '' : `<div class="top-title"><h1>${e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}</div>`) +
-      (validation ? draftChecks() : '') + surfaces[step]();
+  const review = validation && s.runtime && Object.values(s.items).some(it=>it.kind==='decision');
+  const assessment = validation ? assessmentOverview() + benchmarkPanel() : '';
+  const existing = desk ? '<div id="desk-host"></div>' : redirect
+    ? assessment + blocked + (r.view === 'archived' ? archivedReport() : '')
+    : (pane || step < 2 ? '' : `<div class="top-title"><h1>${validation ? '评测' : e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}</div>`) +
+      assessment + (validation ? draftChecks() : '') + surfaces[step]();
+  const body = review ? executionShell() +
+    `<details class="xr-archive" ${s.attempts.some(t=>t.agentRun)?'':'open'}><summary>能力指标、历史回放与独立验收</summary>${existing}</details>` : existing;
   swapCanvas({
     s, header: logoHead(), body,
     layout: desk ? 'desk-stage' : isGraph ? 'map-stage' : pane ? 'review-stage' : step < 2 ? 'job-stage' : '',
@@ -371,6 +390,11 @@ async function go(step, keep = false) {
     await mountDesk(B.workPane, deskPanel(B.workPane, trial), target);
   }
   showPresence();
+  if (review) {
+    const focus = B.reviewFocus;
+    B.reviewFocus = null;
+    await mountExecution(focus || {});
+  }
   if (isGraph) await mountKnowledge();
   else if (!redirect) await hydrate();
   window.scrollTo(0, scroll);

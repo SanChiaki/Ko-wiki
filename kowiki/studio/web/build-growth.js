@@ -334,7 +334,11 @@ export function gaps() {
   return `<div class="desk-gaps growth">
     <div class="headrow"><div><h2>知识缺口</h2><p>按影响选择议题，也可以先试做。现场缺值单独列在待补依据中。</p></div>
       ${primary('hDoraStart','主动访谈','','interview')}</div>
-    ${g && rounds(g).length ? sessions(s,g) : notice('暂时没有推荐的访谈。可从任意决策或动作开始。')}
+    ${s.assessmentQuestions?.length ? `<section class="card pad"><h2>评测发起的访谈</h2>
+      ${s.assessmentQuestions.map(q => `<article class="growth-talk"><h3>${e(q.subject)}</h3><p>${e(q.question)}</p>
+        <div class="actions">${primary('auditTalk','回应访谈', JSON.stringify([q.benchmark,q.index]),'chat')}
+        ${link('benchmarkReport','查看评测',q.benchmark)}</div></article>`).join('')}</section>` : ''}
+    ${g && rounds(g).length ? sessions(s,g) : s.assessmentQuestions?.length ? '' : notice('暂时没有推荐的访谈。可从任意决策或动作开始。')}
     ${g ? pendingEvidence(s,g) : ''}
   </div>`;
 }

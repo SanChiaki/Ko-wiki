@@ -527,7 +527,8 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
         interview_chat.begin(s, t, b)
         if b.get("correction"):
             t["messages"].append(_new_turn(actor, "user", short(b["correction"], 2400)))
-        interview_chat.advance(s, t, review=bool(b.get("correction")))
+        if not t["dora"].get("benchmark"):
+            interview_chat.advance(s, t, review=bool(b.get("correction")))
     elif t.get("dora") and action in ("send", "summarize", "retryInterview"):
         if action == "send":
             require(len(t["messages"]) < 100, "请先整理这次访谈，再继续新话题")

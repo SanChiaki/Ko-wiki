@@ -568,15 +568,9 @@ header {
   width: 30px;
   margin-right: 3px;
 }
-.brand span,
-.slash {
+.brand span {
   font-weight: 450;
   color: #627394;
-}
-.slash {
-  color: #d4ddea;
-  font-size: 22px;
-  font-weight: 350;
 }
 .crumb {
   font-weight: 570;

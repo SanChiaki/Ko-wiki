@@ -179,6 +179,20 @@ python -m kowiki quality project --dir "$WORK" --id "$PROJECT" \
 - `exercise` 只接受 `behavior` 用例。对照[本体验收用例](studio-assessment.md)填写决策、结果属性、输入、预期和关键性。输入须包含判断依赖的上下文。预期未知用 JSON 的 `null`，勿把待核当作 0。
 - `project` 使用本地工作区权限，适用于可信的本地运维环境，禁止将目录访问作为远程多用户接口。运行前备份或使用副本。业务对照、独立性和人工判读的具体含义见[评测说明](studio-assessment.md)。
 
+### 脱离 Studio 评测一个要素
+
+独立学习目录完成原件对照后，可用 `--preview` 导出仍有待访谈项的试评版本。省略该选项时仍需完成本轮访谈。使用导出时的摘要、当前定义中的决策标识和要素原名。
+
+```sh
+python3 -m kowiki.agent.authoring --dir learning export --preview \
+  --id review-agent --name "盘点助手" --out preview.json
+KOWIKI_MODEL_PROVIDER=dsh python3 -m kowiki quality decision \
+  --agent preview.json --pin "$PIN" --trial --dir learning \
+  --decision business.chase --element "跟进" --out check.json --allow-dsh
+```
+
+有多个历史项目时传 `--case` 指定其中一个。省略 `--element` 回放整项决策。使用 Ko-wiki 源码目录中的评测器执行，交付给使用者的运行包不包含历史答案。报告含内部原文与查询片段，按学习资料的权限保管。详见[结果解释](studio-assessment.md#按要素核对一项决策)。
+
 ### 在本地复核两次 Flash 调用
 
 选择同一发布版、同一项目范围、相同文件和相同用户要求，分别从独立入口和 Studio 运行一次。工作台生成后立即下载原始 PPT 和「交付评测」中的 JSON，保留在同一修订。开发工作台中可从同一次试做下载 PPT 和「下载原始回执」。不要用浏览器解析后另存的 JSON 替代回执。部分小数的文本形式会变化，导致摘要不一致。回到源码目录执行以下命令。两个入口如用的是同一试做定义，再追加 `--trial`。

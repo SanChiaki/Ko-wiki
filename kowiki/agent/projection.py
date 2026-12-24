@@ -202,6 +202,8 @@ def versioned_views(s):
             },
             "results": item["properties"],
         }
+        if key in s.get("decisionNotes", {}):
+            decisions[key]["review"] = deepcopy(s["decisionNotes"][key])
     for key, edge in list(graph["links"].items()):
         if edge["from"] in decisions or edge["to"] in decisions:
             dependencies[key] = graph["links"].pop(key)
@@ -248,6 +250,12 @@ def definition_views(s):
         }
         for target in anchors:
             subjects[target].setdefault("functions", []).append(key)
+    # Keep links to unchanged clauses. An edit never inherits an earlier citation by position.
+    from .decision_review import current_rules
+
+    for row in agent["decisions"].values():
+        if "review" in row:
+            current_rules(row, functions)
     return graph, agent
 
 
@@ -344,6 +352,7 @@ def project(p, session=None):
                     and e["to"] in agent["decisions"]
                 ],
                 "results": d.get("results", {}),
+                **({"review": d["review"]} if "review" in d else {}),
                 "inputs": [
                     e["to"]
                     for e in agent["dependencies"].values()

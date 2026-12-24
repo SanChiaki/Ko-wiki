@@ -56,6 +56,8 @@ def initialize(store):
                 state TEXT NOT NULL, updated TEXT NOT NULL, base INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS build_interview_owner
                 ON build_interview_threads(agent,lab,owner,version,focus);
+            CREATE TABLE IF NOT EXISTS build_assessment_threads(
+                id TEXT PRIMARY KEY, benchmark TEXT NOT NULL, finding INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS build_conversation_outputs(
                 thread TEXT PRIMARY KEY, interview TEXT);
             CREATE TABLE IF NOT EXISTS build_activity(

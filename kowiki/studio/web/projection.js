@@ -197,7 +197,8 @@ export function projection() {
       .flatMap((t) => items[t].map((k) => resources.get(t + ':' + k)))
       .filter(Boolean);
     const name = typeof q?.decision === 'string' ? q.decision : label(id);
-    const topic = q?.topic || (Object.keys(g.modules).length > 1 ? id.split('.')[0] : '');
+    const elements = U.s.reading?.reviews?.[id]?.elements || [];
+    const topic = elements[0]?.group || q?.topic || (Object.keys(g.modules).length > 1 ? id.split('.')[0] : '');
     const run = runFor(id, qid, model);
     const reads = distinct([...inputs, ...bound.flatMap((b) => b.reads)]).filter(
       (k) => k !== id && object(k)
@@ -214,6 +215,7 @@ export function projection() {
       q,
       name,
       topic,
+      elements,
       ...local,
       ...items,
       reads,
