@@ -6,7 +6,6 @@ import {
   btn,
   pill,
   esc,
-  display,
   cut,
   opts,
   act,
@@ -26,14 +25,13 @@ import { observed, observedDetails, observedTools } from './observed.js';
 import { enterGraphView, running, projection, taskFor, factText } from './projection.js';
 import { decisionDirectory, mountDirectory, manyTasks } from './decision-directory.js';
 import { functionDescription } from './function-detail.js';
+import { actionList, actionView, actionName, feedbackLinks } from './action-view.js';
 import { questionContext } from './agent.js';
 import {
   arc,
   canTrace,
-  explanation,
   graphData as ag,
   flowData,
-  functionType,
   subject,
   isFlow,
   isDecision as decisionObject,
@@ -81,12 +79,7 @@ function base() {
           ? 'result'
           : 'object';
     const cnt = Object.keys(o.properties || o.results || {}).length;
-    const declarations = [
-      o.functions?.length && o.functions.length + ' 个函数',
-      o.actions?.length && o.actions.length + ' 个动作',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    const declarations = o.actions?.length && o.actions.length + ' 个动作';
     return {
       id,
       type,
@@ -461,9 +454,7 @@ function definitionList(id, o) {
   const g = ag(),
     props = Object.entries(o.properties || o.results || {}),
     types = { integer: '整数', string: '文本', number: '数值', boolean: '布尔', date: '日期' };
-  // The decision stages already list these, including checks used by operations.
-  const functions = o.results ? [] : o.functions || [],
-    actions = o.results ? [] : o.actions || [];
+  const actions = decisionObject(id) ? [] : o.actions || [];
   const relationships = sources().filter((l) => l.from === id || l.to === id);
   const block = (title, list, fn) =>
     list.length
@@ -474,8 +465,7 @@ function definitionList(id, o) {
  ${o.identity ? `<p>识别范围　${esc(o.identity)}</p>` : ''}
  ${block(o.results ? '结果字段' : '属性', props, ([k, v]) => `<div class="def-line"><div><b>${esc(v.label || k)}</b><small>${esc(k)}</small></div>${pill([types[v.type] || v.type, v.unit, v.required ? '必填' : ''].filter(Boolean).join(' · '))}</div>`)}
  ${block(o.results ? '决策依赖' : words.link, relationships, (l) => `<button class="def-line" data-act="gPick" data-arg="${esc(l.from === id ? l.to : l.from)}"><div><b>${esc(nameOf(l.from === id ? l.to : l.from))}</b><small>${esc(linkName(l))} · ${l.role === 'input' ? '输入' : l.role === 'output' ? '输出' : '关联'}</small></div>${ic('right', 14)}</button>`)}
- ${block('函数', functions, (k) => defButton('fn', k, g.functions[k]?.label || k))}
- ${block('动作', actions, (k) => defButton('action', k, g.actions[k]?.does || k))}
+ ${block('动作', actions, (k) => defButton('action', k, actionName(k)))}
  </div>`;
 }
 const defButton = (type, key, label) =>
@@ -511,7 +501,7 @@ function detail() {
   return `<div class="detail-heading">
  <div class="pushrow">${pill(palette[n?.type || 'object'][3], isDecision ? 'violet' : 'blue')}${btn('gMode', '本体全景', 'graph', 'link slim', 'atlas')}</div>
  <div class="pushrow"><h2>${esc(nameOf(id))}</h2>${U.s.controls?.[id] ? btn('trial', '试改条件', 'swap', 'slim', id) : ''}</div>
- ${!project && o.description ? `<p>${esc(o.description)}</p>` : ''}
+ ${!isDecision && !project && o.description ? `<p>${esc(o.description)}</p>` : ''}
  ${
    U.gMode === 'project'
      ? `<p class="instance-note">${
@@ -525,31 +515,24 @@ function detail() {
        }</p>`
      : ''
  }
- </div>${U.graphHost?.tools('objects', id) || ''}<div class="g-body">
+ </div>${U.graphHost?.tools('objects', id) || feedbackLinks(id)}<div class="g-body">
  ${
    project
      ? instanceDetail(id, inList)
      : isDecision
        ? `<div class="io-flow">
- ${stage('1', '输入', `<div class="actions">${inList || '<small>未声明输入依赖</small>'}</div>`)}
- ${stage(
-   '2',
-   '函数',
-   (taskFor(id)?.functions || o.functions || [])
-     .map((k) => {
-       const f = ag().functions[k];
-       return defButton('fn', k, functionType(f) + ' · ' + title(f, k));
-     })
-     .join('') || '<p>尚未声明函数。</p>',
-   'logic'
- )}
- ${stage('3', '输出与影响', `<div class="actions">${outList || '<small>未声明输出依赖</small>'}</div>${o.actions?.length ? '<h4>动作</h4>' + o.actions.map((k) => defButton('action', k, title(ag().actions[k], k))).join('') : ''}`, 'out')}
+ ${actionList(taskFor(id) || o, 'flow')}
+ <details class="decision-more"><summary>决策说明与关联</summary>
+  ${U.s.reading?.decisions?.[id] ? `<p>${esc(U.s.reading.decisions[id])}</p>` : ''}
+  ${stage('1', '输入', `<div class="actions">${inList || '<small>未声明输入依赖</small>'}</div>`)}
+  ${stage('2', '输出与影响', `<div class="actions">${outList || '<small>未声明输出依赖</small>'}</div>`, 'out')}
+ </details>
  </div>`
        : `<div class="g-values"><h3>关联定义</h3>
  <div class="actions">${inList}${outList}</div></div>`
  }
- ${project ? '' : definitionList(id, o)}
- ${U.graphHost ? '' : `<div class="actions">${isDecision ? btn('askObject', '访谈此决策', 'interview', 'slim', id) : ''}${btn('libraryObject', '相关知识', 'book', 'slim', id)}</div>`}
+ ${project || isDecision ? '' : definitionList(id, o)}
+ ${U.graphHost ? '' : `<div class="actions">${isDecision && !U.s.agentRun && U.s.role === 'developer' ? btn('askObject', '访谈此决策', 'interview', 'slim', id) : ''}${btn('libraryObject', '相关知识', 'book', 'slim', id)}</div>`}
  </div>`;
 }
 function graphDef(arg) {
@@ -558,30 +541,8 @@ function graphDef(arg) {
     g = ag();
   const v = g[{ fn: 'functions', action: 'actions' }[t]]?.[key];
   if (!v) return;
-  const fields = {
-    returns: '结果定义',
-    reads: '读取属性',
-    does: '动作内容',
-    criteria: '校验函数',
-    ...(t === 'action' ? { applies_when: '适用条件', exceptions: '例外' } : {}),
-    uses: '使用',
-    outputs: '输出',
-    creates: '创建',
-    edits: '编辑',
-    applies_to: '适用对象',
-    decisions: '适用决策',
-  };
-  const lines = Object.entries(fields)
-    .filter(([k]) => v[k] != null && v[k] !== '' && (!Array.isArray(v[k]) || v[k].length))
-    .map(
-      ([k, label]) =>
-        `<div class="def-info"><small>${label}</small><div class="prose">${esc(Array.isArray(v[k]) ? v[k].map((x) => (subject(x) ? nameOf(x) : display(x))).join('\n') : explanation(v[k]))}</div></div>`
-    )
-    .join('');
-  modal(
-    palette[t][3],
-    `<h2>${esc(v.title || v.label || v.does || key)}</h2><small>${esc(key)}</small>${U.graphHost?.tools({ fn: 'functions', action: 'actions' }[t], key) || ''}${t === 'fn' ? functionDescription(key) : ''}${lines}`
-  );
+  if (t === 'action') return modal('动作说明', actionView(key));
+  modal(palette[t][3], functionDescription(key));
 }
 function edgeDetail(ix) {
   const e = U.gMap.edges[ix],
@@ -680,7 +641,7 @@ export function graph() {
         : '';
   const heading = U.graphHost
     ? U.graphHost.toolbar(modes)
-    : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 个对象　' + Object.keys(g.links).length + ' 条链接　' + Object.keys(g.functions).length + ' 个函数　' + Object.keys(g.actions).length + ' 个动作　' + projection().tasks.size + ' 项决策'}</p></div>
+    : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 个对象　' + Object.keys(g.links).length + ' 条链接　' + Object.keys(g.actions).length + ' 个动作　' + projection().tasks.size + ' 项决策'}</p></div>
  <div class="actions">${modes} ${project ? pill('当前修订 r' + U.s.rev, 'green') : ''}${btn('gModules', '项目选版', 'stack')}</div></div>`;
   return `${heading}
  ${questionContext()}

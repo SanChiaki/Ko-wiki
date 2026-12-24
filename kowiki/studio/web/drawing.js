@@ -25,6 +25,34 @@ function line(v, row, pick, can) {
     : '';
   return `${can ? `<line ${coords} stroke="transparent" stroke-width="16"/>` : ''}${pick ? `<line ${coords} stroke="#99bbff" stroke-width="12"/>` : ''}<line ${coords} stroke="${value}" stroke-width="${v.weight || 4}" stroke-linecap="round"/>${tip}`;
 }
+function chart(v) {
+  const { points, color } = v.chart;
+  const hi = Math.max(0, ...points.map((p) => p.value));
+  const lo = Math.min(0, ...points.map((p) => p.value));
+  const h = v.h / points.length;
+  const longest = Math.max(1, ...points.map((p) => p.label.length));
+  const size = Math.min(16, h / 1.4, (v.w * 0.38) / longest);
+  const gap = Math.min(v.w * 0.4, size * longest + 16);
+  const tx = v.x + gap;
+  const digits = Math.max(...points.map((p) => String(p.value).length));
+  const valueSize = Math.min(size, ((v.w - gap) * 0.27) / (digits * 0.66));
+  const pad = Math.min((v.w - gap) * 0.32, valueSize * digits * 0.66 + 9);
+  const left = lo < 0 ? pad : 0;
+  const unit = (v.w - gap - left - pad) / (hi - lo || 1);
+  const zero = tx + left - unit * lo;
+  return points
+    .map(({ label, value }, i) => {
+      const cy = v.y + (i + 0.5) * h;
+      const end = zero + unit * value;
+      const baseline = cy + size * 0.34;
+      return `<g fill="${v.color}" font-size="${size}">
+        <text x="${tx - 10}" y="${baseline}" text-anchor="end">${esc(label)}</text>
+        <rect x="${Math.min(zero, end)}" y="${cy - h * 0.25}" width="${Math.abs(end - zero)}" height="${h / 2}" fill="${esc(color)}"/>
+        <text x="${end + (value < 0 ? -5 : 5)}" y="${cy + valueSize * 0.34}" font-size="${valueSize}" text-anchor="${value < 0 ? 'end' : 'start'}">${esc(String(value))}</text>
+      </g>`;
+    })
+    .join('');
+}
 function shape(v, selected, can) {
   const { x, y, w, h, kind, fit, align, lines } = v,
     cx = x + w / 2,
@@ -34,7 +62,7 @@ function shape(v, selected, can) {
     kind === 'ellipse'
       ? `<ellipse cx="${cx}" cy="${cy}" rx="${w / 2}" ry="${h / 2}" ${attrs}/>`
       : `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${attrs}/>`;
-  const margin = kind === 'text' ? 0 : 10,
+  const margin = kind === 'text' ? 0 : (v.textPadding ?? 10),
     tx = align === 'left' ? x + margin : align === 'right' ? x + w - margin : cx;
   const copy = lines.length
     ? `<text ${v.font ? `font-family="${esc(v.font)}"` : ''} font-size="${fit}" fill="${v.color}" font-weight="${v.bold ? 650 : 430}" xml:space="preserve" text-anchor="${align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start'}">${lines.map((s, i) => `<tspan x="${tx}" y="${cy + (i - (lines.length - 1) / 2) * fit * 1.27 + fit * 0.35}">${esc(s)}</tspan>`).join('')}</text>`
@@ -48,7 +76,7 @@ function shape(v, selected, can) {
       ? `<rect class="resize" x="${x + w - 6}" y="${y + h - 6}" width="18" height="18" rx="3" stroke="#285df4" stroke-width="3" fill="white"/>`
       : '';
   const warning = can && v.overflow ? `<circle cx="${x + w}" cy="${y}" r="6" fill="#da4124"/>` : '';
-  return bg + copy + frame + handle + warning;
+  return bg + (v.chart ? chart(v) : copy) + frame + handle + warning;
 }
 export function artwork(page, selection = '', can = false) {
   if (!page) return '';

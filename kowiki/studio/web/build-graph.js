@@ -17,8 +17,7 @@ import {
   toast,
   space,
   mine,
-  expert,
-  reviewer,
+  canEdit,
   hints,
   who,
   line,
@@ -32,11 +31,13 @@ import {
 } from './build-base.js';
 import { U, display } from './ui.js';
 import { graph, afterGraph, graphKey } from './graph.js';
+import { syncInstance } from './atlas.js';
 import { canTrace, isDecision, label, questionTarget, questions, subject } from './definitions.js';
 import { enterGraphView } from './projection.js';
 import { caseFacts } from './instances.js';
 import { evidenceLink } from './sources.js';
 import { source } from './build-study.js';
+import { logsFor, resumeFor } from './harness-interview.js';
 
 const historical = () => U.s.kind === 'history';
 const idFor = (kind, key) => {
@@ -63,8 +64,8 @@ const caseOptions = () => [
     return variants.map((v) => [v.id === t.variant ? t.id : t.id + '|' + v.id, label + ' · ' + v.name]);
   }),
   ...space()
-    .groups.filter((g) => g.key.startsWith('case-'))
-    .map((g) => [g.key, '历史项目 · ' + g.key.slice(5)]),
+    .groups.filter((g) => g.history)
+    .map((g) => [g.key, '历史项目 · ' + g.case]),
 ];
 
 export function resetGraph() {
@@ -123,12 +124,23 @@ function marker(type, key) {
 }
 
 function tools(type, key) {
-  if (U.s.archived) return '';
+  if (U.s.archived || type === 'functions') return '';
   const s = space(),
     row = card(type, key);
   if (!row && type !== 'goal') return '';
   const any = type === 'goal';
   const decision = row?.kind === 'decision';
+  const action = row?.kind === 'action';
+  const preview = s.gates.steps[2].view === 'preview';
+  if (preview && !s.runtime) {
+    if (any) return '<p class="act-missing">学习尚未结束。可查看动作并回答访谈，学习完成后再修改本体。</p>';
+    if (!decision) return '';
+    const waiting = s.growth.waiting?.some(([id]) => key === 'business.' + id);
+    const answered = s.growth.answers?.some((a) => 'business.' + a.decision === key);
+    return waiting || answered ? `<section class="map-editor">${btn('doraGrowth',
+      waiting && canEdit() ? '回答访谈' : '查看问答', 'chat', 'slim primary', key.slice(9))}</section>` : '';
+  }
+  if (preview && !(decision || action || any)) return '';
   const checks = any ? [] : nameList(checked(row.id));
   const mineDone = checks.includes(mine());
   const review = pending().filter(
@@ -141,19 +153,39 @@ function tools(type, key) {
   const interview =
     origin?.startsWith('business.') && s.growth?.answers?.some((a) => 'business.' + a.decision === origin);
   const issue = s.issues[B.mapIssue];
-  const readOnly = !expert();
+  const readOnly = !canEdit();
   const marks = nameList(s.itemChecks).length;
-  let buttons = '';
+  let buttons = '', main = '';
   if (any) {
     buttons += `<div class="map-count"><b>${marks}</b> 项已核对</div>
-    <small>${s.mode === 'grow' ? '这是归纳出的候选。选中判断可查原文和访谈，修改须经独立复核。' : s.gates.steps[2].done ? '本版已确认。' : '选中对象、链接、函数或动作，核对依据或提交修改。单项标记用于分工，整版确认在上方完成。'}</small>`;
-    if (!readOnly) buttons += small('map-add', '新增定义', '', 'add');
-    buttons += small('gModules', '组件与版本', '', 'stack');
+    <small>${s.mode === 'grow' ? '这是归纳出的候选。选中判断可查原文和访谈，修改后请复核再合入。' : s.gates.steps[2].done ? '本版已确认。' : '选中对象、关系或动作，核对依据或提交修改。单项标记用于分工，整版确认在上方完成。'}</small>`;
+    if (!readOnly && !preview) buttons += small('map-add', '新增定义', '', 'add');
+    if (!preview) buttons += small('gModules', '组件与版本', '', 'stack');
   } else {
+    if (s.runtime && (decision || action)) {
+      const { own, notes } = logsFor(row);
+      const resume = resumeFor(own, row.id);
+      if (!readOnly) {
+        if (s.canConverse) main += resume
+          ? btn('hDoraRead', '继续访谈', 'chat', 'slim primary', resume.id)
+          : btn('hDoraStart', '发起访谈', 'interview', 'slim primary', row.id);
+        else main += '<small class="act-missing">接通 dsh Flash 后可发起访谈</small>';
+        if (!direct) main += btn('k-edit', '修改说明', 'edit', 'slim', row.id);
+      }
+      if (own.length || notes.length) main += btn('hDoraLogs', '访谈记录', 'history', 'slim plain', row.id);
+    }
     if (!readOnly) {
-      if (!direct) buttons += btn('k-edit', '提出修改', 'edit', 'slim primary', row.id);
-      if (decision) buttons += btn('dora', 'DORA 访谈', 'interview', 'slim', key);
-      if (!direct || mineDone)
+      if (decision && !s.runtime) {
+        if (s.growth?.waiting?.some(([id]) => key === 'business.' + id))
+          main += btn('doraGrowth', '回答访谈', 'chat', 'slim primary', key.slice(9));
+        else main += btn('dora', '访谈', 'interview', 'slim', key);
+        main += btn('add-action', '补充动作', 'add', 'slim', key);
+      }
+      if (decision && s.runtime && !preview) buttons += btn('add-action', '补充动作', 'add', 'slim', key);
+      if (action && !direct && !s.runtime) main += btn('k-edit', '修改说明', 'edit', 'slim primary', row.id);
+      else if (!action && !(decision && s.runtime) && !direct)
+        buttons += btn('k-edit', decision ? '修改决策说明' : '提出修改', 'edit', decision ? 'slim' : 'slim primary', row.id);
+      if (!preview && (!direct || mineDone))
         buttons += btn(
           'map-check',
           mineDone ? '已核对' : '标记已核对',
@@ -163,14 +195,15 @@ function tools(type, key) {
           `aria-pressed="${mineDone}" title="${mineDone ? '撤销自己的标记' : '记录本项核对，不替代修改复核或整版确认'}"`
         );
     }
-    if (!readOnly || reviewer()) buttons += who(row.id, '分工');
-    if (interview) buttons += small('doraGrowth', '查看问答', origin.slice(9), 'chat');
+    if (!readOnly && !preview) buttons += who(row.id, '分工');
+    if (interview && !s.growth.answers.some(a => 'business.' + a.decision === origin && a.field === 'dialogue'))
+      buttons += small('doraGrowth', '查看问答', origin.slice(9), 'chat');
     if (citations.length) buttons += small('map-proof', '证据 ' + citations.length, row.id, 'book');
     if (checks.length) buttons += `<small class="checked-by">${e(checks.join('、'))} 已核对</small>`;
     if (!readOnly && s.impacts?.[row.id] && !s.impacts[row.id].why)
       buttons += small('k-impact', '复核已撤下的依据', row.id, 'alert');
   }
-  if ((any || decision) && options().length) buttons += small('map-options', '组件选项', '', 'swap');
+  if (any && options().length) buttons += small('map-options', '组件选项', '', 'swap');
   if (!readOnly && issue && issue.status !== 'closed')
     buttons += `<small class="map-issue">关联问题 · ${e(issue.label)} ${link('map-unlink', '取消关联')}</small>`;
   if (review.length || drafts.length) {
@@ -192,9 +225,11 @@ function tools(type, key) {
         )
       ),
     ];
-    buttons += `<div class="map-awaiting">${entries.slice(0, 4).join('')}${entries.length > 4 ? link('reviews', '全部 ' + entries.length + ' 项') : ''}</div>`;
+    main += `<div class="map-awaiting">${entries.slice(0, 4).join('')}${entries.length > 4 ? link(preview && s.runtime ? 'preview-reviews' : 'reviews', '全部 ' + entries.length + ' 项') : ''}</div>`;
   }
-  return buttons ? `<section class="map-editor">${buttons}</section>` : '';
+  if ((action || decision) && buttons)
+    buttons = `<details class="act-review"><summary>核对与协作</summary><div>${buttons}</div></details>`;
+  return main || buttons ? `<section class="map-editor">${main}${buttons}</section>` : '';
 }
 
 function casePicker() {
@@ -229,7 +264,7 @@ function showOptions() {
   if (U.s.archived) return;
   modal(
     '组件选项',
-    notice('这些选项作用于整个交付组件。修改需要独立复核，并重新验证受影响的结果。') +
+    notice('这些选项作用于整个交付组件。修改需要复核，并重新验证受影响的结果。') +
       options()
         .map((row) => {
           const c = pending().find((x) => x.item === row.id);
@@ -239,7 +274,7 @@ function showOptions() {
             '当前 · ' + row.options.find((o) => o[0] === row.value)?.[1],
             c
               ? small('k-review', '查看修改', c.id, 'eye')
-              : expert()
+              : canEdit()
                 ? small('k-edit', '提出修改', row.id, 'edit')
                 : ''
           );
@@ -261,16 +296,6 @@ function versionInfo() {
       Object.entries(g.modules)
         .map(([k, v]) => line('stack', g.selection?.ontology?.modules[k]?.name || k, k + ' · 版本 ' + v))
         .join('') +
-      Object.entries(g.functions)
-        .map(([k, m]) =>
-          line(
-            'fn',
-            m.label || k,
-            m.version ? '版本 ' + m.version : '函数定义',
-            small('graphDefinition', '查看', 'fn:' + k)
-          )
-        )
-        .join('') +
       (s.guidance ? `<p class="prose">${e(s.guidance)}</p>` : '')
   );
 }
@@ -288,7 +313,7 @@ function showQuestions() {
             q.acceptance,
             (id ? small('agentQuestion', '图谱', k, 'graph') : '') +
               (id && canTrace(id) ? small('agentDecision', '决策流', k, 'flow') : '') +
-              (!s.archived && expert() && idFor('questions', k)
+              (!s.archived && canEdit() && space().gates.steps[2].view === 'open' && idFor('questions', k)
                 ? small('k-edit', '修改', idFor('questions', k), 'edit')
                 : '')
           );
@@ -298,7 +323,7 @@ function showQuestions() {
   );
 }
 function decisionKey(row) {
-  return row?.kind === 'decision' ? row.key : row?.kind === 'function' ? row.target : null;
+  return row?.kind === 'decision' ? row.key : ['action', 'function'].includes(row?.kind) ? row.target : null;
 }
 function cited(row) {
   const s = space(),
@@ -457,7 +482,12 @@ function focus(key) {
     if (['function', 'action'].includes(item.kind)) {
       const tab = item.kind + 's';
       const entry = Object.entries(U.s.itemIds[tab]).find(([, id]) => id === item.id);
-      if (entry) return U.handlers.atImpl(tab + ':' + entry[0]);
+      if (entry) {
+        // An interview deep link has no previous selection. Restore the
+        // declared parent first so the action opens with its input/output paths.
+        if (item.kind === 'action' && U.s.agent?.decisions?.[item.target]) syncInstance(item.target);
+        return U.handlers.atImpl(tab + ':' + entry[0]);
+      }
     }
     if (item.kind === 'question' && questionTarget(item.key)) return U.handlers.agentQuestion(item.key);
   }
@@ -568,13 +598,6 @@ const shared = [
   'atLabels',
   'atLayers',
   'atRestoreLayers',
-  'atFold',
-  'atFoldAll',
-  'atRelations',
-  'atGroups',
-  'atCluster',
-  'atEdges',
-  'atPage',
   'atShelf',
   'gEvidenceMap',
   'atTask',

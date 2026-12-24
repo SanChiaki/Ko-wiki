@@ -1,3 +1,5 @@
+import { request } from './session.js';
+
 export const $ = (s, root = document) => root.querySelector(s);
 export const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
 export const esc = (x) =>
@@ -18,6 +20,7 @@ export const date = (x) =>
     minute: '2-digit',
     hour12: false,
   });
+export const roleNames = { developer: '开发者', user: '用户' };
 export const words = {
   input: '业务输入',
   reference: '参考资料',
@@ -58,10 +61,7 @@ export const words = {
   blocked: '关键项阻断',
   incomplete: '覆盖不完整',
   failed: '未达标',
-  author: '设计人',
-  expert: '专家',
-  reviewer: '审核人',
-  viewer: '访客',
+  ...roleNames,
 };
 const shapes = {
   guide: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 2.84c-.7.24-1 .72-1 1.66M12 17v.1',
@@ -148,6 +148,14 @@ export const opts = (arr, value) =>
       return `<option value="${esc(k)}" ${String(k) === String(value) ? 'selected' : ''}>${esc(n)}</option>`;
     })
     .join('');
+export const reviewOptions = (policy) => [
+  ['', '请选择'],
+  ...(policy?.reviewChoices ?? []).map(([value, text]) => [value, text + ' · ' + value + '%']),
+];
+export function selectedPercent(input) {
+  if (typeof input !== 'string' || !input.trim()) throw Error('请选择判读结果');
+  return Number(input);
+}
 export const tabbar = (k, entries, current) =>
   `<div class="seg">${entries.map(([id, label, i]) => `<button data-act="${k}" data-arg="${esc(id)}" aria-pressed="${current === id}">${i ? ic(i, 16) : ''}${esc(label)}</button>`).join('')}</div>`;
 export const empty = (a, b = '', icon = 'info') =>
@@ -163,19 +171,11 @@ export const submit = (txt, cls = '') =>
 export const code = (x) => `<code>${esc(x)}</code>`;
 export const search = (id, label, v = '') =>
   `<label class="search">${ic('search', 17)}<input type="search" id="${id}" aria-label="${esc(label)}" placeholder="${esc(label)}" value="${esc(v)}"></label>`;
-export const roleNames = {
-  author: '设计人',
-  expert: '专家',
-  reviewer: '审核人',
-  publisher: '发布人',
-  viewer: '访客',
-};
 export const U = {
   info: null,
   s: null,
   pid: localStorage.koProject || '',
-  role: sessionStorage.koDemo || 'author',
-  key: sessionStorage.koKey || '',
+  role: Object.hasOwn(roleNames, sessionStorage.koDemo) ? sessionStorage.koDemo : 'user',
   view: 'work',
   page: '',
   sub: 'ppt',
@@ -200,7 +200,7 @@ export const byId = (id) => U.s.pages.find((p) => p.id === id);
 export function active() {
   return byId(U.page) || U.s.pages[0];
 }
-export const canWrite = () => ['author', 'reviewer'].includes(U.s.role);
+export const canWrite = () => Object.hasOwn(roleNames, U.s.role);
 let notice;
 export function toast(t, isError = false) {
   let el = $('#toast');
@@ -213,6 +213,7 @@ export function toast(t, isError = false) {
 }
 export function close() {
   const d = $('#modal');
+  $('form[data-form="login"], form[data-form="password"]', d)?.reset();
   if ($('#toast', d)) document.body.append($('#toast'));
   if (d.open) d.close();
 }
@@ -235,27 +236,15 @@ export function confirmDo(title, question, fn, button = '确认') {
 export function query(obj) {
   return new URLSearchParams(Object.entries(obj).filter(([k, v]) => v != null)).toString();
 }
-export async function call(api, body, blob = false) {
+export function call(api, body, blob = false) {
   const path = api.startsWith('/') ? api : '/api/' + U.pid + '/' + api;
-  const headers = { 'X-Ko-Studio': '1', 'X-Demo-Role': U.role };
-  if (U.key) headers.Authorization = 'Bearer ' + U.key;
-  if (body) headers['Content-Type'] = 'application/json';
-  const res = await fetch(path, {
-    headers,
-    method: body ? 'POST' : 'GET',
-    body: body ? JSON.stringify(body) : undefined,
-    cache: 'no-store',
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    let err = new Error(data.error || '读取失败 · ' + res.status);
-    err.status = res.status;
-    throw err;
-  }
-  return blob ? res : res.json();
+  return request(path, body, blob, U.role);
 }
 export async function download(what, params = {}) {
   const res = await call('file?' + query({ what, ...params }), null, true);
+  return saveResponse(res);
+}
+export async function saveResponse(res) {
   const url = URL.createObjectURL(await res.blob()),
     a = document.createElement('a');
   a.href = url;
@@ -292,8 +281,10 @@ export async function run(task) {
   }, 220);
   try {
     U.busy = true;
+    document.body.setAttribute('aria-busy', 'true');
     await task();
   } catch (e) {
+    if (e.expired) return;
     if (e.status === 409)
       modal(
         '项目已有新修订',
@@ -303,6 +294,7 @@ export async function run(task) {
     else toast(e.message || '操作未完成', true);
   } finally {
     U.busy = false;
+    document.body.removeAttribute('aria-busy');
     clearTimeout(timeout);
     $('#progress').hidden = true;
   }

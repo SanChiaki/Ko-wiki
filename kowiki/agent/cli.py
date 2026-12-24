@@ -1,0 +1,263 @@
+"""Text and JSONL entry points. File selection is always a host operation."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from ..ontology import require
+from ..registry import digest
+from ..sources import fingerprint
+from . import definition, review
+from .runtime import Run
+
+
+def _json(path, limit=64 * 1024 * 1024):
+    require(path.is_file() and path.stat().st_size <= limit, "文件不存在或过大")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _save(result, path):
+    require(not path.exists(), "输出目录已存在，请新建目录保存本次记录")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as temp:
+        dest = Path(temp) / "result"
+        dest.mkdir(mode=0o700)
+        docs = {"run": result["run"]}
+        if result["project"]:
+            docs.update(
+                scene=result["project"],
+                evaluation=result["review"],
+                lineage=result["view"],
+            )
+            for fmt, raw in result["files"].items():
+                (dest / ("delivery." + fmt)).write_bytes(raw)
+        for name, data in docs.items():
+            (dest / (name + ".json")).write_text(
+                definition.encode(data), encoding="utf-8"
+            )
+        require(not path.exists() and not path.is_symlink(), "目标已存在，停止写入")
+        dest.rename(path)
+
+
+def _resume(folder, bundle):
+    previous = _json(folder / "run.json")
+    require(
+        previous["agent"]["digest"] == bundle["digest"]
+        and previous["id"]
+        == fingerprint({k: v for k, v in previous.items() if k != "id"}),
+        "运行记录或 Agent 版本不符",
+    )
+    state = _json(folder / "scene.json")
+    evaluated = _json(folder / "evaluation.json")
+    require(
+        review.revision(state) == previous["basis"]
+        and previous.get("sceneDigest") == fingerprint(state)
+        and previous.get("evaluationDigest") == fingerprint(evaluated)
+        and evaluated["basis"] == previous["basis"]
+        and previous["inputDigest"] == fingerprint(state["docs"]),
+        "原工作稿、评测或输入登记已变化",
+    )
+    return state, previous, evaluated
+
+
+def _step(step):
+    print(
+        f"{step['step']:02d}  {step['label']}  " + ("完成" if step["ok"] else "需修正"),
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def _stdio(run):
+    while not run.result:
+        print(definition.encode({"done": False, "prompt": run.prompt()}), flush=True)
+        line = sys.stdin.buffer.readline(800002)
+        require(
+            line and len(line) <= 800001 and line.endswith(b"\n"),
+            "宿主已断开或工具请求过长",
+        )
+        run.accept(
+            line.decode(),
+            {"driver": "stdio", "output_sha256": digest(line.rstrip(b"\r\n"))},
+        )
+    return run.finish()
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="kowiki agent", description="调用或检查独立 Agent")
+    sub = p.add_subparsers(dest="action", required=True)
+    for cmd, desc in (
+        ("run", "执行项目或对话"),
+        ("verify", "重读实际交付文件"),
+        ("inspect", "检查版本与摘要"),
+    ):
+        q = sub.add_parser(cmd, help=desc)
+        q.add_argument("--agent", type=Path, required=True)
+        q.add_argument("--pin", required=cmd != "inspect", help="宿主认可的定义摘要")
+        q.add_argument("--trial", action="store_true", help="显式允许开发者试做")
+        if cmd == "verify":
+            q.add_argument("--dir", required=True, type=Path)
+        if cmd != "run":
+            continue
+        q.add_argument(
+            "--input",
+            required=True,
+            type=Path,
+            action="append",
+            help="可重复传入多份项目输入",
+        )
+        q.add_argument("--scope", required=True)
+        q.add_argument("--request", default="")
+        q.add_argument(
+            "--format", choices=definition.briefing.FORMATS, action="append", default=[]
+        )
+        q.add_argument("--style", type=Path)
+        q.add_argument("--out", type=Path, required=True)
+        q.add_argument("--turns", type=int, default=24)
+        q.add_argument(
+            "--render-check",
+            action="store_true",
+            default=None,
+            help="本机用 LibreOffice 和 pdftotext 核对生成表格的文字位置",
+        )
+        q.add_argument("--from-run", type=Path)
+        q.add_argument("--ask", help="围绕前一版工作稿提问或提交改稿要求")
+        group = q.add_mutually_exclusive_group(required=True)
+        group.add_argument(
+            "--allow-dsh", action="store_true", help="授权使用本机 dsh Flash"
+        )
+        group.add_argument(
+            "--stdio", action="store_true", help="宿主自行调用模型，每行一个 JSON 对象"
+        )
+    return p
+
+
+def read_result(folder, bundle):
+    """Read a frozen result once, verify its manifest and re-inspect the actual bytes."""
+    state, previous, saved = _resume(folder, bundle)
+    formats = definition.briefing.formats(state["deliveryPlan"]["formats"])
+    require(
+        formats and set(formats) == set(saved["artifacts"]), "文件清单与评测不一致"
+    )
+    files = {fmt: (folder / ("delivery." + fmt)).read_bytes() for fmt in formats}
+    # A supplied directory is untrusted. Never open it in Office.
+    report, _, _ = review.report(
+        state, bundle["graph"], exports=files, render_check=False
+    )
+    changed = [
+        k for k, v in report["artifacts"].items() if v != saved["artifacts"].get(k)
+    ]
+    return state, previous, saved, files, report, changed
+
+
+def execute(args):
+    bundle = _json(args.agent, 4_000_000)
+    definition.verify(
+        bundle, pin=args.pin, allow_trial=args.trial or args.action == "inspect"
+    )
+    if args.action == "inspect":
+        return {
+            k: bundle[k]
+            for k in ("id", "name", "version", "format", "digest", "status", "ontology")
+        }
+    if args.action == "verify":
+        _, previous, saved, _, report, changed = read_result(args.dir, bundle)
+        return {
+            "ok": not changed
+            and not previous["incomplete"]
+            and saved["status"] != "blocked"
+            and report["status"] != "blocked",
+            "changed": changed,
+            "incomplete": previous["incomplete"],
+            "recordedStatus": saved["status"],
+            "renderedAgain": False,
+            **review.summary(report),
+        }
+    require(
+        not args.out.exists() and not args.out.is_symlink(),
+        "输出路径已存在，请另选新目录",
+    )
+    require(
+        bool(args.from_run) == bool(args.ask), "对话需要同时指定 --from-run 与 --ask"
+    )
+    require(
+        len(args.input) <= 40
+        and sum(p.stat().st_size for p in args.input) <= 160 * 1024 * 1024,
+        "输入数量或总大小超过限制",
+    )
+    options = {}
+    if args.from_run:
+        state, previous, evaluated = _resume(args.from_run, bundle)
+        require(
+            previous["scope"] == args.scope, "请保持原项目范围，改变范围需要重新出稿"
+        )
+        options = {
+            "current": {**state, "review": review.summary(evaluated)},
+            "question": args.ask,
+            "revision": state["rev"] + 1,
+        }
+    if args.style:
+        require(args.style.stat().st_size <= 64 * 1024 * 1024, "参考样式文件过大")
+    run = Run(
+        bundle,
+        [(f.name, f.read_bytes()) for f in args.input],
+        args.scope,
+        instruction=args.request,
+        style=args.style.read_bytes() if args.style else None,
+        formats=args.format,
+        pin=args.pin,
+        allow_trial=args.trial,
+        max_turns=args.turns,
+        render_check=args.render_check,
+        **options,
+    )
+    if args.from_run:
+        require(
+            run.files.docs == options["current"]["docs"],
+            "请提供原工作稿的同一份输入，且保持顺序",
+        )
+    result = _stdio(run) if args.stdio else run.drive_flash(on_step=_step)
+    _save(result, args.out)
+    checked = result["review"]
+    return {
+        "done": True,
+        "ok": not result["run"]["incomplete"],
+        "kind": result["run"]["kind"],
+        "message": result["run"]["message"],
+        **{
+            key: result["run"][key]
+            for key in ("citations", "unreferencedReason")
+            if key in result["run"]
+        },
+        "evaluation": review.summary(checked) if checked else None,
+        "out": str(args.out),
+    }
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    previous = os.umask(0o077)
+    try:
+        data = execute(args)
+        print(definition.encode(data), flush=True)
+        return 1 if data.get("ok") is False else 0
+    except (
+        ValueError,
+        TypeError,
+        OSError,
+        KeyError,
+        RecursionError,
+        AttributeError,
+    ) as exc:
+        print(
+            definition.encode({"done": True, "ok": False, "error": str(exc)[:460]}),
+            file=sys.stderr,
+        )
+        return 2
+    finally:
+        os.umask(previous)

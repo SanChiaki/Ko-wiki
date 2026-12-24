@@ -1,4 +1,4 @@
-/* The six steps, team and release checks are available without reserving side columns. */
+/* Shared graph and developer workbench controls. */
 :root {
   --top: 60px;
   --pad: clamp(12px, 1.45vw, 24px);
@@ -43,68 +43,20 @@
 }
 .quick-tools,
 .status-trigger,
-.step-caption,
-.mini-steps,
 .map-actions,
 .definition-tools,
 .subnav,
 .subnav button,
-.map-editor,
-.step-progress {
+.map-editor {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.step-trigger {
-  display: grid;
-  gap: 5px;
-  min-width: 186px;
-  padding: 6px 12px;
-  margin-left: 8px;
-  grid-template-columns: minmax(0, 1fr);
-  border-radius: 9px;
-  background: #f3f6fb;
-  border: 1px solid #dce5f3;
-  flex: none;
-}
-.step-trigger:hover,
 .quick-tools .btn:hover,
 .online:hover,
-.subnav button:hover,
-.step:hover {
+.subnav button:hover {
   background: var(--pale);
   color: var(--primary);
-}
-.step-caption {
-  line-height: 1.2;
-  font-size: 13px;
-}
-.step-caption small {
-  color: var(--primary);
-  font-weight: 650;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.step-caption .icon {
-  margin-left: auto;
-}
-.mini-steps {
-  gap: 4px;
-}
-.mini-steps i {
-  flex: 1;
-  height: 3px;
-  border-radius: 6px;
-  background: #d6e0f0;
-}
-.mini-steps i.done {
-  background: #0d977c;
-}
-.mini-steps i.now {
-  background: #92ade5;
-}
-.mini-steps i.picked {
-  background: var(--primary);
 }
 .quick-tools {
   gap: 4px;
@@ -151,59 +103,6 @@
 .status-trigger i {
   background: var(--primary);
   color: white;
-}
-.step-drawer {
-  width: min(94vw, 545px);
-}
-.step-drawer .modal-body {
-  padding-top: 15px;
-}
-.step-progress {
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.steps {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.steps .step {
-  padding: 12px;
-  display: grid;
-  grid-template-columns: 33px minmax(0, 1fr) auto;
-  gap: 12px;
-  align-items: center;
-  text-align: left;
-  border-radius: 11px;
-  border: 1px solid transparent;
-}
-.steps .step[aria-current='step'] {
-  background: #f0f5ff;
-  border-color: #9cbaf5;
-  color: var(--primary);
-}
-.steps small {
-  margin-top: 4px;
-  line-height: 1.5;
-}
-.step-no {
-  display: grid;
-  place-items: center;
-  background: #e7edf6;
-  color: #506788;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  font-weight: 600;
-  font-size: 13px;
-}
-.step.done .step-no {
-  background: var(--mintbg);
-  color: var(--success-ink);
-}
-.step[aria-current='step'] .step-no {
-  background: var(--primary);
-  color: #fff;
 }
 dialog.progress-drawer {
   width: min(520px, 96vw);
@@ -596,9 +495,6 @@ dialog.progress-drawer {
   .status-trigger {
     padding: 6px 9px;
   }
-  .step-trigger {
-    min-width: 158px;
-  }
   .definition-tools .seg button svg {
     display: none;
   }
@@ -712,21 +608,6 @@ dialog.progress-drawer {
     height: 31px;
     font-size: 13px;
   }
-  .step-trigger {
-    padding: 6px 9px;
-    min-width: 128px;
-    margin-left: 1px;
-  }
-  .step-caption {
-    font-size: 12px;
-    gap: 5px;
-  }
-  .step-caption small {
-    font-size: 11px;
-  }
-  .step-caption svg {
-    width: 12px;
-  }
   .quick-tools .btn {
     font-size: 12px;
     padding: 4px 6px;
@@ -817,22 +698,6 @@ dialog.progress-drawer {
   #builder-graph .question-context {
     margin-bottom: 8px;
   }
-  .steps .step {
-    grid-template-columns: 27px minmax(0, 1fr) auto;
-    gap: 8px;
-    padding: 9px 6px;
-  }
-  .step-no {
-    width: 25px;
-    height: 25px;
-    font-size: 11px;
-  }
-  .steps .step small {
-    font-size: 11px;
-  }
-  .steps .step .pill {
-    font-size: 11px;
-  }
 }
 @media (max-width: 555px) {
   .build-head .push {
@@ -883,10 +748,6 @@ dialog.progress-drawer {
   }
   .subnav button {
     font-size: 12px;
-  }
-  .step-trigger {
-    min-width: 121px;
-    padding: 6px 7px;
   }
 }
 @media (max-width: 380px) {

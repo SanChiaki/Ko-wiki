@@ -11,66 +11,15 @@ import json
 from pathlib import Path
 
 from .. import decisions, delivery, evaluation, learning, registry
-from ..ontology import property_ref, qualify, require, text
+from ..catalog_graph import definitions, pick
+from ..ontology import qualify, require, text
 from ..sources import Sources, same
 
 ROOT = Path(__file__).parent
 
 
-def _pick(obj, keys):
-    return {k: obj[k] for k in keys.split() if k in obj}
-
-
-def _definitions(catalog, selection):
-    objects, functions, actions, links, methods = {}, {}, {}, {}, {}
-    questions, guidance = {}, {}
-    for key, obj in catalog.objects.items():
-        owner = key.split(".")[0]
-        parents = obj.get("is_a", [])
-        objects[key] = {
-            **_pick(obj, "label aliases identity description role"),
-            "properties": {name: _pick(spec, "label description type unit required")
-                           for name, spec in catalog.fields[key].items()},
-            "functions": catalog.binding(key, "functions"),
-            "actions": catalog.binding(key, "actions"),
-            "parents": [qualify(owner, parent) for parent in ([parents] if text(parents) else parents)],
-        }
-    for i, link in enumerate(catalog.links, 1):
-        links[str(i)] = _pick(link, "name label module from to as_role role fields qualification cardinality takes")
-    for key, fn in catalog.functions.items():
-        owner = key.split(".")[0]
-        functions[key] = {**_pick(fn, "kind statement label applies_when exceptions"),
-                          "reads": [property_ref(owner, x) for x in fn.get("reads", [])]}
-        if "returns" in fn:
-            functions[key]["returns"] = property_ref(owner, fn["returns"])
-    for key, action in catalog.actions.items():
-        owner = key.split(".")[0]
-        actions[key] = {
-            **_pick(action, "label does outputs only_outputs"),
-            **{field: [qualify(owner, x) for x in action.get(field, [])] for field in ("criteria", "uses", "creates")},
-            "edits": [property_ref(owner, x) for x in action.get("edits", [])],
-        }
-    for key, method in catalog.methods.items():
-        methods[key] = _pick(method, "title version body applies_to")
-    for module, definition in catalog.modules.items():
-        app = definition.get("delivery")
-        if not app:
-            continue
-        learning.check_delivery(catalog, module, app)
-        guidance[module] = app["guidance"]
-        for key, q in app["questions"].items():
-            entry = questions[qualify(module, key)] = dict(q)
-            if "object" in q:
-                entry["object"] = qualify(module, q["object"])
-            if "mapping" in q:
-                entry["query"] = app["mappings"][q["mapping"]]
-    return {"selection": selection, "modules": {k: m["version"] for k, m in catalog.modules.items()},
-            "objects": objects, "links": links, "functions": functions, "actions": actions, "methods": methods,
-            "questions": questions, "guidance": guidance, "records": [], "warnings": []}
-
-
 def _evidence(item):
-    return _pick(item, "source version location property value unit header quote ref label")
+    return pick(item, "source version location property value unit header quote ref label")
 
 
 def _records(data, folder, releases, project, lock):
@@ -99,7 +48,7 @@ def _records(data, folder, releases, project, lock):
         else:
             state = "stale"
         record = {
-            **_pick(row, "id decision scope status result rationale assumptions uncertainties reviewed_by methods"),
+            **pick(row, "id decision scope status result rationale assumptions uncertainties reviewed_by methods"),
             "state": state,
             "evidence": [_evidence(e) for e in row["evidence"]],
             "premises": [p[1] for p in sorted(book.premises[key] & visible)],
@@ -157,9 +106,9 @@ def _replay(data, folder, releases, app, name):
                   "state": "pending" if "pending" in item else "proposal" if item["kind"] == "proposal" else "replay"}
         if "chain" in item:
             first, *parents = item["chain"]
-            record.update(_pick(first, "rationale assumptions uncertainties"), record=first["id"])
+            record.update(pick(first, "rationale assumptions uncertainties"), record=first["id"])
             record["evidence"].extend(_evidence(e) for e in first["evidence"])
-            record["chain"] = [{**_pick(node, "id rationale assumptions uncertainties"),
+            record["chain"] = [{**pick(node, "id rationale assumptions uncertainties"),
                                 "evidence": [_evidence(e) for e in node["evidence"]]} for node in parents]
         if "value" in item and "pending" not in item:
             value = item["value"]
@@ -173,11 +122,11 @@ def project_view(folder, releases=None, *, lock=None, candidate=None, project=No
     require(project is None or (lock and run is None), "查看决策记录需要单独选择项目和版本锁")
     if candidate or run:
         app = learning.select(folder, releases, candidate=candidate, lock=lock)
-        data = _definitions(app.catalog, app.selection)
+        data = definitions(app.catalog, app.selection)
     else:
         require(releases is not None, "需要指定 --registry")
         catalog = registry.load_lock(folder, releases, lock)
-        data = _definitions(catalog, {"lock": lock})
+        data = definitions(catalog, {"lock": lock})
     if project is not None:
         _records(data, folder, releases, project, lock)
     if run:

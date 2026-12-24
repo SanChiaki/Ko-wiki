@@ -1,0 +1,306 @@
+"""Score frozen output without Studio. Exercise cases send just the selected inputs."""
+
+from __future__ import annotations
+
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+from kowiki import sources
+from kowiki.agent import cli as engine
+from kowiki.agent import definition, separation
+from kowiki.agent.artifacts import native
+from kowiki.agent.runtime import Run
+from kowiki.quality import cli, policy, rubric, validation
+from kowiki.sources import fingerprint
+from kowiki.tests import agent_fixture as fixture
+
+
+class ReviewPolicy(unittest.TestCase):
+    def test_explicit_review_choices_round_trip_and_reject_coercion(self):
+        policy_view = policy.describe()
+        options = policy_view["reviewChoices"]
+        self.assertEqual([policy.review_percent(p) for p, _ in options], [100, 50, 0])
+        self.assertEqual(json.loads(json.dumps(options)), options)
+        for wrong in (None, False, True, 0.0, 25, 101, "0", "", [], {}):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                policy.review_percent(wrong)
+        options.clear()
+        self.assertEqual(len(policy.describe()["reviewChoices"]), 3)
+
+
+class ConnectorReview(unittest.TestCase):
+    def test_detect_crossings_without_flagging_ports_or_decorations(self):
+        def node(key, x, y, value="标签"):
+            return {
+                "id": key,
+                "token": "p/" + key,
+                "kind": "box",
+                "value": value,
+                "overflow": False,
+                "fit": 18,
+                "x": x,
+                "y": y,
+                "w": 20,
+                "h": 20,
+            }
+
+        def crossings(points):
+            wire = {
+                "id": "edge",
+                "token": "p/edge",
+                "kind": "line",
+                "start": "a",
+                "end": "b",
+                "points": points,
+            }
+            page = {
+                "number": 2,
+                "items": [
+                    node("a", 0, 0),
+                    node("b", 80, 0),
+                    node("text", 40, 0),
+                    node("paint", 20, 0, ""),
+                    wire,
+                ],
+            }
+            result = native.review_scene({"pages": [page]})
+            self.assertTrue(result["ok"])  # human review, never infer a business error
+            return result["crossings"]
+
+        for points in ([10, 10, 90, 10], [90, 18, 10, 2], [50, 30, 50, -10]):
+            self.assertEqual(
+                crossings(points), [{"page": 2, "line": "p/edge", "through": "p/text"}]
+            )
+        for points in (
+            [10, 0, 90, 0],
+            [10, 10, 35, 10],
+            [50, 30, 50, 30],
+            [0, 50, 90, 50],
+        ):
+            self.assertEqual(crossings(points), [])
+
+
+class OfflineQuality(unittest.TestCase):
+    def setUp(self):
+        self.x = x = fixture.Sandbox()
+        self.addCleanup(x.doCleanups)
+        x.setUp()
+        x.approve_definition()
+        self.root = x.root
+        self.agent = self.root / "agent.json"
+        raw = x.download_agent("trialJson")
+        self.agent.write_bytes(raw)
+        self.spec = json.loads(raw)
+        self.dest = self.root / "result"
+        self.out = self.root / "report.json"
+        self.options = [
+            "--agent",
+            str(self.agent),
+            "--trial",
+            "--pin",
+            self.spec["digest"],
+            "--out",
+            str(self.out),
+        ]
+
+    def run_agent(self):
+        result = Run(
+            self.spec,
+            [("归还.csv", fixture.history.fixture.TABLE.encode())],
+            "R1",
+            pin=self.spec["digest"],
+            allow_trial=True,
+            render_check=False,
+        ).drive_flash()
+        engine._save(result, self.dest)
+
+    def compare(self):
+        args = [
+            "run",
+            *self.options,
+            "--dir",
+            str(self.dest),
+            "--rubric",
+            str(self.root / "standards.xlsx"),
+            "--gold",
+            str(self.root / "reference.pptx"),
+        ]
+        return cli.execute(cli.arguments().parse_args(args))
+
+    def test_host_comparison_checks_receipts_not_only_output_text(self):
+        self.run_agent()
+        initial = len(self.x.runner.prompts)
+        report = self.root / "download.json"
+        pptx = self.dest / "delivery.pptx"
+        args = [
+            "hosts",
+            *self.options,
+            "--dir",
+            str(self.dest),
+            "--web-report",
+            str(report),
+            "--web-pptx",
+            str(pptx),
+        ]
+        run = json.loads((self.dest / "run.json").read_bytes())
+        review = json.loads((self.dest / "evaluation.json").read_bytes())
+
+        def compare(*extra):
+            report.write_text(json.dumps({"run": run, "review": review}))
+            return cli.execute(cli.arguments().parse_args(args + list(extra)))
+
+        self.assertTrue(compare()["conditionsMatch"])
+        data = json.loads(self.out.read_bytes())
+        self.assertTrue(data["sameReceipt"])
+        self.assertFalse(data["businessAccepted"])
+        self.out.unlink()
+        with self.assertRaisesRegex(ValueError, "dsh Flash"):
+            compare("--dsh-flash")
+        run["steps"][0]["receipt"]["input_sha256"] = "e" * 64
+        with self.assertRaisesRegex(ValueError, "回执已变化"):
+            compare()
+        # A host can change a prompt and record a new internally consistent run.
+        # A cross-host comparison must still catch that change.
+        run["id"] = fingerprint({k: v for k, v in run.items() if k != "id"})
+        with self.assertRaisesRegex(ValueError, "首轮模型请求"):
+            compare()
+        review["businessAccepted"] = True
+        with self.assertRaisesRegex(ValueError, "原始评测"):
+            compare()
+        self.assertEqual(len(self.x.runner.prompts), initial)
+        self.assertFalse(self.out.exists())
+
+    def test_reference_is_not_independent_after_learning_or_unclassified_match(self):
+        from kowiki.quality.assessment import _guard_match
+        from kowiki.workspace import files
+        from kowiki.workspace.store import Store
+
+        store = Store(self.root / "check")
+        state = {"id": "assessment", "docs": {}}
+        raw = fixture.reference()
+        gold = files.register(store, state, "renamed.pptx", raw, "gold")
+        old = {"sha": gold["sha"]}
+        sealed = {**old, "purpose": "sealed"}
+        # A re-saved Office file can differ byte for byte and still match its content.
+        learned = {
+            "sha": "a" * 64,
+            **separation.input_signature(sources._decode(raw, ".pptx")),
+            "purpose": "study",
+        }
+        for expected, guards in (
+            (None, []),
+            ("sealed", [sealed]),
+            ("unknown", [old]),
+            ("unknown", [old, sealed]),
+            ("study", [learned, sealed, old]),
+        ):
+            state["deliveryGuards"] = guards
+            self.assertEqual(_guard_match(store, state, gold), expected)
+        self.spec["guards"].append(learned)
+        self.spec.pop("digest")
+        self.spec["digest"] = fingerprint(self.spec)
+        self.agent.write_text(definition.encode(self.spec))
+        self.options[self.options.index("--pin") + 1] = self.spec["digest"]
+        self.run_agent()
+        self.assertFalse(any(learned["content"] in p for p in self.x.runner.prompts))
+        (self.root / "reference.pptx").write_bytes(raw)
+        (self.root / "standards.xlsx").write_bytes(
+            rubric.workbook(
+                [
+                    {
+                        "page": "1",
+                        "label": "主标题",
+                        "op": "contains",
+                        "expected": "归还",
+                        "critical": True,
+                    }
+                ]
+            )
+        )
+        self.compare()
+        report = json.loads(self.out.read_bytes())["delivery"]
+        self.assertTrue(report["trainingOverlap"])
+        self.assertEqual(report["referenceGuard"], "study")
+        self.assertIn("回归", report["referenceCaution"])
+        self.assertNotEqual(report["state"], "pass")
+
+    def test_actual_bytes_and_coverage(self):
+        self.run_agent()
+        baseline = len(self.x.runner.prompts)
+        (self.root / "reference.pptx").write_bytes(fixture.reference())
+        rules = [
+            {
+                "page": "1",
+                "label": "独立故障",
+                "op": "contains",
+                "expected": "剩余 999 件",
+                "critical": True,
+            }
+        ]
+        (self.root / "standards.xlsx").write_bytes(rubric.workbook(rules))
+        result = self.compare()
+        self.assertEqual(result["delivery"], "blocked")
+        self.assertEqual(len(self.x.runner.prompts), baseline)
+        report = json.loads(self.out.read_bytes())
+        self.assertEqual(report["policy"], policy.describe())
+        self.assertFalse(report["businessAccepted"])
+        self.assertEqual(report["ontology"]["state"], "unmeasured")
+        self.assertIn("独立故障", report["delivery"]["blockers"])
+        self.assertTrue(report["delivery"]["pages"])
+        self.assertTrue(report["delivery"]["evidence"]["rows"])
+        with self.assertRaisesRegex(ValueError, "已存在"):
+            self.compare()
+        self.out.unlink()
+        path = self.dest / "lineage.json"
+        old = path.read_bytes()
+        path.write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "血缘"):
+            self.compare()
+        path.write_bytes(old)
+        path = self.dest / "delivery.pptx"
+        path.write_bytes(path.read_bytes() + b"changed")
+        with self.assertRaisesRegex(ValueError, "成品"):
+            self.compare()
+        self.assertFalse(self.out.exists())
+
+    def test_exercise_never_includes_expected_value(self):
+        fields, results = validation.schema(self.spec["graph"])
+        result = next(v for v in results.values() if v["keys"])
+        key = result["keys"][0]
+        value = 3 if fields[key]["type"] in ("integer", "number") else "R1"
+        cases = self.root / "cases.json"
+        cases.write_text(
+            json.dumps(
+                [
+                    {
+                        "kind": "behavior",
+                        "label": "HELD_OUT_LABEL",
+                        "object": result["decision"],
+                        "result": result["id"],
+                        "input": {key: value},
+                        "expected": "NEVER_SEND_THIS",
+                    }
+                ]
+            )
+        )
+        args = cli.arguments().parse_args(
+            ["exercise", *self.options, "--cases", str(cases), "--allow-dsh"]
+        )
+        requests = []
+
+        def respond(folder, job):
+            requests.append(job)
+            return {"status": "unknown", "value": None}
+
+        with (
+            patch.object(validation, "_run", respond),
+            patch.dict(os.environ, {"KOWIKI_MODEL_PROVIDER": "dsh"}),
+        ):
+            self.assertEqual(cli.execute(args)["passed"], 0)
+        self.assertEqual(len(requests), 1)
+        sent = json.dumps(requests)
+        self.assertNotIn("NEVER_SEND_THIS", sent)
+        self.assertNotIn("HELD_OUT_LABEL", sent)
+        self.assertIn(key, requests[0]["input"])

@@ -600,3 +600,43 @@ dialog.dv-preview-modal {
     justify-content: flex-start;
   }
 }
+
+.office-map .grid2 {grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+.office-map .office-scroll {height:clamp(180px,35vh,420px);overflow:auto;display:flex;flex-direction:column;gap:5px}
+.office-map #office-values {height:clamp(130px,22vh,315px)}
+.office-map .office-scroll button {text-align:left;color:inherit;line-height:1.55;padding:9px 12px;overflow-wrap:anywhere;white-space:normal;background:transparent;border:1px solid var(--line);border-radius:6px}
+.office-map .office-scroll button:hover,.office-map .office-scroll button[aria-pressed=true] {color:#194ac1;border-color:#7598e9;background:#eff5ff}
+.office-map #office-current {overflow-wrap:anywhere;white-space:pre-line;max-height:130px;overflow:auto}
+
+/* Authoring an output specification never needs a JSON text editor. */
+.du-editor .du-unit, .du-editor .du-preview {
+  margin: 12px 0; padding: 12px 14px; border: 1px solid #d9e2ef;
+  border-radius: 10px; background: #fff;
+}
+.du-editor .du-unit > summary, .du-editor .du-preview > summary {
+  font-weight: 600; color: #1b3b66; cursor: pointer; overflow-wrap: anywhere;
+}
+.du-editor .du-notes { padding: 12px; border-radius: 6px; background: #fff8ea; color: #83520d; }
+.du-editor .du-notes small, .du-editor .du-result-line small {
+  display: block; margin: 6px 0; overflow-wrap: anywhere; line-height: 1.65; color: inherit;
+}
+.du-editor .du-two, .du-editor .du-box { display: grid; gap: 12px; grid-template-columns: 2fr 1fr; }
+.du-editor .du-box { grid-template-columns: repeat(4, minmax(0,1fr)); }
+.du-editor .du-part, .du-result-line { padding: 10px 0; margin: 2px 0; border-top: 1px solid #e4ebf4; }
+.du-editor .du-part summary { cursor: pointer; overflow-wrap: anywhere; }
+.du-editor .du-unit .field { min-width: 0; margin: 10px 0; }
+.du-editor .du-unit textarea { min-height: 60px; }
+.du-editor .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.du-editor .actions > label { cursor: pointer; margin: 0; }
+.du-editor [hidden] { display: none !important; }
+.du-editor .tick { margin: 12px 0; }
+.du-editor .du-unit h4 { margin: 12px 0 4px; }
+.du-map { margin: 12px 0; padding: 10px 14px; background: #f5f8fc; border-radius: 10px; }
+.du-map .actions,.du-map .du-areas { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+.du-map .du-areas [aria-pressed=true] { background: #2458db; color: white; }
+.du-canvas { position: relative; aspect-ratio: 16/9; background: white; box-shadow: 0 0 0 1px #dae2ef; margin: 14px 3px 6px; }
+.du-canvas img,.du-outlines { position: absolute; inset: 0; height: 100%; width: 100%; pointer-events: none; }
+.du-canvas img[hidden] { display: none; }
+.du-outline { position:absolute; border: 1px dashed #607896; background: #7f95bc0c; box-sizing: border-box; }
+.du-handle { z-index: 1; pointer-events:auto; cursor:move; touch-action:none; border:2px solid #225ee1; background:#3676f617;}
+.du-handle i { position:absolute; width:15px; height:15px; bottom:-8px; right:-8px; background:#2458db; border:2px solid white; outline:1px solid #2458db; border-radius:4px; cursor:nwse-resize; }

@@ -8,18 +8,26 @@ import os
 import unittest
 from copy import deepcopy
 from dataclasses import replace
+from functools import cached_property
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from openpyxl import load_workbook
 
-from kowiki.studio import center, deck, dsh, rubric, sdk, versions
-from kowiki.studio.builder import definitions, repository, runs, service
-from kowiki.studio.growth import author, validation
-from kowiki.studio.tasks import catalog
+from kowiki import sdk
+from kowiki.adaptive import author
+from kowiki.agent import dsh
+from kowiki.builder import definitions, repository, runs, service
+from kowiki.quality import rubric, validation
+from kowiki.tasks import catalog
 from kowiki.tests import test_growth as fixture
+from kowiki.tests.studio_accounts import account
+from kowiki.workspace import center, deck, versions
+from kowiki.workspace import service as workbench
+from kowiki.workspace.store import Forbidden
 
 TEAM = fixture.TEAM
 ITEM = "business.chase"
@@ -116,22 +124,31 @@ class Demo(fixture.Fake):
 
 
 class LearningRuntime(unittest.TestCase):
+    legacy=True
+    @cached_property
+    def user_account(self):
+        return account(self.store, "使用演练", "user", (TEAM,))
+
+    @cached_property
+    def user_session(self):
+        return self.store.sign_in(self.user_account["username"], self.user_account["password"])
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.runner = Demo()
         self.spec = capability()
-        self.enterContext(sdk.Registry(examples=False, capabilities=(self.spec,)).activate())
+        self.enterContext(sdk.Registry(examples=False, capabilities=(self.spec,), legacy_builds=self.legacy).activate())
         self.enterContext(
             patch.dict(os.environ, {"KOWIKI_MODEL_PROVIDER": "dsh", "KOWIKI_BUILDER_MODEL_TEAMS": TEAM})
         )
         self.enterContext(patch.object(dsh, "available", return_value=True))
         self.enterContext(patch.object(dsh, "run", self.runner))
         self.store = sdk.Store(self.root / "sandbox")
-        self.expert = sdk.Actor("建模人", "expert", (TEAM,))
-        self.assessor = sdk.Actor("独立判读", "reviewer", (TEAM,))
-        self.publisher = sdk.Actor("发布演练", "publisher", (TEAM,))
-        self.user_key = self.store.grant("使用演练", "author", (TEAM,))
-        self.meta = self.post({"op": "create", "mode": "grow", "name": "归还复核", "team": TEAM})
+        self.expert = sdk.Actor("建模人", "developer", (TEAM,))
+        self.assessor = sdk.Actor("独立判读", "developer", (TEAM,))
+        self.publisher = sdk.Actor("发布演练", "developer", (TEAM,))
+        options = {"runtime":"adaptive-delivery/1"} if self.legacy else {}
+        self.meta = self.post({"op": "create", "mode": "grow", **options, "name": "归还复核", "team": TEAM})
         self.edit("contract", deliver="租借核对")
         for name, use, raw in [
             ("借出.csv", "pastIn", fixture.TABLE),
@@ -213,8 +230,8 @@ class LearningRuntime(unittest.TestCase):
             "scope": "范围",
             "inputs": [{"name": "实际.csv", "data": base64.b64encode(fixture.TABLE.encode()).decode()}],
         }
-        pid = self.post(payload, self.store.login(self.user_key))["project"]
-        actor = self.store.login(self.user_key)
+        pid = self.post(payload, self.store.session_actor(self.user_session))["project"]
+        actor = self.store.session_actor(self.user_session)
         original = self.store.get(pid)
         self.assertIn("bindingProfile", original)
         self.assertEqual(original["selection"]["capabilities"][binding]["columns"]["借出"], "B")
@@ -234,6 +251,48 @@ class LearningRuntime(unittest.TestCase):
         with sdk.Registry(examples=False, capabilities=(other,)).activate():
             self.assertFalse(catalog.allowed_specs(original, actor))
             self.assertEqual(self.store.get(pid), original)
+
+    def test_trial_downloads_belong_to_developers_and_project_downloads_to_project_members(self):
+        self.bind()
+        self.edit("delivery", formats=["pptx", "docx", "xlsx"])
+        self.edit("trial", scope="历史示例", consent=True)
+        attempt = self.load()["attempts"][-1]["id"]
+        other = sdk.Actor("异队开发者", "developer", ("team-other",))
+        user = self.store.session_actor(self.user_session)
+        self.seal_fixture("1.0.0")
+        pid = self.post(
+            {
+                "op": "use",
+                "id": self.meta["id"],
+                "version": "1.0.0",
+                "name": "独立项目",
+                "scope": "范围",
+                "inputs": [{"name": "实际.csv", "data": base64.b64encode(fixture.TABLE.encode()).decode()}],
+            },
+            user,
+        )["project"]
+        project = self.store.get(pid)
+        for kind, part in (
+            ("docx", "word/document.xml"),
+            ("xlsx", "xl/workbook.xml"),
+            ("pptx", "ppt/presentation.xml"),
+        ):
+            trial = {"what": "deck" if kind == "pptx" else kind, "key": attempt, "id": self.meta["id"]}
+            with self.subTest(kind=kind):
+                for who in (user, other, sdk.Actor("用户", "user", ("*",))):
+                    with self.assertRaises(Forbidden):
+                        service.download(self.store, trial, who, False)
+                for who in (self.expert, self.assessor):
+                    _, raw = service.download(self.store, trial, who, False)
+                    with ZipFile(BytesIO(raw)) as doc:
+                        self.assertIn(part, doc.namelist())
+                for who in (user, other, self.expert):
+                    with self.assertRaises(Forbidden):
+                        workbench.download(self.store, project, who, {"what": kind})
+                for who in (self.store.session_actor(self.user_session), sdk.Actor("获授权", "developer", (pid,))):
+                    _, raw = workbench.download(self.store, project, who, {"what": kind})
+                    with ZipFile(BytesIO(raw)) as doc:
+                        self.assertIn(part, doc.namelist())
 
     def test_exercise_separates_given_facts_expected_results_and_old_work(self):
         p = self.generate()
@@ -286,6 +345,10 @@ class LearningRuntime(unittest.TestCase):
         prompts = validation.support(p)
         key = next(iter(prompts))
         group = prompts[key]
+        self.assertFalse(validation.can_sign({"items": []}))
+        self.assertFalse(validation.can_sign({"items": [{}]}))
+        self.assertFalse(validation.can_sign({"items": [{"eligible": "false"}]}))
+        self.assertTrue(validation.can_sign(group))
         self.assertTrue(group["sources"] and all(r["sources"] for r in group["items"]))
         self.assertEqual(
             len({json.dumps(v, sort_keys=True) for v in group["sources"]}), len(group["sources"])
@@ -300,7 +363,7 @@ class LearningRuntime(unittest.TestCase):
 
         def sig(vote, blob=generated):
             body = {"validation": "trial", "scope": "复验", "support": {key: vote}}
-            return validation.sign(self.store, s, body, self.assessor, blob, deepcopy(prompts))
+            return validation.sign(self.store, s, body, self.assessor, blob, deepcopy(prompts), current=runs.verified(s))
 
         vote = {"hash": group["hash"], "reason": "逐项核对，缺失日期不作承诺", "checked": True}
         for bad in [{**vote, "hash": "x"}, {**vote, "checked": False}, {**vote, "reason": ""}]:
@@ -326,15 +389,17 @@ class LearningRuntime(unittest.TestCase):
             self.assessor,
             generated,
             deepcopy(prompts),
+            current=runs.verified(s),
         )
         self.assertEqual(carried[group["items"][0]["token"]], saved)
         prompts[key]["items"][0]["eligible"] = False
+        self.assertFalse(validation.can_sign(prompts[key]))
         with self.assertRaises(ValueError):
             sig(vote)
 
     def gold(self):
         # Fixed, independently specified fixture for R9. Never read any generated deck or output.
-        from kowiki.studio.growth import pages
+        from kowiki.adaptive import pages
 
         project = sdk.empty("sample-reference", "租借清单")
         cover = sdk.page("cover", "对照")
@@ -378,13 +443,15 @@ class LearningRuntime(unittest.TestCase):
     def audit(self, op, *, actor=None, **params):
         self.meta.update(self.post({**self.meta, "op": op, **params}, actor or self.assessor))
 
-    def sealed_case(self):
+    def sealed_case(self, reference=None):
+        if reference:
+            self.edit("delivery", formats=[reference[0].split(".")[-1]])
         self.bind()
         self.edit("trial", scope="历史示例", consent=True)
         self.edit("proof", why="仅在合成流程内检查")
         for name, use, blob in [
             ("R9.csv", "blind", "租约,借出,归还\nR9,9,5\n".encode()),
-            ("参考.pptx", "gold", self.gold()),
+            (reference[0], "gold", reference[1]) if reference else ("参考.pptx", "gold", self.gold()),
         ]:
             self.audit(
                 "upload",
@@ -435,7 +502,144 @@ class LearningRuntime(unittest.TestCase):
         s = self.load()
         return runs.get_json(self.store, s, s["validation"]["report"])
 
+    def compare_document(self, name, raw):
+        from kowiki import registry
+        from kowiki.quality import reports
+
+        self.assessor = self.expert
+        report = self.sealed_case((name, raw))
+        fmt = name.split(".")[-1]
+        d = report["delivery"]
+        self.assertEqual(d["alignment"], "document")
+        self.assertFalse(d["pages"])
+        pair = d["documentComparison"]
+        self.assertEqual(pair["reference"], registry.digest(raw))
+        self.assertEqual(pair["awaiting"], 3)
+        self.assertIsNone(d["factors"]["fidelity"])
+        self.assertFalse(self.load()["validation"]["passed"])
+        req = {"what": "checked", "key": fmt, "id": self.meta["id"]}
+        with self.assertRaises(Forbidden):
+            service.download(self.store, req, self.store.session_actor(self.user_session), False)
+        fn, file = service.download(self.store, req, self.expert, False)
+        self.assertTrue(fn.endswith("." + fmt))
+        self.assertEqual(registry.digest(file), pair["actual"])
+        self.assertEqual(set(self.load()["validation"]["exports"]), {fmt})
+
+        def apply(report, key, score=100):
+            self.audit(
+                "validate",
+                scope="R9",
+                independent=True,
+                consent=True,
+                validation=report["id"],
+                support={
+                    k: {"hash": v["hash"], "checked": True, "reason": "已从原始输入核对未还记录"}
+                    for k, v in report["sourceReview"].items()
+                },
+                documentReview={
+                    "hash": key,
+                    "items": {
+                        k: {"percent": score, "reason": "与独立明细对照后的结论"} for k in pair["items"]
+                    },
+                },
+            )
+
+        with self.assertRaisesRegex(ValueError, "本次成品"):
+            apply(report, "unrelated")
+        apply(report, pair["hash"], 50)
+        low = self.latest()
+        self.assertFalse(self.load()["validation"]["passed"])
+        self.assertEqual(low["delivery"]["factors"]["fidelity"], 50)
+        with self.assertRaises(ValueError):
+            apply(report, pair["hash"])
+        apply(low, pair["hash"])
+        high = self.latest()
+        self.assertTrue(self.load()["validation"]["passed"])
+        self.assertIn("同格式文件对照", reports.readable(high).decode())
+        self.assertIn("与独立明细对照后的结论", reports.readable(high).decode())
+        self.assertEqual(high["delivery"]["factors"]["fidelity"], 100)
+        self.assertNotIn("封存参考专用", str(self.runner.prompts))
+
+    def test_independent_workbook_pair(self):
+        from openpyxl import Workbook
+
+        book = Workbook()
+        book.active.append(["租约", "待还", "说明"])
+        book.active.append(["R9", 4, "封存参考专用"])
+        buf = BytesIO()
+        book.save(buf)
+        self.compare_document("独立验收.xlsx", buf.getvalue())
+
+    def check_slide_reference_rejected(self, fmt):
+        self.edit("delivery", formats=[fmt])
+        with self.assertRaisesRegex(ValueError, "参考稿为 PPTX，本次交付为 " + fmt.upper()):
+            self.sealed_case()
+        self.assertNotIn("validation", self.load())
+
+    def test_internal_slides_cannot_stand_in_for_spreadsheet_delivery(self):
+        self.check_slide_reference_rejected("xlsx")
+
+    def test_internal_slides_cannot_stand_in_for_word_delivery(self):
+        self.check_slide_reference_rejected("docx")
+
+    def test_reference_must_match_an_actual_export_even_for_saved_reports(self):
+        self.edit("delivery", formats=["xlsx", "pptx"])
+        report = self.sealed_case()
+        request = {"op": "reportReview", "id": self.meta["id"]}
+        review = service.get(self.store, request, self.expert, False)
+        self.assertTrue(review["current"] and review["canReview"])
+        self.assertEqual(review["report"], report)
+        self.assertCountEqual(review["signable"], [
+            k for k, group in report["sourceReview"].items() if validation.can_sign(group)
+        ])
+        self.assertEqual(service.get(self.store, {**request, "op": "report"}, self.expert, False), report)
+        with self.assertRaises(Forbidden):
+            service.get(self.store, request, self.store.session_actor(self.user_session), False)
+        self.assertTrue(report["delivery"]["pages"])
+        state = self.load()
+        current = runs.verified(state)
+        self.assertEqual(current["deck"], current["exports"]["pptx"])
+        del current["exports"]["pptx"]
+        self.assertIsNone(runs.verified(state))
+
+    def test_feedback_keeps_read_only_report_and_blocks_stale_actions(self):
+        report = self.sealed_case()
+        self.audit("feedback", cause="delivery", why="请按验收记录复核")
+        key = report["id"]
+        request = {"id": self.meta["id"], "op": "reportReview", "key": key}
+        detail = service.get(self.store, {**request, "op": "detail"}, self.expert, False)
+        self.assertEqual(detail["gates"]["steps"][4]["view"], "archived")
+        self.assertFalse(detail["gates"]["canReviewReport"])
+        self.assertFalse(detail["gates"]["canAttestReport"])
+        self.assertEqual(detail["releaseActions"], [])
+        review = service.get(self.store, request, self.expert, False)
+        self.assertFalse(review["current"] or review["canReview"] or review["signable"])
+        self.assertEqual(review["report"], report)
+        with self.assertRaisesRegex(ValueError, "验收报告已更新"):
+            service.get(self.store, {**request, "key": "older"}, self.expert, False)
+        for what in ("report", "checked"):
+            query = {"id": request["id"], "what": what, "reportId": key}
+            self.assertTrue(service.download(self.store, query, self.expert, False)[1])
+            with self.assertRaisesRegex(ValueError, "验收报告已更新"):
+                service.download(self.store, {**query, "reportId": "older"}, self.expert, False)
+        for op in ("attest", "feedback", "validate", "submit"):
+            with self.subTest(op=op), self.assertRaises(ValueError):
+                self.audit(op, checked=True, scope="R9", independent=True, consent=True,
+                           validation=key, cause="delivery", why="不得复用旧版报告")
+        self.assertEqual(self.latest(), report)
+
+    def test_independent_document_pair(self):
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>租约R9未归还四件，仍需复核。封存参考专用</w:t></w:r></w:p></w:body></w:document>',
+            )
+        self.compare_document("独立验收.docx", buf.getvalue())
+
     def test_web_acceptance_to_clean_project_and_verified_capability(self):
+        # One developer can build, validate, sign, approve and publish in distinct audited steps.
+        self.assessor = self.publisher = self.expert
         report = self.sealed_case()
         self.assertEqual(report["ontology"]["state"], "pass", report["ontology"]["missing"])
         self.assertNotEqual(report["delivery"]["state"], "pass")
@@ -456,9 +660,27 @@ class LearningRuntime(unittest.TestCase):
         )
         self.assertTrue(self.load()["validation"]["passed"])
         self.audit("attest", checked=True, why="合成两轨验证")
+        with self.assertRaisesRegex(ValueError, "已经签认"):
+            self.audit("attest", checked=True, why="防止重复签认覆盖意见")
+
+        def actions():
+            request = {"op": "detail", "id": self.meta["id"]}
+            return service.get(self.store, request, self.expert, False)["releaseActions"]
+
+        self.assertEqual(actions(), ["submit"])
         self.edit("submit", why="合成验收")
+        self.assertCountEqual(actions(), ["return", "withdraw", "approve"])
+        with self.assertRaises(ValueError):
+            self.audit("approve", checked=False, why="未核实")
         self.audit("approve", checked=True, why="合成演练审核")
+        self.assertCountEqual(actions(), ["return", "withdraw", "publish"])
+        with self.assertRaises(ValueError):
+            self.audit("publish", team=TEAM, version="1.1.0", why="版本不符")
         self.audit("publish", team=TEAM, version="1.0.0", actor=self.publisher, why="临时库角色演练")
+        self.assertEqual(actions(), ["fork"])
+        released = self.load()
+        for action in ("witness", "submission", "approval", "published"):
+            self.assertEqual(released[action]["by"], self.expert.name)
         self.runner.unseen = False
         n = len(self.runner.prompts)
         pid = self.post(
@@ -470,12 +692,12 @@ class LearningRuntime(unittest.TestCase):
                 "scope": "范围",
                 "inputs": [{"name": "租约.csv", "data": base64.b64encode(fixture.TABLE.encode()).decode()}],
             },
-            self.store.login(self.user_key),
+            self.store.session_actor(self.user_session),
         )["project"]
         self.assertNotIn("R9", str(self.runner.prompts[n:]))
         self.assertNotIn("validation", self.store.get(pid))
-        actor = self.store.login(self.user_key)
-        from kowiki.studio import assistant
+        actor = self.store.session_actor(self.user_session)
+        from kowiki.adaptive import assistant
 
         with patch.dict(
             os.environ, {"KOWIKI_DSH_PROJECTS": "", "KOWIKI_DSH_RELEASES": self.meta["id"] + "@1.0.1"}
@@ -506,7 +728,7 @@ class LearningRuntime(unittest.TestCase):
         self.assertEqual(order["reason"], "核实差额")
         self.assertEqual(order["bindingReason"], "检查租约差额")
         self.assertTrue(all("R2" != e["value"] for e in artifact["evidence"]))
-        reviewer = sdk.Actor("复核差额", "reviewer", (pid,))
+        reviewer = sdk.Actor("复核差额", "developer", (pid,))
         sdk.update_project(
             self.store,
             pid,
@@ -525,7 +747,7 @@ class LearningRuntime(unittest.TestCase):
         sdk.verify_results(final, deck.powerpoint(final))
 
     def test_two_history_groups_never_share_instance_keys_or_trial_inputs(self):
-        from kowiki.studio.growth import bridge
+        from kowiki.builder import bridge
 
         self.edit("resetGrowth", why="增加独立历史项目")
         for name, use, raw in [
@@ -552,11 +774,21 @@ class LearningRuntime(unittest.TestCase):
         result = session.inputs.run(
             [
                 {"sql": "SELECT T1.B,T2.B FROM T1 JOIN T2 ON T1.A=T2.A", "id": "mix", "purpose": "非法拼接"},
+                {
+                    "sql": (
+                        "WITH x AS (SELECT DISTINCT A FROM T1), y AS (SELECT DISTINCT A FROM T2) "
+                        "SELECT (SELECT COUNT(*) FROM x), (SELECT COUNT(*) FROM y)"
+                    ),
+                    "id": "mixedCount",
+                    "purpose": "不能借用中间表跨项目取数",
+                },
                 fixture.QUERY,
             ]
         )
         self.assertIn("不同项目", result["mix"]["error"])
         self.assertNotIn("rows", result["mix"])
+        self.assertIn("不同项目", result["mixedCount"]["error"])
+        self.assertNotIn("rows", result["mixedCount"])
         self.assertTrue(result["summary"]["rows"])
         with self.assertRaisesRegex(ValueError, "请选择一个历史项目"):
             self.edit("trial", scope="R1", consent=True)
@@ -568,6 +800,12 @@ class LearningRuntime(unittest.TestCase):
             False,
         )
         self.assertEqual(choices["total"], 2)
+        self.assertTrue(choices["hasIdentities"])
+        view = service.get(self.store, {"op": "detail", "id": state["id"]}, self.expert, False)
+        self.assertTrue(view["trialSources"]["chooseCase"])
+        self.assertCountEqual(view["trialSources"]["cases"], ["S1", "S2"])
+        self.assertEqual(view["trialSources"]["count"], 2)
+        self.assertEqual(view["trialSources"]["use"], "pastIn")
         self.assertEqual([v["sample"]["借出"]["address"] for v in choices["projects"]], ["B2", "C2"])
         binding = self.bind()
         self.assertEqual(self.load()["capabilityPins"][binding]["columns"]["借出"], ["B", "C"])
@@ -581,7 +819,7 @@ class LearningRuntime(unittest.TestCase):
         self.assertEqual(len(prompt["evidence"]["headers"]), 1)
 
     def test_pinned_source_variants_and_case_observations(self):
-        from kowiki.studio.growth import case_audit
+        from kowiki.adaptive import case_audit
 
         original = capability()
         alternate = sdk.SourceMapping("新版流水", {"key": "合同"}, {"lent": "领用", "back": "归库"})
@@ -619,19 +857,17 @@ class LearningRuntime(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.edit(
                     "bindCapability",
-                    **{
-                        "key": changed.tool.binding,
-                        "pin": list(variants)[1],
-                        "question": "question-business.need-1",
-                        "object": "object-business.loan",
-                        "confirmed": True,
-                        "why": "无匹配",
-                    },
+                    key=changed.tool.binding,
+                    pin=list(variants)[1],
+                    question="question-business.need-1",
+                    object="object-business.loan",
+                    confirmed=True,
+                    why="无匹配",
                 )
         self.assertTrue(runs.trial_now(self.load()))
 
     def test_first_cited_judgment_and_inherited_pages_are_distinct(self):
-        from kowiki.studio.growth import planning
+        from kowiki.adaptive import planning
 
         view = {
             "facts": {
@@ -654,7 +890,7 @@ class LearningRuntime(unittest.TestCase):
         self.assertEqual(needs["scope"]["coverage"]["indirectPages"], [2])
 
     def test_cycles_and_only_referenced_question_paths(self):
-        from kowiki.studio.growth import planning
+        from kowiki.adaptive import planning
 
         chain, loop = planning.order({"a": {"depends": ["b"]}, "b": {"depends": ["a"]}}, ["a"])
         self.assertEqual(chain, ["b", "a"])

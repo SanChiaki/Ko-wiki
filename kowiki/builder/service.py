@@ -1,0 +1,445 @@
+"""Role-specific authoring views. Trial snapshots and sealed oracles are disjoint."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+
+from ..agent.artifacts import fidelity
+from ..agent.reading import action_text, field_labels, prose
+from ..ontology import require
+from ..quality import policy, reports, rubric
+from ..quality import validation as evidence_review
+from ..tasks import catalog as capabilities
+from ..workspace import providers as assistant
+from ..workspace.store import Forbidden
+from . import (
+    criteria,
+    delivery,
+    feedback,
+    gates,
+    graph,
+    harness,
+    harness_changes,
+    interview_chat,
+    preview_access,
+    runs,
+    study,
+    workflow,
+)
+from . import definitions as defs
+from . import materials as docs
+from . import repository as repo
+
+
+def _public_cards(record):
+    """Preserve the opaque card ids and the historical review hashes."""
+    decisions = {v["key"] for v in record["items"].values() if v["kind"] == "decision"}
+
+    labels = field_labels((v["key"], v) for v in record["items"].values())
+
+    def expose(row):
+        if row and row["kind"] == "action":
+            return {**row, "wording": action_text(row, labels)}
+        if row and row["kind"] == "decision":
+            return {**row, "wording": {"title": prose(row["title"], labels), "description": prose(row["body"], labels)}}
+        if (
+            row
+            and row["kind"] == "relation"
+            and decisions.intersection((row.get("start"), row.get("target")))
+        ):
+            return {**row, "kind": "dependency"}
+        return defs.public_card(row)
+
+    public = {**record, "items": {k: expose(v) for k, v in record["items"].items()}}
+    if isinstance(record.get("changes"), dict):
+        public["changes"] = {
+            k: {**v, "before": expose(v["before"]), "after": expose(v["after"])}
+            for k, v in record["changes"].items()
+        }
+    return public
+
+
+def _public_study(study):
+    if not study:
+        return study
+    return {**study, "suggestions": [defs.public_card(row) for row in study["suggestions"]]}
+
+
+def detail(db, s, actor, *, validation=False):
+    actor.check("developer")
+    can_study_with_model = study.enabled(s)
+    public = {
+        k: v
+        for k, v in s.items()
+        if k
+        not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned")
+    }
+    # A developer can also validate. Only the explicit validation view needs
+    # the held-out file metadata, never the learning or trial views.
+    public["validationView"] = validation
+    public["materialOptions"] = docs.options(s)
+    public["docs"] = {k: d for k, d in s["docs"].items() if validation or d["use"] not in docs.SEALED}
+    if s.get("mode") == "grow" and s.get("items") and not s.get("growth", {}).get("next"):
+        public["capabilityOffers"] = capabilities.offers(s["team"])
+    public["sealedCount"] = len(docs.pick(s, docs.SEALED))
+    from .bridge import can_reflect, can_reset
+
+    public["canReflect"] = bool(s.get("mode") == "grow" and not s.get("simulationOnly") and can_reflect(s))
+    public["canResetGrowth"] = can_reset(s)
+    public["trialSources"] = runs.trial_sources(s)[1]
+    public["attempts"] = [
+        {
+            k: v
+            for k, v in t.items()
+            if k
+            not in (
+                "rendered",
+                "originalScene",
+                "inputs",
+                "lineage",
+                "outputs",
+                "growthRun",
+                "growthSelection",
+                "caseIndex",
+                "additionalFiles",
+            )
+        } | {"replayPassed": runs.passed_attempt(t), "hasOriginalScene": bool(t.get("originalScene"))}
+        for t in s["attempts"]
+    ]
+    public["groups"] = [
+        {
+            "key": key,
+            "history": group[0]["use"] in docs.HISTORY,
+            "case": group[0].get("case", ""),
+            "complete": docs.complete(group),
+            "docs": [d["id"] for d in group],
+            "study": _public_study(s["studies"].get(study.source_key(s, group))),
+        }
+        for key, group in docs.groups(s).items()
+    ]
+    if s.get("validation"):
+        public["scoringPolicy"] = policy.describe()
+        public["validation"] = {
+            k: v
+            for k, v in s["validation"].items()
+            if k not in ("scope", "deck", "report", "exports") or validation
+        }
+    progress = gates.statuses(s)
+    public.update(
+        feedbackInbox=feedback.inbox(db,s),
+        suggestionInbox=harness_changes.inbox(db, s),
+        canConverse=harness.available(s),
+        interviews=interview_chat.listing(db, s, actor),
+        previewAccess=preview_access.controls(db, s),
+        publication=delivery.view(s),
+        selectable=defs.can_select(s),
+        itemChecks=graph.checks(s),
+        history=repo.history(db, s),
+        members=repo.members(db, s["team"]),
+        gates=progress,
+        releaseActions=gates.release_actions(s, actor, progress),
+        conflicts=study.conflicts(s),
+        model=assistant.model_name() if can_study_with_model else None,
+        preferDshStudy=can_study_with_model and assistant.prefer_dsh(),
+        canTryProject=bool(s["lab"] and progress["canExportTrial"] and assistant.trial_allowed(s["team"])),
+    )
+    return _public_cards(public)
+
+
+def _library(db, s, actor):
+    actor.check("developer")
+    rows = db.execute(
+        "SELECT id FROM builds WHERE team=? AND lab=? AND id!=? GROUP BY id", (s["team"], s["lab"], s["id"])
+    )
+    result = []
+    for r in rows:
+        origin = repo.load(db, r["id"], actor, s["lab"])
+        result.extend(
+            {**d, "agent": origin["id"], "from": origin["name"]}
+            for d in docs.pick(origin, docs.GENERAL)
+            if d.get("shared") and not any(x["content"] == d["content"] for x in s["docs"].values())
+        )
+    return result
+
+
+def _attempt(s, b):
+    t = next((v for v in s["attempts"] if v["id"] == b.get("key")), None)
+    require(t, "找不到试做记录")
+    return t
+
+
+def _report_version(s, expected):
+    current = s.get("validation")
+    require(current and (expected is None or expected == current["id"]), "验收报告已更新，请刷新后核对")
+
+
+def get(store, b, actor, lab):
+    repo.initialize(store)
+    op = b.get("op", "list")
+    with store.connection() as db:
+        if op in ("conversation", "conversationPreview"):
+            return harness.read(store, db, b, actor, lab)
+        if op == "list":
+            actor.check(*repo.ROLES)
+            listing = repo.directory(db, actor, lab)
+            listing['previews'] = preview_access.listing(db, actor, lab)
+            for draft in listing["agents"]:
+                draft["canConverse"] = harness.available(draft)
+                draft.pop("connector", None)
+            for release in listing["releases"]:
+                release["canConverse"] = not lab and harness.available(release, released=True)
+            if actor.role == "user":
+                return {**listing, "roles": repo.ROLES}
+            from .bridge import enabled
+
+            return {
+                **listing,
+                "roles": repo.ROLES,
+                "offerings": defs.offerings(),
+                "growthTeams": [team for team in repo.teams(actor) if enabled({"team": team})],
+                "types": {**study.TYPES, "dependency": "决策依赖"},
+                "uses": docs.USES,
+                "causes": runs.CAUSES,
+            }
+        s = repo.load(db, b["id"], actor, lab)
+        actor.check("developer")
+        if op == "edition":
+            return _public_cards(repo.published_record(db, actor, lab, b["id"], b["version"]))
+        if op == "detail":
+            result = detail(db, s, actor, validation=b.get("section") == "validation")
+            if "submit" in result["releaseActions"]:
+                preview = defs.assemble(store, s, s["id"], s["name"])
+                result["plannedOntology"] = preview["selection"]["ontology"]
+            return result
+        if op == "graph":
+            return graph.view(store, db, s, actor, b)
+        if op == "activity":
+            return {"rev": s["rev"], "presence": repo.presence(db, s, actor, b.get("step", -1))}
+        if op == "library":
+            return _library(db, s, actor)
+    if op == "source":
+        doc = s["docs"][b["key"]]
+        require(doc["use"] in docs.TRAIN or doc["use"] == "trial", "这里只能查阅授权学习和试做资料")
+        return docs.inspect(store, s, doc, b.get("query", ""), b.get("start", 0))
+    if op == "sourceOptions":
+        actor.check("developer")
+        from ..tasks import binding
+
+        return binding.evidence(store, s, b["key"], b["pin"])
+    if op == "caseEvidence":
+        from ..adaptive import case_audit
+
+        return case_audit.find(store, s["id"], _attempt(s, b).get("caseIndex"), b.get("entity"))
+    if op == "attempt":
+        trial = _attempt(s, b)
+        view = runs.get_json(store, s, runs.output(trial, b.get("variant"))["rendered"])
+        if trial.get("caseReview") or trial.get("mappingReview"):
+            from ..adaptive import planning
+
+            usage = planning.judgment_pages(view)
+            view["exampleUsage"] = planning.example_usage(trial.get("caseReview"), view, usage)
+            if trial.get("mappingReview"):
+                view["mappingReview"] = deepcopy(trial["mappingReview"])
+                planning.link_pages(view, view, usage)
+        return view
+    if op == "criteria":
+        return criteria.schema(store, s, b["use"])
+    if op in ("report", "reportReview"):
+        _report_version(s, b.get("key") if op == "reportReview" else None)
+        report = runs.get_json(store, s, s["validation"]["report"])
+        if op == "report":
+            return report
+        # Action availability stays outside the frozen report, including for old revisions.
+        progress = gates.statuses(s)
+        editable = progress["canReviewReport"]
+        return {
+            "report": report,
+            "canReview": editable,
+            "current": progress["validation"] == report["id"],
+            "signable": [
+                page for page, group in report.get("sourceReview", {}).items()
+                if editable and evidence_review.can_sign(group)
+            ],
+        }
+    raise Forbidden("当前身份不能查看该内容")
+
+
+def _trial(db, b, actor, lab):
+    draft = repo.load(db, b["id"], actor, lab)
+    require(
+        int(b["rev"]) == draft["rev"] and gates.statuses(draft)["canExportTrial"],
+        "请先在开发工作台中确认当前版本的定义",
+    )
+    return runs.snapshot(draft)
+
+
+def download(store, b, actor, lab):
+    repo.initialize(store)
+    if b.get("what") == "conversation":
+        with store.connection() as db:
+            return harness.download(store, db, b, actor, lab)
+    actor.check("developer")
+    what = b["what"]
+    if what in ("agentZip", "agentJson", "trialZip", "trialJson"):
+        from ..workspace import agent_host
+        with store.connection() as db:
+            if what.startswith("agent"):
+                payload = repo.edition(db, actor, lab, b["id"], b["version"])
+            else:
+                payload = _trial(db, b, actor, lab)
+        return agent_host.download(store, payload, archive=what.endswith("Zip"))
+    with store.connection() as db:
+        s = repo.load(db, b["id"], actor, lab)
+    if what in ("trialReview", "trialResult"):
+        t = _attempt(s, b)
+        require(not b.get("variant"), "请选择原始试做稿")
+        archive = what == "trialResult"
+        suffix = "result.zip" if archive else "review.json"
+        return f"{s['name']}-试做-r{t['rev']}-{suffix}", runs.trial_receipt(store, s, t, archive=archive)
+    if what in ("docx", "xlsx"):
+        t = _attempt(s, b)
+        key = t.get("additionalFiles", {}).get(what)
+        require(key, "本版尚未生成对应附件")
+        return f"{s['name']}-试做-r{t['rev']}.{what}", store.blob(s["id"], key)
+    if what in ("deck", "lineage"):
+        t = _attempt(s, b)
+        output = runs.output(t, b.get("variant"))
+        label = next(("-" + v["name"] for v in t.get("presentations", []) if v["id"] == b.get("variant")), "")
+        return f"{s['name']}-试做-r{t['rev']}" + label + (
+            ".pptx" if what == "deck" else "-来源.json"
+        ), store.blob(s["id"], output[what])
+    if what == "source":
+        d = s["docs"][b["key"]]
+        require(d["use"] != "template", "独立版式样本不保留原件")
+        require(
+            d["use"] not in docs.SEALED or b.get("section") == "validation",
+            "请在独立验收中下载留出资料",
+        )
+        return d["name"], store.blob(s["id"], d["sha"])
+    if what == "rubric":
+        pages = fidelity.extract(store.blob(s["id"], s["attempts"][-1]["deck"])) if s["attempts"] else []
+        return "验收要素表.xlsx", rubric.workbook([], pages)
+    if what == "probes":
+        return "本体验收用例.xlsx", runs.probe_template(defs.assemble(store, s, s["id"], s["name"]))
+    if what in ("report", "checked"):
+        _report_version(s, b.get("reportId"))
+    if what == "report":
+        return "独立验收报告.html", reports.readable(runs.get_json(store, s, s["validation"]["report"]))
+    if what == "checked":
+        if fmt := b.get("key"):
+            outputs = s["validation"].get("exports", {})
+            require(fmt in ("docx", "xlsx", "pptx") and fmt in outputs, "请从当前报告选择实际验收文件")
+            return "独立验收稿." + fmt, store.blob(s["id"], outputs[fmt])
+        return "独立验收稿.pptx", store.blob(s["id"], s["validation"]["deck"])
+    raise Forbidden("该文件不允许下载")
+
+
+def write(store, b, actor, lab, reauthorize):
+    repo.initialize(store)
+    op = b["op"]
+    if op == "conversation":
+        return harness.write(store, b, actor, lab, reauthorize)
+    if op == "previewAccess":
+        return preview_access.change(store, b, actor, lab, reauthorize)
+    if op == "decideSuggestion":
+        actor.check("developer")
+        with store.connection(write=True) as db:
+            if reauthorize() != actor:
+                raise Forbidden("身份已改变，请重新打开草稿")
+            draft = repo.load(db, b["id"], actor, lab)
+            require(type(b.get("rev")) is int and b["rev"] == draft["rev"], "草稿已更新，请重新核对建议")
+            note = harness_changes.decide(store, db, draft, b, actor)
+            repo.save(db, draft, actor, note)
+            return {"id": draft["id"], "rev": draft["rev"], "message": note}
+    if op == "create":
+        actor.check("developer")
+        if b.get("mode") == "grow":
+            from .bridge import enabled
+
+            require(enabled({"team": b["team"]}), "当前团队未启用 dsh Flash")
+        with store.connection(write=True) as db:
+            if reauthorize() != actor:
+                raise Forbidden("登录状态或团队授权已变化，请重新登录")
+            s = repo.create(db, b, actor, lab)
+            return {"id": s["id"], "rev": s["rev"]}
+    if op in ("use", "useTrial"):
+        actor.check(*repo.ROLES)
+        trial = op == "useTrial"
+        if trial:
+            actor.check("developer")
+            require(lab and type(b.get("rev")) is int, "只能在演练工作区试用指定修订")
+        with store.connection() as db:
+            payload = _trial(db, b, actor, lab) if trial else repo.edition(db, actor, lab, b["id"], b["version"])
+        create_project = runs.trial_project if trial else runs.release_project
+        p = create_project(store, payload, b, actor)
+        with store.connection(write=True) as db:
+            if reauthorize() != actor:
+                raise Forbidden("当前授权已变更，请刷新后重试")
+            if trial:
+                require(assistant.trial_allowed(payload["team"]) and _trial(db, b, actor, lab) == payload,
+                        "试用授权或草稿已变化，请重新核对")
+            repo.attach_project(db, p, actor)
+        return {"project": p["id"]}
+    actor.check("developer")
+    require(type(b.get("rev")) is int and b["rev"] > 0, "操作需要绑定当前版本")
+    if op in ("previewUnits", "reviewUnit"):
+        # A developer can test a draft on a finished PPT without recording a pass,
+        # registering the supplied files as training material, or calling a model.
+        from ..agent.artifacts import units
+
+        with store.connection() as db:
+            current = repo.load(db, b["id"], actor, lab)
+            require(current["rev"] == b["rev"] and current.get("mode") == "grow", "请刷新当前构建任务")
+        if op == "previewUnits":
+            require(b.get("units"), "请至少选用一份交付说明")
+            require("instances" not in b or isinstance(b.get("instances"), dict), "请提供独立实例清单")
+
+            def images(key, limit):
+                if key not in b:
+                    return None
+                items = b[key]
+                require(isinstance(items, list) and 1 <= len(items) <= limit, "请检查页面图数量")
+                return [docs.raw_bytes(x) for x in items]
+
+            result = units.audit(
+                docs.raw_bytes(b.get("file")),
+                b["units"],
+                instances=b.get("instances"),
+                renders=images("renders", 220),
+                looks=images("looks", 12),
+            )
+        else:
+            from .bridge import review_unit
+
+            require(b.get("authorized") is True, "请确认允许模型复查既有历史样例")
+            result = review_unit(store, current, b.get("group"))
+        if reauthorize() != actor:
+            raise Forbidden("登录状态或团队授权已变化，请重新登录")
+        return result
+    with store.connection() as db:
+        prior = repo.load(db, b["id"], actor, lab, b["rev"])
+        ref = None
+        if op == "reuse":
+            ref = next(
+                (v for v in _library(db, prior, actor) if v["agent"] == b["agent"] and v["id"] == b["key"]),
+                None,
+            )
+        workflow.check_revision(prior, repo.load(db, b["id"], actor, lab), b)
+    prepared = workflow.prepare(store, prior, b, actor, ref)
+    with store.connection(write=True) as db:
+        if reauthorize() != actor:
+            raise Forbidden("登录状态或团队授权已变化，请重新登录")
+        live = repo.load(db, b["id"], actor, lab)
+        if op == "reuse" and not any(
+            d["id"] == ref["id"] and d["sha"] == ref["sha"] for d in _library(db, live, actor)
+        ):
+            repo.changed()
+        workflow.check_revision(prior, live, b)
+        note = workflow.apply(db, live, b, actor, prepared)
+        repo.save(db, live, actor, note)
+        return {
+            "id": live["id"],
+            "rev": live["rev"],
+            "updated": prior["rev"] + 1 != live["rev"],
+            "message": note,
+        }

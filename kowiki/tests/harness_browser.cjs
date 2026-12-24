@@ -1,0 +1,274 @@
+/* Only synthetic inputs and model outputs. The browser uses real login, storage and files. */
+const { chromium } = require('playwright');
+const { signIn, checkResponses } = require('./browser_accounts.cjs');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+
+const server = spawn(
+  process.env.PYTHON || 'python3',
+  [
+    '-u',
+    '-c',
+    `
+import json,sys,threading
+from contextlib import redirect_stdout
+from unittest.mock import patch
+from kowiki.studio import server
+from kowiki.tests import agent_fixture as fx
+from kowiki.tests.studio_accounts import account
+from kowiki.tests.test_harness import receipt, suggest
+from kowiki.agent.authoring import refinement
+from kowiki.agent import dsh
+x=fx.Sandbox()
+try:
+    with redirect_stdout(sys.stderr):
+        x.setUp()
+        fx.trial_and_validate(x)
+        fx.publish(x)
+        x.edit("fork",version="1.1.0")
+    dev=account(x.store,'建模人','developer',[fx.history.TEAM])
+    def model(prompt,*,timeout):
+        if prompt.startswith(refinement.INSTRUCTIONS):
+            if "以后" in prompt.splitlines()[-1]:
+                return suggest(prompt,timeout=timeout)
+            return receipt(prompt,{"reply":"已核对。","changes":[]})
+        return x.runner(prompt,timeout=timeout)
+    with patch.object(dsh,"run",model):
+        http=server.Server(x.store)
+        threading.Thread(target=http.serve_forever,daemon=True).start()
+        print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id']]))
+        sys.stdin.readline()
+        http.shutdown()
+        http.server_close()
+finally:
+    x.doCleanups()
+`,
+  ],
+  { stdio: ['pipe', 'pipe', 'inherit'] }
+);
+const errors = [];
+const out = process.env.KOWIKI_TEST_ARTIFACTS;
+let p, browser;
+const click = (a) =>
+  p
+    .locator('[data-act="' + a + '"]:visible')
+    .first()
+    .click();
+const field = (k) => p.locator('[name="' + k + '"]:visible').first();
+const wait = () => p.locator('body:not([aria-busy=true])').waitFor();
+const submit = async (name) => {
+  await p
+    .locator('form[data-form="' + name + '"] button[type=submit]:visible')
+    .first()
+    .click();
+  await wait();
+};
+async function shot(name) {
+  if (!out) return;
+  fs.mkdirSync(out, { recursive: true });
+  await p.screenshot({ path: out + '/' + name + '.png', animations: 'disabled' });
+}
+async function fit() {
+  assert.ok(
+    await p.evaluate(
+      () =>
+        document.documentElement.scrollWidth <= innerWidth + 1 &&
+        [...document.querySelectorAll('.h-layout,.h-canvas,.h-stream,.h-content')].every(
+          (n) => n.scrollWidth <= n.clientWidth + 1
+        )
+    )
+  );
+}
+async function main() {
+  const [port, dev, user, table, id] = JSON.parse(
+    (await once(createInterface({ input: server.stdout }), 'line'))[0]
+  );
+  const base = 'http://127.0.0.1:' + port;
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  const login = async (credentials, width) => {
+    const page = await browser.newPage({ viewport: { width, height: 900 }, locale: 'zh-CN' });
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    checkResponses(page, errors);
+    await page.route('**/*', (r) => {
+      const u = new URL(r.request().url());
+      return ['http:', 'https:'].includes(u.protocol) && u.origin !== base ? r.abort() : r.continue();
+    });
+    await page.goto(base + '/builder.html');
+    await signIn(page, credentials);
+    return page;
+  };
+  p = await login(user, 1366);
+  const userPage = p;
+  assert.equal(await p.locator('[data-chat-entry][href*="#chat/draft"]').count(), 0);
+  await p.getByText('与 Agent 对话', { exact: true }).click();
+  await p.locator('.h-workspace').waitFor();
+  await fit();
+  await shot('01-released');
+  await p
+    .locator('#h-attachments')
+    .setInputFiles({ name: '归还.csv', mimeType: 'text/csv', buffer: Buffer.from(table) });
+  await field('scope').fill('归还核查');
+  await field('text').fill('生成一页归还复核稿。');
+  let proceed;
+  const paused = new Promise((resolve) => {
+    proceed = resolve;
+  });
+  await p.route(
+    '**/api/studio/builder',
+    async (route) => {
+      await paused;
+      await route.continue();
+    },
+    { times: 1 }
+  );
+  await p.locator('form[data-form=hTalk] button[type=submit]').click();
+  try {
+    const indicator = p.locator('#progress .h-elapsed:visible');
+    await indicator.waitFor();
+    assert(
+      await indicator.evaluate((el) => {
+        const parent = el.closest('#progress').getBoundingClientRect();
+        const text = el.getBoundingClientRect();
+        return (
+          parent.height >= 40 &&
+          text.top >= 0 &&
+          text.bottom <= innerHeight &&
+          text.top >= parent.top &&
+          text.bottom <= parent.bottom
+        );
+      })
+    );
+    await shot('00-pending');
+  } finally {
+    proceed();
+  }
+  await wait();
+  assert.equal(await p.locator('.h-elapsed').count(), 0);
+  await p.locator('.h-artwork .art').waitFor();
+  await fit();
+  await field('text').fill('本次改标题。以后没有日期请单列待核。');
+  await submit('hTalk');
+  await click('hPreview');
+  await p.locator('.h-compare').waitFor();
+  await fit();
+  assert.equal(await p.locator('[data-act=hSave]').count(), 0);
+  assert(
+    await p.locator('[data-form=hAccept]').evaluate((n) => n.getBoundingClientRect().bottom <= innerHeight)
+  );
+  await shot('02-revision');
+  await submit('hAccept');
+  await p.getByText('已应用到本稿', { exact: true }).waitFor();
+  await p.getByText('检查与依据', { exact: true }).click();
+  await p.locator('.h-evidence').waitFor();
+  await shot('03-review');
+  await p.locator('.h-tabs [data-arg=review]').click();
+  const review = p.locator('[data-form=hrReview]');
+  assert.equal(await review.locator(':checked').count(), 0);
+  assert.equal(await review.getByText('确认合入草稿').count(), 0);
+  await review.locator('summary').click();
+  await review.locator('textarea').fill('归还日期缺失时列入待核，并说明怎样补证。');
+  await p.locator('.h-tabs [data-arg=work]').click();
+  await p.locator('.h-tabs [data-arg=review]').click();
+  assert.equal(await review.locator('textarea').inputValue(), '归还日期缺失时列入待核，并说明怎样补证。');
+  await review.locator('[name=selected]').check();
+  await review.locator('[name=confirm]').check();
+  await fit();
+  await shot('04-share');
+  await submit('hrReview');
+  await p.getByText('等待专家评审', { exact: true }).waitFor();
+  const url = p.url();
+  await p.reload();
+  await p.locator('.h-artwork').waitFor();
+  await click('hSave');
+  await click('hProject');
+  await p.locator('.chat-side').waitFor();
+  await field('text').fill('以后应列出日期何时补齐。');
+  await submit('speak');
+  await click('hrProject');
+  await p.locator('dialog .hr-change').waitFor();
+  await shot('05-existing');
+  await click('close');
+  p = await login(dev, 1512);
+  await p.locator('[data-act=open][data-arg="' + id + '"]').click();
+  await click('runtime');
+  await p.locator('.hr-inbox').waitFor();
+  const box = p.locator('.hr-inbox');
+  assert.ok(!(await box.innerText()).includes('本次改标题'));
+  await box.locator('[name=confirm]').check();
+  await shot('06-approve');
+  await box.locator('button[value=merge]').click();
+  await p.locator('dialog[open]').waitFor({ state: 'hidden' });
+  await wait();
+  await p.getByText('与 Agent 对话', { exact: true }).first().click();
+  await p.locator('.h-workspace').waitFor();
+  await fit();
+  await shot('07-draft');
+  const developer = p;
+  await click('hInvite');
+  await field('member').selectOption(user.username);
+  await field('confirm').check();
+  await submit('hAccess');
+  p = userPage;
+  await p.goto(base + '/builder.html');
+  await p.getByText('受邀试用', { exact: false }).first().waitFor();
+  await p.locator('[data-chat-entry][href*="preview-"]').first().click();
+  await p.locator('.h-workspace').waitFor();
+  assert.equal(await p.locator('[data-act=hCase]').count(), 0);
+  assert.equal(await p.locator('[data-act=hInvite]').count(), 0);
+  await field('text').fill('以后应说明待核事项的影响。');
+  await submit('hTalk');
+  await p.locator('.hr-change').waitFor();
+  assert.equal(await p.getByText('确认合入草稿', { exact: true }).count(), 0);
+  await shot('08-invited');
+  await p
+    .locator('#h-attachments')
+    .setInputFiles({ name: '归还.csv', mimeType: 'text/csv', buffer: Buffer.from(table) });
+  await field('text').fill('按前面讨论生成一页，保持待核。');
+  await submit('hTalk');
+  await p.locator('.h-artwork .art').waitFor();
+  assert.equal(await p.locator('[data-act=hSave]').count(), 0);
+  await fit();
+  p = developer;
+  await click('hInvite');
+  await click('hRevoke');
+  await click('hRevokeNow');
+  await wait();
+  await click('hCase');
+  await click('hSelect');
+  await field('text').fill('请生成归还复核方案。');
+  await submit('hTalk');
+  await p.locator('.h-artwork').waitFor();
+  const [download] = await Promise.all([p.waitForEvent('download'), click('hDownload')]);
+  assert.equal(
+    fs
+      .readFileSync(await download.path())
+      .subarray(0, 2)
+      .toString(),
+    'PK'
+  );
+  await p.getByText('返回开发', { exact: true }).click();
+  await p.locator('#job-canvas').waitFor();
+  p = userPage;
+  await p.goto(url);
+  await p.locator('.h-tabs [data-arg=review]').click();
+  await p.getByText('已合入开发草稿', { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log('OK shared conversation, draft trial, release, project chat, feedback and approval');
+}
+main()
+  .catch(async (e) => {
+    console.error(e.message, errors);
+    if (p) {
+      console.error(p.url(), (await p.locator('body').innerText()).slice(-700));
+      await shot('failed');
+    }
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    if (browser) await browser.close();
+    server.stdin.end('\n');
+  });

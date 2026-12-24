@@ -9,3 +9,6 @@ __pycache__/
 /dist/
 /wheelhouse/
 *.whl
+
+# Local browser verification dependencies
+/ci/node_modules/

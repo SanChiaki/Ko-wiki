@@ -1,0 +1,439 @@
+/* Desktop-only dual-entry test. Simulated model and isolated accounts, real HTTP and Office files. */
+const { chromium } = require('playwright');
+const { signIn, checkResponses } = require('./browser_accounts.cjs');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+
+const server = spawn(
+  process.env.PYTHON || 'python3',
+  [
+    '-u',
+    '-c',
+    `
+import json,sys,threading
+from contextlib import redirect_stdout
+from kowiki.studio import server
+from kowiki.tests import agent_fixture as fx
+from kowiki.tests.studio_accounts import account
+x=fx.Sandbox()
+try:
+    with redirect_stdout(sys.stderr):
+        x.setUp()
+        fx.trial_and_validate(x)
+    x.audit('attest',checked=True,why='合成流程签认')
+    dev=account(x.store,'建模人','developer',[fx.history.TEAM])
+    http=server.Server(x.store)
+    threading.Thread(target=http.serve_forever,daemon=True).start()
+    print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id'],fx.history.fixture.HISTORY]))
+    sys.stdin.readline()
+    http.shutdown()
+    http.server_close()
+finally:
+    x.doCleanups()
+`,
+  ],
+  { stdio: ['pipe', 'pipe', 'inherit'] },
+);
+let browser, p;
+const errors = [];
+const out = process.env.KOWIKI_TEST_ARTIFACTS;
+async function shot(name) {
+  if (!out) return;
+  fs.mkdirSync(out, { recursive: true });
+  await p.screenshot({ path: out + '/' + name + '.png' });
+}
+const vis = (s) => p.locator(s + ':visible').first();
+const button = (a, k = '') => vis(`[data-act="${a}"]${k ? '[data-arg="' + k + '"]' : ''}`);
+const click = (a, k) => button(a, k).click();
+const field = (k) => vis(`[name="${k}"]`);
+const submit = (k) => vis(`form[data-form="${k}"] button[type=submit]`).click();
+const closed = () => p.locator('dialog[open]').waitFor({ state: 'hidden' });
+const ready = () => p.locator('body:not([aria-busy="true"])').waitFor();
+async function intention(act, why) {
+  await click(act);
+  if (await field('checked').isVisible()) await field('checked').check();
+  if (why) await field('why').fill(why);
+  await submit('intention');
+  await closed();
+  await ready();
+}
+async function grab(act, key, filename) {
+  const target = (await p.locator('dialog[open]').count())
+    ? p.locator('dialog[open] [data-act="' + act + '"][data-arg="' + key + '"]').first()
+    : button(act, key);
+  const [d] = await Promise.all([p.waitForEvent('download'), target.click()]);
+  await ready();
+  if (out) await d.saveAs(out + '/' + filename);
+  return fs.readFileSync(await d.path());
+}
+async function authorFromBlank(table, history) {
+  await click('create');
+  await field('name').fill('全新归还复核');
+  assert.equal(await field('mode').inputValue(), 'grow');
+  await submit('create');
+  await field('deliver').fill('租借实物复核');
+  await submit('contract');
+  await click('upload', 'past');
+  await field('case').fill('S1');
+  await field('edition').fill('v1');
+  await p.locator('dialog[open] input[type=file]').setInputFiles([
+    { name: '实物.csv', mimeType: 'text/csv', buffer: Buffer.from(table) },
+    { name: '交付.txt', mimeType: 'text/plain', buffer: Buffer.from(history) },
+  ]);
+  await field('purpose1').selectOption('pastOut');
+  await field('authorized').check();
+  await submit('upload');
+  async function learn() {
+    await click('askGrowth');
+    await field('authorized').check();
+    await submit('continueGrowth');
+    await ready();
+  }
+  await learn();
+  await click('hDoraStart');
+  await submit('hInterview');
+  await p.locator('.h-interview .h-stream').filter({ hasText: '先核实哪项信息' }).waitFor();
+  assert.equal(await p.locator('form[data-form=replyGrowth]').count(), 0);
+  await field('text').fill('按归还时间核对');
+  await submit('hTalk');
+  await p.locator('.h-turn:not(.h-mine)').filter({ hasText: '「按归还时间核对」没有凭证' }).waitFor();
+  await shot('dynamic-question');
+  await p.reload();
+  await p.locator('.h-turn:not(.h-mine)').filter({ hasText: '「按归还时间核对」没有凭证' }).waitFor();
+  await click('hDoraReview');
+  await field('finding').waitFor();
+  assert.equal(await p.locator('form[data-form=hrReview]').count(), 0);
+  assert.equal(await field('resolve').isChecked(), false);
+  await field('resolve').check();
+  await field('confirmed').check();
+  await submit('hDoraConfirm');
+  await p.locator('form[data-form=hrReview]').waitFor();
+  assert.equal(await p.locator('[data-act=hTrial]').count(), 0);
+  const interviewURL = p.url();
+  await field('selected').check();
+  await field('confirm').check();
+  await submit('hrReview');
+  await p.locator('.hr-toolbar').filter({ hasText: '已合入的修改 · 1' }).waitFor();
+  await click('hTrial');
+  await p.locator('.h-trial').waitFor();
+  await p.reload();
+  await p.locator('.h-trial').waitFor();
+  assert.equal(await p.locator('.h-interview').count(), 0);
+  await click('hCase');
+  await click('hSelect');
+  assert.equal(await p.locator('.h-chips>span').count(), 1);
+  await field('text').fill('使用当前口径，做一页实物核对稿。');
+  await submit('hTalk');
+  await p.locator('.h-artwork .art').waitFor();
+  const trialURL = p.url();
+  const initial = await grab('hDownload', 'pptx', 'first-check.pptx');
+  await p.reload();
+  await p.locator('.h-trial [data-act=hHistoryGo]').click();
+  await p.locator('.h-interview').waitFor();
+  assert.equal(p.url(), interviewURL);
+  await p.locator('.di-next [data-act=hHistoryGo]').click();
+  await p.locator('.h-artwork .art').waitFor();
+  assert.equal(p.url(), trialURL);
+  assert.deepEqual(await grab('hDownload', 'pptx', 'original-check.pptx'), initial);
+  await p.locator('.h-trial [data-act=hHistoryGo]').click();
+  await click('hTrial');
+  await click('hPrior');
+  await click('hPriorPick');
+  await p.locator('dialog[open]').filter({hasText:'实物.csv'}).waitFor();
+  await click('hRunAgain');
+  await p.locator('.h-artwork .art').waitFor();
+  assert.notEqual(p.url(), trialURL);
+  await p.locator('.h-trial [data-act=hHistoryGo]').click();
+  await p.locator('.h-interview').waitFor();
+  await p.locator('[data-back-graph]').click();
+  await p.locator('#builder-graph [data-act=hDoraLogs]').first().waitFor();
+  await click('hDoraLogs');
+  await p.locator('dialog[open]').filter({ hasText: '先核实归还时间' }).waitFor();
+  await p.keyboard.press('Escape');
+  // Returning from an action interview must restore the decision on the
+  // canvas, not just the action text in the inspector.
+  const panel = p.locator('#builder-graph .at-inspector:visible');
+  await panel.locator('.act-item').first().click();
+  const actionId = await panel.locator('[data-act=hDoraStart]').getAttribute('data-arg');
+  assert.match(actionId, /^action-/);
+  const target = new URL(p.url());
+  target.hash = 'work/' + encodeURIComponent(actionId);
+  await p.goto('about:blank');
+  await p.goto(target.href);
+  await panel.locator('.act-reading').waitFor();
+  assert.equal(await panel.locator('[data-act=hDoraStart]').getAttribute('data-arg'), actionId);
+  await p.locator('#at-graph .ob-lens').waitFor();
+  await panel.locator('.ob-up').click();
+  await panel.locator('.act-item').first().waitFor();
+  await click('step', '1');
+  await ready();
+  await learn();
+  await click('growthMap');
+  await p.locator('#builder-graph').filter({ hasText: '核对单' }).waitFor();
+  await shot('empty-graph');
+  await click('runtime');
+  await p.locator('dialog[open] [data-act=k-confirm]').click();
+  await field('checked').check();
+  await field('why').fill('仅核对合成用例');
+  await submit('intention');
+  await closed();
+  await ready();
+  await field('scope').fill('R1');
+  await field('consent').check();
+  await submit('trial');
+  await ready();
+  await p.locator('.ar-trial [data-act=trialProof]').first().waitFor({ state: 'attached' });
+  assert.match(await p.locator('.ar-trial').innerText(), /1\/1 个决策有直接或间接引用，其中 1 个待核/);
+  const receiptKey = await p.locator('.ar-trial [data-arg^="trialReview|"]').getAttribute('data-arg');
+  assert.match(receiptKey, /^trialReview\|trial-/);
+  const receipt = JSON.parse(await grab('file', receiptKey, 'trial-review.json'));
+  const firstDeck = await grab('file', receiptKey.replace('trialReview|', 'deck|'), 'first-trial.pptx');
+  assert.equal(receipt.run.basis, receipt.review.basis);
+  assert.equal(receipt.review.artifacts.pptx.sha256, require('node:crypto').createHash('sha256').update(firstDeck).digest('hex'));
+  const trialResult = await grab('file', receiptKey.replace('trialReview|', 'trialResult|'), 'trial-result.zip');
+  assert.equal(trialResult.subarray(0, 2).toString(), 'PK');
+  await p.locator('.ar-coverage summary').click();
+  await click('trialProof');
+  await p.locator('.mini-trace').waitFor();
+  await shot('trial-proof');
+  await click('runtime');
+  const definition = JSON.parse(await grab('file', 'trialJson', 'trial.json'));
+  assert.equal(definition.status, 'trial');
+  assert.equal(definition.format, 'ko-agent/1');
+  await click('close');
+}
+async function main() {
+  const reader = createInterface({ input: server.stdout });
+  const [port, dev, user, table, id, history] = JSON.parse((await once(reader, 'line'))[0]);
+  const base = `http://127.0.0.1:${port}`;
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  const login = async (account) => {
+    const tab = await browser.newPage({ viewport: { width: 1512, height: 946 } });
+    tab.setDefaultTimeout(7300);
+    p = tab;
+    tab.on('pageerror', (e) => errors.push(e.stack));
+    await tab.route('**/*', async (route) => {
+      const url = new URL(route.request().url());
+      if (['http:', 'https:'].includes(url.protocol) && url.origin !== base) {
+        errors.push(['unexpected outbound request', url.origin]);
+        return route.abort();
+      }
+      return route.continue();
+    });
+    checkResponses(tab, errors);
+    await tab.goto(base + '/builder.html');
+    await signIn(tab, account);
+    return tab;
+  };
+  const developer = await login(dev);
+  await authorFromBlank(table, history);
+  await p.goto(base + '/builder.html');
+  await click('open', id);
+  await intention('submit', '合成流程送审');
+  await intention('approve', '核对适用范围，仅限本次合成用例');
+  await intention('publish', '合成流程发布');
+  await p.locator('[data-act=fork]').first().waitFor();
+  await click('runtime');
+  await shot('release');
+  const zip = await grab('file', 'agentZip|' + id + '|1.0.0', 'agent.zip');
+  assert.equal(zip.subarray(0, 2).toString(), 'PK');
+  const spec = JSON.parse(await grab('file', 'agentJson|' + id + '|1.0.0', 'agent.json'));
+  assert.equal(spec.status, 'released');
+  const consumer = await login(user);
+  await button('use').waitFor();
+  assert.equal(await p.locator('[data-act=create],[data-arg^=agentZip]').count(), 0);
+  await click('use');
+  await field('name').fill('租约归还复核');
+  await field('scope').fill('R1');
+  await field('files').setInputFiles({ name: '借还.csv', mimeType: 'text/csv', buffer: Buffer.from(table) });
+  const firstState = p.waitForResponse((r) => r.ok() && new URL(r.url()).pathname.endsWith('/state'));
+  await submit('use');
+  await p.locator('.ar-summary').waitFor();
+  const snapshot = await (await firstState).json();
+  assert.equal(snapshot.selection.agentDigest, spec.digest);
+  assert.equal(snapshot.agentRun.agent.digest, spec.digest);
+  assert.ok(snapshot.facts.audit.judgment.functions.length);
+  assert.equal(snapshot.facts.audit.methods, undefined);
+  assert.equal(snapshot.agentReview.businessAccepted, false);
+  assert.ok(snapshot.agentReview.pending.length);
+  assert.ok(snapshot.reviewCurrent);
+  assert.ok(snapshot.agentRun.steps.length);
+  await shot('workspace');
+  assert.match(await p.locator('#drawing').textContent(), /剩余 3 件/);
+  assert.equal(await p.locator('[data-act=mode]').count(), 0);
+  assert.equal(await p.locator('.rail-link[href="#dora"]').count(), 0);
+  assert.equal(await p.locator('.rail-link[data-dora-launch]').count(), 1);
+  assert.ok(snapshot.conversation.topicLinks['business.chase']);
+  await p.locator('.rail-link[href="#graph"]').click();
+  await click('atTask');
+  const detail = p.locator('.at-inspector:visible');
+  await detail.locator('[data-dora-link]').waitFor();
+  assert.match(await detail.locator('[data-dora-link]').getAttribute('href'), /#chat\/1\.0\.0\/select\/decision-business.chase/);
+  await detail.locator('.act-item').first().click();
+  const correction = detail.locator('[data-correct-link]');
+  assert.match(await correction.getAttribute('href'), /#chat\/1\.0\.0\/correct\/action-/);
+  const popup = consumer.waitForEvent('popup');
+  await correction.click();
+  p = await popup;
+  p.setDefaultTimeout(8000);
+  p.on('pageerror', e => errors.push(e.stack));
+  checkResponses(p, errors);
+  await field('correction').fill('这次使用者的私有说明不能发给他人，缺少凭证只标为待核。');
+  await submit('hInterview');
+  await field('finding').waitFor();
+  assert.match(await p.locator('.di-summary').innerText(), /只对你可见/);
+  assert.equal(await p.locator('.di-saved').count(), 0);
+  await field('confirmed').check();
+  await submit('hDoraConfirm');
+  const feedback = p.locator('form[data-form=hrReview]');
+  await feedback.waitFor();
+  assert.match(await feedback.innerText(), /提交给专家/);
+  assert.doesNotMatch(await feedback.innerText(), /合入草稿/);
+  assert.equal(await feedback.locator('input:checked').count(), 0);
+  await p.close();
+  p = consumer;
+  await p.locator('.rail-link[href="#work"]').click();
+  await p.locator('#drawing').waitFor();
+  assert.equal(await p.locator('.rail-link[href="#report"]').count(), 1);
+  const utterance = '结论有什么依据？';
+  const question = p.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/op'));
+  await field('text').fill(utterance);
+  await submit('speak');
+  const sent = (await question).postDataJSON();
+  assert.equal(sent.text, utterance);
+  assert.equal(sent.model, true);
+  assert.equal(sent.kind, 'chat');
+  assert.deepEqual(Object.keys(sent).filter(k => !['kind','model','text','page','rev'].includes(k)), []);
+  await p.locator('.agent-msg').filter({ hasText: '已核对本项目' }).first().waitFor();
+  await p.locator('.ar-answer summary').click();
+  assert.match(await p.locator('.ar-answer').innerText(), /8-5 = 3/);
+  await shot('answer-sources');
+  const citation = p.locator('.ar-answer [data-act=locate]').first();
+  const location = await citation.innerText();
+  await citation.click();
+  const focused = p.locator('dialog[open] td.found [data-act=chooseCell]');
+  await focused.waitFor();
+  assert.equal(await focused.getAttribute('data-arg'), location);
+  await click('close');
+  await closed();
+  await field('text').fill('改标题');
+  await submit('speak');
+  await click('agentPreview');
+  await p.locator('.ar-compare').waitFor();
+  assert.match(await p.locator('.ar-compare').innerText(), /实物归还复查/);
+  assert.doesNotMatch(await p.locator('#drawing').textContent(), /实物归还复查/);
+  await shot('preview');
+  await click('applyAgent');
+  await closed();
+  await p.locator('#drawing').filter({ hasText: '实物归还复查' }).waitFor();
+  await click('agentReview');
+  await p.locator('.ar-board').waitFor();
+  assert.equal(await p.locator('[data-act=referenceScore]').count(), 0);
+  await p.getByText('首次生成记录', { exact: true }).waitFor();
+  await p.locator('.ar-coverage summary').click();
+  assert.match(await p.locator('.ar-coverage').innerText(), /第 1 页/);
+  await p.locator('.ar-board .ar-steps summary').first().click();
+  await shot('review');
+  const { run, review: rep } = JSON.parse(await grab('reviewFile', '', 'evaluation.json'));
+  assert.equal(run.agent.digest, spec.digest);
+  assert.equal(rep.businessAccepted, false);
+  assert.equal(rep.decisions.length, 1);
+  assert.ok(rep.fileCheck.traceability.linked);
+  const counts = rep.fileCheck.traceability;
+  assert.ok(Number.isInteger(counts.excludedTemplates));
+  assert.ok((await p.locator('.ar-board').innerText()).includes(`另有 ${counts.excludedTemplates} 项按版式处理`));
+  await p.locator('#ar-target').selectOption('p1/note');
+  await click('elementProof');
+  await p.waitForURL('**/#trace');
+  await p.getByText('本次判断引用的函数', { exact: true }).first().waitFor();
+  assert.equal(await p.getByText('适用的函数说明', { exact: true }).count(), 0);
+  await p.locator('.rail-link[href="#report"]').click();
+  await p.locator('#ar-target').waitFor();
+  await p.locator('#ar-target').selectOption('p1/note');
+  await click('elementReport');
+  await field('cause').selectOption('function');
+  await field('why').fill('请区分应归还日和实物归还日。');
+  await field('share').check();
+  await submit('agentFeedback');
+  await closed();
+  await p.getByText('团队待收取', { exact: true }).waitFor();
+  await click('agentCheck');
+  await ready();
+  await click('exports');
+  const ppt = await grab('file', 'pptx', 'delivery.pptx');
+  assert.equal(ppt.subarray(0, 2).toString(), 'PK');
+  await closed();
+  await p.locator('.rail-link[href="#work"]').click();
+  await click('pageNew');
+  await field('title').fill('人工复核补充');
+  await submit('pageNew');
+  await closed();
+  await ready();
+  assert.equal(await p.locator('.thumb').count(), 2);
+  await click('agentReview');
+  await button('agentCheck').waitFor();
+  assert.match(await p.locator('.ar-head').innerText(), /内容已修改/);
+  assert.equal(await p.locator('#ar-target').count(), 0);
+  await shot('stale');
+  await click('agentCheck');
+  await ready();
+  await p.locator('#ar-target').waitFor();
+  assert.match(await p.locator('.ar-head').innerText(), /2 个页面/);
+  await click('history');
+  await click('restore', '1');
+  await click('confirm');
+  await closed();
+  await ready();
+  await p.locator('.rail-link[href="#work"]').click();
+  await p.locator('.thumb').first().waitFor();
+  assert.equal(await p.locator('.thumb').count(), 1);
+  assert.doesNotMatch(await p.locator('#drawing').textContent(), /实物归还复查/);
+  await click('agentReview');
+  p = developer;
+  await p.reload();
+  await click('runtime');
+  await p.locator('dialog[open]').filter({ hasText: '请区分应归还日' }).waitFor();
+  await shot('inbox');
+  await p.locator('dialog[open] [data-act=fork]').click();
+  await field('version').fill('1.1.0');
+  await submit('intention');
+  await closed();
+  await click('runtime');
+  await click('takeFeedback');
+  await closed();
+  await click('fix');
+  await button('issue-dora').waitFor();
+  await shot('feedback');
+  await click('issue-map');
+  await closed();
+  await p.locator('.build-head').waitFor();
+  await shot('graph');
+  p = consumer;
+  await p.reload();
+  await p.getByText('已进入开发工作台', { exact: true }).waitFor();
+  assert.match(await p.locator('.proj').innerText(), /1.0.0/);
+  assert.deepEqual(errors, []);
+  console.log(
+    'OK release, portable bundle, user creation, chat, approval, evidence, coverage, stale report, recheck, restore, feedback, fork and graph',
+  );
+}
+main()
+  .catch(async (e) => {
+    if (p) {
+      console.log(
+        (await p.locator('body').innerText()).slice(0, 300),
+        (await p.locator('body').innerText()).slice(-220),
+      );
+      await shot('failed');
+    }
+    console.log(errors);
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    if (browser) await browser.close();
+    server.stdin.end('\n');
+  });

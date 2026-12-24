@@ -20,21 +20,15 @@ from pptx import Presentation
 from examples import power_cable
 from examples.delivery import FIXTURE, run
 from kowiki import delivery, learning, registry
+from kowiki.adaptive import assistant
+from kowiki.agent.artifacts import fidelity
 from kowiki.decisions import Book
+from kowiki.quality import rubric, visual
 from kowiki.sources import Sources
-from kowiki.studio import (
-    assistant,
-    deck,
-    fidelity,
-    files,
-    model,
-    projects,
-    rubric,
-    server,
-    service,
-    visual,
-)
-from kowiki.studio.store import Actor, Conflict, Forbidden, Store, encode
+from kowiki.studio import server
+from kowiki.tests.studio_accounts import account, session
+from kowiki.workspace import deck, files, model, projects, service
+from kowiki.workspace.store import Actor, Conflict, Forbidden, Store, encode
 
 
 class Workspace(unittest.TestCase):
@@ -44,9 +38,9 @@ class Workspace(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.db = Store(self.root / "work")
         self.pid = "demo"
-        self.user = Actor("designer", "author", (self.pid,))
-        self.expert = Actor("engineer", "expert", (self.pid,))
-        self.reviewer = Actor("office", "reviewer", (self.pid,))
+        self.user = Actor("designer", "user", (self.pid,))
+        self.expert = Actor("engineer", "developer", (self.pid,))
+        self.reviewer = Actor("office", "developer", (self.pid,))
         self.reader = Actor("reader", "viewer", (self.pid,))
 
     def make(self, kind="stock", demo=True):
@@ -83,7 +77,7 @@ class Workspace(unittest.TestCase):
 
 class TestProject(Workspace):
     def test_judgement_and_managed_record_are_distinct_after_reopen(self):
-        from kowiki.studio import confirmation
+        from kowiki.workspace import confirmation
 
         s = self.make()
         saved = self.db.get(self.pid)
@@ -108,7 +102,7 @@ class TestProject(Workspace):
         self.assertEqual(model.separate_decisions(legacy), saved)
 
     def test_same_named_logic_and_calculation_never_share_receipts_or_edits(self):
-        from kowiki.studio.builder.graph import _item_ids
+        from kowiki.builder.graph import _item_ids
 
         s = self.make()
         name, target = "inventory.variance", "inventory.Recount"
@@ -166,7 +160,7 @@ class TestProject(Workspace):
         self.assertFalse(list(model.function_citations({"methods": [name + "@1.3.2"]})))
 
     def test_function_proposals_keep_execution_separate_from_reviewed_text(self):
-        from kowiki.studio.builder import definitions
+        from kowiki.builder import definitions
 
         draft = {"items": {"item": {"key": "inventory.Recount", "kind": "decision"}}}
         data = {
@@ -191,7 +185,7 @@ class TestProject(Workspace):
             definitions.proposed(draft, dict(data, functionKind="unknown"))
 
     def test_renaming_object_types_keeps_property_diffs(self):
-        from kowiki.studio import versions
+        from kowiki.workspace import versions
 
         old = {"objects": {"Batch": {"label": "批次", "properties": {}}}}
         new = deepcopy(old)
@@ -218,7 +212,7 @@ class TestProject(Workspace):
         s["questions"]["business.choice"] = {"object": oid, "question": "如何交付？"}
         s["records"]["answer1"] = {"object": oid, "kind": "fact", "question": "business.choice"}
         before = deepcopy(s["modules"])
-        from kowiki.studio import interviews
+        from kowiki.workspace import interviews
 
         with self.assertRaisesRegex(ValueError, "决策事项"):
             interviews.start(self.db, s, {"object": oid}, self.expert)
@@ -516,13 +510,90 @@ class TestServer(Workspace):
         c.close()
         return resp.status, raw
 
+    def test_legacy_roles_require_explicit_reissue_and_retain_chosen_scope(self):
+        from secrets import token_urlsafe
+
+        from kowiki import sdk
+        from kowiki.workspace import ROLES
+
+        self.assertEqual(ROLES, {"developer": "开发者", "user": "用户"})
+        self.assertEqual(sdk.ROLE_IDS, frozenset(ROLES))
+        scope = ("team-test", self.pid, "created-project")
+        for old in ("author", "viewer", "expert", "reviewer", "publisher"):
+            with self.subTest(old=old):
+                password = token_urlsafe(24)
+                with self.assertRaises(ValueError):
+                    self.db.set_password("existing", password, old, scope)
+                previous = session(self.db, "existing", "user", scope)
+                with self.db.connection(write=True) as conn:
+                    conn.execute("UPDATE users SET role=? WHERE name='existing'", (old,))
+                with self.assertRaises(Forbidden):
+                    self.db.session_actor(previous)
+                with self.assertRaises(ValueError):
+                    self.db.set_password("existing", password, "developer", ("*",), keep_projects=True)
+                self.db.set_password("existing", password, "developer", keep_projects=True)
+                fresh = self.db.sign_in("existing", password)
+                self.assertEqual(self.db.session_actor(fresh), Actor("existing", "developer", scope))
+                with self.assertRaises(Forbidden):
+                    self.db.session_actor(previous)
+        with self.assertRaises(ValueError):
+            self.db.set_password("unknown", token_urlsafe(24), "user", keep_projects=True)
+
+    def test_failed_password_change_preserves_session_and_project_grant(self):
+        user = account(self.db, "member", "user", [self.pid])
+        old = self.db.sign_in("member", user["password"])
+        with self.assertRaises(ValueError):
+            self.db.set_password("member", "", "developer", keep_projects=True)
+        actor = Actor("member", "user", (self.pid,))
+        self.assertEqual(self.db.session_actor(old), actor)
+        renewed = self.db.sign_in("member", user["password"])
+        self.assertEqual(self.db.session_actor(renewed), actor)
+
+    def test_demo_switch_cannot_promote_authenticated_user(self):
+        self.make(demo=True)
+        self.http = self.serve(demo=True)
+        cookie = session(self.db, "member", "user", [self.pid])
+        headers = {"Cookie": "ko_studio=" + cookie, "X-Demo-Role": "developer"}
+        status, raw = self.request("/api/demo/state", headers=headers)
+        self.assertEqual(status, 200)
+        state = json.loads(raw)
+        self.assertEqual(state["role"], "user")
+        self.assertFalse(state["checks"] or state["reports"] or state["conversations"])
+        self.assertNotIn("knowledge", state)
+        for what in (
+            "knowledgeHtml",
+            "interview",
+            "method",
+            "report",
+            "reportHtml",
+            "rubric",
+            "probes",
+            "scenes",
+            "locations",
+        ):
+            with self.subTest(download=what):
+                self.assertEqual(self.request("/api/demo/file?what=" + what, headers=headers)[0], 403)
+        for op, payload in (
+            ("assess", {}),
+            ("op", {"kind": "interview", "op": "start", "object": "inventory.Recount"}),
+            ("op", {"kind": "definitionReview", "role": "developer"}),
+            ("op", {"kind": "knowledge"}),
+            ("op", {"kind": "upload", "role": "gold"}),
+            ("op", {"kind": "reviewImpact"}),
+            ("op", {"kind": "adoptResult"}),
+        ):
+            with self.subTest(payload=payload):
+                status, _ = self.request("/api/demo/" + op, "POST", {"rev": 1, **payload}, headers)
+                self.assertEqual(status, 403)
+        self.assertEqual(self.db.get(self.pid)["rev"], 1)
+
     def test_project_acl_login_rotation_and_browser_boundary(self):
         self.make("generic", False)
         self.http = self.serve()
-        token = self.db.grant("member", "author", [self.pid])
-        hdr = {"Authorization": "Bearer " + token}
+        cookie = session(self.db, "member", "user", [self.pid])
+        hdr = {"Cookie": "ko_studio=" + cookie}
         self.assertEqual(self.request("/")[0], 200)
-        self.assertEqual(self.request("/api/info")[0], 403)
+        self.assertEqual(self.request("/api/info")[0], 401)
         self.assertEqual(self.request("/api/info", headers=hdr)[0], 200)
         self.assertEqual(self.request("/api/demo/state", headers=hdr)[0], 200)
         self.assertEqual(
@@ -534,8 +605,8 @@ class TestServer(Workspace):
         self.assertEqual(self.request("/api/demo/op", "POST", {"rev": 1, "kind": "generate"}, hdr)[0], 200)
         self.assertEqual(self.request("/api/demo/op", "POST", {"rev": 1, "kind": "generate"}, hdr)[0], 409)
         self.assertEqual(self.request("/api/demo/op", "POST", {"rev": 2, "kind": "shell"}, hdr)[0], 400)
-        self.db.grant("member", "author", [self.pid])
-        self.assertEqual(self.request("/api/info", headers=hdr)[0], 403)
+        account(self.db, "member", "user", [self.pid])
+        self.assertEqual(self.request("/api/info", headers=hdr)[0], 401)
 
     def test_demo_does_not_expose_private_project(self):
         self.make("generic", False)
@@ -544,11 +615,11 @@ class TestServer(Workspace):
         status, data = self.request("/api/info")
         self.assertEqual(status, 200)
         self.assertEqual([p["project"] for p in json.loads(data)["projects"]], ["example"])
-        self.assertEqual(self.request("/api/demo/state", headers={"X-Demo-Role": "reviewer"})[0], 403)
+        self.assertEqual(self.request("/api/demo/state", headers={"X-Demo-Role": "developer"})[0], 403)
         self.assertEqual(self.request("/api/example/assess", "POST", {"rev": 1})[0], 403)
         self.assertEqual(
             self.request(
-                "/api/example/assess", "POST", {"rev": 1, "render": True}, {"X-Demo-Role": "reviewer"}
+                "/api/example/assess", "POST", {"rev": 1, "render": True}, {"X-Demo-Role": "developer"}
             )[0],
             400,
         )
@@ -560,7 +631,7 @@ class TestServer(Workspace):
 
 class TestScopeAndAcceptance(Workspace):
     def test_reuse_second_application(self):
-        from kowiki.studio import scenarios
+        from kowiki.workspace import scenarios
 
         sample = Path(__file__).resolve().parents[2] / "examples" / "studio-stock"
         self.make("stock", False)
@@ -585,6 +656,37 @@ class TestScopeAndAcceptance(Workspace):
 
 
 class TestFlash(Workspace):
+    def test_default_chat_does_not_grant_model_access(self):
+        import os
+        from unittest.mock import patch
+
+        project = self.make(demo=False)
+        env = {"KOWIKI_MODEL_PROVIDER": "dsh", "KOWIKI_DSH_PROJECTS": self.pid}
+
+        def view(who=self.user):
+            return service.state(self.db, project, who)
+
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(assistant.dsh, "available", return_value=True),
+            patch.object(assistant.dsh, "run") as invoke,
+        ):
+            self.assertFalse(view()["preferDshChat"])
+            os.environ["KOWIKI_DSH_DEFAULT"] = "1"
+            self.assertTrue(view()["preferDshChat"])
+            self.assertTrue(view(self.reviewer)["preferDshChat"])
+            self.assertTrue(view(self.expert)["preferDshChat"])
+            with self.assertRaises(Forbidden):
+                view(self.reader)
+            self.assertEqual(view()["modelName"], "deepseek-flash")
+            os.environ["KOWIKI_DSH_PROJECTS"] = "other"
+            self.assertFalse(view()["preferDshChat"])
+            self.assertFalse(view()["model"])
+            os.environ["KOWIKI_DSH_PROJECTS"] = self.pid
+            project["demo"] = True
+            self.assertFalse(view()["preferDshChat"])
+            invoke.assert_not_called()
+
     def test_imported_technical_table_preserves_units_and_ids(self):
         box = {"kind": "text", "size": 20, "w": 235, "h": 165, "keepWords": True}
         for value, token in (
@@ -600,7 +702,7 @@ class TestFlash(Workspace):
         self.assertTrue(deck.wrap("A" * 80, {**box, "w": 10, "h": 20})[2])
 
     def test_dsh_harness_guards(self):
-        from kowiki.studio import dsh
+        from kowiki.agent import dsh
 
         config = dsh.PATCH.read_text()
         dsh._check(config)
@@ -630,9 +732,27 @@ class TestFlash(Workspace):
             with self.assertRaises(ValueError):
                 dsh._events(bad)
 
+    def test_interview_options_are_shared_and_do_not_confirm_a_guess(self):
+        from kowiki.workspace import interviews
+
+        self.make()
+        draft = self.invoke("start", object="inventory.Recount")["conversations"][0]
+        form = draft["responseOptions"]["D"]
+        self.assertEqual(form["choices"]["ok"], {"label": "确认草稿", "copy": True})
+        self.assertTrue(form["choices"]["fixed"]["note"])
+        self.assertEqual(draft["verdicts"], {})
+        self.assertNotIn("responseOptions", self.s["conversations"][0])
+        self.assertEqual(list(interviews.response_options("R", {"text": ""})["choices"]), ["added"])
+        for seed in ({"text": "部分", "clipped": True}, {"text": "长" * 301}):
+            self.assertNotIn("ok", interviews.response_options("D", seed)["choices"])
+        with self.assertRaisesRegex(ValueError, "请保留原文"):
+            self.invoke("answer", id=draft["id"], step="D", answer="另一种说法", verdict="ok")
+        with self.assertRaisesRegex(ValueError, "理由"):
+            self.invoke("answer", id=draft["id"], step="D", answer="另一种说法", verdict="fixed")
+
     def test_interview_action_heading_preserves_previously_submitted_text(self):
         from kowiki.sources import fingerprint
-        from kowiki.studio import interviews
+        from kowiki.workspace import interviews
 
         self.make()
         tid = self.invoke("start", object="inventory.Recount")["conversations"][0]["id"]
@@ -650,10 +770,40 @@ class TestFlash(Workspace):
                     # The complete signed-off document also contains a revision of the original card.
                     draft["card"], draft["proposal"] = interviews._proposal(draft, legacy=True)
                     draft["digest"] = fingerprint([draft["proposal"], draft["base"]])
-                review = dict(op="approve", id=tid, digest=draft["digest"], checked=True, comment="已核对")
+                review = {
+                    "op": "approve",
+                    "id": tid,
+                    "digest": draft["digest"],
+                    "checked": True,
+                    "comment": "已核对",
+                }
                 interviews.update(self.db, workspace, review, self.reviewer)
                 self.assertIn(heading, workspace["releases"][-1]["method"]["body"])
                 self.assertEqual(draft["digest"], review["digest"])
+
+    def test_single_developer_can_review_verified_interview(self):
+        self.make(demo=False)
+        tid = self.invoke("start", object="inventory.Recount")["conversations"][0]["id"]
+        answers = {"D": "是否暂缓？", "O": "来源与范围", "R": "检查差异", "A": "保留待定"}
+        for key, answer in answers.items():
+            self.invoke("answer", id=tid, step=key, answer=answer)
+        self.invoke("submit", id=tid, confirmed=answers, accept="复核差异及处理依据")
+        digest = self.s["conversations"][0]["digest"]
+        approval = {"id": tid, "digest": digest, "checked": True, "comment": "人工核实"}
+        for op in ("approve", "return", "activate"):
+            with self.assertRaises(Forbidden):
+                self.invoke(op, self.user, **approval)
+        with self.assertRaises(ValueError):
+            self.invoke("approve", **{**approval, "checked": False})
+        with self.assertRaises(ValueError):
+            self.invoke("approve", **{**approval, "digest": "obsolete"})
+        self.invoke("approve", **approval)
+        self.invoke("activate", id=tid)
+        result = self.s["conversations"][0]
+        self.assertEqual(result["status"], "active")
+        self.assertEqual(result["reviewer"], self.expert.name)
+        self.assertEqual(result["author"], self.expert.name)
+        self.assertEqual(len(self.s["releases"]), 1)
 
     def test_simulated_private_interview_cannot_become_a_release(self):
         self.make(demo=False)

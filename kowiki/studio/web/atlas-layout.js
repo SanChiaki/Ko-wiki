@@ -44,39 +44,47 @@ export function objectBands(graph, tasks, placements = new Map()) {
   return bands;
 }
 
-export function layerLayout(bands, ids, folded, width, height, decision, plain = false) {
+// Grow the virtual drawing in both dimensions. The SVG fits it to the
+// viewport at 100%, so no object needs a placeholder, even on a small canvas.
+function grid(count, width, height, decision, left) {
+  const aspect = Math.max(1, (width - left - 18) / Math.max(220, height - (decision ? 84 : 0)));
+  const ideal = Math.round(Math.sqrt(count * aspect * 0.6));
+  const columns = Math.max(1, Math.min(count, Math.max(2, ideal)));
+  return { columns, width: Math.max(width, left + 18 + columns * 158) };
+}
+
+export function layerLayout(bands, ids, width, height, decision, plain = false) {
   const left = plain ? 18 : width < 670 ? 84 : 108,
-    right = 18,
+    right = 18;
+  const plan = grid(ids.length, width, height, decision, left);
+  width = plan.width;
+  const columns = plan.columns,
     gutter = width - left - right;
-  const chosen = new Set(ids),
-    columns = Math.max(2, Math.min(5, Math.floor(gutter / 155)));
+  const chosen = new Set(ids);
   const compact = height < (decision ? 536 : 480);
-  const stride = compact ? 58 : 78;
+  const stride = compact ? 78 : 92;
   const rows = bands
     .map((b) => ({ ...b, ids: b.ids.filter((id) => chosen.has(id)) }))
     .filter((b) => b.ids.length);
-  // A band can grow vertically instead of scaling all labels to fit.
   let before = 0;
   for (const band of rows) {
-    band.closed = folded.includes(band.index);
     band.columns = Math.min(columns, band.ids.length);
-    band.h = band.closed ? 42 : Math.ceil(band.ids.length / columns) * stride;
+    band.h = Math.ceil(band.ids.length / columns) * stride;
     if (band.index < 2) before++;
   }
   const slots = [...rows];
   const lens = decision ? { lens: true, h: 54 } : null;
   if (lens) slots.splice(before, 0, lens);
   const used = slots.reduce((n, b) => n + b.h, 0);
-  const pad = compact ? 14 : 24;
+  const pad = 44;
   const gap = Math.max(
-    compact ? (lens ? 19 : 27) : lens ? 28 : 39,
+    plain ? 5 : compact ? 20 : 28,
     Math.min(98, (height - used - pad) / Math.max(1, slots.length - 1))
   );
   const extent = used + Math.max(0, slots.length - 1) * gap;
   height = Math.max(height, extent + pad);
   const positions = new Map(),
-    boxes = [],
-    collapsed = new Map();
+    boxes = [];
   let y = (height - extent) / 2;
   for (const [row, b] of slots.entries()) {
     b.y = Math.round(y + b.h / 2);
@@ -85,20 +93,6 @@ export function layerLayout(bands, ids, folded, width, height, decision, plain =
     if (b.lens) {
       Object.assign(b, { x: left + gutter / 2, w: gutter - 12 });
       boxes.push(b);
-      continue;
-    }
-    if (b.closed) {
-      const p = {
-        x: left + gutter / 2,
-        y: b.y,
-        w: Math.min(390, gutter - 22),
-        h: 36,
-        band: b.index,
-        closed: true,
-      };
-      boxes.push(p);
-      collapsed.set(b.index, p);
-      for (const k of b.ids) positions.set(k, p);
       continue;
     }
     b.ids.forEach((k, i) => {
@@ -118,65 +112,66 @@ export function layerLayout(bands, ids, folded, width, height, decision, plain =
       boxes.push(p);
     });
   }
-  return { positions, rows, boxes, collapsed, width, height, left, right, lens };
+  // Sorting once lets every long connector find the union of blocked
+  // horizontal intervals, including partially overlapping rows and the lens.
+  boxes.sort((a, b) => a.x - a.w / 2 - (b.x - b.w / 2));
+  return { positions, rows, boxes, width, height, lens };
 }
 
 // A label-free grid is an alternative to assigning business roles. Only the
 // topology influences placement. Nearby slots keep directly connected cards
 // close, with the current decision's inputs and effects beside its band.
 export function relationLayout(ids, edges, width, height, task) {
-  const columns = Math.min(
-    5,
-    Math.max(2, Math.round(Math.sqrt(ids.length)), Math.ceil(ids.length / 4)),
-    Math.max(2, Math.floor((width - 36) / 155))
-  );
+  const { columns } = grid(ids.length, width, height, !!task, 18);
   const n = Math.ceil(ids.length / columns);
   const cut = Math.ceil(n / 2);
   const bands = Array.from({ length: n }, (_, i) => ({
     index: i - cut + 2,
     ids: ids.slice(i * columns, (i + 1) * columns),
   }));
-  const model = layerLayout(bands, ids, [], width, height, !!task, true);
+  const model = layerLayout(bands, ids, width, height, !!task, true);
   const pos = model.positions;
-  const pairs = edges.map(([, l]) => [l.from, l.to]).filter(([a, b]) => pos.has(a) && pos.has(b));
+  const peers = new Map(ids.map((k) => [k, new Set()]));
+  for (const [, { from, to }] of edges) {
+    if (from === to || !pos.has(from) || !pos.has(to)) continue;
+    peers.get(from).add(to);
+    peers.get(to).add(from);
+  }
   const reads = new Set(task?.reads),
     writes = new Set(task?.writes);
-  const score = () => {
-    let cost = 0;
-    for (const [a, b] of pairs) {
-      const p = pos.get(a),
-        q = pos.get(b);
-      cost += ((p.x - q.x) / width) ** 2 + ((p.y - q.y) / model.height) ** 2;
+  // A swap changes only the incident links. A link between the two swapped
+  // cards has constant length. Avoid rescoring the entire graph per swap.
+  function cost(id, p, other) {
+    let score = 0;
+    for (const k of peers.get(id)) {
+      if (k === other) continue;
+      const q = pos.get(k);
+      score += ((p.x - q.x) / model.width) ** 2 + ((p.y - q.y) / model.height) ** 2;
     }
-    if (task)
-      for (const [id, p] of pos) {
-        const y = (p.y - model.lens.y) / model.height;
-        if (reads.has(id)) cost += Math.abs(y) * 3 + (y > 0 ? 1 : 0);
-        if (writes.has(id)) cost += Math.abs(y) * 3 + (y < 0 ? 1 : 0);
-      }
-    return cost;
-  };
-  // Local search is bounded by the same 18-object/9-group display limits as
-  // the layered view; it never runs over the entire definition catalogue.
-  const swap = (a, b) => {
-    const p = pos.get(a);
-    pos.set(a, pos.get(b));
-    pos.set(b, p);
-  };
-  let best = score();
-  for (let round = 0; round < 5; round++) {
+    if (task) {
+      const y = (p.y - model.lens.y) / model.height;
+      if (reads.has(id)) score += Math.abs(y) * 3 + (y > 0 ? 1 : 0);
+      if (writes.has(id)) score += Math.abs(y) * 3 + (y < 0 ? 1 : 0);
+    }
+    return score;
+  }
+  // Try nearby as well as distant slots on large maps. This bounds the
+  // placement work per link independently of the size of the catalogue.
+  for (let round = 0; round < 4; round++) {
     let improvement = false;
-    for (let i = 0; i < ids.length; i++)
-      for (let j = i + 1; j < ids.length; j++) {
-        const a = ids[i],
-          b = ids[j];
-        swap(a, b);
-        const value = score();
-        if (value + 0.0001 < best) {
-          best = value;
-          improvement = true;
-        } else swap(a, b);
+    const step = Math.max(1, Math.ceil(ids.length / 80));
+    for (let i = 0; i < ids.length; i++) {
+      const a = ids[i];
+      for (let j = i + 1; j < ids.length; j += j < i + 8 ? 1 : step) {
+        const b = ids[j],
+          p = pos.get(a),
+          q = pos.get(b);
+        if (cost(a, q, b) + cost(b, p, a) + 0.00001 >= cost(a, p, b) + cost(b, q, a)) continue;
+        pos.set(a, q);
+        pos.set(b, p);
+        improvement = true;
       }
+    }
     if (!improvement) break;
   }
   for (const p of pos.values()) p.band = 0;
@@ -187,40 +182,45 @@ const bound = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 // Each path ends on the card outline. Use the margins for long paths only
 // when a direct curve would cross another card.
 export function cardPath(a, b, sweep, model) {
-  const { boxes, width, left } = model;
+  const { boxes } = model;
   const shift = bound(sweep * 0.28, -15, 15);
-  if (a === b) return `M${a.x - 16} ${a.y - a.h / 2}c-24 -24 56 -24 32 0`;
-  let sign = Math.sign(b.y - a.y);
+  if (a === b) return `M${a.x - 16 + shift} ${a.y - a.h / 2}c-24 -24 56 -24 32 0`;
+  const sign = Math.sign(b.y - a.y);
   if (!sign) {
-    const dir = Math.sign(b.x - a.x),
-      pad = dir * shift;
+    const dir = Math.sign(b.x - a.x);
     const x = a.x + (dir * a.w) / 2,
       tx = b.x - dir * (b.w / 2 + 2);
     const between = boxes.some((p) => p.y === a.y && (p.x - a.x) * dir > 0 && (b.x - p.x) * dir > 0);
-    if (!between) return `M${x} ${a.y + pad}H${tx}`;
+    if (!between) return `M${x} ${a.y + shift}H${tx}`;
     const y = a.y - a.h / 2,
-      y2 = y - 18 - pad * 0.5;
+      y2 = y - 18 - shift * 0.5;
     return `M${a.x + dir * 24} ${y}Q${a.x + dir * 24} ${y2} ${a.x + dir * 45} ${y2}H${b.x - dir * 45}Q${b.x - dir * 24} ${y2} ${b.x - dir * 24} ${y - 2}`;
   }
   const other = (p, q) => bound(q.x - p.x, -p.w / 2 + 16, p.w / 2 - 16);
-  const anchor = (p, q) =>
-    p.x + (p.lens || p.closed ? other(p, q) : bound((q.x - p.x) * 0.055, -22, 22)) + sign * shift;
+  const anchor = (p, q) => p.x + (p.lens ? other(p, q) : bound((q.x - p.x) * 0.055, -22, 22)) + shift;
   const x = anchor(a, b),
     tx = anchor(b, a),
     y = a.y + (sign * a.h) / 2,
     ty = b.y - sign * (b.h / 2 + 2),
     mid = (y + ty) / 2;
-  const crossed = boxes.filter((p) => p !== a && p !== b && (p.y - y) * sign > 0 && (ty - p.y) * sign > 0);
-  if (!crossed.length) return `M${x} ${y}C${x} ${mid} ${tx} ${mid} ${tx} ${ty}`;
-  // Find a free vertical corridor, including between cards.
+  // Subtract occupied horizontal intervals from the free corridors. Scan
+  // each intervening card once instead of trying every pixel of a wide map.
   const preferred = (x + tx) / 2;
-  let lane = left - 6,
-    dist = Infinity;
-  for (let px = left - 6; px < width - 5; px += 6) {
-    if (Math.abs(px - preferred) >= dist || crossed.some((p) => Math.abs(px - p.x) < p.w / 2 + 8)) continue;
-    lane = px;
-    dist = Math.abs(px - preferred);
+  let low = Infinity,
+    high = -Infinity;
+  for (const p of boxes) {
+    if (p === a || p === b || (p.y - y) * sign <= 0 || (ty - p.y) * sign <= 0) continue;
+    const l = p.x - p.w / 2 - 8,
+      r = p.x + p.w / 2 + 8;
+    if (l > high) {
+      if (high >= preferred) break;
+      low = l;
+    }
+    high = Math.max(high, r);
   }
-  const gap = sign * 19;
+  if (high === -Infinity) return `M${x} ${y}C${x} ${mid} ${tx} ${mid} ${tx} ${ty}`;
+  const lane =
+    preferred <= low || preferred >= high ? preferred : preferred - low <= high - preferred ? low : high;
+  const gap = sign * 15;
   return `M${x} ${y}C${x} ${y + gap} ${lane} ${y + gap} ${lane} ${y + 2 * gap}V${ty - 2 * gap}C${lane} ${ty - gap} ${tx} ${ty - gap} ${tx} ${ty}`;
 }

@@ -18,7 +18,7 @@ import {
 } from './ui.js';
 
 const paths = {
-  author: {
+  user: {
     label: '使用 Agent',
     goal: '从项目输入到一份可复核的交付件',
     icon: 'layout',
@@ -43,33 +43,33 @@ const paths = {
         '追溯要素',
       ],
       [
-        '提交审核',
-        '导出工作稿和证据清单，交给审核人独立验收。根据扣分原因修订后重测。',
+        '导出与反馈',
+        '导出工作稿和证据清单。在项目对话里反馈问题、说明修订要求，便于获授权的开发者复查。',
         'exports',
         '导出工作稿',
       ],
     ],
   },
-  expert: {
+  developer: {
     label: '开发 Agent',
-    goal: '从历史案例到可复用的函数定义',
+    goal: '从历史案例到验证和发布',
     icon: 'graph',
     steps: [
       [
         '准备候选',
-        '在受控环境导入历史输入和交付件，留出验收案例。将学习候选导入工作区，逐份核对证据。',
+        '在工作台的作业区导入通用资料和历史项目，留出独立验收案例。逐份核对学习依据。',
         'knowledge',
         '查阅知识',
       ],
       [
         '核对本体',
-        '从业务问题回看对象、链接、函数和动作，核对决策的输入、判断依据与影响。',
+        '选择一项决策，先核对动作和影响。有疑问时展开决策说明与关联。',
         'graph',
         '查看图谱',
       ],
       [
         '记录确认意见',
-        '用专家身份记录核对结果。有疑点时注明对象、冲突和缺失信息，先补证。',
+        '记录核对结果。有疑点时注明对象、冲突和缺失信息，先补证。',
         'agent',
         '核对定义',
       ],
@@ -80,39 +80,8 @@ const paths = {
         '打开访谈',
       ],
       [
-        '提交独立评审',
-        '请另一位审核人选择函数版本。项目采用后重新核对定义，在留出案例上回放。',
-        'agent',
-        '检查选版',
-      ],
-    ],
-  },
-  reviewer: {
-    label: '独立审核',
-    goal: '分别验证函数逻辑与最终交付',
-    icon: 'score',
-    steps: [
-      [
-        '复核候选与依据',
-        '查看专家意见、定义范围和未决问题。候选本体需经过独立回放及发布流程。',
-        'agent',
-        '查阅确认',
-      ],
-      [
-        '审核访谈',
-        '核对依据、反例和脱敏状态。退回补充或发布函数定义。不可审批自己提交的访谈。',
-        'dora',
-        '查看提案',
-      ],
-      [
-        '明确采用版本',
-        '发布和项目采用分开进行。采用后重生成工作稿，重新检查旧项目适用范围。',
-        'work',
-        '查看工作稿',
-      ],
-      [
-        '验收并回传',
-        '导入独立对照，分别检查交付件和本体。将要素问题交给使用者，将定义和判断问题交给开发者。',
+        '验证与发布',
+        '使用留出资料分别验证交付件与本体。签认后在工作台固定版本、审核并发布。开发者可以独立完成，也可与同事协作。',
         'report',
         '双轨评测',
       ],
@@ -122,7 +91,7 @@ const paths = {
 
 function journey(tab) {
   const role = U.s.role;
-  const key = Object.hasOwn(paths, tab) ? tab : role in paths ? role : 'author';
+  const key = Object.hasOwn(paths, tab) ? tab : role in paths ? role : 'user';
   const path = paths[key];
   modal(
     '使用指南',
@@ -134,21 +103,22 @@ function journey(tab) {
       )
       .join('')}</nav>
     <header><h3>${path.goal}</h3>${pill('当前身份 · ' + roleNames[role], 'blue')}</header>
+    ${role === 'developer' && key === 'developer' && U.info.builder ? '<a class="btn primary" href="/builder.html">打开 Agent 中心</a>' : ''}
     <ol>${path.steps
       .map(
         ([name, text, route, action], i) =>
           `<li><span>${String(i + 1).padStart(2, '0')}</span><div><b>${name}</b><p>${text}</p></div>
-      ${btn('journeyGo', action, 'next', 'slim link', route)}</li>`
+      ${role === 'user' && ['report', 'dora'].includes(route) ? pill('开发者可用') : btn('journeyGo', action, 'next', 'slim link', route)}</li>`
       )
       .join('')}</ol>
     ${
-      role === key
+      role === key || role === 'developer'
         ? tip(
             U.s.demo
               ? '当前是合成演练。流程可体验，记录不作为正式发布或客户验收。'
               : '流程使用个人工作区权限，重要操作保留记录。'
           )
-        : `<div class="journey-role"><span>${esc(path.label)}通常使用“${esc(roleNames[key])}”身份。查看指南不会更改权限。</span>${U.info.demoUser ? btn('switch', '切换演示身份', 'swap', 'slim', key) : btn('account', '查看账户', 'user', 'slim')}</div>`
+        : `<div class="journey-role"><span>${esc(path.label)}通常使用“${esc(roleNames[key])}”身份。查看指南不会更改权限。</span>${U.info.demoUser ? btn('switch', '切换演示身份', 'swap', 'slim', key) : btn('account', '查看账号', 'user', 'slim')}</div>`
     }
     </section>`,
     'wide'
@@ -160,7 +130,7 @@ const badge = (key) => pill(labels[key], key === 'confirmed' ? 'green' : key ===
 export function reviewCard() {
   const review = U.s.definitionReview;
   if (!review) return '';
-  const can = U.s.role === 'expert';
+  const can = U.s.role === 'developer';
   return `<section class="card definition-review">
     <h2>${ic('check', 18)}本体确认 ${badge(review.status)}</h2>
     <p>${
@@ -169,7 +139,7 @@ export function reviewCard() {
         : '核对业务问题、结构与决策依据。确认只作用于当前项目。'
     }</p>
     <div class="pushrow"><small>${review.count} 条核对记录</small>
-    ${can || U.s.role === 'reviewer' ? btn('confirmDefinition', can ? '核对当前版本' : '查看记录', 'next', 'slim') : btn('pathTab', '了解流程', 'next', 'link slim', 'expert')}</div>
+    ${can ? btn('confirmDefinition', '核对当前版本', 'next', 'slim') : btn('pathTab', '了解流程', 'next', 'link slim', 'developer')}</div>
   </section>`;
 }
 function reviewDialog() {
@@ -183,7 +153,7 @@ function reviewDialog() {
     <p class="prose">${esc(row.note)}</p><small>版本摘要 ${esc(row.digest.slice(0, 12))} · 核对 ${row.items.length} 项</small></article>`
     )
     .join('');
-  const review = U.s.role === 'expert';
+  const review = U.s.role === 'developer';
   modal(
     '本体确认',
     `<div class="definition-content">
@@ -203,7 +173,7 @@ function reviewDialog() {
     </form>`
         : ''
     }
-    ${history ? '<h3>历次核对</h3>' + history : review ? '' : '<p>尚无核对记录。请开发者使用专家身份核对。</p>'}
+    ${history ? '<h3>历次核对</h3>' + history : review ? '' : '<p>尚无核对记录。请开发者核对。</p>'}
   </div>`
   );
 }

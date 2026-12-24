@@ -9,19 +9,13 @@ from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock, patch
 
-from kowiki.studio import (
-    applications,
-    assessment,
-    assistant,
-    model,
-    projects,
-    reports,
-    sdk,
-    service,
-    tooling,
-)
+from kowiki import sdk
+from kowiki.adaptive import assistant
+from kowiki.quality import assessment, reports
 from kowiki.studio.server import Server
-from kowiki.studio.store import Actor, Conflict, Forbidden, Store
+from kowiki.tests.studio_accounts import session
+from kowiki.workspace import applications, model, projects, service, tooling
+from kowiki.workspace.store import Actor, Conflict, Forbidden, Store
 
 BINDING = "order.double@2.1.0"
 
@@ -88,9 +82,9 @@ class Extensions(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.store = Store(Path(temp.name))
-        self.actor = Actor("member", "author", ("lot",))
-        self.expert = Actor("expert", "expert", ("lot",))
-        self.reviewer = Actor("reviewer", "reviewer", ("lot",))
+        self.actor = Actor("member", "user", ("lot",))
+        self.expert = Actor("expert", "developer", ("lot",))
+        self.reviewer = Actor("reviewer", "developer", ("lot",))
         self.app = contract()
         self.apps = sdk.Registry(self.app, examples=False)
         self.active = self.apps.activate()
@@ -138,7 +132,7 @@ class Extensions(unittest.TestCase):
             self.addCleanup(srv.server_close)
             self.addCleanup(t.join, 1)
             self.addCleanup(srv.shutdown)
-        token = self.store.grant("member", "author", ["lot"])
+        cookie = session(self.store, "member", "user", ["lot"])
 
         def fetch(server, path, body=None):
             client = HTTPConnection("127.0.0.1", server.server_port, timeout=4)
@@ -149,7 +143,7 @@ class Extensions(unittest.TestCase):
                 headers={
                     "X-Ko-Studio": "1",
                     "Content-Type": "application/json",
-                    "Authorization": "Bearer " + token,
+                    "Cookie": "ko_studio=" + cookie,
                 },
             )
             res = client.getresponse()
@@ -171,7 +165,7 @@ class Extensions(unittest.TestCase):
         self.assertEqual(fetch(remote, "/api/lot/tool", self.body)[0], 200)
 
     def test_tool_preview_has_receipt_and_never_changes_the_work(self):
-        self.assertEqual(tooling.cards(self.s, self.expert), [])
+        self.assertEqual(tooling.cards(self.s, self.expert)[0]["capability"], BINDING)
         self.assertEqual(tooling.cards(self.s, self.actor)[0]["capability"], BINDING)
         result = tooling.preview(self.store, self.s, self.body, self.actor)
         self.assertEqual(result["value"], 14)
@@ -181,7 +175,7 @@ class Extensions(unittest.TestCase):
         self.assertIn("params_sha256", saved)
         self.assertEqual(self.store.get("lot"), self.s)
         with self.assertRaises(Forbidden):
-            tooling.receipt(self.store, "lot", result["receipt"], Actor("other", "author", ("lot",)))
+            tooling.receipt(self.store, "lot", result["receipt"], Actor("other", "user", ("lot",)))
 
     def test_tool_refuses_forged_scope_raw_values_and_mismatched_bindings(self):
         for body in (
@@ -189,14 +183,14 @@ class Extensions(unittest.TestCase):
             {"capability": "order.gate@2.1.0"},
             {"rev": False},
             {"target": "other"},
-            {"actor": "reviewer"},
+            {"actor": "developer"},
         ):
             with self.assertRaises(ValueError):
                 tooling.preview(self.store, self.s, {**self.body, **body}, self.actor)
         for actor in (
-            self.expert,
+            Actor("developer", "developer", ("foreign",)),
             Actor("reader", "viewer", ("lot",)),
-            Actor("member", "author", ("foreign",)),
+            Actor("member", "user", ("foreign",)),
         ):
             with self.assertRaises(Forbidden):
                 tooling.preview(self.store, self.s, self.body, actor)
@@ -287,7 +281,7 @@ class Extensions(unittest.TestCase):
         ):
             assessment.score(self.store, self.s)
 
-    def test_confirmation_is_expert_only_and_scoped_to_definitions(self):
+    def test_confirmation_is_developer_only_and_scoped_to_definitions(self):
         review = service.state(self.store, self.s, self.expert)["definitionReview"]
         request = {
             "kind": "definitionReview",

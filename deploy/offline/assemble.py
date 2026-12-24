@@ -74,6 +74,14 @@ def stage(runtime):
         shutil.copyfile(TREE / name, source / name)
     for name in ("kowiki", "docs"):
         shutil.copytree(TREE / name, source / name)
+    # The source copy includes the review contract, never developer caches,
+    # downloaded browsers, or Node modules. Serving a release needs none of these.
+    for name in (
+        "ci/boundaries.py", "ci/check.py", "ci/test_boundaries.py", "ci/web-boundaries.cjs",
+        "ci/package.json", "ci/package-lock.json",
+        ".github/CODEOWNERS", ".github/PULL_REQUEST_TEMPLATE.md",
+    ):
+        save(source / name, (TREE / name).read_bytes())
     # Fail closed on project assets accidentally tracked in a source directory.
     for library in ("kowiki", "docs", "examples"):
         for name, path in entries(TREE / library).items():

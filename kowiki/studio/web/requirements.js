@@ -1,11 +1,29 @@
 import { esc as e, pill, cut, btn } from './ui.js';
 
-export function pageUse(direct = [], via = [], onPage = null) {
+export function pageUse(direct = [], via = [], onPage = null, context = []) {
   const labels = (rows) => rows.map((n) => onPage?.(n) || 'P' + Number(n)).join(onPage ? ' ' : '、');
   const tail = via.length
     ? `<details><summary>沿判断依赖间接关联　${via.length} 页</summary>${labels(via)}</details>`
     : '';
-  return `<p>${direct.length ? '直接引用　' + labels(direct) : '未发现直接引用'}</p>${tail}`;
+  const shared = context.length
+    ? `<details><summary>仅关联共用说明　${context.length} 页</summary>${labels(context)}</details>`
+    : '';
+  return `<p>${direct.length ? '直接引用　' + labels(direct) : '未发现直接引用'}</p>${tail}${shared}`;
+}
+
+function exampleUse(rows, name) {
+  if (!rows) return '';
+  if (!rows.length) return '<p class="kw-risk">没有关联到具体个案。请检查输入资料与选例。</p>';
+  const gaps = rows.filter((r) => r.missingDecisions.length);
+  return `<details><summary>逐例核对判断引用 · ${rows.length} 例${gaps.length ? '，' + gaps.length + ' 例有缺口' : ''}</summary>
+    ${rows
+      .map((row) => {
+        const missing = row.missingDecisions.map((id) => name?.(id) || id).join('、');
+        return `<p${missing ? ' class="kw-risk"' : ''}>${e(row.entity)}　${e(row.pages.map((n) => 'P' + n).join('、'))}　${missing ? '未引用 ' + e(missing) : '未发现缺少的判断引用'}</p>`;
+      })
+      .join('')}
+    <p>只核对相同个案的直接和间接引用。引用齐全仍需核对具体结论。</p>
+  </details>`;
 }
 
 export function sourceReview(m, options = {}) {
@@ -25,9 +43,11 @@ export function sourceReview(m, options = {}) {
    <b>${e(v.result)}</b> · ${e(v.form)}
    ${v.acceptance ? `<p>验收时检查　${e(v.acceptance)}</p>` : ''}
    <p>${v.order?.length ? '按依赖顺序核对　' + e(v.order.map((x) => options.name?.(x) || x).join(' → ')) : '直接查证，无前置判断'}</p>
+   ${v.coverage?.plannedPages?.length ? '<p>编排位置　' + e(v.coverage.plannedPages.map((n) => 'P' + n).join('、')) + ' · 仍需核对实际内容</p>' : ''}
    ${v.coverage?.directPages ? pageUse(v.coverage.directPages, v.coverage.indirectPages, options.onPage) : v.coverage ? `<p>${v.coverage.pages.length ? '关联范围（含间接引用）　' + e(v.coverage.pages.map((n) => 'P' + n).join('、')) : '未找到判断引用'}</p>` : ''}
    ${v.coverage?.toolPages?.length ? '<p>已采用成果　' + e(v.coverage.toolPages.map((n) => 'P' + n).join('、')) + '</p>' : ''}
    ${v.coverage?.stalePages?.length ? '<p class="kw-risk">原前提已变化，请复查　' + e(v.coverage.stalePages.map((n) => 'P' + n).join('、')) + '</p>' : ''}
+   ${exampleUse(v.coverage?.examples, options.name)}
    ${v.coverage?.missingDecisions?.length ? '<p class="kw-risk">缺少判断引用　' + e(v.coverage.missingDecisions.map((k) => options.name?.(k) || k).join('、')) + '</p>' : ''}
    ${
      v.coverage?.counts
@@ -61,7 +81,7 @@ export function sourceReview(m, options = {}) {
        ) => `<article><strong>${e(v.label || v.property)}</strong> ${pill(flag(v), v.status === 'candidate' ? 'blue' : 'amber')}
     <p>${e(profile(v))}　${e(v.grain)}　${e(v.unit || '未注明单位')}${v.expectedUnit ? ' / 期望 ' + e(v.expectedUnit) : ''}</p>
     <small>${v.key ? '关联列 ' + e(v.key) + '　' + Number(v.identities) + ' 个标识　每个最多 ' + Number(v.maxRows) + ' 行' : '未建立关联键'}</small>
-    <p>${(v.examples || []).map((r) => e(r.address + '　' + cut(r.value, 58))).join('　·　')}</p></article>`
+    <p>${(v.examples || []).map((r) => e((r.location || r.address) + '　' + cut(r.value, 58))).join('　·　')}</p></article>`
      )
      .join('')}</details>`
       : ''
@@ -78,7 +98,62 @@ export function capabilityInfo(c) {
   <small>${e(c.capability)}　→　${e(c.returns)}　${e(c.unit)}</small></div>`;
 }
 
-export function caseReview(data, attempt = '') {
+function fieldReview(review) {
+  if (!review?.observed?.length) return '';
+  const where = (v) =>
+    v.role === 'missing'
+      ? '依据不足'
+      : v.table + '.' + v.column + ' · ' + (v.role === 'primary' ? '主分组' : '辅助条件');
+  const changes = review.changes.map(
+    (v) => `<p><b>${e(v.label)}</b>　${e(where(v.before))} → ${e(where(v.after))}</p>
+      <p>${e(v.after.reason)}</p><small>最初依据　${e(v.before.reason)}</small>`
+  );
+  const observations = review.observed.map(
+    (probe) =>
+      `<p><b>${e(probe.detail)} 同一标识下的明细行数</b></p>` +
+      probe.columns
+        .map(
+          (c) =>
+            `<p>${e(c.table + '.' + c.column)}　${e(c.label)}　<b>${Number(c.equal)} / ${Number(c.numeric)}</b> 个标识的数值与行数相同</p>`
+        )
+        .join('')
+  );
+  return `<details class="kw-binding-review"><summary>字段复核 · ${changes.length} 处调整 · ${review.warnings.length} 项待核</summary>
+   <p>选例前，Agent 结合原始表头和跨表记录复核了分组条件。调整仅用于本次选例，未改动原始资料或发布版本。</p>
+   ${changes.join('') || '<p>保留原有分组。</p>'}
+   ${review.warnings.map((w) => `<p>${pill('待核', 'amber')}　${e(w)}</p>`).join('')}
+   <details><summary>查看对照记录</summary><small>每对表按标识排序，最多对照 ${Number(review.sampleLimit)} 个共同标识。分母为可比的整数记录数。数值相同仍需确认字段含义与适用范围。</small>
+   ${observations.join('')}</details></details>`;
+}
+
+export function exampleUsage(rows, onPage) {
+  if (!rows?.length) return '';
+  const labels = { direct: '直接引用', via: '仅作依赖', context: '仅关联说明', unused: '本例未引用', withdrawn: '前提已变或已替换' };
+  const statuses = { unknown: '待补证', conditional: '有条件', outside: '不适用', fact: '有数据' };
+  const links = (pages) => pages.map((n) => onPage(n)).join(' ');
+  const actual = rows.filter((r) => r.pages.length).length;
+  const entry = ({ entity, pages, judgments }) => {
+    const group = (use) => judgments.filter((v) => v.usage === use);
+    const categories = Object.keys(labels).filter((key) => group(key).length);
+    const caption = categories.map((key) => labels[key] + ' ' + group(key).length).join(' · ');
+    const details = categories
+      .map((key) => {
+        const values = group(key)
+          .map((v) => `<p><span>${e(v.label)}　<small>${e(statuses[v.status] || '待核')}</small></span>
+          <span>${links(v.direct)}${v.via.length ? ' 依赖 ' + links(v.via) : ''}${v.usage === 'context' ? links(v.context) : ''}</span></p>`)
+          .join('');
+        return `<h4>${labels[key]} · ${group(key).length}</h4>${values}`;
+      })
+      .join('');
+    return `<article><div><b>${e(entity)}</b><span>${pages.length ? links(pages) : pill('未找到专题页', 'amber')}</span></div>
+      ${judgments.length ? `<details><summary>${caption}</summary>${details}</details>` : '<small>没有本例的独立判断记录</small>'}</article>`;
+  };
+  return `<details class="kw-case-pages"><summary>工作稿中的专题页 · ${actual} / ${rows.length} 个案例</summary>
+    <small>按大纲选中的标识核对当前工作稿。编号只在查询样本中出现不算专题页。直接引用看正文和图表，仅作依赖表示支撑其他判断。标题、概要和共用条件单独核对。</small>
+    ${rows.map(entry).join('')}</details>`;
+}
+
+export function caseReview(data, attempt = '', index = '') {
   const dist = data?.distribution;
   if (!dist) return '';
   const primary = dist.columns.filter((c) => c.primary);
@@ -87,10 +162,12 @@ export function caseReview(data, attempt = '') {
   const line = (c) => `<div class="kw-rate"><b>${e(c.label)} <small>${e(c.table + '.' + c.column)}</small></b>
   <progress max="${n || 1}" value="${Number(c.present)}"></progress>
   <span title="当前输入中有可用观测的标识">${c.present} / ${n} · ${pct(c.present)}</span>
-  <small>${e([c.onlyMissing ? '另有 ' + c.onlyMissing + ' 个标识只缺这一项' : '', c.otherOnly ? c.otherOnly + ' 个仅同名对照列有值' : '', c.disputed ? c.disputed + ' 个同名列读数不一致' : '', '入稿值覆盖 ' + c.picked + ' / ' + c.distinct].filter(Boolean).join('　'))}</small></div>`;
+  <small>${e([c.onlyMissing ? '另有 ' + c.onlyMissing + ' 个标识只缺这一项' : '', c.otherOnly ? c.otherOnly + ' 个仅同名对照列有值' : '', c.disputed ? c.disputed + ' 个同名列读数不一致' : '', '大纲覆盖 ' + c.picked + ' / ' + c.distinct].filter(Boolean).join('　'))}</small></div>`;
   const misc = dist.columns.filter((c) => !c.primary && (c.disputed || c.otherOnly));
   return `<div class="kw-prereq kw-selection"><h3>选例覆盖</h3>
-  <div class="kw-strip"><span><b>${n}</b> 个输入标识</span><span><b>${data.pool.length}</b> 个候选</span><span><b>${data.picked}</b> 个入稿</span></div>
+  <div class="kw-strip"><span><b>${n}</b> 个输入标识</span><span><b>${data.pool.length}</b> 个候选</span><span>大纲已选 <b>${data.picked}</b> 个</span></div>
+  <div class="kw-case-index">${index}</div>
+  ${fieldReview(data.fieldReview)}
   ${
     primary.length
       ? `<p>按 ${primary.length} 个主条件的原始列复核，${dist.ready} 个标识有完整读数，覆盖 ${dist.pickedGroups} / ${dist.groups} 个可观察的组合。${dist.missing} 个标识缺值，${dist.conflicting} 个与同名列读数不一致，两项可能重叠。</p>
@@ -120,12 +197,12 @@ function caseGroup({ selection, entity, observations }) {
   const compare = representative && representative !== entity;
   const role = representative
     ? (compare ? '当时的组合代表是 ' + representative : '该标识是当时的组合代表') +
-      (inDraft ? '，已入稿。' : '，未入稿。')
+      (inDraft ? '，已选入大纲。' : '，未选入大纲。')
     : '本轮未记录可核实的组合代表。';
   const row = (item) => {
     const field = observations[item.field];
     const col = field.column === '#' ? field.idColumn : field.column;
-    const addresses = item.locations.map((i) => col + i).join('、');
+    const addresses = item.addresses?.join('、') || item.locations.map((i) => col + i).join('、');
     return `<div class="kw-peer-row">
       <div><b>${e(field.label)}</b><small>${e(item.table + '.' + field.column + ' · ' + field.sheet)}</small></div>
       <div>${e(field.value)}<small>${e(field.addresses.join('、'))}</small></div>
@@ -162,7 +239,7 @@ export function caseResult(result, form) {
     const source = items[o.otherIndex];
     return `<p>${pill('同名列另有记录', 'blue')}　${e(o.other)}</p>${source ? `<small>${e(location(source))}</small>` : ''}`;
   };
-  const name = result.topics.length ? '已入稿' : result.candidate ? '进入候选，未入稿' : '未进入候选';
+  const name = result.topics.length ? '大纲已选' : result.candidate ? '进入候选，未选入大纲' : '未进入候选';
   const missing = items.filter((c) => c.missing);
   el.innerHTML = `<h4>${e(result.entity)}　${pill(name, result.topics.length ? 'green' : 'amber')}</h4>
  <p>${e(result.topics.join(' · '))}</p>

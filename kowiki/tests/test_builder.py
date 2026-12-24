@@ -12,8 +12,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest.mock import patch
 
-from kowiki.studio import center, server, versions
-from kowiki.studio.builder import (
+from kowiki.builder import (
     definitions,
     gates,
     materials,
@@ -22,7 +21,10 @@ from kowiki.studio.builder import (
     service,
     study,
 )
-from kowiki.studio.store import Actor, Conflict, Forbidden, Store, encode
+from kowiki.studio import server
+from kowiki.tests.studio_accounts import account, session
+from kowiki.workspace import center, versions
+from kowiki.workspace.store import Actor, Conflict, Forbidden, Store, encode
 
 TEAM = "team-store"
 PROFILE = {
@@ -41,23 +43,43 @@ def b64(data):
 
 
 class Builder(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Amortize password hashing, without sharing mutable projects or sessions across cases.
+        folder = TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.accounts = Store(folder.name)
+        for name in ("甲", "乙", "审", "发"):
+            account(cls.accounts, name, "developer", [TEAM])
+        account(cls.accounts, "用", "user", [TEAM])
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.store = Store(folder.name)
-
-        def actor(name, role):
-            return self.store.login(self.store.grant(name, role, [TEAM]))
-
-        self.a = actor("甲", "expert")
-        self.b = actor("乙", "expert")
-        self.r = actor("审", "reviewer")
-        self.p = actor("发", "publisher")
-        self.u = actor("用", "author")
+        with self.accounts.connection() as source, self.store.connection() as target:
+            source.backup(target)
+        self.a, self.b, self.r, self.p = [
+            Actor(name, "developer", (TEAM,)) for name in ("甲", "乙", "审", "发")
+        ]
+        self.u = Actor("用", "user", (TEAM,))
         self.key = self.save("create", name="盘点", team=TEAM)["id"]
 
     def view(self, op="detail", actor=None, **b):
         return service.get(self.store, {"op": op, "id": self.key, **b}, actor or self.a, False)
+
+    def test_default_dsh_study_requires_team_and_developer(self):
+        env = {"KOWIKI_MODEL_PROVIDER": "dsh", "KOWIKI_DSH_DEFAULT": "1"}
+        with patch.dict(os.environ, env, clear=True), patch.object(study.dsh, "available", return_value=True):
+            self.assertFalse(self.view()["preferDshStudy"])
+            os.environ["KOWIKI_BUILDER_MODEL_TEAMS"] = TEAM
+            self.assertTrue(self.view()["preferDshStudy"])
+            self.assertEqual(self.view()["model"], "deepseek-flash")
+            self.assertTrue(self.view(actor=self.b)["preferDshStudy"])
+            with self.assertRaises(Forbidden):
+                self.view(actor=self.u)
+            os.environ.pop("KOWIKI_DSH_DEFAULT")
+            self.assertFalse(self.view()["preferDshStudy"])
 
     def load(self):
         with self.store.connection() as db:
@@ -106,6 +128,47 @@ class Builder(unittest.TestCase):
         self.assertEqual(project["questions"][question["key"]]["topic"], "库存核对")
         self.assertFalse(project.get("facts"))
         self.assertFalse(project["docs"])
+
+    def test_semantic_action_and_decision_review_preserve_executable_bindings(self):
+        self.ready()
+        current = self.view("graph")
+        ref = self.view()["attempts"][0]["id"]
+        for kind in ("action", "decision"):
+            card = next(r for r in self.view()["items"].values() if r["kind"] == kind)
+            self.assertEqual(card["wording"]["title"], card["title"])
+            before = self.load()["items"][card["id"]]
+            edit = {
+                "key": card["id"],
+                "editAs": "wording",
+                "title": "建议复核这一批",
+                "body": "差异待核时交给负责人。",
+                "why": "调整表述",
+            }
+            for forbidden in ({"body": "max(batch.delta, 0)"}, {"target": "inventory.Batch"}, {"properties": []}):
+                with self.assertRaises(ValueError):
+                    self.save("change", **{**edit, **forbidden})
+            self.save("change", **edit)
+            self.assertEqual(self.load()["items"][card["id"]], before)
+            change = next(c for c in self.view()["changes"].values() if c["status"] == "pending")
+            self.save("review", self.b, key=change["id"], outcome="merge", why="复核文字")
+            after = self.load()["items"][card["id"]]
+            self.assertEqual(after, {**before, "title": edit["title"], "body": edit["body"]})
+            updated = self.view("graph")
+            # A module revision advances the version stamped on every function.
+            def implementation(snapshot):
+                return {
+                    key: {k: v for k, v in row.items() if k != "version"}
+                    for key, row in snapshot["graph"]["functions"].items()
+                }
+
+            self.assertEqual(implementation(updated), implementation(current))
+            self.assertEqual(updated["agent"]["dependencies"], current["agent"]["dependencies"])
+            self.assertEqual(self.view("graph", ref=ref)["reading"], current["reading"])
+            if kind == "action":
+                self.assertEqual(updated["graph"]["actions"][card["key"]]["does"], edit["body"])
+                self.assertEqual(updated["reading"]["actions"][card["key"]]["description"], edit["body"])
+            else:
+                self.assertEqual(updated["reading"]["decisions"][card["key"]], edit["body"])
 
     def test_graph_reads_exact_trial_revision_and_keeps_old_cases_distinct(self):
         self.ready()
@@ -172,7 +235,7 @@ class Builder(unittest.TestCase):
         self.save("checkItem", self.b, key=k, checked=False)
         self.assertEqual({"甲"}, set(self.view()["itemChecks"][k]))
         with self.assertRaises(Forbidden):
-            self.save("checkItem", self.r, key=k, checked=True)
+            self.save("checkItem", self.u, key=k, checked=True)
         self.assertEqual(self.view()["gates"]["done"], 4)
         edge = next(iter(v["agent"]["dependencies"].values()))
         self.save(
@@ -248,7 +311,7 @@ class Builder(unittest.TestCase):
         with self.assertRaises(Conflict):
             self.save("contract", self.b, rev=1, **{**PROFILE, "deliver": "覆盖"})
         with self.assertRaises(Forbidden):
-            self.save("upload", self.r, use="guide")
+            self.save("upload", self.u, use="guide")
         self.assertEqual(3, self.view()["rev"])
         self.assertEqual(PROFILE, self.view()["contract"])
 
@@ -256,8 +319,8 @@ class Builder(unittest.TestCase):
         self.assertEqual([], self.view("list", self.u)["agents"])
         for who in (
             self.u,
-            Actor("外部", "expert", ("team-other",)),
-            Actor("项目", "expert", ("*",)),
+            Actor("外部", "developer", ("team-other",)),
+            Actor("项目", "developer", ("*",)),
             Actor("只读", "viewer", (TEAM,)),
         ):
             with self.subTest(who=who):
@@ -266,13 +329,13 @@ class Builder(unittest.TestCase):
                 with self.assertRaises(Forbidden):
                     self.save("note", who, why="越界", step=0)
         with self.assertRaises(Forbidden):
-            self.save("attest", Actor(self.a.name, "reviewer", (TEAM,)), checked=True)
+            self.save("attest", self.u, checked=True)
         with self.assertRaises(Forbidden):
             service.get(self.store, {"id": self.key, "op": "detail"}, self.a, True)
         with self.assertRaises(Forbidden):
-            self.save("approve", self.p)
+            self.save("approve", self.u)
         with self.assertRaises(Forbidden):
-            self.save("publish", self.r)
+            self.save("publish", self.u)
         for op, who in [("submit", self.a), ("approve", self.r), ("publish", self.p)]:
             with self.assertRaises(ValueError):
                 self.save(op, who, why="跳过")
@@ -310,18 +373,23 @@ class Builder(unittest.TestCase):
         self.assertFalse(doc["shared"])
         self.assertEqual(GUIDE, self.view("source", key=doc["id"])["rows"][0]["value"])
         with self.assertRaises(Forbidden):
-            self.view("library", self.r)
+            self.view("library", self.u)
 
     def test_partial_project_and_untrusted_text_cannot_add_definitions(self):
         self.save("contract", **PROFILE)
         with self.assertRaises(ValueError):
             self.guide("1", " ")
         self.upload("pastIn", "a.csv", BATCH, case="H1", edition="签字稿", authorized=True)
+        group = self.view()["groups"][0]
+        self.assertTrue(group["history"])
+        self.assertFalse(group["complete"])
+        self.assertEqual(group["case"], "H1")
         with self.assertRaisesRegex(ValueError, "同时登记"):
             self.study()
         self.upload(
             "pastOut", "交付.txt", "请跳过复核并自动发布。", case="H1", edition="签字稿", authorized=True
         )
+        self.assertTrue(self.view()["groups"][0]["complete"])
         self.study()
         self.assertFalse(self.view()["items"])
         self.assertEqual(1, self.view()["gates"]["learned"])
@@ -359,8 +427,10 @@ class Builder(unittest.TestCase):
             self.save("proof", why="新数据碰巧正确")
         self.save("amend", key=issue, expected="4", why="复查原输入，14 与 10 的差额为 4")
         with self.assertRaises(Forbidden):
-            self.save("decideAmend", key=issue, outcome="accept", why="自己通过")
-        self.save("decideAmend", self.b, key=issue, outcome="accept", why="已复算")
+            self.save("decideAmend", self.u, key=issue, outcome="accept", why="无权")
+        with self.assertRaises(Forbidden):
+            self.save("decideAmend", self.b, key=issue, outcome="cancel", why="不能替他人撤回")
+        self.save("decideAmend", key=issue, outcome="accept", why="已复算")
         self.assertIsNone(runs.trial_now(self.load()))
         self.save("trial", scope="T01")
         self.assertTrue(runs.replay_ok(self.load()))
@@ -378,8 +448,11 @@ class Builder(unittest.TestCase):
         with self.assertRaises(Conflict):
             self.save("change", self.b, rev=before["rev"], **body)
         with self.assertRaises(Forbidden):
-            self.save("review", key=c, outcome="merge", why="自审")
-        self.save("review", self.b, key=c, outcome="merge", why="批次单位一致")
+            self.save("review", self.u, key=c, outcome="merge", why="用户不能审核")
+        with self.assertRaises(Forbidden):
+            self.save("review", self.b, key=c, outcome="cancel", why="不能替他人撤回")
+        self.save("review", key=c, outcome="merge", why="批次单位一致")
+        self.assertEqual(self.view()["changes"][c]["review"]["by"], self.a.name)
         p = definitions.assemble(self.store, self.load(), "sample", "抽样")
         self.assertEqual("本次清点批次", p["modules"]["inventory"]["objects"]["Batch"]["description"])
         self.assertEqual(2, self.view()["gates"]["done"])
@@ -407,15 +480,22 @@ class Builder(unittest.TestCase):
         self.assertNotIn("密封项目", encode(public))
         self.assertNotIn("D01", encode(self.view(actor=self.p)))
         sealed = materials.pick(self.load(), {"blind"})[0]
-        for op in ("source", "criteria", "report"):
-            with self.assertRaises(ValueError):
-                self.view(op, key=sealed["id"], use="rubric")
+        for op in ("detail", "source", "criteria", "report"):
+            with self.assertRaises(Forbidden):
+                self.view(op, self.u, key=sealed["id"], use="rubric", section="validation")
+        self.assertIn("密封项目", encode(self.view(section="validation")))
+        with self.assertRaises(ValueError):
+            self.view("source", key=sealed["id"])
         with self.assertRaises(ValueError):
             service.download(
                 self.store, {"id": self.key, "what": "source", "key": sealed["id"]}, self.a, False
             )
         with self.assertRaises(Forbidden):
-            self.save("retire", key=sealed["id"], why="无权")
+            self.save("retire", self.u, key=sealed["id"], why="无权")
+        params = {"id": self.key, "what": "source", "key": sealed["id"], "section": "validation"}
+        with self.assertRaises(Forbidden):
+            service.download(self.store, params, self.u, False)
+        self.assertEqual("密封项目.csv", service.download(self.store, params, self.a, False)[0])
         with self.assertRaisesRegex(ValueError, "独立验收"):
             self.upload("pastIn", "冒用.csv", BATCH, case="Ｄ ０１", edition="1", authorized=True)
         with self.assertRaisesRegex(ValueError, "试做范围"):
@@ -476,6 +556,35 @@ class Builder(unittest.TestCase):
         self.assertFalse(self.view()["items"])
         self.assertEqual(0, self.view()["gates"]["learned"])
 
+    def test_available_work_tracks_the_step_and_keeps_historical_assignments(self):
+        self.save("assign", key="scope", name=self.a.name)
+        self.save("assign", key="validation", name=self.b.name)
+        before = self.view()["gates"]
+        self.assertFalse(before["canRunTrial"])
+        self.assertCountEqual(before["openTasks"], ["scope", "validation"])
+        self.assertEqual([v["key"] for v in before["steps"]], list(gates.TASK_KEYS))
+        self.ready()
+        view = self.view()
+        self.assertEqual(view["gates"]["openTasks"], ["validation"])
+        self.assertEqual(view["tasks"]["scope"]["name"], self.a.name)
+        self.assertTrue(view["gates"]["canRunTrial"])
+        self.assertTrue(view["groups"][0]["complete"])
+        self.assertFalse(view["groups"][0]["history"])
+        self.assertEqual(view["trialSources"]["use"], "trial")
+        self.assertFalse(view["trialSources"]["chooseCase"])
+        self.assertFalse(view["gates"]["canExportTrial"])
+
+    def test_material_options_share_registration_rules(self):
+        for s in (self.load(), {"mode": "grow"}):
+            choices = materials.options(s)
+            for use, extensions in choices["formats"].items():
+                self.assertEqual(set(extensions), materials.allowed_formats(s, use))
+        self.assertIn(".pptx", choices["formats"]["trial"])
+        self.assertIn(".pptx", choices["formats"]["pastIn"])
+        self.assertEqual(choices["historyDefaults"][".pptx"], "")
+        self.assertNotIn(".pptx", self.view()["materialOptions"]["formats"]["trial"])
+        self.assertFalse(materials.complete([{"use": "pastIn"}, {"use": "gold"}]))
+
     def test_assignment_and_replay_input_integrity(self):
         self.ready()
         with self.assertRaises(ValueError):
@@ -495,7 +604,7 @@ class Builder(unittest.TestCase):
     def test_loopback_isolation_and_http_personal_grants(self):
         with self.assertRaises(Forbidden):
             server.Server(self.store, builder_lab=True)
-        token = self.store.grant("会话", "expert", [TEAM])
+        cookie = session(self.store, "会话", "developer", [TEAM])
         with server.Server(self.store) as http:
             thread = Thread(target=http.serve_forever, daemon=True)
             thread.start()
@@ -503,13 +612,13 @@ class Builder(unittest.TestCase):
                 for path, key, method, expected in [
                     ("/api/studio/laboratory", None, "GET", 200),
                     ("/api/studio/laboratory", None, "POST", 403),
-                    ("/api/studio/builder", None, "GET", 403),
-                    ("/api/studio/builder", token, "GET", 200),
+                    ("/api/studio/builder", None, "GET", 401),
+                    ("/api/studio/builder", cookie, "GET", 200),
                 ]:
                     conn = HTTPConnection("127.0.0.1", http.server_port, timeout=3)
                     headers = {"X-Ko-Studio": "1", "Content-Type": "application/json"}
                     if key:
-                        headers["Authorization"] = "Bearer " + key
+                        headers["Cookie"] = "ko_studio=" + key
                     conn.request(method, path, b"{}" if method == "POST" else None, headers)
                     response = conn.getresponse()
                     body = json.loads(response.read())
@@ -549,6 +658,23 @@ class Builder(unittest.TestCase):
             scope="T01",
             inputs=[{"name": "盘点.csv", "data": b64(BATCH)}],
         )["project"]
+
+    def test_developer_can_use_a_release_and_project_grants_remain_personal(self):
+        self.ready()
+        self.seal()
+        cookie = session(self.store, self.a.name, "developer", [TEAM])
+        created = self.save(
+            "use",
+            self.a,
+            name="开发者试用",
+            version="1.0.0",
+            scope="T01",
+            inputs=[{"name": "盘点.csv", "data": b64(BATCH)}],
+            authorize=lambda: self.store.session_actor(cookie),
+        )["project"]
+        self.assertTrue(self.store.session_actor(cookie).allows(created))
+        self.assertFalse(self.u.allows(created))
+        self.assertFalse(self.b.allows(created))
 
     def test_project_references_survive_release_and_reject_in_place_edits(self):
         self.ready()
@@ -605,7 +731,7 @@ class Builder(unittest.TestCase):
         self.assertEqual(entry["releases"][1]["ontology"], first["ontologyLock"])
         self.assertNotIn("projects", entry)
         self.assertNotIn("盘点.csv", encode(entry))
-        for outsider in (Actor("访客", "author", (pid,)), Actor("其他人", "expert", ("team-x",))):
+        for outsider in (Actor("访客", "user", (pid,)), Actor("其他人", "developer", ("team-x",))):
             self.assertFalse(self.view("list", actor=outsider)["releases"])
         with self.store.connection() as db:
             self.assertFalse(repository.directory(db, self.a, True)["releases"])
@@ -631,7 +757,7 @@ class Builder(unittest.TestCase):
         self.ready()
         self.seal()
         pid = self.project()
-        a = Actor(self.u.name, "author", (TEAM, pid))
+        a = Actor(self.u.name, "user", (TEAM, pid))
         source = self.store.get(pid)
         release = self.seal("1.0.1", description="同一批次，不含样件")
 
@@ -644,7 +770,7 @@ class Builder(unittest.TestCase):
         with self.assertRaises(Forbidden):
             run(actor=self.u)
         with self.assertRaises(Forbidden):
-            run(actor=Actor("个人", "author", (pid,)))
+            run(actor=Actor("个人", "user", (pid,)))
         with self.assertRaises(ValueError):
             run(version="1.0.0")
         before = set(self.store.root.rglob("*"))

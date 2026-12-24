@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
+const { signIn } = require('./browser_accounts.cjs');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ko-studio-browser-')),
   python = process.env.PYTHON || 'python3';
 const args = ['-m', 'kowiki', 'studio'];
@@ -19,25 +20,26 @@ const rawEnv = {
   KOWIKI_MODEL: '',
   KOWIKI_MODEL_KEY: '',
 };
-const grant = spawnSync(
+const user = { username: 'fixture', password: require('node:crypto').randomBytes(24).toString('hex') };
+const createAccount = spawnSync(
   python,
   [
     ...args,
-    'grant',
+    'account',
     '--dir',
     dir,
     '--user',
-    'fixture',
+    user.username,
     '--role',
-    'reviewer',
+    'developer',
     '--project',
     '*',
-    '--out',
-    path.join(dir, 'owner'),
+    '--password-stdin',
   ],
-  { encoding: 'utf8', env: rawEnv }
+  { encoding: 'utf8', env: rawEnv, input: user.password + '\n' }
 );
-assert.equal(grant.status, 0, grant.stderr);
+assert.equal(createAccount.status, 0, createAccount.stderr);
+assert.ok(!createAccount.stdout.includes(user.password));
 let port;
 const service = spawn(python, [...args, 'serve', '--dir', dir, '--port', '0', '--demo'], {
   stdio: ['ignore', 'pipe', 'inherit'],
@@ -105,9 +107,18 @@ async function main() {
   assert.equal(await page.locator('.rail a[href="#tour"]').count(), 0);
   assert.equal(await act('viewEdit', 'extension').count(), 0);
   await click('journey');
-  await click('pathTab', 'expert');
+  assert.equal(await page.locator('.journey nav button').count(), 2);
+  await click('pathTab', 'developer');
   assert.match(await page.locator('dialog[open]').innerText(), /核对本体/);
   await click('close');
+  assert.equal(await page.locator('.rail a[href="#dora"], .rail a[href="#report"]').count(), 0);
+  await click('account');
+  assert.deepEqual(await page.locator('dialog[open] [data-act=switch]').allTextContents(), [
+    '开发者',
+    '用户',
+  ]);
+  await click('switch', 'developer');
+  await page.locator('.rail a[href="#dora"]').waitFor();
   const atNode = (key) => page.locator('#at-graph .at-node[data-arg="' + key + '"]');
   const taskLink = (key) => page.locator('.at-inspector .lp-task-link[data-arg="' + key + '"]');
   const countTypes = () =>
@@ -120,8 +131,12 @@ async function main() {
       );
   const detail = () => page.locator('.at-inspector').innerText();
   const tabs = () => page.locator('.titlebar [data-act=gMode]').allTextContents();
-  const shelves = () =>
-    page.locator('.lp-entry').evaluateAll((nodes) => [...new Set(nodes.map((n) => n.dataset.type))]);
+  const actions = page.locator('.at-inspector .ob-actions [data-arg^="actions:"]');
+  const decisionMore = page.locator('.at-inspector .decision-more');
+  const noShelf = async () => {
+    assert.equal(await page.locator('.lp-shelf, .lp-entry, .ob-checks').count(), 0);
+    assert.equal(await page.locator('.at-inspector [data-arg^="functions:"]:visible').count(), 0);
+  };
   const scope = (arg) => page.locator('.g-tools [data-act=gScope][data-arg="' + arg + '"]').click();
   await page.locator('button.proj').filter({ hasText: '盘点复核' }).waitFor();
   await nav('agent');
@@ -147,12 +162,8 @@ async function main() {
   await click('atLayers');
   assert.equal(await layer.getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.ob-band').count(), 2);
-  await click('atFoldAll');
-  assert.equal(await page.locator('.ob-stack').count(), 2);
-  assert.equal(await page.locator('.lp-object').count(), 0);
-  await page.locator('.ob-stack').first().press('Enter');
-  assert.equal(await page.locator('.lp-object').count(), 1);
-  await click('atFoldAll');
+  assert.equal(await page.locator('.ob-stack, [data-act=atFold], [data-act=atFoldAll]').count(), 0);
+  assert.deepEqual(await countTypes(), [2, 0, 0, 0]);
   const businessState = () =>
     page.evaluate(async () => {
       const { U } = await import('/ui.js');
@@ -173,14 +184,24 @@ async function main() {
   assert.match(await atNode('inventory.Batch').getAttribute('class'), /band-1/);
   assert.equal(await businessState(), initial);
   assert.equal(await taskLink('inventory.review').count(), 1);
-  assert.deepEqual(await shelves(), []);
+  await noShelf();
   await taskLink('inventory.review').press('Enter');
   assert.equal(await page.locator('.lp-wires .read').count(), 1);
   assert.equal(await page.locator('.lp-wires .effect').count(), 1);
-  assert.match(await page.locator('.ob-lens .ob-reason').textContent(), /绝对差额/);
-  assert.equal(await page.locator('.ob-checks').count(), 0);
-  assert.deepEqual(await shelves(), ['functions', 'actions']);
-  assert.equal(await page.locator('.lp-entry[data-type=methods]').count(), 0);
+  assert.match(await page.locator('.ob-lens .ob-reason').textContent(), /1 个动作/);
+  assert.equal(await decisionMore.evaluate((el) => el.open), false);
+  assert.doesNotMatch(await detail(), /绝对差额超过允许差额|计算逻辑/);
+  await noShelf();
+  assert.equal(await actions.count(), 1);
+  await actions.first().press('Enter');
+  const wording = await page.locator('.act-reading').innerText();
+  assert.match(wording, /提交复核/);
+  assert.match(wording, /把复核建议交给盘点负责人/);
+  assert.doesNotMatch(wording, /函数|绝对差额|inventory\.|计算逻辑/);
+  assert.equal(await page.locator('.fn-spec, .at-inspector [data-arg^="functions:"]').count(), 0);
+  await page.locator('.ob-up').click();
+  assert.equal(await actions.count(), 1);
+  await noShelf();
   assert.equal(await page.locator('[data-act=gScope], [data-act=atRun]').count(), 0);
   await click('atWide');
   assert.equal(await page.locator('.atlas.is-wide [data-act=gScope]').count(), 0);
@@ -200,15 +221,25 @@ async function main() {
   await nav('agent');
   await click('agentQuestion', 'inventory.review');
   await page.locator('#at-graph').waitFor();
-  assert.deepEqual(await countTypes(), [2, 0, 1, 1]);
+  assert.deepEqual(await countTypes(), [2, 0, 0, 0]);
+  assert.equal(await actions.count(), 1);
   await click('gMode', 'flow');
   await page.locator('.g-node.sel').waitFor();
-  assert.doesNotMatch(await page.locator('.io-flow').innerText(), /建议复盘/);
+  assert.doesNotMatch(await page.locator('.io-flow').innerText(), /建议复盘|函数/);
+  assert.equal(await page.locator('.io-flow .decision-more').evaluate((el) => el.open), false);
+  await page.locator('.io-flow .decision-more summary').click();
+  assert.deepEqual(await page.locator('.io-title b').allTextContents(), ['输入', '输出与影响']);
+  await page.locator('.io-flow [data-arg^="action:"]').first().click();
+  assert.equal(await page.locator('dialog[open] .act-reading').innerText(), wording);
+  assert.equal(await page.locator('dialog[open] .fn-spec, dialog[open] [data-arg^="fn:"]').count(), 0);
+  await page.keyboard.press('Escape');
   assert.deepEqual(await page.locator('[data-act=gScope]').allTextContents(), ['决策逻辑', '本次判断']);
   await scope('run');
   assert.match(await page.locator('.lp-results').innerText(), /建议复盘/);
   await click('gMode', 'atlas');
   assert.equal(await page.locator('[data-act=gScope], .lp-results, .lp-dot').count(), 0);
+  assert.equal(await decisionMore.evaluate((el) => el.open), false);
+  await decisionMore.locator(':scope > summary').click();
   assert.match(await detail(), /绝对差额超过允许差额时建议复盘/);
   assert.doesNotMatch(await detail(), /本次结果|输入与出处|稿件引用/);
   await click('gMode', 'project');
@@ -219,17 +250,42 @@ async function main() {
   await nav('report');
   await page.locator('.score-hero').waitFor();
   assert.match(await page.locator('.score-hero').innerText(), /覆盖不完整/);
-  await nav('work');
+  await nav('dora');
+  await click('doraNew');
+  await save(() => submit('beginInterview'));
+  assert.equal(await page.locator('input[name=verdict]:checked').count(), 0);
+  assert.equal(await page.locator('#reply-dora').inputValue(), '');
+  await page.locator('input[name=verdict][value=ok]').check({ force: true });
+  assert((await page.locator('#reply-dora').inputValue()).length > 0);
+  await page.locator('#reply-dora').fill('另一种表述');
+  assert.equal(await page.locator('input[name=verdict]:checked').count(), 0);
+  assert(!await page.locator('form[data-form=answerInterview]').evaluate(el => el.checkValidity()));
+  for (const text of ['是否复盘？', '批次与件数', '核对差额和阈值', '保留复核结论']) {
+    await page.locator('input[name=verdict][value=added]').check({ force: true });
+    await page.locator('#reply-dora').fill(text);
+    await save(() => submit('answerInterview'));
+  }
+  const answers = page.locator('form[data-form=submitInterview]');
+  for (const row of await answers.locator('[name=confirmed]').all()) await row.check();
+  await answers.locator('[name=accept]').fill('说明差异和处理依据');
+  await save(() => submit('submitInterview'));
+  await click('doraReview', 'approve');
+  await page.locator('form[data-form=reviewInterview] [name=comment]').fill('仅合成演练');
+  await page.locator('form[data-form=reviewInterview] [name=checked]').check();
+  const reviewed = await save(() => submit('reviewInterview'));
+  assert.equal(reviewed.conversations[0].author, reviewed.conversations[0].reviewer);
+  await click('doraActivate');
+  await save(() => click('confirm'));
+  await click('account');
+  await click('switch', 'user');
+  await page.locator('main.v-work').waitFor();
+  assert.equal(await act('askObject').count(), 0);
   await click('exports');
   const bundle = await download('file', 'bundle');
   assert.ok(fs.statSync(await bundle.path()).size > 2048);
   await click('account');
   await page.locator('#modal details summary').click();
-  await page.locator('#key-file').setInputFiles(path.join(dir, 'owner'));
-  await page.waitForFunction(
-    () => document.querySelector('form[data-form="login"] [name="key"]').value.length > 0
-  );
-  await submit('login');
+  await signIn(page, user);
   await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   await click('projects');
   await click('create');
@@ -317,7 +373,7 @@ db.create(s)
   await click('agentQuestion', 'stock.counted');
   await atNode('stock.Batch').waitFor();
   assert.equal(await page.locator('.lp-task').count(), 0);
-  assert.deepEqual(await shelves(), []);
+  await noShelf();
   await click('atFocus');
   assert.deepEqual(await countTypes(), [2, 1, 0, 0]);
   await click('gMode', 'flow');
@@ -379,27 +435,49 @@ db.create(s)
     U.s = s;
     U.render();
   });
-  assert.equal(await page.locator('.lp-cluster').count(), 6);
-  // This is a different project. It must not inherit the inventory graph's layout.
+  // One full graph, including links beyond the old batch limit. Selecting
+  // an item must keep its neighbours and all other objects on the same map.
   assert.equal(await layer.getAttribute('aria-pressed'), 'false');
-  assert.equal(await page.locator('.ob-band').count(), 0);
-  assert.equal(await page.locator('.ob-stack').count(), 6);
+  await page.evaluate(async () => {
+    const { U } = await import('/ui.js');
+    const s = structuredClone(U.s);
+    for (let i = 0; i < 24; i++)
+      s.graph.links['back' + i] = { from: 'test.B' + i, to: 'test.A' + i, name: '关联 ' + i };
+    U.s = s;
+    U.render();
+  });
+  const wholeMap = async () => {
+    assert.deepEqual(await countTypes(), [48, 48, 0, 0]);
+    assert.equal(await page.locator('.lp-cluster,.ob-stack,.lp-pager,[data-act=atFoldAll]').count(), 0);
+    assert.ok(
+      await page.locator('#lp-svg').evaluate((svg) => {
+        const frame = svg.getBoundingClientRect();
+        const cards = [...svg.querySelectorAll('.ob-card .core')].map((el) => el.getBoundingClientRect());
+        return cards.every(
+          (r, i) =>
+            r.left >= frame.left - 1 &&
+            r.right <= frame.right + 1 &&
+            r.top >= frame.top - 1 &&
+            r.bottom <= frame.bottom + 1 &&
+            cards
+              .slice(i + 1)
+              .every((s) => r.right <= s.left || r.left >= s.right || r.top >= s.bottom || r.bottom <= s.top)
+        );
+      })
+    );
+  };
+  await wholeMap();
   await click('atLayers');
-  assert.equal(await page.locator('.lp-object').count(), 0);
-  assert.equal(await page.locator('.ob-stack').count(), 2);
-  assert.equal(await page.locator('.ob-caption text').textContent(), '24 条链接');
-  await page.locator('.ob-stack').first().press('Enter');
-  assert.equal(await page.locator('dialog[open] [data-act=atPick]').count(), 24);
-  await page.keyboard.press('Escape');
-  await page.locator('[data-act=atRelations]').press('Enter');
-  assert.equal(await page.locator('dialog[open] [data-act=atLink]').count(), 24);
-  await page.locator('dialog[open] [data-act=atLink]').first().click();
-  assert.equal(await page.locator('dialog[open]').count(), 0);
-  assert.equal(await page.locator('.lp-object').count(), 2);
-  await page.locator('.lp-group-back').click();
-  await page.locator('.lp-cluster').first().press('Enter');
-  assert.equal(await page.locator('.lp-object').count(), 9);
-  await page.locator('.lp-group-back').click();
+  assert.equal(await page.locator('.ob-band').count(), 2);
+  await wholeMap();
+  await atNode('back23').press('Enter');
+  await wholeMap();
+  await click('atFocus');
+  assert.deepEqual(await countTypes(), [2, 1, 0, 0]);
+  await click('atFocus');
+  await wholeMap();
+  await click('atReset');
+  await click('atLayers');
   assert.equal(await page.locator('.dn-row').count(), 24);
   assert.equal(await page.locator('.dn-list details').count(), 5);
   await page.locator('[data-dn-fold]').click();
@@ -415,11 +493,13 @@ db.create(s)
   await click('dnToggle');
   assert.equal(await page.locator('.dn-row[aria-pressed=true]').getAttribute('data-id'), 'test.q23');
   assert.equal(await page.locator('.at-tree [data-type="decisions"] [data-act="atTask"]').count(), 24);
-  assert.equal(await page.locator('.lp-object').count(), 2);
+  await wholeMap();
   assert.equal(await atNode('test.B23').count(), 1);
-  assert.equal(await page.locator('.lp-entry').count(), 1);
-  assert.deepEqual(await shelves(), ['functions']);
-  for (const selector of ['.dn-row[aria-pressed=true]', '.lp-entry.lp-related']) {
+  await noShelf();
+  assert.equal(await actions.count(), 0);
+  assert.match(await detail(), /暂时没有定义动作/);
+  assert.equal(await page.locator('.at-inspector [data-arg^="functions:"]').count(), 0);
+  for (const selector of ['.dn-row[aria-pressed=true]']) {
     assert.ok(
       await page.locator(selector).evaluate((el) => {
         const b = el.getBoundingClientRect(),
@@ -449,8 +529,22 @@ db.create(s)
   await click('gFlowRange', 'chain');
   assert.equal(await page.locator('.g-node').count(), 2);
   await click('gMode', 'atlas');
+  // A flat catalogue has no empty topic or fold control. Searching still works.
+  await page.evaluate(async () => {
+    const { U } = await import('/ui.js');
+    const s = structuredClone(U.s);
+    for (const question of Object.values(s.agent.questions)) delete question.topic;
+    U.s = s;
+    U.render();
+  });
+  assert.equal(await page.locator('.dn-row:visible').count(), 24);
+  assert.equal(await page.locator('.dn-panel summary:visible, [data-dn-fold]:visible').count(), 0);
+  await page.locator('#dn-query').fill('输入 23');
+  assert.equal(await page.locator('.dn-row:visible').count(), 1);
+  await page.locator('#dn-query').press('Escape');
+  assert.equal(await page.locator('.dn-row:visible').count(), 24);
   // Sharing an object must not silently select the first question. A
-  // decision without a question also keeps its scope when opening a function.
+  // decision without a question keeps its scope with secondary details open.
   await page.locator('.ob-back').click();
   assert.equal(await page.locator('[data-act=gScope]').count(), 0);
   await page.evaluate(async () => {
@@ -481,7 +575,7 @@ db.create(s)
     U.s = s;
     U.render();
   });
-  assert.deepEqual(await shelves(), []);
+  await noShelf();
   // Exact citations only. Being in scope is not proof that a function was used.
   assert.deepEqual(
     await page.evaluate(async () => {
@@ -509,38 +603,31 @@ db.create(s)
   );
   await page.locator('#at-search').fill('test.A1');
   await page.locator('.at-tree [data-act=atPick][data-arg="test.A1"]').click();
-  assert.deepEqual(await shelves(), []);
+  await noShelf();
   assert.equal(await page.locator('.at-inspector .lp-task-link').count(), 2);
   await taskLink('test.copy').click();
   assert.match(await detail(), /备选处置/);
-  assert.deepEqual(
-    await page
-      .locator('.lp-entry[data-type=functions][data-id^="test.m"]')
-      .evaluateAll((rows) => rows.map((row) => row.dataset.id)),
-    ['test.m1']
-  );
+  await noShelf();
+  assert.equal(await page.locator('.at-inspector [data-arg^="functions:"]').count(), 0);
+  assert.doesNotMatch(await detail(), /复核规则/);
   await page.locator('.ob-back').click();
   await click('atBrowse');
   await page.locator('#at-finder').fill('复核规则不存在');
   assert.equal(await page.locator('.at-side-browser .at-tree-btn:visible').count(), 0);
   await page.locator('#at-finder').fill('@test.A2');
   await page.locator('.at-side-browser [data-arg="@test.A2"]').press('Enter');
-  await atNode('functions:test.f2').click();
-  assert.equal(await page.locator('.question-context').count(), 0);
-  assert.deepEqual(await shelves(), ['functions']);
-  assert.equal(
-    await page.locator('.lp-entry[data-type=functions][data-id^="test.m"]').getAttribute('data-id'),
-    'test.m2'
-  );
-  await atNode('functions:test.m2').click();
+  await noShelf();
+  await decisionMore.locator(':scope > summary').click();
+  assert.equal(await page.locator('.question-context, .at-inspector [data-arg^="functions:"]').count(), 0);
+  assert.equal(await actions.count(), 0);
   await click('atFocus');
   assert.equal(await atNode('test.B2').count(), 1);
   assert.equal(await page.locator('.lp-wires .scope').count(), 0);
   await page.locator('.ob-back').click();
-  assert.deepEqual(await shelves(), []);
+  await noShelf();
   assert.deepEqual(errors, []);
   console.log(
-    'PASS · core only, guide, exports, stock, agent, ontology, graph, reports, authenticated generic project'
+    'PASS · core only, guide, exports, stock, agent, ontology, graph, reports, single-developer DORA, authenticated generic project'
   );
 }
 main()

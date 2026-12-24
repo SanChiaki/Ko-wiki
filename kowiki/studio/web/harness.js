@@ -1,0 +1,628 @@
+// One conversation surface for a draft or a published edition. All decisions belong to the host.
+import {
+  B,
+  $,
+  e,
+  ic,
+  btn,
+  ico,
+  pill,
+  primary,
+  modal,
+  close,
+  toast,
+  date,
+  fetchData,
+  send,
+  file64,
+  handlers,
+  forms,
+  watch,
+  progress,
+  notice,
+  check,
+  select,
+  current,
+} from './build-base.js';
+import { request } from './session.js';
+import { artwork } from './drawing.js';
+import { runText, steps } from './run-details.js';
+import { reviewPanel, selectedEdits, withChatWait } from './harness-review.js';
+import { composeInterview, interviewCanvas, interviewHistory, interviewPicker } from './harness-interview.js';
+
+const state = () => B.harness;
+const page = () => state().page;
+const thread = () => state().data.thread;
+function route(key, version = '', conversation = '') {
+  return (
+    '/?agent=' +
+    encodeURIComponent(key) +
+    '#chat/' +
+    (version || 'draft') +
+    (conversation ? '/' + conversation : '')
+  );
+}
+export function chatEntry(row, version = '') {
+  if (!row.canConverse) return '';
+  return `<a class="btn primary h-entry" data-chat-entry href="${e(route(row.id, version))}">${ic('chat', 16)}与 Agent 对话</a>`;
+}
+export async function openChat(id, header) {
+  const [, target, session, focus] = location.hash.split('/');
+  const selectTopic = ['select', 'correct'].includes(session);
+  B.harness = {
+    header,
+    page: 0,
+    tab: 'work',
+    preview: null,
+    files: [],
+    selection: '',
+    input: '',
+    scope: '',
+    edits: new Map(),
+  };
+  const trialOf = session === 'try' ? focus : '';
+  await load({ id, version: target === 'draft' ? '' : target, thread: selectTopic || trialOf ? '' : session || '', trialOf });
+  if (selectTopic) interviewPicker(state().data, decodeURIComponent(focus || ''), session === 'correct');
+}
+async function load(params) {
+  const h = state();
+  const data = await fetchData('conversation', params);
+  h.data = data;
+  for (const key of h.edits.keys()) {
+    if (!data.thread?.suggestions.some((r) => r.id === key)) h.edits.delete(key);
+  }
+  h.preview = null;
+  h.finding = null;
+  const dora = data.thread?.dora;
+  if (dora) h.tab = dora.finding || dora.confirmed ? 'review' : 'work';
+  else if (!data.thread?.project) h.tab = data.thread ? 'review' : 'work';
+  document.title = '对话 · ' + data.name + ' | Ko-wiki';
+  history.replaceState(null, '', route(data.id, data.version, data.thread?.id || (data.trialOf ? 'try/' + data.trialOf.id : '')));
+  render();
+}
+function scope(t = thread()) {
+  const d = state().data;
+  return { id: d.id, version: d.version, rev: d.rev, ...(t ? { thread: t.id, serial: t.serial } : {}) };
+}
+export function accessButton(data) {
+  if (!data.previewAccess) return '';
+  const n = data.previewAccess.active.length;
+  return btn('hInvite', n ? '管理试用 · ' + n : '邀请试用', 'user', 'slim');
+}
+function access() {
+  const d = state()?.data || B.s;
+  const { members, active } = d.previewAccess;
+  modal(
+    '管理用户试用',
+    `<div class="hr-panel">
+    <b>${e(d.name)} · 当前 r${d.rev}</b>
+    <p>指定用户可与这份快照对话、用自己的输入生成并下载试用稿、提交修改建议。不会开放团队的历史资料、访谈、其他人的对话或合入权限。后续修订需要另行开放。</p>
+    ${
+      members.length
+        ? `<form data-form="hAccess">
+      ${select('member', '团队用户', [['', '请选择账号'], ...members.map((m) => [m, m])])}
+      ${check('confirm', '我已核对草稿内容和可试用范围。')}
+      <button type="submit" class="btn primary">开放草稿 r${d.rev} 试用</button>
+    </form>`
+        : ''
+    }
+    ${
+      active.length
+        ? `<h3>正在试用</h3>
+      ${active.map((r) => `<div class="hr-toolbar"><span>${e(r.member)} · r${r.rev}</span>${btn('hRevoke', '收回权限', 'lock', 'slim', r.id)}</div>`).join('')}`
+        : ''
+    }
+    <small>收回后无法再打开该次试用，已下载的副本仍由对方保管。</small>
+  </div>`,
+    'hr-dialog'
+  );
+}
+async function accessChange(action, params) {
+  const d = state()?.data || B.s;
+  const result = await send({ op: 'previewAccess', id: d.id, rev: d.rev, action, ...params });
+  close();
+  if (state()) {
+    const fresh = await fetchData('conversation', scope());
+    state().data = fresh;
+    const previous = $('.h-title [data-act=hInvite]');
+    if (previous) previous.outerHTML = accessButton(fresh);
+  } else await current();
+  toast(result.message);
+}
+function historyPanel() {
+  const data = state().data;
+  modal(
+    '我的对话',
+    `<div class="h-history">${
+      data.threads
+        .map(
+          (s) =>
+            `<button type="button" data-act="hHistoryGo" data-arg="${e(s.id)}">${ic('chat')}<span>${e(s.name)}</span>
+      <small>${data.previewRev ? '受邀试用 r' + data.previewRev : data.version ? 'v' + e(data.version) : '草稿 r' + e(s.base)} · ${date(s.updated)}</small></button>`
+        )
+        .join('') || '还没有对话。'
+    }</div>`,
+    'small-dialog'
+  );
+}
+function turn(m) {
+  const p = m.proposal;
+  if (m.role === 'user') return `<div class="h-turn h-mine"><div>${e(m.text)}</div></div>`;
+  return `<div class="h-turn"><b>${ic('spark', 16)}Agent</b><div>${runText(m.text)}</div>
+   ${
+     p
+       ? `<div class="h-version"><b>${ic('ppt', 16)}本次改稿 · ${p.pages} 页</b>
+   ${
+     m.accepted
+       ? pill('已应用到本稿', 'green')
+       : m.canAccept
+         ? btn('hPreview', '查看改稿', 'eye', 'slim', m.id)
+         : pill('旧提案')
+   }</div>`
+       : ''
+   }</div>`;
+}
+function compose(d, t) {
+  if (t?.dora) return composeInterview(t, state().input, d);
+  if (t?.saved) return `<a class="btn primary" href="/?project=${e(t.saved)}#work">进入项目继续对话</a>`;
+  if (!d.canStart || (t && !t.canWrite))
+    return `<div class="h-locked">
+    <p>${
+      t?.mergedAt
+        ? '修改已合入草稿 r' + t.mergedAt + '。本次记录保留原版本。'
+        : t?.stale
+          ? 'Agent 已更新。可查看原有记录，或按新版本重新生成。'
+          : '当前版本未开放模型对话。'
+    }</p>
+    ${t?.canRepeat ? primary('hRepeat', '用原输入重跑', '', 'refresh') : d.canStart ? primary('hNew', '新对话', '', 'add') : ''}</div>`;
+  const first = !t?.project;
+  return `<form data-form="hTalk" class="h-compose">
+    ${first ? `<div class="h-selected" id="h-selected">${selections()}</div>` : ''}
+    <div class="h-textbox">
+      <textarea aria-label="与 Agent 对话" name="text" rows="3" maxlength="${first ? 1600 : 2400}" required
+        placeholder="${first ? '直接提问，或添加资料并说明交付要求…' : '指出哪里需要改，告诉我以后应该怎样处理…'}">${e(state().input)}</textarea>
+      <div class="h-tools">${
+        first
+          ? `<button type="button" class="h-plus" data-act="hPick" aria-label="添加输入资料">${ic('add', 16)}添加资料</button>
+          <input type="file" id="h-attachments" name="hAttachments" multiple hidden>
+          ${d.cases.length ? btn('hCase', '历史输入', 'history', 'link slim') : ''}`
+          : `<small>正在看第 ${page() + 1} 页</small>`
+      }
+        <div class="push"></div><button class="h-send" type="submit" aria-label="发送">${ic('send', 20)}</button>
+      </div>
+    </div>
+    <small>发送即允许 dsh Flash 读取所选资料与对话，自动整理建议。</small>
+  </form>`;
+}
+function selections() {
+  const h = state();
+  const picked = h.data.cases.find((c) => c.id === h.selection);
+  const list = picked?.files || h.files.map((f) => f.name);
+  if (!list.length) return '';
+  return `<div class="h-chips">${list
+    .map(
+      (name, i) => `<span title="${e(name)}">${ic('file', 14)}
+    <span>${e(name)}</span>${!picked ? ico('hRemove', 'close', '移除此资料', i) : ''}</span>`
+    )
+    .join('')}
+    ${picked ? btn('hClear', '取消选用', 'close', 'link slim') : ''}</div>
+    <input class="h-scope" name="scope" maxlength="96" aria-label="项目名称或交付范围" placeholder="项目名称或交付范围（可选）" value="${e(h.scope)}">`;
+}
+function welcome(d) {
+  const trial = d.trialOf;
+  return `<div class="h-welcome">
+    <div class="h-sample">${ic('chat', 28)}<span>${ic('spark', 16)}</span></div>
+    <h2>${trial ? '用草稿 r' + d.rev + ' 验证修改' : '从一句话或一份输入开始'}</h2>
+    <p>${trial ? '选择输入并说明交付要求。只使用当前草稿，不把访谈原话或旧稿带入本次生成。'
+      : '可以先讨论 Agent 该怎么做，也可以提供项目资料，让它交一份工作稿。'}</p>
+    <div class="h-quick">
+      ${trial && d.threads.some(row => row.hasOutput) ? `<button type="button" data-act="hPrior">${ic('refresh', 21)}
+        <span><b>用我的原输入重跑</b><small>选择以前的工作稿，复用当时的资料和出稿要求</small></span>${ic('right')}</button>` : ''}
+      <button type="button" data-act="hPick">${ic('upload', 21)}
+        <span><b>用新资料生成</b><small>选择表格、文档或 PPT，在对话里说明要求</small></span>${ic('right')}</button>
+      ${
+        d.cases.length
+          ? `<button type="button" data-act="hCase">${ic('history', 21)}
+        <span><b>沿用历史输入</b><small>只使用原输入，不读取历史交付件</small></span>${ic('right')}</button>`
+          : ''
+      }
+      ${trial ? '' : `<button type="button" data-act="hFocus">${ic('edit', 21)}
+        <span><b>讨论 Agent 的做法</b><small>说清适用条件和例外，查看可复用的修改建议</small></span>${ic('right')}</button>`}
+      ${!trial && d.topics?.length ? `<button type="button" data-act="hDoraStart">${ic('interview', 21)}
+        <span><b>发起 DORA 访谈</b><small>选中一个决策或动作，让 Agent 根据回答追问</small></span>${ic('right')}</button>` : ''}
+    </div>
+  </div>`;
+}
+function evidence(p) {
+  const r = p.review;
+  return `<div class="h-evidence">
+    <div class="hr-toolbar"><b>成品检查</b>${pill('待业务复核', 'amber')}</div>
+    <p>${r.pages} 页 · ${r.linked} / ${r.elements} 个要素有依据 · ${r.counts.error} 项错误</p>
+    <small>${e(r.note)}</small>
+    ${r.issues.map((it) => `<div class="h-fact">${it.page ? '第 ' + it.page + ' 页 · ' : ''}${e(it.reason)}</div>`).join('')}
+    <h3>当前成品依据</h3>
+    ${Object.values(p.facts)
+      .map(
+        (f) => `<details class="h-fact">
+      <summary>${e(f.label)} · ${e(f.value)} ${e(f.unit)}</summary>
+      <p>${e(f.logic || f.formula || '')}</p>
+      ${(f.parents || []).map((id) => `<small>上游 · ${e(p.facts[id]?.label || id)}</small>`).join('')}
+      ${(f.evidence || []).map((v) => `<small>${e(v.ref || v.file)} ${e(v.location || v.cell)}</small>`).join('')}
+    </details>`
+      )
+      .join('')}
+    ${steps(p.run, p.facts)}</div>`;
+}
+function deck(t) {
+  const h = state(),
+    p = t.project,
+    preview = h.preview;
+  const pages = preview?.pages || p.pages;
+  const index = Math.min(page(), pages.length - 1);
+  const current = pages[index];
+  const proposal = t.messages.find((m) => m.id === preview?.turn)?.proposal;
+  return `<div class="h-deck">
+    <div class="h-deckbar"><b>${preview ? '候选改稿' : '当前稿'} · ${e(current.title)}</b><span class="push"></span>
+      ${preview ? btn('hCancelPreview', '返回当前稿', 'back', 'slim') : p.review.formats.map((fmt) => btn('hDownload', fmt.toUpperCase(), 'download', 'slim', fmt)).join('')}
+    </div>
+    ${
+      proposal
+        ? `<form data-form="hAccept" class="h-accept">
+      <div><b>只应用到本次工作稿</b><small>本次有 ${proposal.count} 处改动，可在页面下方逐项核对。</small>
+      ${proposal.replacesEdits ? check('replace', '确认用此稿替换已有编辑') : ''}
+      ${proposal.review.counts.error ? notice('改稿仍有待修正的错误，请核对。', 'amber') : ''}</div>
+      <button type="submit" class="btn primary">确认应用到本稿</button></form>`
+        : ''
+    }
+    <div class="h-artwork">${artwork(current)}</div>
+    <div class="h-paging">${ico('hPrev', 'left', '上一页', '', '', index === 0 ? 'disabled' : '')}
+      <span>${index + 1} / ${pages.length}</span>${ico('hNext', 'right', '下一页', '', '', index === pages.length - 1 ? 'disabled' : '')}</div>
+    ${
+      proposal
+        ? `<section class="h-compare"><b>修改前后${proposal.count > proposal.changes.length ? ' · 仅列出前 ' + proposal.changes.length + ' 处' : ''}</b>
+      ${proposal.changes
+        .map(
+          (c) => `<div>第 ${c.page} 页 · ${e(c.label)}
+        <del>${e(c.before)}</del><strong>${e(c.after)}</strong></div>`
+        )
+        .join('')}
+      </section>`
+        : `<div class="h-origin">${ic('stack', 16)}<span>${p.files.map(e).join(' · ')}</span>
+       ${t.repeatFrom ? btn('hHistoryGo', '查看上次结果', 'back', 'slim', t.repeatFrom) : ''}</div>`
+    }
+  </div>`;
+}
+function tabs() {
+  const h = state(),
+    t = thread();
+  const names = [
+    ['work', '工作稿', 'ppt'],
+    ['review', 'Agent 修改建议', 'edit'],
+    ...(t?.project ? [['evidence', '检查与依据', 'flow']] : []),
+  ];
+  return `<div class="h-tabs">${names
+    .map(
+      ([
+        key,
+        label,
+        icon,
+      ]) => `<button type="button" data-act="hTab" data-arg="${key}" aria-pressed="${h.tab === key}">
+      ${ic(icon, 16)}${label}${key === 'review' && t?.suggestions.length ? `<em>${t.suggestions.length}</em>` : ''}</button>`
+    )
+    .join('')}
+    <div class="push"></div>${t?.canSave && !h.preview ? btn('hSave', '保存为项目', 'project', 'slim') : ''}</div>`;
+}
+function canvas() {
+  const h = state(),
+    d = h.data,
+    t = thread();
+  if (t?.dora) return interviewCanvas(h);
+  const review = t
+    ? reviewPanel(t, t.messages, {
+        share: d.canShare,
+        write: t.canWrite,
+        collect: t.canWrite,
+        edits: h.edits,
+      })
+    : `<div class="hr-empty">${ic('edit', 30)}<b>开始对话后，Agent 将自动整理可复用的建议</b>
+    <p>本次工作稿和 Agent 定义分别确认。${d.canShare ? '你可以选择哪些内容提交给专家。' : '确认合入草稿后仍需验收和发布。'}</p></div>`;
+  return (
+    tabs() +
+    `<div class="h-content">${
+      h.tab === 'review'
+        ? review
+        : h.tab === 'evidence' && t?.project
+          ? evidence(t.project)
+          : t?.project
+            ? deck(t)
+            : welcome(d)
+    }</div>`
+  );
+}
+function render() {
+  const h = state(),
+    d = h.data,
+    t = thread();
+  const label = d.previewRev
+    ? '受邀试用 r' + d.previewRev + ' · 未发布'
+    : d.version
+      ? '已发布 v' + d.version
+      : '草稿 r' + (t?.dora ? d.rev : t?.base || d.rev) + ' · 未发布';
+  const interview = t?.dora;
+  const badge = !interview && d.waiting ? `<small>仍有 ${d.waiting} 组 DORA 访谈待答复，不影响试用</small>` : '';
+  const review = t && !interview && (t.problem || t.suggestions.length || t.shared.length || t.merged.length);
+  const from = interview || d.trialOf;
+  const back = '/?agent=' + encodeURIComponent(d.id) + '#work' + (from ? '/' + encodeURIComponent(from.focus) : '');
+  $('#root').innerHTML =
+    h.header +
+    `<main class="h-workspace${interview ? ' h-interview' : ''}">
+    <div class="h-title"><div><h1>${interview ? 'DORA 访谈 · ' + e(interview.title) : e(d.name)}</h1>${pill(label, d.version && !d.previewRev ? 'green' : 'amber')}${badge}</div>
+      <div class="actions">${from ? '' : accessButton(d)}${!d.version ? `<a class="btn slim" data-back-graph href="${e(back)}">${ic('back', 16)}${from ? '返回图谱' : '返回开发'}</a>` : ''}
+      ${btn('home', 'Agent 中心', 'cube', 'slim')}</div></div>
+    <div class="h-layout"><aside class="h-chat">
+      <div class="h-chatbar"><b>${ic('chat')}对话</b>${btn('hHistory', '历史', 'history', 'link slim')}${btn('hNew', '新对话', 'add', 'slim')}</div>
+      ${d.trialOf ? `<div class="h-trial"><div><b>试做 · ${e(d.trialOf.title)}</b>
+        <small>${d.trialOf.unchanged ? '修改合入 r' + d.trialOf.mergedAt : '合入后说明有更新'} · 试用 r${t?.base || d.rev}</small></div>
+        ${btn('hHistoryGo','回看访谈','history','slim', d.trialOf.id)}</div>` : ''}
+      <div class="h-stream">
+        <div class="h-assistant"><span>${ic('spark', 18)}</span><b>dsh · Flash</b></div>
+        <p>${e(interview ? d.name : d.goal)}</p>
+        ${
+          t
+            ? t.messages.map(turn).join('')
+            : `<p class="h-info">改稿只影响本次结果。${d.canShare ? '你可以选择将可复用的做法提交给专家。' : '你可以核对并合入可复用的做法。'}</p>`
+        }
+        ${
+          review
+            ? `<button class="h-suggestions" data-act="hTab" data-arg="review">
+          ${ic('edit')}${t.problem ? '整理失败 · 重试' : t.merged.length ? '已合入草稿' : t.suggestions.length ? '查看 ' + t.suggestions.length + ' 项修改建议' : '查看已提交的建议'}${ic('right')}</button>`
+            : ''
+        }
+      </div>
+      ${compose(d, t)}
+    </aside><section class="h-canvas">${canvas()}</section></div></main>`;
+  const stream = $('.h-stream');
+  stream.scrollTop = stream.scrollHeight;
+}
+function canvasOnly() {
+  $('.h-canvas').innerHTML = canvas();
+}
+
+async function submit(action, extra = {}, tab) {
+  const h = state();
+  progress(
+    ['send', 'repeat','retryInterview'].includes(action)
+      ? thread()?.dora ? 'dsh Flash 正在结合本轮回答和当前决策继续访谈…' : 'dsh Flash 正在处理本次输入和对话…'
+      : action === 'summarize'
+        ? '正在整理对话中可复用的修改…'
+        : '正在保存…'
+  );
+  const trialOf = h.data.trialOf && (!thread() || action === 'repeat') ? h.data.trialOf.id : '';
+  const pending = send({ op: 'conversation', ...scope(), action, ...(trialOf ? {trialOf} : {}), ...extra });
+  const result = await (['send', 'summarize', 'repeat','retryInterview'].includes(action) ? withChatWait(pending) : pending);
+  if (result.saved) return location.assign('/?project=' + encodeURIComponent(result.saved) + '#work');
+  close();
+  if (action === 'send' || action === 'repeat') {
+    h.input = '';
+    h.selection = '';
+    h.files = [];
+    h.scope = '';
+  }
+  if (tab) h.tab = tab;
+  if (action === 'repeat') h.page = 0;
+  await load({ id: result.id, version: result.version, thread: result.thread });
+  if (action === 'confirmInterview') toast(h.data.canShare ? '已保存个人纪要' : '已保存纪要，定义修改需单独确认');
+  if (action === 'merge') toast('已合入草稿，原工作稿与发布版保持不变');
+  if (action === 'share') toast('已提交选中的说明，等待专家确认');
+}
+function inputUI() {
+  $('#h-selected').innerHTML = selections();
+  $('.h-textbox textarea')?.focus();
+}
+function newSession(id = '', trialOf = '') {
+  const h = state(),
+    d = h.data;
+  close();
+  Object.assign(h, {
+    tab: 'work',
+    files: [],
+    input: '',
+    page: 0,
+    selection: '',
+    scope: '',
+    edits: new Map(),
+  });
+  return load({ id: d.id, version: d.version, thread: id, trialOf });
+}
+function rerun(source) {
+  state().repeatSource = {thread: source.id, serial: source.serial};
+  modal(
+    '用原输入重新生成',
+    `<p>使用当前版本、原输入和首次出稿要求（含出稿前最近 6 条讨论）。不带入旧稿和出稿后的修改指令。</p>
+      <p>${e(source.project.files.join(' · '))}</p>${primary('hRunAgain', '交给 dsh Flash 重新生成')}`,
+    'small-dialog'
+  );
+}
+export function startDora(focus = '', issue = '') {
+  const d = state()?.data || B.s;
+  if (!state() && !d.canConverse) return toast('当前草稿暂未接通 dsh Flash，仍可查看已确认的纪要。', true);
+  interviewPicker(d, focus, false, issue);
+}
+handlers({
+  hDoraStart: (focus) => startDora(focus, state() ? '' : B.mapIssue || ''),
+  hDoraRead: (id) => state() ? newSession(id) : location.assign(route(B.s.id, '', id)),
+  hDoraLogs: interviewHistory,
+  hDoraAgain: (focus) => startDora(focus),
+  hDoraReview: () => state().input.trim()
+    ? toast('还有未发送的回答，请先发送或清空输入框。', true)
+    : submit('summarize', { authorized: true }, 'review'),
+  hDoraRetry: () => submit('retryInterview', { authorized: true }),
+  hInvite: access,
+  hRevoke: (key) =>
+    modal(
+      '收回试用权限',
+      `<p>该账号将无法再打开这份试用快照和关联的对话。</p>${primary('hRevokeNow', '确认收回', key)}`,
+      'small-dialog'
+    ),
+  hRevokeNow: (key) => accessChange('revoke', { key, confirmed: true }),
+  hHistory: historyPanel,
+  hHistoryGo: id => newSession(id),
+  hTrial: id => newSession('', id),
+  hNew: () => newSession(),
+  hPick: () => $('#h-attachments')?.click(),
+  hFocus: () => $('.h-textbox textarea')?.focus(),
+  hCase: () =>
+    modal(
+      '选择一组历史输入',
+      `<div class="h-history">${state()
+        .data.cases.map(
+          (c, i) =>
+            `<button data-act="hSelect" data-arg="${i}"><span>${e(c.id)}<small>${c.files.map(e).join(' · ')}</small></span>${ic('right')}</button>`
+        )
+        .join('')}</div>`
+    ),
+  hSelect: (i) => {
+    state().files = [];
+    state().selection = state().data.cases[Number(i)].id;
+    close();
+    inputUI();
+  },
+  hRemove: (i) => {
+    state().files.splice(Number(i), 1);
+    inputUI();
+  },
+  hClear: () => {
+    state().selection = '';
+    inputUI();
+  },
+  hTab: (key) => {
+    state().tab = key;
+    canvasOnly();
+  },
+  hPrev: () => {
+    state().page--;
+    canvasOnly();
+  },
+  hNext: () => {
+    state().page++;
+    canvasOnly();
+  },
+  hCancelPreview: () => {
+    state().preview = null;
+    state().page = 0;
+    canvasOnly();
+  },
+  hPreview: async (turn) => {
+    const p = await fetchData('conversationPreview', { ...scope(), turn });
+    const h = state();
+    h.preview = { pages: p.pages, turn };
+    h.tab = 'work';
+    h.page = Math.max(0, (thread().messages.find((m) => m.id === turn).proposal.changes[0]?.page || 1) - 1);
+    canvasOnly();
+  },
+  hDownload: async (format) => {
+    const path =
+      '/api/studio/build-file?' + new URLSearchParams({ what: 'conversation', ...scope(), format });
+    const result = await request(path, undefined, true);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await result.blob());
+    link.download = decodeURIComponent(
+      result.headers.get('Content-Disposition')?.split("''")[1] || '交付件.' + format
+    );
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  },
+  hPrior: () => modal('选择我的工作稿', `<div class="h-history">${state().data.threads
+    .filter(r => r.hasOutput).map(r => `<button data-act="hPriorPick" data-arg="${e(r.id)}">
+      <span>${e(r.name)}</span><small>草稿 r${r.base} · ${date(r.updated)}</small></button>`).join('')}</div>`, 'small-dialog'),
+  hPriorPick: async id => {
+    const d = state().data;
+    const prior = await fetchData('conversation', {id:d.id, version:d.version, thread:id});
+    if (!prior.thread.canRepeat || prior.rev !== d.rev) throw Error('草稿已更新，请刷新后重新选择。');
+    rerun(prior.thread);
+  },
+  hRepeat: () => rerun(thread()),
+  hRunAgain: () => submit('repeat', { ...state().repeatSource, authorized: true }, 'work'),
+  hSave: () =>
+    modal(
+      '将当前稿保存为项目',
+      `<p>以本次锁定的发布版创建项目，保留原输入、已应用的修改和对话。未分享的建议留在个人会话中。</p>${primary('hProject', '保存并打开项目')}`,
+      'small-dialog'
+    ),
+  hProject: () => submit('save', { confirmed: true }),
+  hrDismiss: (key) => submit('dismiss', { key }, 'review'),
+  hrRefresh: () => submit('summarize', { authorized: true }, 'review'),
+});
+forms({
+  hInterview: async (data) => {
+    if (!data.focus) throw Error('请先选择决策或动作。');
+    const d = state()?.data || B.s;
+    progress(data.correction ? '正在核对你提出的修改…' : 'dsh Flash 正在阅读决策和动作，准备第一个问题…');
+    const result = await withChatWait(send({
+      op: 'conversation', action: 'interview', id: d.id, rev: d.rev, version: state() ? d.version : '',
+      authorized: true, focus: data.focus, issue: data.issue, correction: data.correction,
+    }));
+    close();
+    if (state()) return newSession(result.thread);
+    location.assign(route(result.id, result.version, result.thread));
+  },
+  hDoraConfirm: (data) => state().input.trim()
+    ? toast('还有未发送的补充，请先发送或清空输入框。', true)
+    : submit('confirmInterview', { finding: data.finding, confirmed: !!data.confirmed, resolve: !!data.resolve }, 'review'),
+  hAccess: (data) => accessChange('invite', { member: data.member, confirmed: !!data.confirm }),
+  hTalk: async (data) => {
+    const h = state(),
+      inputs = [];
+    h.input = data.text;
+    if (thread()?.dora) return submit('send', { text: data.text, authorized: true });
+    if (!thread() && h.data.trialOf && !h.files.length && !h.selection)
+      return toast('请先添加试做资料，或选用原输入。', true);
+    if (h.files.reduce((n, x) => n + x.size, 0) > 24 * 1024 ** 2)
+      throw Error('本次上传总量请控制在 24 MB 以内。');
+    for (const f of h.files) inputs.push({ name: f.name, data: await file64(f) });
+    await submit(
+      'send',
+      {
+        text: data.text,
+        inputs,
+        case: h.selection,
+        name: data.scope?.trim() || (inputs.length || h.selection ? '本次输入的全部范围' : '业务讨论'),
+        page: page() + 1,
+        authorized: true,
+      },
+      'work'
+    );
+  },
+  hAccept: (data) =>
+    submit('accept', { turn: state().preview.turn, confirmed: true, replace: !!data.replace }, 'work'),
+  hrReview: (_, f) =>
+    submit(
+      state().data.canShare ? 'share' : 'merge',
+      { ...selectedEdits(f), share: state().data.canShare },
+      'review'
+    ),
+});
+watch({
+  hAttachments: (el) => {
+    if (!el.files.length) return;
+    const h = state();
+    h.files.push(...el.files);
+    h.selection = '';
+    el.value = '';
+    inputUI();
+  },
+});
+document.addEventListener('input', ({ target }) => {
+  if (!state() || !target.closest?.('.h-workspace')) return;
+  if (target.matches('.h-textbox textarea')) state().input = target.value;
+  if (target.matches('[name=finding]')) state().finding = target.value;
+  if (target.matches('.h-scope')) state().scope = target.value;
+  const row = target.closest('[data-edit-id]');
+  if (row && target.name === 'body') state().edits.set(row.dataset.editId, target.value);
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.target.closest?.('.h-textbox textarea') && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault();
+    ev.target.form.requestSubmit();
+  }
+});

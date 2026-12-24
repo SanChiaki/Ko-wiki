@@ -13,7 +13,7 @@ from . import registry
 from .ontology import require, text
 
 ROLES = ("input", "history", "reference")
-FORMATS = (".xlsx", ".pptx", ".csv", ".md", ".txt")
+FORMATS = (".xlsx", ".pptx", ".csv", ".md", ".txt", ".docx", ".pdf")
 
 
 LIMIT = 24 * 1024 * 1024
@@ -21,7 +21,7 @@ LIMIT = 24 * 1024 * 1024
 
 def inspect_package(raw, ext):
     require(0 < len(raw) <= LIMIT, "文件须在 24 MB 以内")
-    if ext not in (".xlsx", ".pptx"):
+    if ext not in (".xlsx", ".pptx", ".docx"):
         return
     try:
         with ZipFile(BytesIO(raw)) as z:
@@ -31,7 +31,7 @@ def inspect_package(raw, ext):
                 "解压后的文件太大或条目过多",
             )
             require(len(set(z.namelist())) == len(members), "文件包含重名内容")
-            key = "ppt/presentation.xml" if ext == ".pptx" else "xl/workbook.xml"
+            key = {".pptx": "ppt/presentation.xml", ".docx": "word/document.xml", ".xlsx": "xl/workbook.xml"}[ext]
             require(key in z.namelist(), "文档类型与扩展名不符")
             for item in members:
                 require(
@@ -98,19 +98,6 @@ def same(a, b):
     return fingerprint(a) == fingerprint(b)
 
 
-def _slide_text(shapes):
-    from pptx.enum.shapes import MSO_SHAPE_TYPE
-
-    for shape in shapes:
-        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-            yield from _slide_text(shape.shapes)
-        elif shape.has_table:
-            for row in shape.table.rows:
-                yield " | ".join(c.text for c in row.cells)
-        elif shape.has_text_frame and shape.text.strip():
-            yield shape.text
-
-
 def _decode(data, suffix):
     if suffix == ".csv":
         rows = list(csv.reader(StringIO(data.decode("utf-8-sig")), strict=True))
@@ -124,28 +111,60 @@ def _decode(data, suffix):
                                for sheet in book.worksheets}}
         finally:
             book.close()
-    if suffix == ".pptx":
-        from pptx import Presentation
+    if suffix in (".pptx", ".docx", ".pdf"):
+        from . import source_documents as docs
 
-        return {"slides": ["\n".join(_slide_text(s.shapes)) for s in Presentation(BytesIO(data)).slides]}
+        return {".pptx": docs.presentation, ".docx": docs.word, ".pdf": docs.pdf}[suffix](data)
     return {"lines": data.decode("utf-8-sig").splitlines()}
 
 
+def tables(data):
+    """Sheets and reversible native grids are queryable. A slide remains a slide for browsing."""
+    return data.get("tables", data.get("grids", {}))
+
+
 def table(source, sheet):
-    tables = source.get("tables", {})
-    require(text(sheet) and sheet in tables and tables[sheet], f"工作表不存在或为空 {sheet}")
-    return tables[sheet]
+    grids = tables(source)
+    require(text(sheet) and sheet in grids and grids[sheet], f"工作表不存在或为空 {sheet}")
+    return grids[sheet]
+
+
+def shape(data, location):
+    part = re.fullmatch(r"slide:([1-9]\d*)/(?:shape|table):\d+(?:-\d+)?", location)
+    require(part and int(part[1]) <= len(data.get("shapes", ())), f"无效图元位置 {location}")
+    for item in data["shapes"][int(part[1]) - 1]:
+        if item["location"] == location:
+            return item
+    raise ValueError(f"未找到图元 {location}")
+
+
+def shape_value(item):
+    """Only endpoint IDs actually present in the document describe a connector."""
+    if item.get("kind") == "connector":
+        return {key: item.get(key) for key in ("kind", "id", "start", "end", "linked")}
+    return item.get("text")
 
 
 def locate(data, location):
     require(text(location), "缺少证据位置 location")
-    match = re.fullmatch(r"(slide|line):([1-9]\d*)", location)
+    match = re.fullmatch(r"(slide|line|page|paragraph):([1-9]\d*)", location)
     if match:
         values = data.get(match[1] + "s", [])
         require(int(match[2]) <= len(values), f"无效位置 {location}")
         return values[int(match[2])-1], None
+    native = re.fullmatch(r"(slide:[1-9]\d*/table:\d+(?:-\d+)?)(?:/R([1-9]\d*)C([1-9]\d*))?", location)
+    if native:
+        rows = data.get("native", {}).get(native[1])
+        require(rows is not None, f"找不到原生表格 {location}")
+        if not native[2]:
+            return "\n".join(" | ".join(v or "" for v in row) for row in rows), None
+        i, j = int(native[2]) - 1, int(native[3]) - 1
+        require(i < len(rows) and j < len(rows[i]), f"原生表格位置越界 {location}")
+        return rows[i][j], rows[0][j] if j < len(rows[0]) else None
+    if re.fullmatch(r"slide:[1-9]\d*/shape:\d+(?:-\d+)?", location):
+        return shape_value(shape(data, location)), None
     cell = re.fullmatch(r"(.+)!([A-Z]{1,3})([1-9]\d*)", location)
-    require(cell, f"位置应为 工作表!A2、slide:3 或 line:1，收到 {location}")
+    require(cell, f"位置应为 工作表!A2、slide:3、原生图元或表格、line:1、paragraph:1 或 page:1，收到 {location}")
     rows = table(data, cell[1])
     col = 0
     for c in cell[2]:
@@ -175,6 +194,7 @@ class Sources:
         require(role in ROLES, f"未知资料角色 {role}")
         require(suffix in FORMATS, f"不支持该文件类型 {suffix}")
         data = read_bytes()
+        inspect_package(data, suffix)
         sha = registry.digest(data)
         entry = {"project": self.project, "ref": ref, "role": role, "format": suffix, "sha256": sha}
         target = self.folder / "blobs" / sha
@@ -226,6 +246,11 @@ class Sources:
             return {**meta, "tables": {s: {"rows": max(0, len(t)-1),
                     "headers": {column(i): h for i, h in enumerate(t[0], 1)} if t else {}}
                     for s, t in data["tables"].items()}}
+        if "slides" in data:
+            return {**meta, "slides": data["slides"], "grids": {
+                k: {"rows": len(v) - 1, "headers": {column(i): h for i, h in enumerate(v[0], 1)}}
+                for k, v in tables(data).items()
+            }}
         return {**meta, **data}
 
     def verify(self, item, *, runtime=False):
@@ -245,7 +270,7 @@ class Sources:
             require(text(item["quote"]) and text(value) and compact(item["quote"]) in compact(value),
                     f"{ref} {location} 引文不匹配")
         if "header" in item:
-            require(text(header) and header == item["header"], f"{ref} {location} 列名不一致")
+            require(same(header, item["header"]), f"{ref} {location} 列名不一致")
         return {**meta, "location": location, "header": header,
                 **{k: item[k] for k in ("quote", "value") if k in item}}
 
@@ -258,7 +283,7 @@ class Sources:
             if not refs and self.metadata(ref)["role"] == "history":
                 continue
             _, data = self.get(ref, runtime=True)
-            for sheet, rows in data.get("tables", {}).items():
+            for sheet, rows in tables(data).items():
                 for i, header in enumerate(rows[0] if rows else []):
                     hits = Counter(compact(r[i]) for r in rows[1:] if len(r) > i and r[i] is not None)
                     shared = hits.keys() & targets

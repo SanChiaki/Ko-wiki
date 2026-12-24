@@ -15,19 +15,13 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.util import Inches, Pt
 
-from kowiki.studio import (
-    assistant,
-    composition,
-    deck,
-    design,
-    fidelity,
-    model,
-    narrative,
-    publication,
-    sdk,
-)
-from kowiki.studio.builder import delivery, materials, runs
-from kowiki.studio.store import Conflict, Forbidden
+from kowiki import sdk
+from kowiki.adaptive import assistant, narrative
+from kowiki.agent.artifacts import design, fidelity
+from kowiki.builder import delivery, materials, runs
+from kowiki.quality import composition
+from kowiki.workspace import deck, model, publication
+from kowiki.workspace.store import Conflict, Forbidden
 
 
 def catalog():
@@ -214,10 +208,10 @@ class SampleTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         store = sdk.Store(root)
         s = {"id": "build", "retired": [], "docs": {}, "studies": {}}
-        actor = sdk.Actor("合成专家", "expert")
+        actor = sdk.Actor("合成专家", "developer")
         raw = sample()
         data = {"name": "获准参考.pptx", "use": "template", "data": base64.b64encode(raw).decode()}
-        with patch("kowiki.studio.builder.definitions.provider", return_value=app()):
+        with patch("kowiki.builder.definitions.provider", return_value=app()):
             with self.assertRaisesRegex(ValueError, "授权"):
                 materials.prepare(store, s, data, actor)
             d = materials.prepare(store, s, {**data, "authorized": True}, actor)
@@ -248,8 +242,8 @@ class ProjectTests(unittest.TestCase):
         temp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(sdk.Registry(app(), examples=False).activate())
         self.store = sdk.Store(Path(temp))
-        self.user = sdk.Actor("甲", "author", ("unit",))
-        self.other = sdk.Actor("乙", "author", ("unit",))
+        self.user = sdk.Actor("甲", "user", ("unit",))
+        self.other = sdk.Actor("乙", "user", ("unit",))
         self.s = sdk.create_project(self.store, "unit", "合成配货", kind="parcel")
         publication.activate(self.s, publication.defaults(catalog()))
         self.s["pages"] = publication.build(self.s)
@@ -354,7 +348,7 @@ class ProjectTests(unittest.TestCase):
         self.assertNotIn("styleCandidates", model.lineage(self.s, model.resolve(self.s)))
         self.assertNotIn("9999", str([t["value"] for t in model.resolve(self.s)["trace"].values()]))
         self.assertNotIn("styleCandidates", assistant.context(self.s, None))
-        self.update("upload", sdk.Actor("审核人", "reviewer", ("unit",)), role="gold", **body)
+        self.update("upload", sdk.Actor("审核人", "developer", ("unit",)), role="gold", **body)
         score = sdk.score(self.store, self.s)
         self.assertTrue(score["delivery"]["trainingOverlap"])
         with self.assertRaises(ValueError):

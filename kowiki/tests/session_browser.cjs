@@ -1,0 +1,104 @@
+/* Exercise account switching, password changes and sign-out across both Studio entry points. */
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
+const { chromium } = require('playwright');
+const { signIn } = require('./browser_accounts.cjs');
+
+const server = spawn(process.env.PYTHON || 'python3', ['-u', '-c', `
+import json, sys, tempfile, threading
+from kowiki.studio import projects, server
+from kowiki.studio.store import Store
+from kowiki.tests.studio_accounts import account
+
+with tempfile.TemporaryDirectory() as tmp:
+    store = Store(tmp)
+    store.create(projects.new(store, "alpha", "开发工作稿"))
+    store.create(projects.new(store, "beta", "业务工作稿"))
+    developer = account(store, "开发甲", "developer", ["team-a", "alpha"])
+    user = account(store, "业务乙", "user", ["beta"])
+    with server.Server(store) as http:
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        print(json.dumps([http.server_port, developer, user]))
+        sys.stdin.readline()
+        http.shutdown()
+`], { stdio: ['pipe', 'pipe', 'inherit'] });
+let browser;
+
+async function main() {
+  const [port, developer, user] = JSON.parse((await once(createInterface({ input: server.stdout }), 'line'))[0]);
+  const base = 'http://127.0.0.1:' + port;
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || undefined });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const other = await browser.newContext();
+  const errors = [];
+  const open = async (ctx, path) => {
+    const p = await ctx.newPage();
+    p.setDefaultTimeout(7500);
+    p.on('pageerror', (e) => errors.push(e.message));
+    await p.goto(base + path);
+    return p;
+  };
+  const action = (p, name) => p.locator('[data-act="' + name + '"]:visible').first().click();
+  const form = (p) => p.locator('form[data-form=login]:visible');
+  const reject = async (p, person) => {
+    await form(p).locator('[name=username]').fill(person.username);
+    await form(p).locator('[name=password]').fill(person.password);
+    const failed = p.waitForResponse((r) => r.url().endsWith('/api/studio/login'));
+    await form(p).locator('button[type=submit]').click();
+    assert.equal((await failed).status(), 401);
+    await form(p).locator('[role=alert]').waitFor();
+    assert.equal(await p.locator('button.proj').count(), 0);
+  };
+
+  const work = await open(context, '/?project=beta#work');
+  await reject(work, { ...user, password: developer.password });
+  await signIn(work, user);
+  await work.locator('button.proj').filter({ hasText: '业务工作稿' }).waitFor();
+  await action(work, 'account');
+  await action(work, 'switchAccount');
+  await signIn(work, developer);
+  await work.locator('button.proj').filter({ hasText: '开发工作稿' }).waitFor();
+  assert.doesNotMatch(await work.locator('body').innerText(), /业务工作稿/);
+  const second = await open(other, '/');
+  await signIn(second, developer);
+  await second.locator('button.proj').waitFor();
+  const builder = await open(context, '/builder.html');
+  await action(builder, 'login');
+  await action(builder, 'password');
+  const pass = builder.locator('form[data-form=password]');
+  const updated = { ...developer, password: randomBytes(24).toString('hex') };
+  await pass.locator('[name=currentPassword]').fill(developer.password);
+  await pass.locator('[name=newPassword]').fill(updated.password);
+  await pass.locator('[name=confirmPassword]').fill(user.password);
+  await pass.locator('[type=submit]').click();
+  await pass.locator('[role=alert]').waitFor();
+  await pass.locator('[name=confirmPassword]').fill(updated.password);
+  const change = builder.waitForResponse((r) => r.url().endsWith('/api/studio/password'));
+  await pass.locator('[type=submit]').click();
+  assert.equal((await change).status(), 200);
+  await second.reload();
+  await reject(second, developer);
+  await signIn(second, updated);
+  await second.locator('button.proj').waitFor();
+  await work.locator('button.proj').waitFor();
+  await action(builder, 'login');
+  await action(builder, 'logout');
+  await Promise.all([form(work).waitFor(), form(builder).waitFor()]);
+  assert.equal(await work.locator('button.proj').count(), 0);
+  assert.equal(await builder.locator('.welcome').count(), 0);
+  await second.reload();
+  await second.locator('button.proj').waitFor();
+  assert.deepEqual(errors, []);
+  console.log('PASS · account switch, wrong password, change password, session revocation and tab sign-out');
+}
+
+main().catch((err) => {
+  process.exitCode = 1;
+  console.error(err);
+}).finally(async () => {
+  await browser?.close();
+  server.stdin.end('\n');
+});

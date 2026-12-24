@@ -298,3 +298,32 @@ dialog.kw-modal {
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
+.kw-case-pages article > div,
+.kw-case-pages article p {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+.kw-case-pages article > details {
+  background: var(--soft, #f3f7fb);
+  border: 0;
+  padding: 8px 12px;
+  margin-bottom: 0;
+}
+.kw-case-pages article summary {
+  font-weight: 500;
+  font-size: 13px;
+}
+.kw-case-pages h4 {
+  margin: 10px 0 4px;
+}
+.kw-case-pages article p {
+  line-height: 1.55;
+  font-size: 13px;
+  margin: 3px 0;
+}
+.kw-case-pages span {
+  min-width: 0;
+}

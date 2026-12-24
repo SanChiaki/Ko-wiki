@@ -1,0 +1,270 @@
+"""Run the exact host-independent and web contract used by required CI."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON = [sys.executable, "-B"]
+AUTHORING = r"""
+import importlib.util
+from pathlib import Path
+import sys
+
+root = Path.cwd()
+sys.path.insert(0, str(root))
+import kowiki
+assert Path(kowiki.__file__).resolve().parent == root / "kowiki"
+for module in ("studio", "viewer", "workspace", "builder", "quality", "sdk", "adaptive", "samples"):
+    assert importlib.util.find_spec("kowiki." + module) is None
+from kowiki.agent.authoring.__main__ import main
+from kowiki.agent.authoring.session import Session
+from kowiki.agent.runtime import Run
+
+Path("sample.csv").write_text("编号,数量\nE1,2\n", encoding="utf-8")
+Path("prior.txt").write_text("E1 已归还 2 件，数量待复核。", encoding="utf-8")
+Path("focus.txt").write_text("关注凭证和归还日期。", encoding="utf-8")
+sys.argv = ["agent.authoring", "--dir", "session", "init", "--goal", "核对归还",
+            "--input", "sample.csv", "--history", "prior.txt", "--elements", "focus.txt"]
+assert main() == {"status": "registered"}
+data = Session(Path("session"))
+assert data.manifest["preset"] == 0
+assert [f["role"] for f in data.manifest["files"]] == ["input", "history", "reference"]
+assert data.manifest["elementRefs"] == ["ref1@1"]
+assert set(data.references) == {"ref1@1"} and all(key.startswith("out1@1/") for key in data.examples)
+print("独立登记完成")
+"""
+HEADLESS = """
+import importlib.util
+import pathlib
+import sys
+import unittest
+
+root = pathlib.Path.cwd()
+sys.path.insert(0,str(root))
+import kowiki
+assert pathlib.Path(kowiki.__file__).resolve().parent == root / "kowiki"
+assert not (root / "kowiki" / "studio").exists()
+assert importlib.util.find_spec("kowiki.studio") is None
+assert importlib.util.find_spec("kowiki.viewer") is None
+
+from kowiki.tests import (
+    test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
+    test_reading, test_study_references, test_harness, test_dialogue, test_delivery_budget, test_canvas_feedback,
+)
+modules = (
+    test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
+    test_reading, test_study_references, test_harness, test_dialogue, test_delivery_budget, test_canvas_feedback,
+)
+loader = unittest.defaultTestLoader
+tests = [loader.loadTestsFromModule(module) for module in modules]
+assert all(t.countTestCases() for t in tests)
+result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(tests))
+assert not any(m == "kowiki.studio" or m.startswith("kowiki.studio.") for m in sys.modules)
+if not result.wasSuccessful() or result.skipped or not result.testsRun:
+    raise SystemExit(1)
+print("完全移除 Studio 目录后通过", result.testsRun, "个测试")
+print("逐项一致", "、".join(test_host_contract.CHECKS))
+"""
+
+
+def environment():
+    # CI must never use local credentials or a real provider. Only explicit synthetic
+    # fixtures in tests are allowed to supply a model.
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(
+            (
+                "KOWIKI_",
+                "KO_TEST_",
+                "DSH_",
+                "DEEPSEEK_",
+                "OPENAI_",
+                "PYTHONPATH",
+                "PYTHONOPTIMIZE",
+            )
+        )
+    }
+    env.update(
+        PYTHON=sys.executable,
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTHONUTF8="1",
+        NODE_PATH=str(ROOT / "ci/node_modules"),
+    )
+    return env
+
+
+def run(label, command, *, cwd=ROOT, marker="", timeout=200, document=False):
+    print(f"\n── {label} ──", flush=True)
+    start = time.monotonic()
+    try:
+        p = subprocess.run(
+            command,
+            check=False,
+            cwd=cwd,
+            env={**environment(), **({"KO_TEST_DOCUMENT": "1"} if document else {})},
+            timeout=timeout,
+            text=True,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        output = p.stdout
+        success = p.returncode == 0 and marker in output
+        if not success:
+            print(output, flush=True)
+            if marker and marker not in output:
+                print(f"缺少完成标记 {marker}")
+        else:
+            print("\n".join(output.splitlines()[-4:]), flush=True)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        print(str(exc), flush=True)
+        success = False
+    return {"name": label, "ok": success, "seconds": round(time.monotonic() - start, 2)}
+
+
+def isolated():
+    with tempfile.TemporaryDirectory(prefix="ko-no-http-") as tmp:
+        root = Path(tmp).resolve()
+        # Neither a mocked import nor a special branch of the engine. Remove the host.
+        for folder in ("kowiki", "examples"):
+            shutil.copytree(
+                ROOT / folder,
+                root / folder,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "node_modules"),
+            )
+        shutil.rmtree(root / "kowiki/studio")
+        shutil.rmtree(root / "kowiki/viewer")
+        checks = [
+            run(
+                "移除 Studio 后构建、回放、运行、双入口逐项对照和独立评测",
+                [*PYTHON, "-I", "-c", HEADLESS],
+                cwd=root,
+                marker="逐项一致",
+            )
+        ]
+        package = root / "kowiki"
+        for folder in package.iterdir():
+            if folder.is_dir() and folder.name not in {"protocols", "agent"}:
+                shutil.rmtree(folder)
+        for filename in ("cli.py", "__main__.py", "sdk.py"):
+            (package / filename).unlink()
+        shutil.rmtree(root / "examples")
+        checks.append(
+            run(
+                "移除工作区和构建服务后从零登记历史资料",
+                [*PYTHON, "-I", "-c", AUTHORING],
+                cwd=root,
+                marker="独立登记完成",
+            )
+        )
+        return checks
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report", type=Path, help="另存机器可读的检查结果")
+    args = parser.parse_args()
+    checks = [
+        run("Python 依赖与业务边界", [*PYTHON, "ci/boundaries.py"], marker="0 项违规"),
+        run(
+            "反向依赖、提示词、结果改写等反例",
+            [
+                *PYTHON,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "ci",
+                "-p",
+                "test_boundaries.py",
+            ],
+            marker="OK",
+        ),
+        run(
+            "网页脚本、模型通道与评分规则",
+            ["node", "ci/web-boundaries.cjs"],
+            marker="0 项违规",
+        ),
+        *isolated(),
+        run(
+            "桌面浏览器构建、发布、使用、改稿、评测及反馈",
+            ["node", "kowiki/tests/agent_browser.cjs"],
+            marker="OK release, portable bundle",
+            timeout=300,
+        ),
+        run(
+            "同一对话入口、草稿与发布版、改稿和用户建议评审",
+            ["node", "kowiki/tests/harness_browser.cjs"],
+            marker="OK shared conversation, draft trial",
+            timeout=240,
+        ),
+        run(
+            "作业区、要素资料、访谈前图谱和动作语义编辑",
+            ["node", "kowiki/tests/growth_browser.cjs"],
+            marker="OK empty registry, task, intake",
+            timeout=300,
+        ),
+        run(
+            "桌面浏览器图谱、专家确认及独立访谈",
+            ["node", "kowiki/tests/studio_browser.cjs"],
+            marker="single-developer DORA",
+            timeout=300,
+        ),
+        run(
+            "桌面浏览器验收判读选项、文件对照和签认",
+            ["node", "kowiki/tests/learning_browser.cjs"],
+            marker="OK evidence review, single-developer release",
+            timeout=300,
+            document=True,
+        ),
+        run(
+            "桌面浏览器问题回流、旧报告留存与禁止重复签认",
+            ["node", "kowiki/tests/learning_browser.cjs", "--archived"],
+            marker="OK feedback preserves read-only evidence",
+        ),
+    ]
+    ok = all(row["ok"] for row in checks)
+    md = ["## Agent 与 Studio 架构检查", "", "| 检查 | 结果 | 耗时 |", "|---|---|---:|"]
+    for r in checks:
+        md.append(
+            f"| {r['name']} | {'通过' if r['ok'] else '失败'} | {r['seconds']} s |"
+        )
+    md.extend(
+        [
+            "",
+            "固定回执比对定义版本、输入、模型请求、决策与事实、交付要求、页面结构、成品幻灯片、页面与事实血缘及技术评测。",
+            "本次使用合成资料与固定模型回执。真实模型效果、领域正确性和专家审批需分别验收。",
+            "",
+        ]
+    )
+    summary = "\n".join(md)
+    print("\n" + summary)
+    if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(
+            json.dumps(
+                {"ok": ok, "provider": "fixture", "checks": checks},
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(path).open("a", encoding="utf-8") as f:
+            f.write(summary)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

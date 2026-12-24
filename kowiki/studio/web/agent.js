@@ -4,7 +4,7 @@ import { U, $, $$, act, btn, cut, empty, esc, ic, ico, navigate, pill, search, t
 import {
   canTrace,
   implementation,
-  functionType,
+  title,
   isDecision,
   concepts,
   graphData,
@@ -53,6 +53,7 @@ function question(id, q, index) {
           target
             ? `<span class="aq-object" title="${state} · ${esc(target)}">${ic(isDecision(target, id) ? 'target' : 'cube', 15)}${esc(label(target))}</span>
         <div class="aq-counts" aria-label="直接关联的定义">${Object.entries(concepts)
+          .filter(([type]) => type !== 'functions')
           .map(
             ([type, [name, icon]]) =>
               `<span class="ont-${type}" title="${name} ${related[type].length}">${ic(icon, 14)}${name} ${related[type].length}</span>`
@@ -74,7 +75,7 @@ function dependencies() {
   const g = graphData(),
     s = U.s,
     modules = Object.entries(g.modules),
-    functions = Object.entries(g.functions);
+    actions = Object.entries(g.actions);
   const sel = s.selection || {};
   const guidance = distinct([s.guidance, ...Object.values(s.agent?.guidance || g.guidance || {})]);
   const controls = Object.keys(s.controls || {}).filter(subject);
@@ -85,16 +86,18 @@ function dependencies() {
     </section>
     ${reviewCard()}
     ${guidance.length ? `<section class="card"><h2>${ic('info', 18)}适用约束</h2>${guidance.map((text) => `<p class="prose">${esc(text)}</p>`).join('')}</section>` : ''}
-    <section class="card"><h2>${ic('fn', 18)}函数</h2>
     ${
-      functions
-        .map(
-          ([id, m]) => `<button class="ag-method" data-act="graphDefinition" data-arg="fn:${esc(id)}">
-    ${ic('fn', 16)}<span>${esc(m.label || id)}<small>${esc([functionType(m), m.version && 'v' + m.version, ...implementation('functions', id).owners.map(label)].filter(Boolean).join(' · '))}</small></span>${ic('right', 15)}</button>`
-        )
-        .join('') || '<p>当前版本没有函数。</p>'
+      actions.length
+        ? `<details class="card agent-issues"><summary>动作 · ${actions.length}</summary>
+    ${actions
+      .map(
+        ([id, m]) => `<button class="ag-method" data-act="graphDefinition" data-arg="action:${esc(id)}">
+    ${ic('bolt', 16)}<span>${esc(title(m, id))}<small>${esc(implementation('actions', id).owners.map(label).join(' · '))}</small></span>${ic('right', 15)}</button>`
+      )
+      .join('')}
+    </details>`
+        : ''
     }
-    </section>
     <section class="card"><h2>${ic('swap', 18)}工具与试算</h2>
       ${controls.length ? `<p>以下对象支持在当前项目中改变输入、预览影响。</p><div class="actions">${controls.map((k) => btn('trial', label(k), 'swap', 'slim', k)).join('')}</div>` : '<p>当前项目没有可用的试算入口。</p>'}
       ${s.tools.length ? `<small>已连接的只读工具</small><div class="actions">${toolButtons()}</div>` : '<small>当前身份和选版没有额外的工具预览。</small>'}
@@ -117,7 +120,7 @@ export function agent() {
     entries = Object.entries(questions()),
     goal = s.agent?.goal || s.name;
   const linked = entries.filter(([k]) => questionTarget(k)).length;
-  return `${titlebar('Agent 定义', s.selection.ontology ? s.selection.agentName + ' · v' + s.selection.version + '　项目使用已发布的本体与函数。' : '查看交付目标、业务问题和当前版本依据。', btn('agentMap', '浏览本体', 'graph') + btn('nav', '进入工作台', 'layout', 'primary', 'work'))}
+  return `${titlebar('Agent 定义', s.selection.ontology ? s.selection.agentName + ' · v' + s.selection.version + '　项目使用已发布的本体。' : '查看交付目标、业务问题和当前版本依据。', btn('agentMap', '浏览本体', 'graph') + btn('nav', '进入工作台', 'layout', 'primary', 'work'))}
     <div class="agent-scroll scroll" data-scroll="agent"><div class="agent-content">
       <header class="agent-goal">
         <div><b>${ic('target', 17)}交付目标</b><h2>${esc(goal)}</h2></div>

@@ -19,7 +19,7 @@ import {
   empty,
   close,
 } from './ui.js';
-import { sourceReview, capabilityInfo, caseReview, caseResult, pageUse } from './requirements.js';
+import { sourceReview, capabilityInfo, caseReview, caseResult, pageUse, exampleUsage } from './requirements.js';
 
 const entries = () => Object.entries(U.s.facts || {}).filter(([, v]) => v.judgment);
 const bindings = () => U.s.selection?.capabilities || {};
@@ -45,7 +45,7 @@ const tag = (t) =>
     { preview: '待复核', adopted: '已纳入', withdrawn: '已撤下', dismissed: '未采用' }[t] || '待检查',
     t === 'adopted' ? 'green' : t === 'preview' ? 'amber' : ''
   );
-const role = () => U.s.role === 'reviewer';
+const role = () => U.s.role === 'developer';
 const noModel = () => tip('当前项目未获模型调用授权，仍可核对已有记录。', 'warn');
 
 export function workButton() {
@@ -76,7 +76,7 @@ function reviewHistory(j) {
   <p><b>原前提</b>　${e(prev.premises)}</p>
   <p><b>原影响</b>　${e(prev.effect)}</p>
   <small>以上为模型复核前的记录，当前判断见上方。复核没有代替专家确认。</small>
-  ${prev.cells?.length ? `<p><b>原依据</b>　${prev.cells.map((c) => e([U.s.docs[c.ref]?.name || c.ref, c.sheet + '!' + c.address, c.value ?? '空值'].join(' · '))).join('　')}</p>` : ''}
+  ${prev.cells?.length ? `<p><b>原依据</b>　${prev.cells.map((c) => e([U.s.docs[c.ref]?.name || c.ref, (c.location || (c.sheet + '!' + c.address)), c.value ?? c.quote ?? '空值'].join(' · '))).join('　')}</p>` : ''}
   ${prev.checks.map((c, i) => '<p>' + calculation(c) + (missing.has(i) ? ' ' + pill('现记录未列相同算式', 'amber') : '') + '</p>').join('')}
   ${missing.size ? '<small>按运算符、两项输入及单位对照。算式变化可能源于纠错或遗漏，请核实适用条件。相同算式也可能描述不同对象。</small>' : ''}
   </details>`;
@@ -141,7 +141,7 @@ function decisions() {
     ? Map.groupBy(records, ([, v]) => v.scope)
     : records.reduce((m, r) => m.set(r[1].scope, [...(m.get(r[1].scope) || []), r]), new Map());
   return (
-    caseReview(U.s.caseReview) +
+    caseReview(U.s.caseReview, '', exampleUsage(U.s.exampleUsage, goToPage)) +
     sourceReview(U.s.mappingReview, { name: titleOf, canRequest: linked, onPage: goToPage }) +
     `<h3>本次判断</h3>` +
     filters(records) +
@@ -163,9 +163,9 @@ function decisions() {
   ${reviewHistory(j)}
   ${j.inputs?.length || j.outputs?.length ? `<p><b>输入</b>　${e((j.inputs || []).map(titleOf).join('、') || '—')}　<b>影响</b>　${e((j.outputs || []).map(titleOf).join('、') || '—')}</p>` : ''}
   ${j.checks?.length ? `<details><summary>算式核验 · ${j.checks.length} 项</summary><small>只校验算术，仍需复核取数口径和适用条件。</small>${j.checks.map((c) => '<p>' + calculation(c) + '</p>').join('')}</details>` : ''}
-  ${j.cells?.length ? `<details><summary>原始输入 · ${j.cells.length} 个位置</summary>${j.cells.map((c) => '<p>' + e((U.s.docs[c.ref]?.name || c.ref) + ' · ' + c.sheet + '!' + c.address + '　' + c.header + '　' + (c.value ?? '空值')) + '</p>').join('')}</details>` : ''}
+  ${j.cells?.length ? `<details><summary>原始输入 · ${j.cells.length} 个位置</summary>${j.cells.map((c) => '<p>' + e((U.s.docs[c.ref]?.name || c.ref) + ' · ' + (c.location || (c.sheet + '!' + c.address)) + '　' + (c.header || '') + '　' + (c.value ?? c.quote ?? '空值')) + '</p>').join('')}</details>` : ''}
   <small>${e(j.methodRefs.map((m) => (sourceFunction(m.key, m.version)?.[1].label || m.key) + ' @' + m.version).join('、') || '项目依据')}</small>
-  ${pageUse(used.direct, used.via, goToPage)}
+  ${pageUse(used.direct, used.via, goToPage, used.context)}
   <div class="actions">${btn('openFact', '查看来源', 'flow', 'slim link', id)}${U.s.changeRoots?.includes(id) ? btn('work-impact', '改变前提', 'swap', 'slim', id) : ''}</div></article>`;
    })
    .join('')}</details>`
@@ -182,7 +182,7 @@ function outcome(a) {
       ? `<div class="kw-paths">${v.edges.map(([x, y]) => `<div><span>${e(names.get(x))}</span> → <span>${e(names.get(y))}</span></div>`).join('')}</div>`
       : `<h2>${e(display(v))} ${e(c.unit)}</h2>`;
   const allowed =
-    role() && (a.status === 'adopted' || (a.status === 'preview' && a.by !== U.s.user && a.sourceCurrent));
+    role() && (a.status === 'adopted' || (a.status === 'preview' && a.sourceCurrent));
   return `<article><div class="pushrow"><b>${e(c.result)}</b>${tag(a.status)}</div>
  <p>${e(Object.values(a.scope).join(' / '))}　·　${e(a.by)} </p>
  ${result}${!a.sourceCurrent ? tip('输入来源已更新，不能继续使用本次结果。', 'warn') : ''}
@@ -196,7 +196,7 @@ function outcome(a) {
  ${a.review ? `<small>复核人　${e(a.review.by)}　${e(a.review.why)}</small>` : ''}
  ${a.withdrawn ? `<p>撤下　${e(a.withdrawn.by)}　${e(a.withdrawn.why)}</p>` : ''}
  ${a.status === 'adopted' ? btn('work-page', '查看成果页', 'ppt', 'link slim', a.key) : ''}
- ${allowed ? `<form class="kw-review" data-form="work-adopt">${keyField('key', a.key)}${why()}${submit(a.status === 'preview' ? '核对并纳入工作稿' : '撤下这项成果')}</form>` : a.status === 'preview' ? '<small>由另一名有权限的审核人确认后加入工作稿。</small>' : ''}
+ ${allowed ? `<form class="kw-review" data-form="work-adopt">${keyField('key', a.key)}${why()}${submit(a.status === 'preview' ? '核对并纳入工作稿' : '撤下这项成果')}</form>` : a.status === 'preview' ? '<small>由开发者确认后加入工作稿。</small>' : ''}
  </article>`;
 }
 
@@ -235,7 +235,7 @@ function goals(requirement = '') {
 }
 
 function changeCard(p, i) {
-  const actionable = role() && p.state === 'preview' && U.s.user !== p.by;
+  const actionable = role() && p.state === 'preview';
   const expired = p.rev + 1 !== U.s.rev;
   const comparison = p.items
     .map((t) => {
@@ -262,7 +262,7 @@ function changeCard(p, i) {
  <div class="kw-review">${why()}${submit('提交复核意见')}</div>`
      : p.review
        ? `<p>复核人　${e(p.review.by)}　${e(p.review.why)}</p>`
-       : tip('由另一名审核人逐项复核。提交前工作稿保持不变。')
+       : tip('由开发者逐项复核。提交前工作稿保持不变。')
  }
  </form></details>`;
 }

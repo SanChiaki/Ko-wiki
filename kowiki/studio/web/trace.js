@@ -1,4 +1,4 @@
-import { subject, sourceFunction } from './definitions.js';
+import { graphData, subject, sourceFunction } from './definitions.js';
 import {
   U,
   $,
@@ -127,6 +127,18 @@ function factPath(k) {
  ${v.formula ? `<div class="lp-formula">${esc(v.formula)}</div>` : ''}
  <p class="prose">${esc(v.logic || '按选定定义读取项目记录。')}</p>
  <div class="outcome"><span>得到</span><strong>${esc(cut(fval(v), 500))}</strong>${btn('openFact', '反查影响', 'arrow', 'link slim', k)}</div>
+ ${
+   v.judgment?.functions?.length
+     ? `<small>本次判断引用的函数</small><div class="actions">${v.judgment.functions
+         .map((id) => {
+           const def = graphData().functions[id];
+           return def
+             ? btn('graphDefinition', cut(def.label || id, 32), 'fn', 'slim', 'fn:' + id)
+             : `<span>${esc(id)} · 历史版本</span>`;
+         })
+         .join('')}</div>`
+     : ''
+ }
  ${
    v.methods?.length
      ? `<small>适用的函数说明</small><div class="actions">${v.methods

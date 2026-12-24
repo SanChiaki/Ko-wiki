@@ -1,0 +1,1 @@
+{"name":"ko-wiki-checks","private":true,"version":"1.0.0","devDependencies":{"@babel/parser":"7.28.5","playwright":"1.56.1"}}

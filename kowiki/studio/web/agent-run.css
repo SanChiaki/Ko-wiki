@@ -1,0 +1,370 @@
+.ar-summary,
+.ar-trial,
+.ar-steps,
+.ar-board,
+.ar-compare,
+.ar-runtime-panel {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.ar-summary {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  display: grid;
+  gap: 3px;
+  color: var(--ink);
+  text-align: left;
+  width: 100%;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ar-summary:hover {
+  background: var(--pale);
+  border-color: #b6c9ff;
+}
+.ar-summary > span,
+.ar-steps > summary,
+.ar-row > div,
+.ar-file,
+.ar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ar-summary > span {
+  color: var(--primary);
+  font-size: 13px;
+}
+.ar-summary > span svg:last-child,
+.ar-steps > summary span {
+  margin-left: auto;
+}
+.ar-intro .prose,
+.ar-trial p {
+  margin-top: 8px;
+  line-height: 1.75;
+}
+.ar-intro > small,
+.ar-summary small,
+.ar-block small,
+.ar-trial small,
+.ar-meta,
+.ar-steps summary span,
+.ar-steps small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ar-intro > .actions {
+  margin-top: 6px;
+}
+.ar-trial {
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+.ar-steps {
+  margin: 10px 0;
+}
+.ar-board summary,
+.ar-steps summary,
+.ar-intro summary {
+  color: var(--primary);
+  cursor: pointer;
+  font-size: 13px;
+}
+.ar-steps > summary {
+  padding: 6px 0;
+  list-style: none;
+  color: var(--text);
+}
+.ar-steps > summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-width: 0 1.5px 1.5px 0;
+  border-style: solid;
+  border-color: var(--muted);
+  transform: rotate(45deg);
+  margin: 0 3px 3px;
+}
+.ar-steps[open] > summary::after {
+  transform: rotate(225deg);
+  margin-top: 6px;
+}
+.ar-steps ol {
+  margin: 14px 0 4px 6px;
+  list-style: none;
+}
+.ar-steps li {
+  position: relative;
+  padding: 0 0 14px 17px;
+  border-left: 1px solid var(--line);
+  font-size: 13px;
+}
+.ar-steps li::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: -5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--teal);
+  box-shadow: 0 0 0 3px var(--mint);
+}
+.ar-steps li.attention-step::before {
+  background: var(--amber);
+  box-shadow: 0 0 0 3px var(--orange);
+}
+.ar-steps li:last-child {
+  padding-bottom: 0;
+  border-color: transparent;
+}
+.ar-steps li p {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text);
+  margin: 3px 0;
+}
+.ar-change {
+  margin: 12px 0;
+  padding-left: 12px;
+  border-left: 2px solid #bfd1ff;
+}
+.ar-change del,
+.ar-change strong {
+  display: block;
+  line-height: 1.6;
+}
+.ar-change del {
+  color: var(--muted);
+}
+.ar-change strong {
+  color: var(--teal);
+}
+.ar-head {
+  padding: 22px 24px;
+  display: grid;
+  grid-template-columns: minmax(230px, 1.7fr) repeat(3, minmax(130px, 1fr));
+  align-items: center;
+}
+.ar-head > div {
+  padding: 0 20px;
+  border-left: 1px solid var(--line);
+}
+.ar-head > div:first-child {
+  padding-left: 0;
+  border: 0;
+}
+.ar-head b,
+.ar-head h2 {
+  display: block;
+  font-size: 23px;
+  color: var(--ink);
+  margin: 4px 0;
+}
+.ar-head small,
+.ar-head p,
+.ar-block > p,
+.ar-inbox > p,
+.ar-runtime-panel > p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.ar-head h2 {
+  font-size: 20px;
+  color: var(--amber);
+}
+.ar-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(355px, 1fr);
+  gap: 16px;
+}
+.ar-columns > div,
+.ar-runtime-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.ar-block {
+  padding: 20px 22px;
+}
+.ar-block h2 {
+  font-size: 16px;
+}
+.ar-block > p,
+.ar-block > details {
+  margin-top: 12px;
+}
+.ar-block p,
+.ar-row small {
+  line-height: 1.8;
+}
+.ar-row,
+.ar-file,
+.ar-inspect,
+.ar-inbox {
+  border-top: 1px solid var(--line2);
+  padding: 16px 0 2px;
+  margin: 14px 0 0;
+}
+.ar-file > div {
+  display: grid;
+  margin-right: auto;
+}
+.ar-file > svg {
+  color: var(--primary);
+}
+.ar-row p,
+.ar-row .actions,
+.ar-inbox > p {
+  margin-top: 8px;
+}
+.ar-row .actions {
+  flex-wrap: wrap;
+}
+.ar-inspect {
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+  border-radius: 10px;
+  background: var(--soft);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ar-inspect select {
+  width: 100%;
+  min-width: 0;
+}
+.ar-back {
+  margin: 0 var(--pad) 8px;
+}
+dialog.ar-dialog {
+  width: min(95vw, 1440px);
+}
+.ar-actions {
+  justify-content: space-between;
+  padding: 12px 0;
+  background: white;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.ar-compare section {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  margin-bottom: 22px;
+}
+.ar-compare section > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.ar-compare figcaption {
+  margin: 8px 0;
+  font-weight: 600;
+}
+.ar-compare figure svg {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+}
+.ar-runtime {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.ar-exports {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.ar-runtime-panel .line small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1130px) {
+  .ar-head > div {
+    padding: 0 12px;
+  }
+  .ar-head {
+    padding: 16px;
+  }
+  .ar-file {
+    flex-wrap: wrap;
+  }
+}
+.ar-print,
+.ar-coverage,
+.ar-findings {
+  font-size: 13px;
+  line-height: 1.7;
+  margin-top: 10px;
+  color: var(--muted);
+}
+.ar-print > summary,
+.ar-coverage > summary,
+.ar-findings > summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-weight: 600;
+}
+.ar-print p,
+.ar-coverage p,
+.ar-findings p {
+  margin: 0.5em 0;
+}
+.ar-findings[open] {
+  max-height: 320px;
+  overflow: auto;
+}
+.ar-empty-release {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 28px 30px;
+}
+.ar-empty-release h2 {
+  font-size: 16px;
+  margin: 0 0 5px;
+}
+.ar-empty-release p {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+.ar-empty-release .btn {
+  margin-left: auto;
+}
+.ar-answer {
+  margin-top: 10px;
+  padding: 9px 12px;
+  background: var(--soft);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.ar-answer summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ar-answer > div {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink);
+}
+.ar-answer > div p {
+  margin: 3px 0;
+  font-variant-numeric: tabular-nums;
+}
+.ar-answer > div small {
+  line-height: 1.55;
+}

@@ -1,0 +1,447 @@
+"""Host-neutral bindings for evidence-driven builds. Does not import or select an application."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+
+from .. import learning, sources
+from ..adaptive import author, pages
+from ..agent import dsh
+from ..agent.authoring import interview, pipeline, review
+from ..agent.authoring.session import ACTION_STYLE, Session, save
+from ..ontology import require
+from ..registry import digest, identifier
+from ..sources import fingerprint
+from ..workspace import model
+from ..workspace.exclusive import exclusive
+from ..workspace.store import now, short
+from . import definitions, study
+from . import materials as docs
+
+
+def enabled(s):
+    return dsh.configured() and study.enabled(s)
+
+
+def source_key(s):
+    return fingerprint(
+        [s["contract"], s.get("resetAt"), [(d["id"], d["sha"]) for d in docs.pick(s, docs.TRAIN)]]
+    )
+
+
+def validate_sources(s):
+    groups = docs.groups(s)
+    require(not study.outstanding(s), "先说明冲突版本的适用范围")
+    cases = [g for key, g in groups.items() if key.startswith("case-")]
+    require(
+        cases and all(docs.complete(g) for g in cases),
+        "每个历史项目都需要配对的输入资料与历史交付件",
+    )
+    return cases
+
+
+def _session(store, s):
+    validate_sources(s)
+    folder = store.root / "growth" / identifier(s["id"]) / source_key(s)
+    mapping = {}
+    if not (folder / "intake.json").exists():
+        from tempfile import TemporaryDirectory
+
+        folder.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        with TemporaryDirectory(dir=folder.parent) as tmp:
+            base = Path(tmp) / "study"
+            learning.init(base, "build", s["contract"]["deliver"])
+            src = sources.Sources(base)
+            fs = []
+            for prefix, role, groups in (
+                ("in", "input", docs.pick(s, {"pastIn"})),
+                ("out", "history", docs.pick(s, {"pastOut"})),
+                ("ref", "reference", docs.pick(s, docs.GENERAL)),
+            ):
+                for n, d in enumerate(groups, 1):
+                    ext = d["ext"]
+                    raw = store.blob(s["id"], d["sha"])
+                    sources.inspect_package(raw, ext)
+                    ref = f"{prefix}{n}@1"
+                    fs.append({**src._register(lambda raw=raw: raw, ext, ref, role), "name": d["name"]})
+                    mapping[ref] = {
+                        "use": d["use"],
+                        "purpose": docs.TRAIN[d["use"]],
+                        "case": d["case"],
+                        "edition": d["edition"],
+                        "scope": d["scope"],
+                    }
+            save(
+                base / "intake.json",
+                {
+                    "goal": s["contract"]["deliver"],
+                    "files": fs,
+                    "hold": [],
+                    "preset": 0,
+                    "actionStyle": ACTION_STYLE,
+                    "groups": mapping,
+                    "contract": s["contract"],
+                },
+            )
+            base.rename(folder)
+    return Session(folder)
+
+
+def review_unit(store, s, group):
+    """Revisit only the authorized historical subset, never an uploaded validation file."""
+    from ..agent.authoring import unit_learning
+
+    require(enabled(s) and s.get("status") == "draft", "请在启用了模型的草稿中复核")
+    status = s.get("growth", {})
+    proposal = next((p for p in status.get("deliveryExamples", []) if p.get("group") == group), None)
+    require(type(group) is int and proposal and proposal.get("unit"), "未找到对应的历史交付建议")
+    require(status.get("source") == source_key(s), "资料已改变，请先更新学习记录")
+    ident = fingerprint([proposal["unit"], proposal["examples"]])[:16]
+    with exclusive((store.root, s["id"], "review-unit", ident)):
+        return unit_learning.revise(_session(store, s), proposal, "unit-review-" + ident)
+
+
+def intake(session):
+    """Deduplicate repeated project workbooks without folding sheets of one project together."""
+    layouts = {}
+    groups = session.manifest.get("groups", {})
+    for f in session.manifest["files"]:
+        if f["role"] != "input":
+            continue
+        sheets = [v["sheet"] for v in session.inputs.profile.values() if v["ref"] == f["ref"]]
+        layouts.setdefault(groups.get(f["ref"], {}).get("case", ""), []).append(sheets)
+    seen = set()
+    result = []
+    for rows in layouts.values():
+        identity = tuple(sorted(tuple(sorted(sheets)) for sheets in rows))
+        if identity in seen:
+            continue
+        seen.add(identity)
+        for sheets in rows:
+            result.append(
+                {
+                    "alias": "in" + str(len(result) + 1),
+                    "sheets": sheets,
+                    "fields": [],
+                    "scope": "",
+                    "layout": len(seen),
+                }
+            )
+    if len(seen) <= 1:
+        for item in result:
+            item.pop("layout")
+    return result
+
+
+def template_project(s, pid, name):
+    p = model.empty(pid, name)
+    p.update(deepcopy(s["learned"]))
+    p["inferredInputs"] = deepcopy(s["intake"])
+    return p
+
+
+def package(s, session, status, actor):
+    """Only the projection goes into an edition. Historical examples stay in the build revision."""
+    pending = status["next"] is not None
+    status["references"] = {}
+    for entry in session.manifest["files"]:
+        scope = session.manifest.get("groups", {}).get(entry["ref"], {})
+        doc = next(
+            (
+                v
+                for v in docs.pick(s, docs.TRAIN)
+                if v["sha"] == entry["sha256"]
+                and ("case" not in scope or scope["case"] == v["case"])
+                and v["name"] == entry["name"]
+            ),
+            None,
+        )
+        if doc:
+            status["references"][entry["ref"]] = doc["id"]
+    result = {"growth": status}
+    version = status["version"]
+    if not version:
+        return result
+    p = {**model.empty("draft","候选本体"), **pipeline.projection(session, version)}
+    p["modules"]["business"]["version"] = "1.0.0"
+    for item in p["methods"].values():
+        item["version"] = s["version"]
+    keys = ("modules", "questions", "methods", "guidance", "decisions", "dependencies", "decisionBindings")
+    learned = {k: deepcopy(p[k]) for k in keys if k in p}
+    cards = definitions._cards(model.editable_template(p), None)
+    profile = intake(session)
+    result.update(
+        items=cards,
+        learned=learned,
+        componentHash=fingerprint([cards, profile]),
+        intake=profile,
+        itemChecks={},
+        connector={
+            "id": "generic",
+            "version": "1.0.0",
+            "label": "从交付试做中归纳",
+            "description": "基于历史实例，不载入预置业务定义",
+        },
+        simulationOnly=bool(
+            s.get("simulationOnly")
+            or session.get(version).get("simulated")
+            or s["lab"]
+            or any(v.get("simulated") for v in status.get("answers", []))
+        ),
+    )
+    if not pending:
+        reviews = {}
+        for group in docs.groups(s).values():
+            key = study.source_key(s, group)
+            reviews[key] = {
+                "source": key,
+                "docs": [d["id"] for d in group],
+                "suggestions": [],
+                "templates": [],
+                "by": actor.name,
+                "time": now(),
+                "mode": "grow",
+                "receipt": {"model": dsh.MODEL, "version": version},
+            }
+        result["studies"] = reviews
+    return result
+
+
+def reply(s, b, actor):
+    from ..workspace.store import Conflict
+
+    require(
+        s.get("mode") == "grow" and s.get("growth", {}).get("next") in ("distill", "improve"),
+        "请先完成原件对照",
+    )
+    status = s["growth"]
+    plan = status["followUp" if status["next"] == "improve" else "interview"]
+    key, fields = b.get("key"), b.get("fields")
+    row = next((r for r in plan["sessions"] if r["decision"] == key), None)
+    require(row, "请从本轮访谈中选择判断")
+    pending = [dim for k, dim in status["waiting"] if k == key]
+    expected = interview.fields(row)
+    if pending != expected or any(a["decision"] == key for a in status.get("answers", [])):
+        raise Conflict("该判断已有答复或访谈已变化。请查看最新问答，不能覆盖其他人的记录。")
+    require(
+        isinstance(fields, dict) and set(fields) == set(expected),
+        "请提交经核对的访谈纪要" if expected == [interview.NOTE] else "请完整提交 D、O、R、A 四项答复",
+    )
+    require(s["lab"] or b.get("simulated", False) is False, "模拟答复请使用演练环境")
+    plan_id = fingerprint(plan)
+    answers = [
+        {
+            "decision": key,
+            "field": dim,
+            "question": row["focus"] if dim == interview.NOTE else row["questions"][dim],
+            "answer": short(fields[dim], 4000),
+            "simulated": bool(s["lab"]),
+            "by": actor.name,
+            "plan": plan_id,
+        }
+        for dim in expected
+    ]
+    status.setdefault("answers", []).extend(answers)
+    status["waiting"] = [r for r in status["waiting"] if r[0] != key]
+    return "答复本轮 DORA · " + key
+
+
+def build(store, s, actor):
+    require(enabled(s), "请为当前团队启用 dsh Flash")
+    previous = s.get("growth", {})
+    if previous.get("next") == "improve":
+        return finish_feedback(store, s, actor)
+    done = list(previous.get("done", []))
+    require(
+        done == list(pipeline.STAGES)[: len(done)] and len(done) < len(pipeline.STAGES), "该候选已完成学习"
+    )
+    require(not previous.get("waiting"), "请先答复影响交付的判断")
+    require(not previous or previous["source"] == source_key(s), "资料已改变，请重新学习")
+    with exclusive((store.root, s["id"])):
+        session = _session(store, s)
+        stage = list(pipeline.STAGES)[len(done)]
+        if stage == "distill":
+            session.put("responses", previous.get("answers", []))
+        pipeline.step(session, stage)
+        status = pipeline.describe(session, [*done, stage])
+        status.update(source=source_key(s), by=actor.name, time=now(), model=dsh.MODEL)
+        return package(s, session, status, actor)
+
+
+def can_reset(s):
+    return bool(s.get("mode") == "grow" and s.get("growth")) and not any(
+        s.get(key) for key in ("changes", "issues", "sessions")
+    )
+
+
+def reset(s, b, actor):
+    require(s.get("mode") == "grow" and s.get("growth"), "当前没有学习记录")
+    require(
+        can_reset(s),
+        "已有协作修改或验证问题，请另建空白草稿以保留本版复核记录",
+    )
+    why = short(b.get("why"), 400)
+    for key in (
+        "learned",
+        "capabilityPins",
+        "growth",
+        "intake",
+        "componentHash",
+        "connector",
+        "ack",
+        "proof",
+        "validation",
+        "witness",
+        "interviewNotes",
+    ):
+        s.pop(key, None)
+    s.update(items={}, itemChecks={}, studies={}, resetAt=s["rev"] + 1)
+    return "重新学习，历史版本已保留 · " + why
+
+
+def generate(store, definition, p, files_in, scope, *, instructions=None):
+    require(enabled(definition), "当前团队未启用 dsh Flash，无法用模型试做")
+    require(files_in, "请提供当前项目的输入资料")
+    from ..adaptive import briefing
+
+    instructions = instructions or {}
+    sample = definition.get("styleReference")
+    if attachment := instructions.get("style"):
+        require(isinstance(attachment, dict) and attachment.get("authorized") is True, "请确认获准参考样式")
+        sample = briefing.reference(docs.raw_bytes(attachment.get("data")))
+    preferences = briefing.options(
+        {**definition["contract"], **definition.get("outputPolicy", {})},
+        request=instructions.get("request", ""),
+        sample=sample,
+        required=instructions.get("format", []),
+    )
+    base = store.root / "deliveries" / identifier(definition["id"])
+    # A sealed answer may block an input but must not steer generation or invalidate a run.
+    visible_definition = {k: v for k, v in definition.items() if k != "inputGuards"}
+    key = fingerprint(
+        [
+            "adaptive-delivery/1",
+            visible_definition,
+            scope,
+            preferences,
+            [(name, digest(raw)) for name, raw in files_in],
+        ]
+    )
+    with exclusive((base, key)):
+        base.mkdir(parents=True, mode=0o700, exist_ok=True)
+        session = author.inputs_only(base / key, definition["contract"]["deliver"], files_in)
+        blocked = list(definition.get("inputGuards", []))
+        if guard := preferences.get("reference", {}).get("guard"):
+            blocked.append(guard)
+        briefing.isolated(session.source, blocked)
+        p["deliveryGuards"] = deepcopy(blocked)
+        author.produce(session, p, scope=scope, preferences=preferences)
+        pages.attach(store, p, session)
+        session.put("project", {"selection": p["selection"]})
+        p["bindingProfile"] = {
+            "scope": scope,
+            "inputs": {d["ref"].split("@")[0]: d["ref"] for d in session.manifest["files"]},
+        }
+        p["growthRun"] = key
+        from ..adaptive import case_audit
+
+        case_audit.register(store, p, session)
+    return p
+
+
+def supplement(status, session, *, completed):
+    status = deepcopy(status)
+    rect = review.workspace(session)
+    plan = rect.get("turns/interview")
+    status["followUp"] = plan
+    status["steps"]["improve"] = "复盘试做与补访"
+    if completed and "improve" not in status["done"]:
+        status["done"].append("improve")
+    if not completed:
+        status.update(
+            label="从试做稿发现新分歧",
+            next="improve",
+            nextLabel="整理补访后的候选",
+            waiting=[[v["decision"], dim] for v in plan["sessions"] for dim in interview.fields(v)],
+        )
+        return status
+    b = session.get("reviewed")
+    patches = rect.get("turns/distill") if (rect.path / "turns/distill.json").exists() else {}
+    changes = status.setdefault("changes", {})
+    for k in ("patches", "addFields", "unresolved"):
+        changes.setdefault(k, []).extend(patches.get(k, []))
+    status["counts"]["reviewed"] = pipeline.counts(b)
+    status.update(version="reviewed", next=None, nextLabel=None, label="补访后候选", waiting=[])
+    return status
+
+
+def reflection_trial(s):
+    """Only a complete, still-authorized historical input can be compared with its paired example."""
+    from . import runs
+
+    trial = runs.trial_now(s)
+    require(
+        enabled(s) and s.get("growth", {}).get("version") == "revised" and not s["growth"]["next"],
+        "请在首版试做后复盘",
+    )
+    require(
+        trial
+        and trial.get("growthRun")
+        and not s.get("changes")
+        and not s.get("sessions")
+        and not s.get("issues")
+        and not s.get("proof"),
+        "有协作修改或验证记录，请从图谱发起访谈",
+    )
+    chosen = {d["case"] for d in trial["inputs"]}
+    require(
+        len(chosen) == 1
+        and {v["id"] for v in trial["inputs"]}
+        == {v["id"] for v in docs.pick(s, {"pastIn"}) if v["case"] in chosen},
+        "请只用一个获准学习的历史项目的完整原输入复盘",
+    )
+    return trial
+
+
+def can_reflect(s):
+    try:
+        return bool(reflection_trial(s))
+    except ValueError:
+        return False
+
+
+def feedback(store, s, actor):
+    trial = reflection_trial(s)
+    chosen = {d["case"] for d in trial["inputs"]}
+    with exclusive((store.root, s["id"])):
+        session = _session(store, s)
+        key = trial["growthRun"]
+        require(len(key) == 64 and all(c in "0123456789abcdef" for c in key), "试做记录无效")
+        if trial.get("agentRun"):
+            from ..workspace.agent_host import replay_context
+
+            assessment = replay_context(store, s, trial)
+            review.challenge(session, None, expected=trial["growthSelection"],
+                             case=next(iter(chosen)), assessment=assessment)
+        else:
+            run = Session(store.root / "deliveries" / identifier(s["id"]) / key)
+            review.challenge(session, run, expected=trial["growthSelection"], case=next(iter(chosen)))
+        status = supplement(s["growth"], session, completed=False)
+        status.update(by=actor.name, time=now())
+        return {"growth": status}
+
+
+def finish_feedback(store, s, actor):
+    status = s["growth"]
+    require(not status["waiting"], "请先完成补访")
+    with exclusive((store.root, s["id"])):
+        session = _session(store, s)
+        rect = review.workspace(session)
+        plan = status["followUp"]
+        require(plan == rect.get("turns/interview"), "该次复盘内容已改变")
+        rect.put("responses", [a for a in status.get("answers", []) if a["plan"] == fingerprint(plan)])
+        review.finish(session)
+        result = supplement(status, session, completed=True)
+        result.update(by=actor.name, time=now())
+        return package(s, session, result, actor)

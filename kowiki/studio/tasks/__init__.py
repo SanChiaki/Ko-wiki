@@ -1,1 +1,3 @@
-"""Goal-driven proposals, host-verified results, and reversible project changes."""
+"""Compatibility for integrations that inject a model during extension tests."""
+
+from ...tasks import reasoning as reasoning

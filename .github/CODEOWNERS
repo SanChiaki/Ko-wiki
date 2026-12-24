@@ -1,0 +1,27 @@
+# Keep the contract and its enforcement under the same review.
+/.github/                           @SanChiaki
+/ci/                                @SanChiaki
+/AGENTS.md                          @SanChiaki
+/docs/architecture.md               @SanChiaki
+/kowiki/studio/                     @SanChiaki
+/kowiki/workspace/                   @SanChiaki
+/kowiki/agent/                       @SanChiaki
+/kowiki/quality/                     @SanChiaki
+/kowiki/builder/                     @SanChiaki
+/kowiki/tasks/                       @SanChiaki
+/kowiki/cli.py                       @SanChiaki
+/kowiki/catalog_graph.py             @SanChiaki
+/kowiki/sdk.py                       @SanChiaki
+/deploy/                             @SanChiaki
+/kowiki/tests/agent_*                @SanChiaki
+/kowiki/tests/studio_browser.cjs     @SanChiaki
+/kowiki/tests/learning_browser.cjs   @SanChiaki
+/kowiki/tests/test_studio.py         @SanChiaki
+/kowiki/tests/test_host_contract.py  @SanChiaki
+/kowiki/tests/test_portable_agent.py @SanChiaki
+/kowiki/tests/test_trial_project.py  @SanChiaki
+/kowiki/tests/test_builder.py        @SanChiaki
+/kowiki/tests/test_learning_runtime.py @SanChiaki
+/kowiki/tests/test_quality_cli.py    @SanChiaki
+/kowiki/tests/test_study_references.py @SanChiaki
+/examples/jsonl_host.py              @SanChiaki
