@@ -18,7 +18,7 @@ from ..sources import fingerprint
 from . import briefing, canvas, definition, review
 from .artifacts.scene import short
 from .definition import Files, encode
-from .prompt_view import DefinitionView, draft_content, recent_events
+from .prompt_view import DefinitionView, draft_content, other_page_text, recent_events
 from .tools import Ledger
 
 PROTOCOL = "ko-agent-tools/1"
@@ -210,18 +210,17 @@ class Run:
         if history:
             self.job["history"] = list(history)[-6:]
         if self.chat:
-            page = page or 1
-            self.job.update(
-                currentPage=page,
-                pages=[
-                    {"id": p["id"], "title": p["title"]}
-                    for p in canvas.resolve(current)["pages"]
-                ],
-            )
-            if page:
-                self.job["visiblePage"] = self._inspect({"page": page})
+            self._show_pages(canvas.resolve(current), page or 1)
             self.job["previousEvaluation"] = current.get("review")
         self.job["inputNames"] = {k: d["name"] for k, d in self.files.docs.items()}
+
+    def _show_pages(self, view, current):
+        self.job.update(
+            currentPage=current,
+            pages=[{"id": p["id"], "title": p["title"]} for p in view["pages"]],
+            visiblePage=self._inspect({"page": current}),
+            otherPageText=other_page_text(view, current),
+        )
 
     def _index(self):
         # Each model invocation starts without the earlier conversation.
@@ -349,12 +348,8 @@ class Run:
             current = self.job.get("currentPage")
             if not any(current in (p["id"], p["number"]) for p in view["pages"]):
                 current = 1
-            self.job.update(
-                pages=[{"id": p["id"], "title": p["title"]} for p in view["pages"]],
-                currentPage=current,
-                visiblePage=self._inspect({"page": current}),
-                previewOnly=True,
-            )
+            self._show_pages(view, current)
+            self.job["previewOnly"] = True
         return {
             "preview": review.summary(checked, view=view),
             "titles": [p["title"] for p in view["pages"]],
@@ -439,6 +434,8 @@ class Run:
             "instructions": self.instructions
             + (
                 "\npreviewOnly 为真时，页面已是改稿预览。已满足本稿要求时直接 finish，不重复 edit。"
+                "job.otherPageText.rows 是其余页可编辑内容，格式为 [token,原表达式,可选的显示值]。"
+                "用它定位跨页修改并保留取值绑定，可批量 edit。截断或需核对版面、依据时再按需 inspect。"
                 "本次改稿与今后做法分开，今后做法由独立建议环节整理，不能作为已生效规则。"
                 "凡回答项目事实、判断或计算，answer 必须用 refs 列出本次实际依据的记录 id。"
                 "仅在没有陈述项目事实或结论时（如请求补充资料），可用 unreferencedReason 说明未引用原因。"

@@ -10,7 +10,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from kowiki.agent import definition, dsh
-from kowiki.agent.prompt_view import draft_content
+from kowiki.agent.prompt_view import draft_content, other_page_text
 from kowiki.agent.runtime import Run
 from kowiki.quality import hosts
 from kowiki.registry import digest
@@ -91,6 +91,26 @@ FINISH = {"tool": "finish", "message": "保留一条登记。日后归还情况�
 
 
 class DeliveryBudget(TestCase):
+    def test_chat_sees_other_pages_and_refreshes_them_when_preview_changes(self):
+        spec = example()
+        r = run(spec)
+        self.assertTrue(r.accept(RECORD)["ok"])
+        self.assertTrue(r.accept({**DRAFT, "pages": DRAFT["pages"] * 2})["ok"])
+        self.assertTrue(r.accept(FINISH)["ok"])
+        chat = run(spec, current=r.finish()["project"], question="修订第二页", page="p1")
+        index = chat.context()["job"]["otherPageText"]
+        self.assertFalse(index["truncated"])
+        self.assertFalse(any(row[0].startswith("p1/") for row in index["rows"]))
+        self.assertIn(["p2/amount", "登记数量 {{n}}", "登记数量 5"], index["rows"])
+        change = {"token": "p2/amount", "text": "复核数量 {{n}}"}
+        self.assertTrue(chat.accept({"tool": "edit", "changes": [change]})["ok"])
+        updated = chat.context()["job"]["otherPageText"]
+        self.assertIn(["p2/amount", "复核数量 {{n}}", "复核数量 5"], updated["rows"])
+        self.assertNotIn("登记数量", str(updated))
+        self.assertTrue(other_page_text(chat.view, 1, limit=5)["truncated"])
+        self.assertTrue(chat.accept(DRAFT)["ok"])
+        self.assertEqual(chat.context()["job"]["otherPageText"]["rows"], [])
+
     def test_earlier_evidence_stays_discoverable_after_many_batches_and_in_followup(self):
         spec = example()
         r = run(spec)

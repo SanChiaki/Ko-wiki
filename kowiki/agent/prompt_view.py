@@ -140,3 +140,26 @@ def draft_content(view, *, limit=9_000):
             truncated |= len(value) > 600 or len(references) > 12
             rows.append(row)
     return {"rows": rows, "truncated": truncated}
+
+
+def other_page_text(view, current, *, limit=28_000):
+    """Keep the edit keys and bindings of the rest of this working copy in view."""
+    rows = []
+    truncated = False
+    for page in view["pages"]:
+        if current in (page["id"], page["number"]):
+            continue
+        for item in page["items"]:
+            value = str(item["value"])
+            if not value or item["kind"] == "line" or "chart" in item:
+                continue
+            expression = item["text"]
+            row = [item["token"], expression[:400]]
+            if expression != value:
+                row.append(value[:400])
+            limit -= len(encode(row)) + 1
+            if limit < 0:
+                return {"rows": rows, "truncated": True}
+            truncated |= max(len(expression), len(value)) > 400
+            rows.append(row)
+    return {"rows": rows, "truncated": truncated}
