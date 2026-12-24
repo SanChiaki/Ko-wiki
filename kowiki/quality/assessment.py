@@ -11,7 +11,7 @@ from ..registry import digest
 from ..sources import fingerprint
 from ..workspace import applications, deck, files, model
 from ..workspace.store import encode, short
-from . import composition, rubric, visual
+from . import capability, composition, rubric, visual
 from .policy import GROUPS, THRESHOLD, WEIGHTS, describe, review_percent
 
 VERSION = "ko-quality/2"
@@ -335,7 +335,7 @@ def score(
         contract["methodReplay"] = fingerprint(replays)
     if signed:
         contract["sourceReview"] = fingerprint(signed)
-    basis = fingerprint([VERSION, contract, describe(threshold), alignment, rendering, pin])
+    basis = fingerprint([VERSION, capability.VERSION, contract, describe(threshold), alignment, rendering, pin])
     report = {
         "application": pin,
         "engine": VERSION,
@@ -518,6 +518,7 @@ def ontology_report(s, probes, threshold, *, graph=None, replays=None, probe_sch
     below = [v["name"] for v in coverage if v["score"] is not None and v["score"] < threshold]
     diagnostics = rubric.diagnostics(s, probe_schema=probe_schema)
     report.update(
+        capability=capability.independent(rows, graph),
         coverage=coverage,
         decisions=decisions,
         missing=gaps,

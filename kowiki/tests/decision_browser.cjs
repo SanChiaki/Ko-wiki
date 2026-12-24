@@ -16,7 +16,8 @@ try:
     user = account(x.store, '复核员', 'developer', [TEAM])
     http = Server(x.store)
     threading.Thread(target=http.serve_forever, daemon=True).start()
-    print(json.dumps([http.server_port, user, x.meta['id']]))
+    original = next(d for d in x.get()['docs'].values() if d['name'] == '盘点.pptx')
+    print(json.dumps([http.server_port, user, x.meta['id'], original['sha']]))
     sys.stdin.readline()
     http.shutdown()
     http.server_close()
@@ -28,7 +29,7 @@ let browser, page;
 const errors = [];
 async function main() {
   const line = (await once(createInterface({input:server.stdout}), 'line'))[0];
-  const [port,user,id] = JSON.parse(line);
+  const [port,user,id,originalSha] = JSON.parse(line);
   browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_PATH || undefined});
   page = await browser.newPage({viewport:{width:1440,height:900}});
   page.setDefaultTimeout(8500);
@@ -80,16 +81,26 @@ async function main() {
   await click('form[data-form=benchmark] button[type=submit]');
   await done();
   await page.locator('dialog[open] .bk-report').waitFor();
+  const original = page.locator('.bk-original').filter({hasText:'盘点.pptx'}).getByText('下载原件');
+  const [download] = await Promise.all([page.waitForEvent('download'), original.click()]);
+  assert.equal(download.suggestedFilename(), '盘点.pptx');
+  const bytes = require('node:fs').readFileSync(await download.path());
+  assert.equal(require('node:crypto').createHash('sha256').update(bytes).digest('hex'), originalSha);
   assert.equal(await page.locator('.bk-case td .bk-mismatch').count(), 2);
   assert.equal(await page.locator('.bk-case td .bk-match').count(),1);
   await click('.bk-case .bench-proof > summary');
   assert.match(await page.locator('.bk-case .bench-proof').innerText(),/存量共8件/);
   await page.keyboard.press('Escape');
   await click('#job-rail [data-arg="4"]');
+  assert.match(await page.locator('.ac-total').innerText(), /未测/);
+  assert.equal(await page.locator('.ac-panel .ac-rate').count(), 4);
+  await page.locator('.ac-panel summary').click();
+  assert.match(await page.locator('.ac-panel').innerText(), /50.*覆盖率/);
   const key = await page.locator('.bk-panel [data-act=benchmarkReport]').getAttribute('data-arg');
   await page.goto('about:blank');
   await page.goto(root + '#work/benchmark/' + key);
   await page.locator('dialog[open] .bk-report').waitFor();
+  assert.match(await page.locator('.bk-report .ac-scope').innerText(), /决策覆盖率 100%.*用例通过率 0%/);
   assert.match(await page.locator('.ar-question').innerText(), /已发出但尚未签收/);
   await click('[data-act=auditTalk]');
   const submitForm = async id => {
@@ -116,6 +127,12 @@ async function main() {
   await page.locator('[data-form=auditAccept] [name=authorized]').check();
   await submitForm('auditAccept');
   await page.locator('.ar-compare').waitFor();
+  const scoreDetails = page.locator('.ar-score .ac-scope').first();
+  await scoreDetails.locator('summary').click();
+  assert.ok(await scoreDetails.evaluate(node =>
+    node.getBoundingClientRect().bottom <= node.closest('.ar-score').getBoundingClientRect().bottom + 1));
+  await scoreDetails.locator('summary').click();
+  await original.waitFor();
   assert.match(await page.locator('.ar-compare').innerText(), /修订前/);
   await page.locator('.ar-prior summary').click();
   assert.match(await page.locator('.ar-prior').innerText(), /签收凭证齐全/);

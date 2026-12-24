@@ -1,4 +1,5 @@
 import { report as agentReport } from './agent-run.js';
+import { scorecard } from './capability.js';
 import { subject, isDecision } from './definitions.js';
 import { layoutChecks } from './delivery-view.js';
 import {
@@ -479,7 +480,7 @@ export function report() {
     ? U.s.reports.length
       ? empty('正在读取评测记录…')
       : setup()
-    : context() +
+    : context() + scorecard(rep.ontology.capability, rep, !current()) +
       { delivery, ontology, diagnose: diagnosis, history: comparison }[U.reportTab]() +
       appChecks(rep);
   return (

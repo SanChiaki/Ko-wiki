@@ -56,6 +56,7 @@ def record(store, s, bundle, source, report, actor, *, previous=None):
     item = {
         "id": uid("benchmark"), "decision": report["decision"], "case": report["case"],
         "name": report["name"], "element": report["element"], "summary": report["summary"],
+        "scopeMetrics": report.get("scopeMetrics"),
         "definition": runs.definition(s), "baseline": report["baseline"], "source": bridge.source_key(s),
         "provenance": fingerprint(s["growth"].get("decisionSources", {}).get(report["decision"])),
         "report": runs.put_json(store, s, report), "time": now(), "by": actor.name, "reflection": review,

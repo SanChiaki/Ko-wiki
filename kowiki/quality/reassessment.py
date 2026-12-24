@@ -10,6 +10,7 @@ from ..agent import briefing, definition
 from ..agent.authoring import exercise, reflection
 from ..ontology import require
 from ..sources import fingerprint
+from . import capability
 from . import decision_cases as cases
 
 
@@ -30,6 +31,8 @@ def original(report):
         k: report["summary"][k] for k in ("history", "constraints")
     }) and report["summary"]["scopes"] == len(scopes) and report["summary"]["cases"] == len(rows),
             "评测记录与原始答案不一致")
+    if "scopeMetrics" in report:
+        require(report["scopeMetrics"] == capability.history(report["cases"]), "回放统计与逐项结果不一致")
     return rows, scopes
 
 
@@ -127,6 +130,7 @@ def replay(bundle, source, report, folder, *, fixed_evidence=False, supplement=F
     return {
         **report, "agent": bundle["digest"], "name": decision["label"], "trial": bundle["status"] == "trial",
         "cases": results, "answers": answers, "summary": {**counts, "cases": len(rows), "scopes": len(scopes)},
+        "scopeMetrics": capability.history(results),
         "evidence": cases._evidence(clean, queries, facts),
         "receipts": {"extract": report["receipts"]["extract"], "replay": cases._trace(clean)},
         "previous": fingerprint(report), "businessAccepted": False, "independent": False,

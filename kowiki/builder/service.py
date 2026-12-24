@@ -7,7 +7,7 @@ from copy import deepcopy
 from ..agent.artifacts import fidelity
 from ..agent.reading import action_text, field_labels, prose
 from ..ontology import require
-from ..quality import policy, reports, rubric
+from ..quality import capability, policy, reports, rubric
 from ..quality import validation as evidence_review
 from ..tasks import catalog as capabilities
 from ..workspace import providers as assistant
@@ -35,6 +35,13 @@ def _current_benchmark(s, record):
     from .decision_loop import current
 
     return current(s, record)
+
+
+def _scoped(report):
+    """Compute display counts for legacy replays without replacing their stored evidence."""
+    if "scopeMetrics" in report:
+        return report
+    return {**report, "scopeMetrics": capability.history(report["cases"])}
 
 
 def _public_cards(record):
@@ -140,6 +147,14 @@ def detail(db, s, actor, *, validation=False):
             if k not in ("scope", "deck", "report", "exports") or validation
         }
     progress = gates.statuses(s)
+    # Only expose counts, never the held-out cases, on the authoring dashboard.
+    card = s["validation"]["ontology"].get("capability") if progress["validation"] else None
+    if card is None:
+        card = capability.independent([], {"objects": {}})
+        if s.get("validation"):
+            card["reasons"] = ["之前的报告未记录四项指标，请重新验收" if progress["validation"]
+                               else "上次报告已失效，请对当前版本重新验收"]
+    public["scorecard"] = card
     public.update(
         feedbackInbox=feedback.inbox(db,s),
         suggestionInbox=harness_changes.inbox(db, s),
@@ -222,6 +237,12 @@ def get(store, b, actor, lab):
             return _public_cards(repo.published_record(db, actor, lab, b["id"], b["version"]))
         if op == "detail":
             result = detail(db, s, actor, validation=b.get("section") == "validation")
+            if result["validationView"]:
+                sources = {v["id"]: v["report"] for v in s.get("decisionReports", [])}
+                for entry in result.get("decisionReports", [])[-4:]:
+                    if entry["current"] and not entry.get("scopeMetrics"):
+                        prior = runs.get_json(store, s, sources[entry["id"]])
+                        entry["scopeMetrics"] = _scoped(prior)["scopeMetrics"]
             if "submit" in result["releaseActions"]:
                 preview = defs.assemble(store, s, s["id"], s["name"])
                 result["plannedOntology"] = preview["selection"]["ontology"]
@@ -235,7 +256,7 @@ def get(store, b, actor, lab):
     if op == "decisionReport":
         record = next((v for v in s.get("decisionReports", []) if v["id"] == b.get("key")), None)
         require(record and _current_benchmark(s, record), "该决策或资料版本已变更，请重新回放")
-        return runs.get_json(store, s, record["report"])
+        return _scoped(runs.get_json(store, s, record["report"]))
     if op == "decisionInvestigation":
         from .decision_loop import investigation, select
 
@@ -249,7 +270,7 @@ def get(store, b, actor, lab):
 
         entry = select(s, b.get("key"))
         require(entry.get("supplement"), "尚未补查本次输入")
-        return runs.get_json(store, s, entry["supplement"])
+        return _scoped(runs.get_json(store, s, entry["supplement"]))
     if op == "decisionComparison":
         from ..quality.reassessment import unlinked
         from .decision_loop import investigation, proposal_sources, select
@@ -265,8 +286,11 @@ def get(store, b, actor, lab):
         lost = []
         if original == before and record.get("reflection", {}).get("state") == "ready":
             lost = unlinked(audit, investigation(store, s, record), prior["outputs"])
-        return {**runs.get_json(store, s, record["comparison"]), "prior": prior, "unlinked": lost,
-                "control": runs.get_json(store, s, record["control"]) if record.get("control") else None,
+        control = runs.get_json(store, s, record["control"]) if record.get("control") else None
+        if control:
+            control["run"] = _scoped(control["run"])
+        return {**runs.get_json(store, s, record["comparison"]), "prior": _scoped(prior), "unlinked": lost,
+                "control": control,
                 "origin": runs.get_json(store, s, original["report"]) if original != before else None,
                 "audit": audit, "sources": proposal_sources(store, s, original, change["id"]),
                 "proposal": {k: v for k, v in change.items() if k != "asset"}}

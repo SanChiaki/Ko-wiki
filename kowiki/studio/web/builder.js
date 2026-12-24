@@ -45,6 +45,7 @@ import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
 import { knowledge, mountKnowledge } from './build-knowledge.js';
 import { trial, acceptance, archivedReport, release, hydrate } from './build-verification.js';
 import { benchmarkPanel, openReport } from './build-benchmark.js';
+import { scorecard } from './capability.js';
 
 import { modePicker } from './build-growth.js';
 const surfaces = [job, job, knowledge, trial, acceptance, release];
@@ -336,7 +337,7 @@ async function go(step, keep = false) {
   if (!s) return;
   step = Number.isInteger(step) && step >= 0 && step <= 5 ? step : s.gates.step;
   const validation = step === 4;
-  if (validation !== s.validationView && s.sealedCount) {
+  if (validation !== s.validationView && (s.sealedCount || s.decisionReports?.length)) {
     const scoped = await fetchData('detail', validation ? { section: 'validation' } : {});
     if (s !== space()) return;
     s = B.s = scoped;
@@ -361,10 +362,11 @@ async function go(step, keep = false) {
   suspendGraph();
   const blocked = `<div class="card pad">${notice(g.steps[g.step].missing[0] || '请核对发布条件。', 'amber', 'lock')}
     <div class="actions">${primary('step', g.steps[g.step].title, g.step)}</div></div>`;
+  const assessment = validation ? scorecard(s.scorecard, s.gates.validation && s.validation) + benchmarkPanel() : '';
   const body = desk ? '<div id="desk-host"></div>' : redirect
-    ? (validation ? benchmarkPanel() : '') + blocked + (r.view === 'archived' ? archivedReport() : '')
+    ? assessment + blocked + (r.view === 'archived' ? archivedReport() : '')
     : (pane || step < 2 ? '' : `<div class="top-title"><h1>${e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}</div>`) +
-      (validation ? benchmarkPanel() + draftChecks() : '') + surfaces[step]();
+      assessment + (validation ? draftChecks() : '') + surfaces[step]();
   swapCanvas({
     s, header: logoHead(), body,
     layout: desk ? 'desk-stage' : isGraph ? 'map-stage' : pane ? 'review-stage' : step < 2 ? 'job-stage' : '',

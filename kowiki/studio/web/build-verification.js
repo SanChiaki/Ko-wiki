@@ -1,4 +1,5 @@
 import { trialRun } from './run-details.js';
+import { scorecard } from './capability.js';
 import { reviewOptions, selectedPercent } from './ui.js';
 import { additionalFormats, outputData, requestField, formatNames } from './adaptive.js';
 import { caseReview, caseResult, sourceReview, exampleUsage } from './requirements.js';
@@ -748,7 +749,7 @@ async function report() {
   modal(
     canReview ? '独立验收报告' : '验收报告 · 只读',
     (current ? '' : notice('这份报告仅供追溯，不再用于本版放行。', 'amber')) +
-      metrics(space().validation) +
+      scorecard(o.capability, r, !current) + metrics(space().validation) +
       outputReview(r.outputReview) +
       failures.map((t) => notice(t, 'amber')).join('') +
       votes +

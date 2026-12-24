@@ -168,7 +168,7 @@ export function reflectionPanel(item, report, audit, sources) {
     ${findings(item, report, audit)}${reviewForm(item,sources,report,audit)}</section>`;
 }
 
-export function comparisonPanel(item, comparison, counts, example) {
+export function comparisonPanel(item, comparison, counts, example, report) {
   if (!comparison) return '';
   const prior = comparison.prior, original = record(comparison.proposal.references[0]);
   const scopes = Object.keys(prior.answers);
@@ -176,7 +176,7 @@ export function comparisonPanel(item, comparison, counts, example) {
     ${row.condition ? `<small>${e(row.condition)}</small>` : ''}`;
   return `<section class="ar-wrap ar-compare"><div class="ar-line"><h3>同一基准 · 修订前后</h3>
     ${pill(comparison.proposal.simulated ? '模拟复测' : '草稿复测','blue')}</div>
-    <div class="ar-score"><div><b>修订前 · 自主取证</b>${counts(prior)}</div><div><b>修订后 · 自主取证</b>${counts({summary:comparison.after})}</div></div>
+    <div class="ar-score"><div><b>修订前 · 自主取证</b>${counts(prior)}</div><div><b>修订后 · 自主取证</b>${counts(report)}</div></div>
     <small>只对照同一份输入与原始基准。数值、证据状态有变化的结果按条件各列一次。未自动判定问题已解决。</small>
     ${comparison.unlinked?.length ? notice('这些结果在修订后失去了原有判断依据，请复核　' +
       comparison.unlinked.join('、'),'amber') : ''}

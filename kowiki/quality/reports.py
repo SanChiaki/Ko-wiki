@@ -50,6 +50,26 @@ def _display(v):
     return str(v)
 
 
+def _scorecard(card):
+    if not card:
+        return ""
+    f, d = card["facts"], card["decisions"]
+
+    def value(name, track, key):
+        rate = track[key]
+        counts = (track["covered"], track["required"]) if key == "coverage" else (track["passed"], track["covered"])
+        return name, n(rate) + "%" if rate is not None else "未测", f"{counts[0]} / {counts[1]}" if counts[1] else "—"
+
+    return (
+        "<h2>Agent 能力总分　" + n(card["total"]) + " / 100</h2>"
+        + "".join("<p>" + h(v) + "</p>" for v in card["reasons"])
+        + table(["独立用例", "结果", "项数"], [
+            value("事实覆盖率", f, "coverage"), value("事实准确率", f, "accuracy"),
+            value("决策覆盖率", d, "coverage"), value("决策用例通过率", d, "accuracy"),
+        ]) + "<p>" + h(card["rule"]) + "</p>"
+    )
+
+
 def readable(r):
     d, o = r["delivery"], r["ontology"]
     defined = d.get("alignment") == "definition"
@@ -120,6 +140,7 @@ def readable(r):
         f"<title>Ko-wiki 评测记录 · {h(r['target'])}</title><style>{CSS}</style><body>",
         f"<small>Ko-wiki Studio　/　双轨评测　/　{h(r['engine'])}</small><h1>{h(r['target'])}</h1>",
         f"<p>修订 r{h(r.get('rev', '离线'))}　·　{h(r.get('time', '离线回放'))}　·　{h(r.get('actor', '本机'))}　·　通过线 {n(r['threshold'])} 分</p>",
+        _scorecard(o.get("capability")),
         '<section class="metrics">' + metric("交付物", d) + metric("本体能力", o) + "</section>",
         '<div class="warning">' + h(" ".join(x for x in messages if x)) + "</div>",
         "<p>两轨单独验收。按已测权重归一，未测分项不补分。关键项失败、缺少参照页或内部稿文字溢出阻断交付。未达到覆盖要求或任一分项低于通过线时，不予通过。</p>",

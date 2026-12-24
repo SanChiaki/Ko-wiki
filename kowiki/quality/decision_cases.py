@@ -16,7 +16,7 @@ from ..agent.separation import input_signature, normal
 from ..ontology import require
 from ..source_documents import DOCUMENTS
 from ..sources import column, fingerprint
-from . import historical
+from . import capability, historical
 
 
 def _select(source, case):
@@ -212,6 +212,7 @@ def run(bundle, source, decision, folder, *, case=None, element=None):
         "engine": "ko-decision/1", "agent": bundle["digest"], "trial": bundle["status"] == "trial",
         "decision": decision, "name": row["label"], "element": element or "", "case": case, "outputs": fields,
         "baseline": sealed, "summary": {**summary, "cases": len(rows), "scopes": len(scopes)},
+        "scopeMetrics": capability.history(rows),
         "cases": rows, "answers": answers, "gaps": gaps, "evidence": _evidence(clean, queries, facts),
         "sources": {d["ref"]: {k: d[k] for k in ("name", "sha256", "role")}
                     for d in source.manifest["files"]

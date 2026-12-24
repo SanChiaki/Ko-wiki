@@ -637,6 +637,7 @@ def validate(store, s, b, actor):
         },
         "ontology": {
             "score": onto["score"],
+            "capability": onto["capability"],
             "state": onto["state"],
             "total": onto["total"],
             "passed": onto["passed"],

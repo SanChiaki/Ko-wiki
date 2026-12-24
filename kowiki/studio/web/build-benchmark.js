@@ -4,6 +4,7 @@ import {
   space, canEdit, fetchData, update, select, link, line,
 } from './build-base.js';
 import { address } from './decision-review.js';
+import { replayRates } from './capability.js';
 import { auditTitle, comparisonPanel, reflectionPanel, registerAssessment } from './assessment.js';
 
 const status = {
@@ -19,7 +20,7 @@ function counts(r) {
     const values = r.summary[k];
     return `<div><b>${label} · ${values.total}</b>${Object.keys(status).filter(s => values[s]).map(s =>
       tag(s, status[s] + ' ' + values[s])).join('')}${values.total ? '' : '<small>没有可核对项</small>'}</div>`;
-  }).join('')}</div>`;
+  }).join('')}</div>${replayRates(r.scopeMetrics)}`;
 }
 
 export function benchmarkPanel() {
@@ -51,12 +52,26 @@ function ask(choice) {
     check('authorized', '允许本机 dsh Flash 读取这组历史资料、适用的通用资料及已确认纪要。回放后自动复盘，提出需要专家判断的问题。全部待核时可再补查一轮。'),
     '开始回放'), 'small-dialog');
 }
+function sourceDoc(r, ref) {
+  const doc = space().docs[space().growth.references?.[ref]];
+  const src = r.sources[ref];
+  if (!doc || !src?.sha256 || doc.sha !== src.sha256) return null;
+  if (src.role === 'history' && (doc.use !== 'pastOut' || doc.case !== r.case)) return null;
+  return doc;
+}
+function originals(r) {
+  return Object.entries(r.sources).filter(([, src]) => src.role === 'history').map(([ref, src]) => {
+    const doc = sourceDoc(r, ref);
+    return `<div class="bk-info bk-original"><span class="grow">交付物原件　<b>${e(src.name)}</b></span>
+      ${doc ? small('file', '下载原件', 'source|' + doc.id, 'download') : '<small>本次回放的原件版本不可用</small>'}</div>`;
+  }).join('');
+}
 function cite(r, source) {
   const split = source.indexOf('/');
   const ref = source.slice(0, split), where = address(source.slice(split + 1));
-  const doc = space().growth.references?.[ref];
+  const doc = sourceDoc(r, ref);
   const label = [r.sources[ref]?.name, where].filter(Boolean).join(' · ');
-  return doc ? link('map-source', label, JSON.stringify([doc, where, source.slice(split + 1)]), 'file') : e(label);
+  return doc ? link('map-source', label, JSON.stringify([doc.id, where, source.slice(split + 1)]), 'file') : e(label);
 }
 const show = (v) => v == null ? '未给出' : e(v);
 function example(r, row, i) {
@@ -119,7 +134,8 @@ export async function openReport(key) {
   modal('决策评测 · ' + (r.element || r.name), `<div class="bk-report">
     <div class="bk-info"><b>${e(r.case)}　·　${r.summary.cases} 个案例　·　${r.summary.scopes} 组条件</b>
       <div class="actions">${small('map-show','定位决策', JSON.stringify([r.decision, r.element]), 'graph')}${canEdit() ? small('benchmarkAsk','再次回放', JSON.stringify([r.decision, r.element]),'refresh') : ''}</div></div>
-    ${comparison ? comparisonPanel(item,comparison,counts,example) : counts(r)}
+    ${originals(r)}
+    ${comparison ? comparisonPanel(item,comparison,counts,example,r) : counts(r)}
     ${extra ? `<section class="ar-wrap ar-supplement"><h3>Agent 自主补查</h3>
       <p>首轮各项都待核。Agent 只用当前输入和首轮取证补查一次，未看到历史答案。首轮结果保留在逐项核对中。</p>
       <p>${e(extra.supplement.reason)}</p>
