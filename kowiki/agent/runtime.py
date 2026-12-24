@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import briefing, canvas, definition, review
+from . import briefing, canvas, definition, instances, review
 from .artifacts.scene import short
 from .definition import Files, encode
 from .prompt_view import (
@@ -87,11 +87,37 @@ def _instructions(ledger):
     return INSTRUCTIONS.replace("<source-tools>", "\n".join(parts))
 
 
+def _single_call(text):
+    """Some Flash versions serialize a single requested tool using DSML.
+
+    Accept only a whole, unambiguous envelope, never snippets or multiple
+    invocations. The decoded object still follows the same validation path.
+    """
+    block = re.fullmatch(
+        r'<｜｜DSML｜｜ calls>\s*<｜｜DSML｜｜ invoke name="([a-z]+)">'
+        r'(.*?)</｜｜DSML｜｜ invoke>\s*</｜｜DSML｜｜ calls>', text, flags=re.S
+    )
+    require(block, "请只返回一个完整的 JSON 工具请求")
+    msg = {"tool": block[1]}
+    rest = block[2].strip()
+    pattern = re.compile(r'<｜｜DSML｜｜ parameter name="([a-zA-Z]+)" string="(true|false)">(.*?)'
+                         r'</｜｜DSML｜｜ parameter>', flags=re.S)
+    while rest:
+        item = pattern.match(rest)
+        require(item and item[1] not in msg and "｜｜DSML｜｜" not in item[3],
+                "每轮只接受一个工具调用且参数不能重复")
+        msg[item[1]] = item[3] if item[2] == "true" else json.loads(item[3])
+        rest = rest[item.end():].lstrip()
+    return msg
+
+
 def parse(answer):
     if isinstance(answer, str):
         require(len(answer.encode()) < 800_000, "单次模型回复过长")
         try:
-            answer = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", answer.strip()))
+            answer = _single_call(answer.strip()) if answer.strip().startswith("<｜｜DSML｜｜ calls>") else json.loads(
+                re.sub(r"^```(?:json)?\s*|\s*```$", "", answer.strip())
+            )
         except json.JSONDecodeError as exc:
             if exc.msg == "Extra data":
                 tip = "只交一个 JSON 对象，删去对象之后的额外内容与调用标记"
@@ -178,6 +204,17 @@ class Run:
             capabilities=capabilities,
         )
         self.instructions = _instructions(self.ledger)
+        if prior.get("instancePlan"):
+            self.ledger.instances = instances.build(
+                self.ledger.inputs, self.graph, prior["instancePlan"]
+            )
+        if self.ledger.inputs.tables and self.graph["objects"]:
+            if not self.current:
+                self.instructions += instances.GUIDE
+            elif self.ledger.instances:
+                self.instructions += "\n本次是对已有稿件的修改。沿用锁定的 job.population，禁止调用 instances 重新分组。以当前问题为准。"
+            self.instructions += instances.USAGE
+            self.instructions += '\nSQL 列字母一律用双引号引用。多列结果可按记录 id 用 inspect 回看 sample，partial=true 只代表片段。'
         if any(d.get("review") for d in self.graph["decisions"].values()):
             self.instructions += (
                 "\n按本次涉及的要素选择决策。review.elements 指明每个要素要回答的结果，review.reads 是候选输入属性。"
@@ -224,6 +261,8 @@ class Run:
             self._show_pages(canvas.resolve(current), page or 1)
             self.job["previousEvaluation"] = current.get("review")
         self.job["inputNames"] = {k: d["name"] for k, d in self.files.docs.items()}
+        if self.ledger.instances:
+            self.job["population"] = instances.summary(self.ledger.instances)
 
     def _show_pages(self, view, current):
         self.job.update(
@@ -261,11 +300,25 @@ class Run:
                 "unit": r.get("unit", ""),
                 "pending": r.get("pending"),
                 "decision": r.get("object"),
+                **({"targets": r["judgment"]["targets"]} if r.get("judgment", {}).get("targets") else {}),
+                **({"sample": True} if r.get("sample") else {}),
                 **({"formula": r["formula"]} if r.get("formula") else {}),
             }
         return result
 
     def _inspect(self, msg):
+        if "groups" in msg:
+            require(self.ledger.instances, "请先建立实例索引")
+            return instances.find_groups(self.ledger.instances, msg["groups"], offset=msg.get("offset", 0))
+        if "group" in msg:
+            require(self.ledger.instances, "请先建立实例索引")
+            group = msg["group"]
+            sample = instances.page(self.ledger.instances, group=group,
+                                    offset=msg.get("offset", 0), limit=10)
+            return {"total": sample["total"], "rows": [
+                {k: row[k] for k in ("id", "key", "rows", "values", "disputed")}
+                for row in sample["rows"]
+            ]}
         if "focus" in msg and "page" not in msg and "record" not in msg:
             return {"focus": msg["focus"]}
         if "record" in msg:
@@ -286,6 +339,8 @@ class Run:
                         "pending",
                         "scope",
                         "object",
+                        "sample",
+                        "judgment",
                     )
                 }
             }
@@ -315,7 +370,12 @@ class Run:
         existing = self.project or self.current
         if msg["tool"] == "edit":
             require(existing, "暂无可供局部修改的稿件")
-            pages = canvas.revise(existing["pages"], msg["changes"], self.ledger.facts)
+            if msg.get("refresh") is True:
+                require(self.project and "changes" not in msg and existing["records"] != self.ledger.facts,
+                        "仅在本轮工作稿增加了新依据后可以单独刷新")
+                pages = deepcopy(existing["pages"])
+            else:
+                pages = canvas.revise(existing["pages"], msg["changes"], self.ledger.facts)
             plan = deepcopy(existing["deliveryPlan"])
         else:
             spec = deepcopy(msg)
@@ -338,6 +398,8 @@ class Run:
             len(pages) <= 160 and sum(len(p["items"]) for p in pages) <= 18000,
             "本次候选稿超出规模限制",
         )
+        if self.ledger.instances:
+            plan["instancePlan"] = self.ledger.instances["plan"]
         project = {
             **self.base,
             "records": deepcopy(self.ledger.facts),
@@ -369,6 +431,18 @@ class Run:
 
     def _apply(self, msg):
         tool = msg["tool"]
+        if tool == "instances":
+            require(len(encode(msg["plan"]).encode()) <= 40_000, "请精简实例定义")
+            require(not self.current and not self.project and not any(
+                r.get("judgment", {}).get("targets") for r in self.ledger.facts.values()
+            ), "实例已随稿件或决策固定，重新试做才能更换索引")
+            index = instances.build(self.ledger.inputs, self.graph, msg["plan"])
+            result = instances.summary(index)
+            if index["alternatives"]:
+                result["hint"] = "存在匹配更多标识的其他列。结合表头核对口径，必要时在落稿前一次补齐，不自动改用匹配较多的列。"
+            self.job["population"] = instances.summary(index)
+            self.ledger.instances = index
+            return result
         if tool == "record":
             return self.ledger.record(msg["items"])
         if tool == "inspect":
@@ -400,7 +474,7 @@ class Run:
             )
             require(
                 self.project["records"] == self.ledger.facts,
-                "有新依据，请重新预览后再交付",
+                '有新依据，请重新预览后再交付。仅刷新用 {"tool":"edit","refresh":true}，再 finish。',
             )
         self.result = {
             "kind": "answer"
@@ -432,6 +506,11 @@ class Run:
         # Detailed rows are already in the tool results. Only repeat the index
         # for records that have scrolled out of view or belong to an earlier run.
         records = self._index()
+        if not self.chat and self.graph["decisions"]:
+            used = {r["object"] for r in self.ledger.facts.values() if r.get("judgment")}
+            self.job["unrecordedDecisions"] = [
+                k for k in self.graph["decisions"] if k not in used
+            ][:100]
         for event in events:
             if (
                 event["tool"] == "record"
@@ -470,6 +549,24 @@ class Run:
                 "checks": self.checked["counts"] if self.checked else None,
                 "remaining": self.remaining,
             }
+            if self.ledger.instances and not self.project and len(self.ledger.facts) >= 15:
+                context["deliveryProgress"]["next"] = (
+                    "已有实例分组和多项依据，先做出可核对的开篇。每次只登记当前章节的少量决策，"
+                    "按场景逐页追加，避免重新取证或一次登记全部。"
+                )
+        if self.ledger.instances:
+            judgments = [v["judgment"] for v in self.ledger.facts.values() if v.get("judgment")]
+            context["instanceReview"] = {
+                "locked": bool(self.current or self.project or any(j.get("targets") for j in judgments)),
+                "decisionsWithTargets": len({v["decision"] for v in judgments if v.get("targets")}),
+                "decisionsWithResults": len({v["decision"] for v in judgments
+                                              if any(x is not None for x in v.get("results", {}).values())}),
+                "note": "范围针对具体实例或分组时登记 targets，结构化结果请用 results。项目判断不得均摊。"
+            }
+        if self.current and self.ledger.instances and not self.project:
+            context["resume"] = "实例已锁定，使用已有编号继续编辑。要增加新页，用 draft 并传 append:true。"
+        if self.project and self.project["records"] != self.ledger.facts:
+            context["requiredBeforeFinish"] = '有新增依据，请编辑或续写。仅需刷新回读用 {"tool":"edit","refresh":true}。'
         if self.failures:
             context["retry"] = {
                 "consecutiveFailures": self.failures,
@@ -480,7 +577,7 @@ class Run:
                     else "本轮未保存。不得引用失败批次。已有记录可直接用于 draft，无需复制。"
                 ),
             }
-        if context["turnsLeft"] == 1 and self.project:
+        if context["turnsLeft"] == 1 and self.project and not context.get("requiredBeforeFinish"):
             context["budgetReminder"] = (
                 "这是最后一轮。请直接调用 finish，准确说明已交付的范围。"
                 "仍有未交付内容或阻断问题时必须写 incomplete:true 并指出缺口。"
@@ -549,6 +646,7 @@ class Run:
             ok = False
         name = msg.get("tool", "invalid")[:28]
         summary = {
+            "instances": "建立项目实例与分组",
             "record": "取证与核算",
             "draft": "生成并回读成品",
             "edit": "局部修改并回读",
@@ -602,7 +700,7 @@ class Run:
                     k: v
                     for k, v in t.items()
                     if k
-                    in ("id", "cell", "decision", "formula", "why", "scope", "refs")
+                    in ("id", "cell", "decision", "formula", "why", "scope", "refs", "targets", "results")
                 }
                 for t in msg["items"]
             ]

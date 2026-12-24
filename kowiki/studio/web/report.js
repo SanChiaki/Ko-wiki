@@ -1,4 +1,5 @@
 import { report as agentReport } from './agent-run.js';
+import { findings, semantic, mountDecisions } from './execution.js';
 import { scorecard } from './capability.js';
 import { subject, isDecision } from './definitions.js';
 import { layoutChecks } from './delivery-view.js';
@@ -335,7 +336,7 @@ function pageComparison() {
   if (!d.pages.length) return empty('未登记参考原稿', '导入一份独立的 PPTX 后，可逐页核对差异。', 'ppt');
   const missed = d.pages.filter((x) => !x.actual).length,
     extra = d.pages.filter((x) => !x.gold).length;
-  const rows = d.pages.map((p, i) => ({ ...p, i })).filter((v) => !U.pageFailures || v.score < 100);
+  const rows = d.pages.map((p, i) => ({ ...p, i })).filter((v) => !U.pageFailures || v.score < 100 || ['different','review'].includes(v.semantic));
   if (U.pageOrder) rows.sort((a, b) => a.score - b.score);
   return `<div class="page-check-header"><div><h3>${combine() ? '原稿与实际渲染对照' : '文稿结构对照'}</h3><p>${combine() ? esc(r().policy?.rendering || '请查看当次评分规则。') + '点击查看差异图。' : '当前仅核对原生文字、布局与图形。示意缩略图没有还原实际字体和图片。'}</p></div><div class="actions">${pill('缺页 ' + missed, missed ? 'red' : '')}${pill('额外页 ' + extra, extra ? 'amber' : '')}</div></div>
  <div class="pushrow rule-tools"><span>${d.alignment === 'content' ? '按内容一对一匹配' : '按页序比较'} · ${d.pages.length} 组</span><div class="actions"><label class="check"><input id="only-page-diff" type="checkbox" ${U.pageFailures ? 'checked' : ''}>只看差异</label>${btn('pageOrder', U.pageOrder ? '恢复页序' : '低分优先', 'filter', 'slim')}</div></div>
@@ -344,7 +345,7 @@ function pageComparison() {
      .map(
        (p) => `<button class="page-score" data-act="comparePage" data-arg="${p.i}">
  <div class="number-pair"><b>${p.gold ? 'P' + p.gold.number : '—'}</b>${ic('arrow', 14)}<b>${p.actual ? 'P' + p.actual.number : '—'}</b></div>
- <div class="page-changes"><b>${esc(cut((p.gold || p.actual).title, 84))}</b><small>${esc(p.why.join(' · ') || '在本次比较维度内一致')}</small></div>
+ <div class="page-changes"><b>${esc(cut((p.gold || p.actual).title, 84))}</b><small>${p.semantic?semantic(p):''} ${esc(p.why.join(' · ') || '在本次比较维度内一致')}</small></div>
  ${bar(p.score, paint(p.score))}<strong class="txt-${paint(p.score)}">${num(p.score)}</strong>${ic('right', 16)}</button>`
      )
      .join('') || empty('本次没有检测到差异', '', 'check')
@@ -490,7 +491,11 @@ export function report() {
   );
 }
 export function afterReport() {
-  if (agentBoard()) return;
+  if (agentBoard()) {
+    const root = $('#project-execution');
+    if (root && U.s.execution) mountDecisions(root, U.s.execution);
+    return;
+  }
   const key = U.s.reports[0]?.id;
   if (!access() || r() || !key || U.reportLoading) return;
   const pid = U.pid;
@@ -546,6 +551,7 @@ function setupRun() {
  )}
  ${label('通过线（两轨分别适用）', `<input type="number" name="threshold" min="1" max="100" step="0.1" value="${r()?.threshold ?? U.s.scoringPolicy?.threshold ?? ''}" required>`)}</div>
  ${U.info.canRender ? `<label class="check"><input type="checkbox" name="render" id="render-local" ${U.submission ? 'disabled' : 'checked'}>使用本机渲染当前工作稿（已有页面图会复用）</label>` : ''}
+ ${U.info.canVision ? '<label class="check"><input type="checkbox" name="multimodal">调用本机视觉模型对照实际页面（需先登记参考稿渲染图）</label>' : ''}
  ${tip('外部 PPTX 直接核对文稿结构。已登记两侧页面图时，自动增加渲染相似度。外部文件不会由网页服务启动 Office 打开。')}
  <div class="actions end">${btn('close', '取消')}${submit('开始评测')}</div><div id="run-feedback" role="status" hidden>正在解析文稿、核对依据并回放用例…</div></form>`
   );
@@ -622,6 +628,7 @@ async function comparePage(index) {
         p.match
       ] || ''),
     `<div class="vstack compare-panel"><div class="compare-grid">${frame('gold', '参照稿')}${frame('actual', '受测稿')}</div>
+ ${p.semantic?findings(p):''}
  ${
    diff
      ? `<details class="diff-box"><summary>显示实际渲染差异 · 红色为变化像素</summary><img id="img-diff" alt="像素差异图"><small>前景颜色 ${percent(p.visual.ink)} · 轮廓 ${percent(p.visual.edge)} · 画布 ${percent(p.visual.canvas)} · 长宽比 ${percent(p.visual.ratio)}</small></details>`
@@ -768,6 +775,7 @@ form({
         submission: f.submission || null,
         threshold: +f.threshold,
         render: f.render === 'on',
+        multimodal: f.multimodal === 'on',
       });
       U.report = result;
       U.previous = null;

@@ -11,7 +11,7 @@ from ..registry import digest
 from ..sources import fingerprint
 from ..workspace import applications, deck, files, model
 from ..workspace.store import encode, short
-from . import capability, composition, rubric, visual
+from . import capability, composition, element_review, page_review, rubric, visual
 from .policy import GROUPS, THRESHOLD, WEIGHTS, describe, review_percent
 
 VERSION = "ko-quality/2"
@@ -90,7 +90,8 @@ def _guard_match(store, s, gold):
 
 
 def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="content",
-                   threshold=THRESHOLD, reviews=None, evidence_reviews=None, document_comparison=None):
+                   threshold=THRESHOLD, reviews=None, evidence_reviews=None, document_comparison=None,
+                   multimodal=False):
     """Measure only the submitted bytes and their associated, verified trace."""
     require(type(threshold) in (int, float) and 0 < threshold <= 100, "验收阈值应在 0 到 100 之间")
     checks = s["checks"]
@@ -142,10 +143,13 @@ def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="
         "按交付定义评测需要与当前项目和版式绑定的工作稿",
     )
     gold = None if by_definition else checks.get("gold")
-    comparison = (
-        fidelity.compare(fidelity.extract(store.blob(s["id"], gold["sha"])), pages, alignment) if gold else []
-    )
+    reference = fidelity.extract(store.blob(s["id"], gold["sha"])) if gold else []
+    comparison = fidelity.compare(reference, pages, alignment) if gold else []
     rendering = visual.enrich(store, s["id"], comparison, gold and gold["sha"], digest(raw))
+    if multimodal:
+        require(gold and rendering["combined"], "多模态评测需要参考稿和两侧实际渲染的页面")
+    if gold:
+        rendering.update(page_review.review_pairs(store, s["id"], comparison, reference, pages, run=multimodal))
     layout = composition.inspect(s, data, raw, pages) if trusted and s.get("presentation") else None
     if by_definition:
         comparison = [
@@ -223,6 +227,9 @@ def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="
         )
     if any(not r["actual"] for r in comparison):
         blockers.append("存在缺失的参考页")
+    for row in comparison:
+        if row.get("semantic") in ("different", "review"):
+            blockers.append(f"第 {row['actual']['number']} 页有语义差异或判读不确定，需核对原件")
     # A score is a measurement; a verdict also needs coverage and critical checks.
     substandard = [key for key, v in factors.items() if v is not None and v < threshold]
     overlap = bool(
@@ -289,6 +296,7 @@ def score(
     evidence_reviews=None,
     document_comparison=None,
     probe_schema=2,
+    multimodal=False,
 ):
     """Use v2 in Studio. Offline SDK callers can replay a frozen v1 acceptance contract."""
     require(type(probe_schema) is int and probe_schema in (1, 2), "不支持的本体验收格式")
@@ -307,7 +315,8 @@ def score(
     trusted = not submission or digest(raw) == digest(deck.powerpoint(s, data))
     delivery, pages, traces = delivery_score(store, s, data, raw, trusted=trusted, submission=submission,
                               alignment=alignment, threshold=threshold, reviews=reviews,
-                              evidence_reviews=evidence_reviews, document_comparison=document_comparison)
+                              evidence_reviews=evidence_reviews, document_comparison=document_comparison,
+                              multimodal=multimodal)
     by_definition = alignment == "definition"
     layout = delivery.get("composition")
     rendering, elements = delivery["rendering"], delivery["elements"]
@@ -356,6 +365,12 @@ def score(
         "delivery": delivery,
     }
 
+    if trusted and s.get("agentRun"):
+        objects, agent = model.definition_views(s)
+        report["execution"] = element_review.report(
+            {**objects, "decisions": agent["decisions"]}, data,
+            run=s["agentRun"]["id"], scope=s["agentRun"].get("scope", "")
+        )
     if app and app.delivery.evaluate:
         # No files, credentials, history, reference answers or mutable base scores cross this boundary.
         graph, agent = model.definition_views(s)

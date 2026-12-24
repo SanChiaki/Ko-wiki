@@ -29,6 +29,8 @@ class Download:
 
 
 def directory(listing, actor, *, demo=False, render_local=False):
+    from ..quality import vision_model
+
     visible = []
     unavailable = 0
     for record in listing:
@@ -52,6 +54,7 @@ def directory(listing, actor, *, demo=False, render_local=False):
         "applications": applications.choices(),
         "model": providers.available(),
         "canRender": render_local and visual.available(),
+        "canVision": actor.role == "developer" and bool(vision_model.settings()),
         "canCreate": "*" in actor.projects and actor.role == "developer",
     }
 
@@ -127,6 +130,12 @@ def project(store, actor, pid, op, body, *, write, reauthorize, render_local=Fal
             visual.render_generated(store, s)
         return service.assess(store, s, body, actor)
     if not write:
+        if op == "instances":
+            from . import population
+
+            actor.check("user", "developer")
+            require(s.get("deliveryPlan", {}).get("instancePlan"), "未建立本次实例索引")
+            return population.project(store, s, body)
         if op == "deliveryCheck":
             from ..quality import composition
 

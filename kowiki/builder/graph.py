@@ -100,6 +100,31 @@ def _history(s, key):
     require(group and all(d["use"] in materials.HISTORY for d in group), "请选择已登记的历史项目")
     docs = {d["id"]: d for d in group}
     facts = {}
+    # Growth binds attributes to the documented schema. Do not turn a column
+    # header or historical excerpt into a value for a particular instance.
+    growth = s.get("growth", {})
+    business_objects = {row["key"] for row in s["items"].values() if row["kind"] == "object"}
+    for decision, origins in growth.get("decisionSources", {}).items():
+        for path, citations in origins.get("inputs", {}).items():
+            obj, _, field = path.rpartition(".")
+            if obj not in business_objects:
+                continue
+            for ev in citations:
+                ref = growth.get("references", {}).get(ev.get("ref"))
+                if ref not in docs:
+                    continue
+                doc = docs[ref]
+                address = ev.get("location", "")
+                k = fingerprint([path, ref, address])[:20]
+                item = facts.setdefault(k, {
+                    "label": ("字段来源 · " if ev.get("column") else "资料摘录 · ") + address,
+                    "object": obj, "field": field, "kind": "excerpt", "value": ev.get("quote", ""),
+                    "decisions": [], "parents": [], "headerOnly": bool(ev.get("column")),
+                    "evidence": [{"name": doc["name"], "ref": ref, "location": address,
+                                  "header": ev.get("quote", ""), "quote": ev.get("quote", "")}],
+                })
+                if decision not in item["decisions"]:
+                    item["decisions"].append(decision)
     source = s["studies"].get(study.source_key(s, group), {})
     for h in source.get("suggestions", []):
         ref = h.get("resolution", {})
@@ -161,6 +186,8 @@ def view(store, db, s, actor, params):
             kind="trial",
             variant=variant or t.get("variant", ""),
             scope=t["scope"],
+            trialId=t["id"],
+            hasPopulation=bool(t.get("deliveryPlan", {}).get("instancePlan")),
             archived=t["id"] != (runs.trial_now(s) or {}).get("id"),
             docs=docs,
             facts=data["facts"],

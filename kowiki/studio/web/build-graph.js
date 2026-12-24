@@ -256,7 +256,7 @@ function historyDetail() {
   const id = U.gSelected,
     facts = caseFacts(id, '');
   return `<div class="detail-heading">${pill('历史原文')}<h2>${e(id ? label(id) : U.s.scope)}</h2>
-   <p>${e(U.s.scope)} · 仅展示已关联的原文。摘录不能证明当时采用了哪种计算。</p></div>
+   <p>${e(U.s.scope)} · 字段来源只说明列的含义，摘录仅代表历史原文。选取试做记录可核对实际取值。</p></div>
    <div class="g-body history-quotes">${facts.map(([k, v]) => `<button data-act="openFact" data-arg="${e(k)}"><small>${e(v.evidence[0].name)} · ${e(v.label)}</small><b>${e(cut(v.value, 140))}</b></button>`).join('')}
     ${id ? small('map-current', '回到本版定义', id, 'graph') : link('k-tab', '处理学习建议', 'hints')}</div>`;
 }
@@ -588,6 +588,7 @@ export async function mountGraph(toolbar) {
     tools,
     marker,
     hasCases: () => caseOptions().length > 0,
+    population: params=>fetchData('trialInstances',{key:U.s.trialId, rev:space().rev, ...params}),
     casePicker,
     historyDetail,
     emptyCase,

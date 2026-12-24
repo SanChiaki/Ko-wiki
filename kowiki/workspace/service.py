@@ -78,10 +78,15 @@ def state(store, s, actor):
     graph, agent = model.definition_views(s)
     if s.get("agentRun"):
         from ..builder import feedback, repository
+        from ..quality import element_review
         from . import agent_host
 
         repository.initialize(store)
         public.update(agent_host.status(s))
+        public["execution"] = element_review.report(
+            {**graph, "decisions": agent["decisions"]}, model.resolve(s),
+            run=s["agentRun"]["id"], scope=s["agentRun"].get("scope", ""),
+        )
         from . import conversation
 
         with store.connection() as db:
@@ -396,6 +401,7 @@ def assess(store, s, body, actor):
         submission=body.get("submission"),
         alignment=body.get("alignment", "content"),
         threshold=body.get("threshold", assessment.THRESHOLD),
+        multimodal=body.get("multimodal") is True,
     )
     return store.save_report(s["id"], s["rev"], actor, report)
 

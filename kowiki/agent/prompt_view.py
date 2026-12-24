@@ -59,6 +59,7 @@ class DefinitionView:
                 if "review" in row:
                     entry["review"] = _pick(row["review"], ("elements", "reads"))
                     entry["results"] = {k: v.get("label", k) for k, v in row["results"].items()}
+                    entry["resultTypes"] = {k: v.get("type", "string") for k, v in row["results"].items()}
                 entry["functions"] = [
                     _pick(f, ("id", "kind", "label", "statement"))
                     if isinstance(f, dict)

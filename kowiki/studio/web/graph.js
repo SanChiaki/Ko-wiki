@@ -17,8 +17,11 @@ import {
   tip,
   search,
   words,
+  call,
+  query,
 } from './ui.js';
 import { showProjectVersion } from './version-workspace.js';
+import { mountPopulation } from './population.js';
 import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
 import { atlas, afterAtlas, showAtlas, syncInstance } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
@@ -641,10 +644,22 @@ export function graph() {
       : project
         ? '核对本次取值、原始依据和稿件引用'
         : '';
-  const heading = U.graphHost
+  let heading = U.graphHost
     ? U.graphHost.toolbar(modes)
     : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 个对象　' + Object.keys(g.links).length + ' 条链接　' + Object.keys(g.actions).length + ' 个动作　' + projection().tasks.size + ' 项决策'}</p></div>
  <div class="actions">${modes} ${project ? pill('当前修订 r' + U.s.rev, 'green') : ''}${btn('gModules', '项目选版', 'stack')}</div></div>`;
+  if (project && (U.s.hasPopulation || U.s.deliveryPlan?.instancePlan)) {
+    const active = U.populationGraph !== (U.s.trialId || U.s.id);
+    const options = `<div class="xr-head xr-line"><div class="xr-tabs">
+      <button type="button" data-pop="list" aria-pressed="${active}">实例清单</button>
+      <button type="button" data-pop="graph" aria-pressed="${!active}">证据图谱</button></div>
+      ${active ? U.graphHost?.casePicker() || '' : ''}</div>`;
+    if (active) {
+      U.gMap = null;
+      return `${heading}<section class="xr xr-pop-card card">${options}<div id="instance-index"></div></section>`;
+    }
+    heading += `<div class="xr xr-graph-head">${options}</div>`;
+  }
   return `${heading}
  ${questionContext()}
  ${
@@ -776,6 +791,15 @@ function setupSearch() {
     }, 180);
 }
 export function afterGraph() {
+  document.querySelectorAll('[data-pop]').forEach(b=>b.onclick=()=>{
+    U.populationGraph = b.dataset.pop === 'graph' ? (U.s.trialId || U.s.id) : null;
+    U.render();
+  });
+  if ($('#instance-index')) {
+    mountPopulation($('#instance-index'), U.graphHost?.population ||
+      (params=>call('instances?'+query({rev:U.s.rev,...params}))));
+    return;
+  }
   mountDirectory();
   setupSearch();
   if (!U.gMap) return afterAtlas();

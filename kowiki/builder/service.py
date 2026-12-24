@@ -273,6 +273,10 @@ def get(store, b, actor, lab):
             return {"rev": s["rev"], "presence": repo.presence(db, s, actor, b.get("step", -1))}
         if op == "library":
             return _library(db, s, actor)
+    if op in ("trialOverview", "trialInstances", "trialPages"):
+        from . import trial_view
+
+        return trial_view.read(store, s, b, actor, lab)
     if op == "decisionReport":
         record = next((v for v in s.get("decisionReports", []) if v["id"] == b.get("key")), None)
         require(record and _current_benchmark(s, record), "该决策或资料版本已变更，请重新回放")
@@ -385,6 +389,10 @@ def download(store, b, actor, lab):
         return agent_host.download(store, payload, archive=what.endswith("Zip"))
     with store.connection() as db:
         s = repo.load(db, b["id"], actor, lab)
+    if what == "trialPage":
+        from . import trial_view
+
+        return trial_view.page_file(store, s, b, actor, lab)
     if what in ("trialReview", "trialResult"):
         t = _attempt(s, b)
         require(not b.get("variant"), "请选择原始试做稿")
@@ -429,9 +437,21 @@ def download(store, b, actor, lab):
     raise Forbidden("该文件不允许下载")
 
 
-def write(store, b, actor, lab, reauthorize):
+def write(store, b, actor, lab, reauthorize, *, render_local=False):
     repo.initialize(store)
     op = b["op"]
+    if op == "trialVision":
+        from . import trial_view
+
+        actor.check("developer")
+        require(b.get("confirm") is True, "请确认执行本地视觉评测")
+        with store.connection() as db:
+            s = repo.load(db, b["id"], actor, lab)
+        require(b.get("rev") == s["rev"] and b.get("key"), "请重新选择试做稿")
+        result = trial_view.pages(store, s, b, actor, lab, run=True, render_local=render_local)
+        if reauthorize() != actor:
+            raise Forbidden("身份已改变，请重新打开")
+        return result
     if op == "conversation":
         from . import progress
 
