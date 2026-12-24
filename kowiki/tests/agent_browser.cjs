@@ -242,13 +242,14 @@ async function authorFromBlank(table, history) {
   await click('growthMap');
   await p.locator('#builder-graph').filter({ hasText: '核对单' }).waitFor();
   await shot('empty-graph');
-  await click('runtime');
-  await p.locator('dialog[open] [data-act=k-confirm]').click();
+  await click('step','5');
+  await p.locator('#job-canvas [data-act=k-confirm]').click();
   await field('checked').check();
   await field('why').fill('仅核对合成用例');
   await submit('intention');
   await closed();
   await ready();
+  await click('workPane', 'team');
   await field('scope').fill('R1');
   await field('consent').check();
   await submit('trial');
