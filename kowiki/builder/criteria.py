@@ -29,10 +29,11 @@ def current(store, s, project, use):
 
 def schema(store, s, use):
     """Offer names and typed input slots, with no suggested answers or overrides."""
-    gates.previous(s, 4)
+    gates.exercise(s, independent=True)
     p = defs.assemble(store, s, s["id"], s["name"])
     rows = current(store, s, p, use)
-    sample = runs.get_json(store, s, s["attempts"][-1]["rendered"])
+    trial = runs.trial_now(s)
+    sample = runs.get_json(store, s, trial["rendered"]) if trial else {"pages": [], "facts": {}}
     if use == "rubric":
         return {
             "rows": rows,
@@ -81,7 +82,7 @@ def schema(store, s, use):
 
 
 def prepare(store, s, b, actor):
-    gates.previous(s, 4)
+    gates.exercise(s, independent=True)
     use = b["use"]
     require(use in TITLES, "请选择交付要素表或本体验收用例")
     rows = b.get("rows")

@@ -24,11 +24,22 @@ try:
         x.setUp()
         fx.trial_and_validate(x)
     x.audit('attest',checked=True,why='合成流程签认')
+    original=fx.task
+    resume=threading.Event()
+    def pause_first_delivery(prompt):
+        reply=original(prompt)
+        if reply.get("tool")=="finish" and not resume.is_set():
+            resume.wait(14)
+        return reply
+    fx.task=pause_first_delivery
     dev=account(x.store,'建模人','developer',[fx.history.TEAM])
     http=server.Server(x.store)
     threading.Thread(target=http.serve_forever,daemon=True).start()
     print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id'],fx.history.fixture.HISTORY]))
-    sys.stdin.readline()
+    if sys.stdin.readline().strip()=="resume":
+        resume.set()
+        sys.stdin.readline()
+    resume.set()
     http.shutdown()
     http.server_close()
 finally:
@@ -93,11 +104,69 @@ async function authorFromBlank(table, history) {
     await ready();
   }
   await learn();
-  await click('hDoraStart');
+  const shell = await p.locator('#job-workbench').elementHandle();
+  assert.deepEqual(await p.locator('#job-rail [data-act=step] span').allTextContents(), ['工作台','本体','评测','发布']);
+  await click('workPane', 'draft');
+  await p.locator('.desk-start [data-act=hSelect]').first().click();
+  await field('text').fill('这一次只用历史输入试做。');
+  await click('workPane', 'gaps');
+  assert.equal(await field('text').inputValue(), '这一次只用历史输入试做。');
+  assert.equal(await p.locator('.h-chips>span').count(), 1);
+  let submissions = 0;
+  const track = r => {
+    if (r.method() === 'POST' && r.postData()?.includes('"op":"conversation"')) submissions++;
+  };
+  p.on('request', track);
+  await p.route('**/api/studio/builder?*op=conversationProgress*', r => r.abort(), { times: 1 });
+  await submit('hTalk');
+  await p.locator('#progress .h-elapsed').filter({hasText: '正在重连'}).waitFor();
+  await p.locator('#progress .h-elapsed').filter({hasText: '已回读 1 页'}).waitFor({ timeout: 10000 });
+  p.off('request', track);
+  assert.equal(submissions, 1);
+  await shot('generating');
+  server.stdin.write('resume\n');
+  await p.locator('#job-canvas .h-artwork').waitFor();
+  assert.match(p.url(), /#work\/chat\//);
+  assert.equal(await p.locator('[data-act=workPane][data-arg=gaps] em').innerText(), '1');
+  const privateDeck = await grab('hDownload', 'pptx', 'before-interview.pptx');
+  await click('runtime');
+  const early = JSON.parse(await grab('file', 'trialJson', 'before-interview.json'));
+  assert.equal(early.status, 'trial');
+  await click('close');
+  assert.equal(await p.locator('[data-act=workPane][data-arg=gaps] em').innerText(), '1');
+  await click('workPane', 'team');
+  await p.locator('form[data-form=trial]').waitFor();
+  await click('step', '4');
+  await click('draftEvidence');
+  await p.locator('.h-evidence').waitFor();
+  await click('hTab', 'work');
+  await click('hOffer');
+  await p.locator('dialog[open]').filter({hasText:'这一次只用历史输入试做。'}).waitFor();
+  await click('hRecordTrial');
+  await closed();
+  await ready();
+  await click('workPane', 'team');
+  await p.locator('#art .art').first().waitFor();
+  assert.equal(await p.locator('.desk-personal .desk-recent').count(), 1);
+  const deckKey = await p.locator('.desk-team [data-arg^="deck|"]').first().getAttribute('data-arg');
+  assert.deepEqual(await grab('file', deckKey, 'shared-trial.pptx'), privateDeck);
+  await click('step', '5');
+  assert.equal(await p.locator('[data-act=submit]').count(), 0);
+  await click('workPane', 'gaps');
+  assert.equal(await p.locator('[data-act=workPane][data-arg=gaps] em').innerText(), '1');
+  await p.locator('.growth-talk [data-act=hDoraStart]').first().click();
   await submit('hInterview');
   await p.locator('.h-interview .h-stream').filter({ hasText: '先核实哪项信息' }).waitFor();
+  assert.equal(await shell.evaluate(node => node.isConnected), true);
   assert.equal(await p.locator('form[data-form=replyGrowth]').count(), 0);
   await field('text').fill('按归还时间核对');
+  await click('hPauseDora');
+  await p.locator('.h-artwork').waitFor();
+  assert.equal(await field('text').inputValue(), '');
+  assert.equal(await p.locator('[data-act=workPane][data-arg=gaps] em').innerText(), '1');
+  await p.locator('.desk-context [data-act=hDoraRead]').click();
+  await p.locator('.h-interview').waitFor();
+  assert.equal(await field('text').inputValue(), '按归还时间核对');
   await submit('hTalk');
   await p.locator('.h-turn:not(.h-mine)').filter({ hasText: '「按归还时间核对」没有凭证' }).waitFor();
   await shot('dynamic-question');
@@ -164,23 +233,32 @@ async function authorFromBlank(table, history) {
   await p.goto('about:blank');
   await p.goto(target.href);
   await panel.locator('.act-reading').waitFor();
+  assert.equal(await panel.locator('.act-read .act-path').innerText(), '租约.数量');
+  assert.equal(await panel.locator('.act-write .act-path').innerText(), '核对单.追查状态');
+  assert.match(await panel.locator('.act-write').innerText(), /核对单/);
   assert.equal(await panel.locator('[data-act=hDoraStart]').getAttribute('data-arg'), actionId);
   await p.locator('#at-graph .ob-lens').waitFor();
   await panel.locator('.ob-up').click();
   await panel.locator('.act-item').first().waitFor();
   await click('step', '1');
   await ready();
+  await click('workPane', 'learn');
   await learn();
+  await click('step', '5');
+  await p.locator('#job-canvas [data-act=k-confirm]').waitFor();
+  assert.equal(await p.locator('#job-canvas [data-act=submit]').count(), 0);
+  await click('workPane', 'learn');
   await click('growthMap');
   await p.locator('#builder-graph').filter({ hasText: '核对单' }).waitFor();
   await shot('empty-graph');
-  await click('runtime');
-  await p.locator('dialog[open] [data-act=k-confirm]').click();
+  await click('step','5');
+  await p.locator('#job-canvas [data-act=k-confirm]').click();
   await field('checked').check();
   await field('why').fill('仅核对合成用例');
   await submit('intention');
   await closed();
   await ready();
+  await click('workPane', 'team');
   await field('scope').fill('R1');
   await field('consent').check();
   await submit('trial');
@@ -204,6 +282,10 @@ async function authorFromBlank(table, history) {
   assert.equal(definition.status, 'trial');
   assert.equal(definition.format, 'ko-agent/1');
   await click('close');
+  await click('step', '5');
+  await intention('proof', '在发布检查中核对本版试做记录');
+  await p.locator('#job-canvas').filter({hasText:'在发布检查中核对本版试做记录'}).waitFor({state:'attached'});
+  assert.equal(await p.locator('#job-canvas [data-act=submit]').count(), 0);
 }
 async function main() {
   const reader = createInterface({ input: server.stdout });
@@ -273,6 +355,10 @@ async function main() {
   await detail.locator('[data-dora-link]').waitFor();
   assert.match(await detail.locator('[data-dora-link]').getAttribute('href'), /#chat\/1\.0\.0\/select\/decision-business.chase/);
   await detail.locator('.act-item').first().click();
+  assert.equal(await detail.locator('.act-read .act-path').innerText(), '租约.数量');
+  assert.equal(await detail.locator('.act-write .act-path').innerText(), '核对单.追查状态');
+  assert.match(await detail.locator('.act-write').innerText(), /核对单/);
+  await shot('action-fields');
   const correction = detail.locator('[data-correct-link]');
   assert.match(await correction.getAttribute('href'), /#chat\/1\.0\.0\/correct\/action-/);
   const popup = consumer.waitForEvent('popup');

@@ -30,6 +30,16 @@ try:
         fx.publish(x)
         x.edit("fork",version="1.1.0")
     dev=account(x.store,'建模人','developer',[fx.history.TEAM])
+    original=fx.task
+    def with_details(prompt):
+        reply=original(prompt)
+        if reply.get("tool")=="draft":
+            reply["pages"].append({"title":"归还明细","items":[{
+                "kind":"text","id":"details","label":"归还量","box":[48,105,1150,62],
+                "text":"已归还 {{paid}} 件","refs":["paid"]
+            }]})
+        return reply
+    fx.task=with_details
     def model(prompt,*,timeout):
         if prompt.startswith(refinement.INSTRUCTIONS):
             if "以后" in prompt.splitlines()[-1]:
@@ -112,7 +122,7 @@ async function main() {
     .locator('#h-attachments')
     .setInputFiles({ name: '归还.csv', mimeType: 'text/csv', buffer: Buffer.from(table) });
   await field('scope').fill('归还核查');
-  await field('text').fill('生成一页归还复核稿。');
+  await field('text').fill('生成两页归还复核稿。');
   let proceed;
   const paused = new Promise((resolve) => {
     proceed = resolve;
@@ -150,8 +160,23 @@ async function main() {
   assert.equal(await p.locator('.h-elapsed').count(), 0);
   await p.locator('.h-artwork .art').waitFor();
   await fit();
+  const pageHint = () => p.locator('[data-chat-page]').innerText();
+  assert.equal(await pageHint(), '正在看第 1 页');
   await field('text').fill('本次改标题。以后没有日期请单列待核。');
+  await click('hNext');
+  assert.equal(await pageHint(), '正在看第 2 页');
+  assert.equal(await field('text').inputValue(), '本次改标题。以后没有日期请单列待核。');
+  const request = p.waitForRequest((r) => r.method() === 'POST' && r.postData()?.includes('"action":"send"'));
   await submit('hTalk');
+  assert.equal((await request).postDataJSON().page, 2);
+  await click('hPreview');
+  await p.locator('.h-compare').waitFor();
+  assert.equal(await pageHint(), '预览第 1 页 · 对话基于当前稿第 1 页');
+  await click('hCancelPreview');
+  assert.equal(await pageHint(), '正在看第 2 页');
+  assert.equal(await p.locator('.h-paging span').innerText(), '2 / 2');
+  await click('hPrev');
+  assert.equal(await pageHint(), '正在看第 1 页');
   await click('hPreview');
   await p.locator('.h-compare').waitFor();
   await fit();
@@ -203,8 +228,8 @@ async function main() {
   await box.locator('button[value=merge]').click();
   await p.locator('dialog[open]').waitFor({ state: 'hidden' });
   await wait();
-  await p.getByText('与 Agent 对话', { exact: true }).first().click();
-  await p.locator('.h-workspace').waitFor();
+  await p.locator('#job-rail [data-arg="1"]').click();
+  await p.locator('#job-canvas .h-workspace').waitFor();
   await fit();
   await shot('07-draft');
   const developer = p;
@@ -238,7 +263,7 @@ async function main() {
   await click('hRevokeNow');
   await wait();
   await click('hCase');
-  await click('hSelect');
+  await p.locator('dialog[open] [data-act=hSelect]').first().click();
   await field('text').fill('请生成归还复核方案。');
   await submit('hTalk');
   await p.locator('.h-artwork').waitFor();
@@ -250,8 +275,10 @@ async function main() {
       .toString(),
     'PK'
   );
-  await p.getByText('返回开发', { exact: true }).click();
-  await p.locator('#job-canvas').waitFor();
+  await p.locator('#job-rail [data-arg="2"]').click();
+  await p.locator('#builder-graph').waitFor();
+  await p.locator('#job-rail [data-arg="1"]').click();
+  await p.locator('#job-canvas .h-artwork').waitFor();
   p = userPage;
   await p.goto(url);
   await p.locator('.h-tabs [data-arg=review]').click();

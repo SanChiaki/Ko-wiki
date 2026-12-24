@@ -10,7 +10,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from kowiki.agent import definition, dsh
-from kowiki.agent.prompt_view import draft_content
+from kowiki.agent.prompt_view import draft_content, other_page_text
 from kowiki.agent.runtime import Run
 from kowiki.quality import hosts
 from kowiki.registry import digest
@@ -52,13 +52,14 @@ def example():
     )
 
 
-def run(bundle):
+def run(bundle, **options):
     return Run(
         bundle,
         [("登记.csv", "租约,数量\nR2,5\n".encode())],
         "一次复核",
         pin=bundle["digest"],
         instruction="只取一条登记的数量",
+        **options,
     )
 
 
@@ -90,6 +91,107 @@ FINISH = {"tool": "finish", "message": "保留一条登记。日后归还情况�
 
 
 class DeliveryBudget(TestCase):
+    def test_chat_sees_other_pages_and_refreshes_them_when_preview_changes(self):
+        spec = example()
+        r = run(spec)
+        self.assertTrue(r.accept(RECORD)["ok"])
+        self.assertTrue(r.accept({**DRAFT, "pages": DRAFT["pages"] * 2})["ok"])
+        self.assertTrue(r.accept(FINISH)["ok"])
+        chat = run(spec, current=r.finish()["project"], question="修订第二页", page="p1")
+        index = chat.context()["job"]["otherPageText"]
+        self.assertFalse(index["truncated"])
+        self.assertFalse(any(row[0].startswith("p1/") for row in index["rows"]))
+        self.assertIn(["p2/amount", "登记数量 {{n}}", "登记数量 5"], index["rows"])
+        change = {"token": "p2/amount", "text": "复核数量 {{n}}"}
+        self.assertTrue(chat.accept({"tool": "edit", "changes": [change]})["ok"])
+        updated = chat.context()["job"]["otherPageText"]
+        self.assertIn(["p2/amount", "复核数量 {{n}}", "复核数量 5"], updated["rows"])
+        self.assertNotIn("登记数量", str(updated))
+        self.assertTrue(other_page_text(chat.view, 1, limit=5)["truncated"])
+        self.assertTrue(chat.accept(DRAFT)["ok"])
+        self.assertEqual(chat.context()["job"]["otherPageText"]["rows"], [])
+
+    def test_earlier_evidence_stays_discoverable_after_many_batches_and_in_followup(self):
+        spec = example()
+        r = run(spec)
+        statement = "先核对归还凭证，未核实时不能据此扣款。" * 4
+        records = [
+            {**RECORD["items"][0], "unit": "件"},
+            {
+                "id": "old", "label": "归还凭证", "state": "pending",
+                "statement": statement, "why": "尚未收到凭证。", "refs": ["n"],
+            },
+        ]
+        self.assertTrue(r.accept({"tool": "record", "items": records})["ok"])
+        for batch in range(4):
+            items = [{"id": f"k{batch}_{i}", "cell": "T1!B2"} for i in range(64)]
+            self.assertTrue(r.accept({"tool": "record", "items": items})["ok"])
+        for _ in range(10):
+            self.assertTrue(r.accept({"tool": "inspect", "record": "k3_0"})["ok"])
+        ctx = r.context()
+        self.assertEqual(set(ctx["records"]), set(r.ledger.facts))
+        self.assertEqual(ctx["records"]["n"], {"label": "数量", "value": "5", "unit": "件"})
+        self.assertTrue(ctx["records"]["old"]["pending"])
+        self.assertTrue(ctx["records"]["old"]["inspect"])
+        self.assertNotIn("value", ctx["records"]["old"])
+        self.assertTrue(r.accept(DRAFT)["ok"])
+        self.assertTrue(r.accept(FINISH)["ok"])
+        chat = run(spec, current=r.finish()["project"], question="回看首批证据")
+        self.assertEqual(set(chat.context()["records"]), set(r.ledger.facts))
+        detail = chat.accept({"tool": "inspect", "record": "old"})
+        self.assertEqual(detail["result"]["old"]["value"], statement)
+
+    def test_long_delivery_keeps_outline_without_replacing_an_explicit_budget(self):
+        bundle = example()
+        self.assertEqual(run(bundle).context()["turnsLeft"], 48)
+        r = run(bundle, max_turns=5)
+        self.assertTrue(r.accept({**RECORD, "remaining": "还需核对清单"})["ok"])
+        self.assertTrue(r.accept(DRAFT)["ok"])
+        self.assertTrue(r.accept({**DRAFT, "append": True, "remaining": "检查末页"})["ok"])
+        before = r.context()["deliveryProgress"]
+        self.assertEqual(before["pages"], [["p1", "登记复核"], ["p2", "登记复核"]])
+        self.assertEqual(before["remaining"], "检查末页")
+        self.assertEqual(before["records"], 1)
+        self.assertFalse(r.accept({"tool": "draft", "pages": [], "remaining": "未生效"})["ok"])
+        self.assertEqual(r.context()["deliveryProgress"], before)
+        self.assertIn("最后一轮", r.context()["budgetReminder"])
+        self.assertTrue(r.accept(FINISH)["ok"])
+        result = r.finish()
+        self.assertNotIn("stopReason", result["run"])
+        self.assertEqual(len(result["run"]["steps"]), 5)
+        chat = run(bundle, current=result["project"], question="解释本页")
+        self.assertEqual(chat.context()["turnsLeft"], 24)
+        self.assertNotIn("deliveryProgress", chat.context())
+
+    def test_last_readback_is_incomplete_at_limit_without_a_fabricated_model_step(self):
+        r = run(example(), max_turns=3)
+        self.assertTrue(r.accept(RECORD)["ok"])
+        self.assertTrue(r.accept(DRAFT)["ok"])
+        original = deepcopy((r.project, r.outputs, r.checked))
+        self.assertFalse(r.accept({"tool": "edit", "changes": [{"token": "absent"}]})["ok"])
+        result = r.finish()
+        receipt = result["run"]
+        self.assertTrue(receipt["incomplete"])
+        self.assertEqual(receipt["stopReason"], "turn_limit")
+        self.assertEqual([x["tool"] for x in receipt["steps"]], ["record", "draft", "edit"])
+        self.assertEqual(original, (result["project"], result["files"], result["review"]))
+        self.assertFalse(result["review"]["businessAccepted"])
+        hosts.bound_report(receipt, result["review"], result["files"], "未完成")
+
+    def test_no_artifact_or_no_finished_chat_never_becomes_a_delivery(self):
+        bundle = example()
+        r = run(bundle, max_turns=1)
+        with self.assertRaisesRegex(ValueError, "未生成可保留"):
+            r.drive(lambda _: RECORD)
+        self.assertIsNone(r.result)
+        first = run(bundle, max_turns=2)
+        result = first.drive(lambda _: RECORD if not first.steps else DRAFT)
+        self.assertTrue(result["run"]["incomplete"])
+        chat = run(bundle, question="请修改", current=result["project"], max_turns=1)
+        with self.assertRaisesRegex(ValueError, "已用完"):
+            chat.drive(lambda _: {"tool": "inspect", "page": 1})
+        self.assertIsNone(chat.result)
+
     def test_scope_review_repeats_user_request_beside_the_resolved_current_draft(self):
         spec = example()
         request = "只交付一条登记，排除跨批次对比。"

@@ -43,12 +43,17 @@ def definitions(catalog, selection):
     for key, action in catalog.actions.items():
         owner = key.split(".")[0]
         actions[key] = {
-            **pick(action, "label does outputs only_outputs"),
+            **pick(action, "label does outputs only_outputs applies_when exceptions"),
             **{
                 field: [qualify(owner, x) for x in action.get(field, [])]
                 for field in ("criteria", "uses", "creates")
             },
             "edits": [property_ref(owner, x) for x in action.get("edits", [])],
+            # Omit absent annotations so existing, pinned definitions keep their exact content.
+            **{
+                field: [property_ref(owner, x) for x in action[field]]
+                for field in ("reads", "result_fields") if field in action
+            },
         }
     for key, method in catalog.methods.items():
         methods[key] = pick(method, "title version body applies_to")

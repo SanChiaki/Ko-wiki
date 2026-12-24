@@ -97,6 +97,22 @@ applies_to: [solution.CableReuseAssessment]
 
 `context` 通过 `role: output` 的 Link 和动作的 `outputs` 反查决策，返回定义、相关对象、动作、函数和适用的已锁定方法。没有返回候选时，先核实输出名和关系。它不会把未知解释成零，也不会从单个样本推断企业政策。
 
+### 声明动作的读写范围
+
+动作的 `does` 用业务语言描述触发条件、处理方式和例外。`reads` 可列出本动作读取的属性，`criteria` 引用的校核也能贡献读取字段。`result_fields` 表示交付中要记录的属性或决策结果，`outputs` 保留便于阅读的交付名称。例如盘点差异需要记录在复核单上时，可这样声明一个动作。
+
+```yaml
+id: flag-review
+label: 标记待复核
+does: 同批次差额超出允许范围时，记录复核原因。缺少实盘数时保留待核状态。
+reads: [Batch.booked, Batch.counted, Batch.limit]
+result_fields: [ReviewNote.reason]
+outputs: [盘点复核单]
+only_outputs: true
+```
+
+示例假设上述对象和属性都已定义。字段路径由所属模块解析。学习时只接受输入对象或前置决策的读取字段，以及输出对象或本决策的结果字段。没有充分依据时可留空。记录交付内容不授予修改源对象的权限。实际修改和新建仍分别使用 `edits` 与 `creates` 并由宿主授权。
+
 ### 提出决策并留下依据
 
 ```sh

@@ -154,10 +154,11 @@ class Catalog:
                         check = self.functions.get(self._ref(owner, criterion))
                         require(check is not None and check.get("kind") == "check",
                                 f"{key} 前提须引用校验函数 {criterion}")
-                field = "reads" if section == "functions" else "edits"
-                for value in names(item.get(field, []), field):
-                    obj, _, prop = property_ref(owner, value).rpartition(".")
-                    require(prop in self.fields.get(self._ref(owner, obj), {}), f"{key} 未知属性 {value}")
+                fields = ("reads",) if section == "functions" else ("reads", "result_fields", "edits")
+                for field in fields:
+                    for value in names(item.get(field, []), field):
+                        obj, _, prop = property_ref(owner, value).rpartition(".")
+                        require(prop in self.fields.get(self._ref(owner, obj), {}), f"{key} 未知属性 {value}")
         for key, page in self.methods.items():
             for oid in names(page.get("applies_to"), "applies_to"):
                 require(oid in self.objects, f"{key} 适用对象不存在 {oid}")

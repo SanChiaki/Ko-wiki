@@ -87,13 +87,12 @@ function runtime() {
       notice(
         s.simulationOnly
           ? '含模拟答复，仅供试做，无法发布。外部运行时需显式指定 --trial。'
-          : '仅供试做。外部运行时需显式指定 --trial，仍需通过独立验收才能发布。',
+          : '使用当前草稿，可能包含尚待访谈或核对的内容。外部运行时需指定 --trial。试做不会代替发布检查。',
       ) +
       `<div class="actions">${s.canTryProject ? btn('useTrial', '在工作台试用', 'layout') : ''}${btn('file', '下载试做运行包', 'download', 'primary', 'trialZip')}${btn('file', '定义 JSON', 'file', '', 'trialJson')}</div>`;
   } else if (canEdit()) {
-    controls = s.gates.confirmable
-      ? btn('k-confirm', '核对并确认本版', 'check', 'primary')
-      : btn('runtimeGo', '前往核对业务定义', 'arrow', 'tint');
+    controls = notice('学习得到可运行的候选后，即可下载试做包。') +
+      btn('runtimeGo', '查看资料与定义', 'arrow', 'tint');
   } else controls = notice('当前版本正在评审。发布后可下载定版运行包。');
   modal(
     '运行与反馈',

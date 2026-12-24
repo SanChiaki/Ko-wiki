@@ -1057,6 +1057,7 @@
 /* The same semantic action cards are used in the graph and the flow. */
 .act-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin: 14px 0;
 }
@@ -1090,6 +1091,7 @@
   font-style: normal;
 }
 .act-item > i {
+  align-self: start;
   justify-content: center;
   width: 30px;
   height: 30px;
@@ -1103,25 +1105,127 @@
   box-shadow: 0 2px 5px #1640370a;
 }
 .act-list .act-item:is(:hover, :focus-visible) > svg { color: var(--teal); }
-.act-reading {
-  padding: 3px 0 14px;
+.act-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  font-weight: 400;
+}
+.act-summary strong { color: var(--ink); font-weight: 650; }
+.act-brief {
+  color: var(--text);
+  font-size: 13px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.act-destination {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  color: var(--teal);
+  font-size: 12px;
+}
+.act-destination.read { color: var(--primary); }
+.act-destination b { flex: none; font-weight: 600; }
+.act-destination span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+section.act-reading {
+  border: 0;
+  margin: 0;
+  padding: 3px 0 12px;
   overflow-wrap: anywhere;
 }
 .act-eyebrow { font-size: 12px; font-weight: 600; }
-.act-reading h2 { margin: 8px 0 12px; font-size: 19px; line-height: 1.42; }
-.act-reading .act-what,
-.act-reading .act-phrase p {
-  margin: 6px 0;
+.act-reading h2 { margin: 5px 0 12px; font-size: 19px; line-height: 1.42; }
+.act-reading .act-part {
+  --accent: var(--violet);
+  margin: 10px 0 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.act-reading .act-rule { background: #f8f7ff; border-color: #e9e4fa; }
+.act-reading .act-read { --accent: var(--primary); }
+.act-reading .act-write { --accent: var(--teal); }
+.act-part h4 {
+  color: var(--accent);
+  margin: 0 0 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.act-part h4 small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.act-reading .act-part p {
+  margin: 4px 0 0;
   font-size: 14px;
   color: var(--text);
   white-space: pre-line;
-  line-height: 1.8;
+  line-height: 1.7;
 }
-.act-reading .act-phrase { margin-top: 16px; }
-.act-reading .act-phrase h4,
+.act-part p b { margin-right: 8px; color: var(--accent); font-size: 12px; }
+.act-reading .act-context {
+  margin: 7px 0 0;
+  border: 0;
+  padding: 0;
+}
+.act-reading .act-context summary {
+  cursor: pointer;
+  color: var(--violet);
+  font-size: 12px;
+  padding: 2px 0;
+  margin: 0;
+}
+.act-reading .act-part p.act-gap,
+.act-reading .act-context p,
+.act-caption { font-size: 12px; line-height: 1.6; color: var(--muted); }
+.act-caption { margin: 8px 0 4px; }
+.act-paths { list-style: none; padding: 0; margin: 0; }
+.act-reading .act-paths li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1.5;
+  margin: 0;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--text);
+}
+.act-paths li + li, .act-paths + .act-paths { border-top: 1px solid var(--line2); }
+.act-paths li::before {
+  content: '';
+  flex: none;
+  align-self: center;
+  height: 5px;
+  width: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.act-path { margin-right: auto; min-width: 0; }
+.act-path b { color: var(--accent); font-weight: 600; }
+.act-paths small { font-size: 12px; color: var(--muted); }
 .decision-more h4 { font-size: 12px; margin: 12px 0 5px; color: var(--muted); }
 .act-outputs { display: flex; flex-wrap: wrap; gap: 6px; }
-.act-outputs span { padding: 4px 9px; background: #eaf8f5; border-radius: 7px; font-size: 13px; }
+.act-outputs span { padding: 4px 9px; background: #eaf8f5; border-radius: 7px; font-size: 13px; max-width: 100%; }
+@media (max-height: 860px) {
+  .at-inspector .act-reading { padding: 0; }
+  .at-inspector .act-reading h2 { margin: 2px 0 6px; font-size: 17px; }
+  .act-reading .act-part { margin-top: 7px; padding: 8px 10px; }
+  .act-reading .act-part h4 { margin-bottom: 4px; }
+  .act-reading .act-context { margin-top: 4px; }
+  .act-reading .act-paths li { padding: 2px 0; }
+}
 .act-missing, .act-impact { margin: 12px 0; color: var(--muted); font-size: 13px; }
 .map-editor .act-review { width: 100%; margin: 2px 0; padding: 0; flex-basis: 100%; }
 .act-review > div { display: flex; flex-wrap: wrap; gap: 8px; padding: 9px 0 0; }

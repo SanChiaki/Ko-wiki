@@ -81,12 +81,15 @@ class Fake:
                         "label": "核对单",
                         "description": "复核结果",
                         "identity": "单号",
-                        "fields": {},
+                        "fields": {"state": ["追查状态", "string"]},
                     },
                 ],
                 "relations": [["memo", "关联", "loan"]],
             }
         if "归纳需要业务权衡" in p:
+            action = {"label": "标记", "does": "证据不足时标记疑似缺口", "outputs": ["核对单"]}
+            if "result_fields" in p:
+                action.update(reads=["loan.qty"], result_fields=["memo.state"])
             return {
                 "decisions": [
                     {
@@ -101,7 +104,7 @@ class Fake:
                         "functions": [
                             {"label": "核量", "kind": "check", "statement": "数量非负", "reads": ["loan.qty"]}
                         ],
-                        "actions": [{"label": "标记", "does": "标记疑似缺口", "outputs": ["核对单"]}],
+                        "actions": [action],
                         "evidence": [{"source": LOC, "quote": "三件未归还"}],
                     }
                 ],

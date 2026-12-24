@@ -134,3 +134,70 @@
 .job-evidence li { padding: 9px 6px; font-size: 13px; line-height: 1.7; color: var(--text); }
 .job-evidence li::marker { color: var(--muted); }
 .job-evidence li + li { border-top: 1px solid var(--line); }
+
+/* A draft uses the same chat and reviewed artwork as an invited or released Agent. */
+#job-canvas.desk-stage { padding: 0; width: 100%; max-width: none; margin: 0; }
+#desk-host .h-workspace { height: calc(100dvh - var(--top)); padding: 16px; min-height: 530px; }
+#desk-host .h-layout { gap: 14px; grid-template-columns: clamp(350px,29vw,475px) minmax(0,1fr); }
+#desk-host .h-interview .h-layout { grid-template-columns: minmax(375px,0.85fr) minmax(0,1.15fr); }
+#desk-host .h-chatbar { height: 56px; padding: 0 16px; }
+#desk-host .h-tabs { min-height: 44px; height: 44px; padding: 0 20px; font-size: 13px; }
+#desk-host .h-tabs button { font-size: 13px; border-bottom-width: 2px; }
+.desk-view { min-height: 0; display: flex; flex-direction: column; flex: 1; }
+.desk-tabs, .desk-tabs button, .desk-kicker, .desk-context, .desk-shortcuts,
+.desk-files button, .desk-recent, .desk-gap-line { display: flex; align-items: center; gap: 10px; }
+.desk-tabs { flex: none; height: 56px; padding: 0 20px; gap: clamp(12px,1.6vw,36px); border-bottom: 1px solid var(--line); }
+.desk-tabs button { background: none; border: 0; height: 100%; padding: 2px 2px 0; gap: 7px; white-space: nowrap;
+  font: inherit; font-weight: 560; color: var(--muted); border-bottom: 3px solid transparent; }
+.desk-tabs button:hover { color: var(--primary); }
+.desk-tabs button[aria-pressed=true] { color: var(--primary); border-bottom-color: var(--primary); }
+.desk-tabs em { font-size: 12px; font-style: normal; color: var(--muted); padding: 0 6px; border-radius: 6px; background: var(--bg); }
+.desk-tabs [data-arg=gaps] em { background: var(--warm); color: var(--warn); }
+.desk-content { padding: 20px; overflow: auto; min-height: 0; background: #f9fbfe; scrollbar-gutter: stable; flex: 1; }
+.desk-content .growth-grid { display: flex; flex-direction: column-reverse; gap: 14px; }
+.desk-content .job-side { position: static; width: 100%; }
+.desk-content .job-activity { border-left: 3px solid #637ef2; }
+.desk-content .job-section, .desk-content .card { box-shadow: none; }
+.desk-content .card + .card, .desk-gaps > *, .desk-team > * { margin-bottom: 14px; }
+.desk-content .growth-content > *, .desk-content .headrow { min-width: 0; }
+.desk-content .headrow, .desk-content .section-title, .desk-content .actions { flex-wrap: wrap; }
+.desk-gaps .headrow p { margin: 6px 0 0; color: var(--muted); }
+.desk-gaps .growth-talk { padding: 12px 0; }
+.desk-gaps .growth-talk .gap-impact { line-height: 1.6; margin: 5px 0; }
+.desk-content .growth-talk details[open] > p { margin: 8px 0; }
+.desk-note { color: var(--muted); font-size: 13px; }
+.desk-note b { color: var(--ink); font-size: 16px; margin-right: 12px; }
+.desk-context { padding: 10px 16px; background: #f7f9ff; border-bottom: 1px solid var(--line); }
+.desk-context b { flex: 1; overflow-wrap: anywhere; }
+.desk-context .btn { flex: none; }
+.desk-start { max-width: 790px; padding: clamp(22px,4.5vh,60px) clamp(22px,3.2vw,54px); margin: auto; }
+.desk-start h2 { font-size: 25px; margin: 9px 0 3px; }
+.desk-start > p { margin: 0 0 24px; line-height: 1.7; color: var(--muted); }
+.desk-kicker { font-size: 13px; font-weight: 560; color: var(--primary); }
+.desk-files { display: grid; gap: 12px; }
+.desk-files button, .desk-recent { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+  background: white; font: inherit; color: var(--ink); text-align: left; gap: 14px; }
+.desk-files button:hover, .desk-recent:hover { border-color: #9fb9ff; background: #f7faff; }
+.desk-files i { background: var(--pale); color: var(--primary); display: grid; place-items: center;
+  border-radius: 11px; width: 40px; height: 40px; flex: none; }
+.desk-files button > span, .desk-gap-line > span, .desk-recent b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.desk-files b { display: block; margin: 2px 0; font-size: 15px; }
+.desk-files button > span > span { color: #566b88; font-size: 13px; }
+.desk-files .desk-upload { border-style: dashed; }
+.desk-files .desk-upload i { background: var(--mintbg); color: var(--success-ink); }
+.desk-gap-line { margin: 18px 0; padding: 13px 18px; background: #fff9f0; color: #905111; border-radius: 10px; }
+.desk-gap-line small { display: block; margin-top: 2px; }
+.desk-recent { border: 0; padding: 10px 4px; gap: 9px; font-size: 13px; }
+.desk-recent b { font-weight: 550; }
+.desk-personal { margin-bottom: 16px; }
+.desk-personal h2 { font-size: 16px; overflow-wrap: anywhere; }
+.desk-personal p { color: var(--text); margin: 10px 0; }
+.desk-personal small { color: var(--muted); }
+.desk-shortcuts { margin-top: 22px; }
+@media (max-width: 1300px) {
+  #desk-host .h-workspace { padding: 11px; }
+  #desk-host .h-layout { gap: 10px; }
+  .desk-tabs { padding: 0 14px; gap: 16px; }
+  .desk-tabs button { font-size: 13px; }
+  .desk-content { padding: 14px; }
+}

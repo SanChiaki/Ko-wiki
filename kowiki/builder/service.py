@@ -177,7 +177,7 @@ def get(store, b, actor, lab):
     repo.initialize(store)
     op = b.get("op", "list")
     with store.connection() as db:
-        if op in ("conversation", "conversationPreview"):
+        if op in ("conversation", "conversationPreview", "conversationProgress"):
             return harness.read(store, db, b, actor, lab)
         if op == "list":
             actor.check(*repo.ROLES)
@@ -266,10 +266,8 @@ def get(store, b, actor, lab):
 
 def _trial(db, b, actor, lab):
     draft = repo.load(db, b["id"], actor, lab)
-    require(
-        int(b["rev"]) == draft["rev"] and gates.statuses(draft)["canExportTrial"],
-        "请先在开发工作台中确认当前版本的定义",
-    )
+    require(int(b["rev"]) == draft["rev"], "草稿修订已变化，请刷新后重试")
+    require(gates.statuses(draft)["canExportTrial"], "请先形成可运行的独立 Agent 草稿")
     return runs.snapshot(draft)
 
 
@@ -338,7 +336,10 @@ def write(store, b, actor, lab, reauthorize):
     repo.initialize(store)
     op = b["op"]
     if op == "conversation":
-        return harness.write(store, b, actor, lab, reauthorize)
+        from . import progress
+
+        with progress.observe(store, b, actor, lab) as observe:
+            return harness.write(store, b, actor, lab, reauthorize, on_step=observe)
     if op == "previewAccess":
         return preview_access.change(store, b, actor, lab, reauthorize)
     if op == "decideSuggestion":

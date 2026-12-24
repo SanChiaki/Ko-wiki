@@ -107,10 +107,10 @@ function activity(s) {
   const g = s.growth;
   const items = Object.entries(g?.steps || {});
   const pending = new Set((g?.waiting || []).map(([key]) => key)).size;
-  const status = pending ? '有 ' + pending + ' 项判断等你回答'
+  const status = pending ? '有 ' + pending + ' 项判断待澄清'
     : !g ? '从历史样例中学习' : g.next ? g.nextLabel || '可以继续学习' : '已生成本体候选';
   const run = !g?.next && g
-    ? `<div class="growth-actions">${primary('growthMap', '查看本体图谱', '', 'graph')}${btn('step', s.attempts.length ? '查看试做稿' : '生成试做稿', 'ppt', '', 3)}</div>`
+    ? `<div class="growth-actions">${primary('growthMap', '查看本体图谱', '', 'graph')}${s.canConverse ? btn('hWork','开始试做','ppt') : btn('step', s.attempts.length ? '查看试做稿' : '生成试做稿', 'ppt', '', 3)}</div>`
     : !pending && canEdit() && s.groups.some((group) => group.history)
       ? primary('askGrowth', !g ? '开始学习与试做' : g.next === 'improve' ? '生成补访后候选'
          : g.next === 'distill' ? '生成访谈后候选' : '继续学习', '', 'play') : '';
@@ -118,6 +118,7 @@ function activity(s) {
     <div class="job-kicker">${ic('spark', 16)} dsh Flash</div><h2>${e(status)}</h2>
     ${!g ? '<p>登记同一个项目的输入和交付件。学习中遇到影响结果的分歧，Agent 会在这里提问。</p>' : ''}
     ${run}
+    ${s.canConverse && pending ? `<div class="growth-actions">${primary('hWork','先试做','','ppt')}${btn('workPane','查看知识缺口','interview','','gaps')}</div>` : ''}
     ${s.gates.steps[2].view === 'preview' ? `${small('growthMap', '预览本体候选', '', 'graph')}
       <p>${s.runtime ? '选中决策或动作，即可直接访谈、修改说明并复核。' : '完成访谈并生成候选后，可在图谱中修改动作说明。'}</p>` : ''}
     ${items.length ? `<details><summary>处理记录 · ${g.done.length} 项已完成</summary>
@@ -168,7 +169,9 @@ function sessions(s, g) {
          ? primary('doraGrowth', '回答问题', r.decision, 'chat')
          : pill('待回答', 'amber');
      return `<div class="growth-talk"><div class="headrow"><h3>${g.followUp?.sessions.includes(r) ? '补访 · ' : ''}${e(decisionTitle(s, r.decision))}</h3><div class="actions">${s.connector ? link('growthMap', '查看决策', 'business.' + r.decision) : ''}${action}</div></div>
- <details><summary>分歧与影响</summary><p>${contextText(s, r.case)}</p><small>${contextText(s, r.impact)}</small></details></div>`;
+ ${s.canConverse && r.impact ? `<p class="gap-impact">${contextText(s, r.impact)}</p>` : ''}
+ <details><summary>${s.canConverse ? '查看分歧与原始依据' : '分歧与影响'}</summary>
+ <p>${contextText(s, r.case)}</p>${s.canConverse ? '' : `<small>${contextText(s, r.impact)}</small>`}</details></div>`;
    })
    .join('')}</section>`;
 }
@@ -326,6 +329,16 @@ function historyPreview(g) {
   return hint + `<details><summary>查看各步骤的抽样范围</summary>${sections.join('')}</details>`;
 }
 
+export function gaps() {
+  const s = space(), g = s.growth;
+  return `<div class="desk-gaps growth">
+    <div class="headrow"><div><h2>知识缺口</h2><p>按影响选择议题，也可以先试做。现场缺值单独列在待补依据中。</p></div>
+      ${primary('hDoraStart','主动访谈','','interview')}</div>
+    ${g && rounds(g).length ? sessions(s,g) : notice('暂时没有推荐的访谈。可从任意决策或动作开始。')}
+    ${g ? pendingEvidence(s,g) : ''}
+  </div>`;
+}
+
 export function learning() {
   const s = space(), g = s.growth;
   const active = g?.waiting?.length;
@@ -335,12 +348,12 @@ export function learning() {
   return `<div class="growth-grid growth">
     <section class="growth-content">
       ${s.simulationOnly ? notice(g?.answers?.some(a => a.simulated) ? '含模拟答复，只能用于试做。发布前需要真实专家评审。' : '当前为演练工作区，候选仅供试做。', 'amber') : ''}
-      ${g && active ? sessions(s, g) : ''}
-      ${g ? pendingEvidence(s, g) : ''}
+      ${g && active && !s.canConverse ? sessions(s, g) : ''}
+      ${g && !s.canConverse ? pendingEvidence(s, g) : ''}
       ${!g ? sources(s) : ''}
       ${samples && canEdit() ? `<div class="card pad headrow"><b>样例中有 ${samples} 项编排建议</b>${small('brief', '查看交付要求', '', 'form')}</div>` : ''}
       ${g ? details('历史资料与参考样式', sources(s)) : ''}
-      ${g && !active ? details('访谈记录', sessions(s, g)) : ''}
+      ${g && !active && !s.canConverse ? details('访谈记录', sessions(s, g)) : ''}
       ${g ? details('试做和学习记录', historyPreview(g) + history(s, g)) : ''}
       ${enableTools(s)}
     </section>
@@ -353,7 +366,7 @@ function askGrowth() {
     '使用 dsh Flash',
     form(
       'continueGrowth',
-      notice('每一步都会保存。遇到影响结果的分歧会暂停，等你回答后再修订。') +
+      notice('学习结果会逐步保存。生成候选后即可试做。分歧记入知识缺口，供你随时访谈。') +
         check(
           'authorized',
           '允许将当前学习材料、相关输入记录和已提交的访谈答复交由配置的模型服务处理。独立验收对照不会交给它。'
@@ -374,7 +387,7 @@ async function continueGrowth({ authorized }) {
     const g = space().growth;
     if (!g?.next || g.waiting?.length) break;
   }
-  toast(space().growth?.next ? '请核对重要分歧' : '候选已生成，可查阅图谱和试做');
+  toast(space().growth?.next ? '知识缺口已记录，可先试做或选择访谈。' : '候选已生成，可查阅图谱和试做');
 }
 function doraGrowth(key) {
   const s = space(),

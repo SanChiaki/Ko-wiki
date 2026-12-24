@@ -259,7 +259,9 @@ function definitionTools(modes = '') {
   if (step.view === 'preview')
     return `<div class="definition-tools">${modes}${pill((s.growth?.waiting?.length ? '待访谈' : '待生成') + (s.runtime && canEdit() ? ' · 可修订说明' : ' · 只读预览'), 'blue')}<div class="push"></div>
       ${s.runtime && s.gates.changes ? small('preview-reviews', '待复核 ' + s.gates.changes, '', 'eye') : ''}
-      ${small('step', s.growth?.waiting?.length ? '访谈待办' : '回到作业', 1, 'chat')}</div>`;
+      ${s.canConverse && s.growth?.waiting?.length
+         ? small('workPane', '知识缺口', 'gaps', 'chat')
+         : small('step', '回到工作台', 1, 'chat')}</div>`;
   const drafts = Object.values(s.sessions || {}).filter((r) => r.status === 'open').length;
   const archive = modes && U.s.archived;
   const sign = archive
@@ -729,7 +731,7 @@ function confirm() {
     form(
       'intention',
       hidden('op', 'confirm') +
-        notice('确认后进入试做。后续变更会触发重新核对。') +
+        notice('此确认用于发布复核。后续变更会触发重新核对。') +
         (space().publication
           ? line(
               'ppt',

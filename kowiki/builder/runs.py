@@ -164,7 +164,7 @@ def _inputs(store, s, src):
     return [(d["name"], store.blob(s["id"], d["sha"])) for d in src]
 
 
-def generate(store, definition, scope, files_in, actor, name=None, *, sealed_id=None, instructions=None, on_scene=None, keep_files=False):
+def generate(store, definition, scope, files_in, actor, name=None, *, sealed_id=None, instructions=None, on_scene=None, keep_files=False, on_step=None):
     """The execution boundary accepts only a frozen definition and this run's user inputs."""
     scope = short(scope, 120)
     p = defs.assemble(
@@ -175,7 +175,7 @@ def generate(store, definition, scope, files_in, actor, name=None, *, sealed_id=
 
         return agent_host.generate(
             store, definition, p, files_in, scope, instructions,
-            sealed=bool(sealed_id), on_scene=on_scene, keep_files=keep_files,
+            sealed=bool(sealed_id), on_scene=on_scene, keep_files=keep_files, on_step=on_step,
         )
     if definition.get("mode") == "grow":
         from .bridge import generate as write
@@ -292,6 +292,11 @@ def trial(store, s, b, actor):
         instructions={"request": request, "format": extra_formats},
         on_scene=store_scene,
     )
+    return _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen)
+
+
+def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen, *, reused_files=None):
+    """Record the actual output. An existing first draft must never cause another model call."""
     data = model.resolve(p)
     if frozen:
         require(data["facts"] == p["records"], "试做血缘改变了 Agent 的事实记录")
@@ -325,12 +330,14 @@ def trial(store, s, b, actor):
         from ..adaptive.companion import export
 
         for ext in ("docx", "xlsx"):
-            companions[ext] = store.put(s["id"], export(p, ext))
+            raw = reused_files[ext] if reused_files and ext in reused_files else export(p, ext)
+            companions[ext] = store.put(s["id"], raw)
         for gap in p.get("deliveryCoverage", {}).get("gaps", []):
             results.append({"label": gap["title"], "passed": False, "reason": gap["reason"]})
     presentations = composition.suite(p, collect)
     if not outputs:
-        collect("", p, data, deck.powerpoint(p, data))
+        raw = reused_files["pptx"] if reused_files and "pptx" in reused_files else deck.powerpoint(p, data)
+        collect("", p, data, raw)
     if p.get("deliveryPlan"):
         from ..agent.artifacts.output_review import inspect_files
 
@@ -353,9 +360,10 @@ def trial(store, s, b, actor):
             tuple(original.get("requestedFormats", [])),
         )
         if key not in cached:
+            require(reused_files is None, "有历史问题需要回放，请从团队试做重新生成")
             prior = generate(
                 store,
-                payload,
+                snapshot(s),
                 key[0],
                 _inputs(store, s, original["inputs"]),
                 actor,
@@ -414,6 +422,44 @@ def trial(store, s, b, actor):
     }
     attempt["basis"] = full_key(s, attempt)
     return attempt
+
+
+def trial_case(s, t):
+    """Only a first draft from one complete, still-registered team case is reusable."""
+    p = t.get("project")
+    if (
+        not p or t["version"] or t.get("recorded") or t.get("merged")
+        or t["request"].get("history") or t["request"].get("format")
+        or len(t["messages"]) != 2 or len(t["request"]["request"]) > 1600
+        or p["agentRun"].get("mode") != "create" or p["agentRun"].get("incomplete") or p.get("presentation")
+        or docs.reserved(s, t["name"]) or docs.pick(s, {"trial"})
+        or any(i["origin"] == "trial" for i in s["issues"].values())
+    ):
+        return []
+    inputs = [d for d in docs.pick(s, {"pastIn"}) if d["case"] == t.get("sourceCase")]
+    actual = [p["docs"][ref] for ref in p["bindingProfile"]["inputs"].values()]
+    if [(d["name"], d["sha"]) for d in inputs] != [(d["name"], d["sha"]) for d in actual]:
+        return []
+    return inputs
+
+
+def record_first_draft(store, s, t, actor):
+    from ..quality.hosts import bound_report
+
+    inputs = trial_case(s, t)
+    require(inputs and t.get("sourceScene"), "仅能登记用历史输入直接生成、未经改写的个人工作稿")
+    p = t["project"]
+    scene = store.blob(t["id"], t["sourceScene"])
+    require(fingerprint(json.loads(scene)) == p["agentRun"]["sceneDigest"], "原工作稿与运行回执不一致")
+    original = {
+        fmt: store.blob(p["id"], info["sha256"])
+        for fmt, info in p["agentReview"]["artifacts"].items()
+    }
+    bound_report(p["agentRun"], p["agentReview"], original, "个人工作稿")
+    return _record_trial(
+        store, s, actor, p, inputs, t["name"], t["request"]["request"], [],
+        {"originalScene": store.put(s["id"], scene)}, reused_files=original,
+    )
 
 
 def incident(store, s, b, actor):

@@ -1,4 +1,4 @@
-.h-elapsed { display:block; font-size:12.5px; font-variant-numeric:tabular-nums; color:#335da8; line-height:1.6 }
+.h-elapsed { display:block; white-space:pre-line; font-size:12.5px; font-variant-numeric:tabular-nums; color:#335da8; line-height:1.6 }
 .chat-side .compose .h-elapsed { padding-top:4px; color:#335da8 }
 #progress span:has(.h-elapsed) { max-width:90vw; flex-wrap:wrap }
 .h-entry { text-decoration:none; white-space:nowrap }

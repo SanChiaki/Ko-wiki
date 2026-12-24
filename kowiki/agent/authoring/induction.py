@@ -3,7 +3,7 @@
 import re
 
 from ... import learning
-from ...ontology import require, text
+from ...ontology import names, property_ref, require, text
 from ...sources import fingerprint
 from ..definition import check_prerequisites
 from ..evidence import extract
@@ -45,9 +45,9 @@ def fields(item):
 
 def catalog(base, decisions):
     """Compile into Ko-wiki's four primitives. The Studio projection separates judgements."""
-    names = identifiers(base["objects"])
+    object_ids = identifiers(base["objects"])
     ds = identifiers(decisions)
-    require(not names & ds, "决策与对象重复")
+    require(not object_ids & ds, "决策与对象重复")
     check_prerequisites({row["id"]: row for row in decisions})
     objects = {
         o["id"]: {
@@ -63,11 +63,11 @@ def catalog(base, decisions):
     functions = []
 
     def link(a, b, label, role="relation"):
-        require(a in names | ds and b in names | ds and a != b and text(label), f"链接端点无效 {a} {b}")
+        require(a in object_ids | ds and b in object_ids | ds and a != b and text(label), f"链接端点无效 {a} {b}")
         links.append(dict(name="edge-" + str(len(links) + 1), label=label, role=role, **{"from": a, "to": b}))
 
     for a, label, b in base["relations"]:
-        require(a in names and b in names, "链接的两端必须是对象")
+        require(a in object_ids and b in object_ids, "链接的两端必须是对象")
         link(a, b, label)
     for d in decisions:
         key = d["id"]
@@ -84,10 +84,10 @@ def catalog(base, decisions):
             "actions": [],
         }
         for other in dict.fromkeys(d["inputs"]):
-            require(other in names, "输入应指向对象 " + other)
+            require(other in object_ids, "输入应指向对象 " + other)
             link(key, other, "依据", "input")
         for other in dict.fromkeys(d["outputs"]):
-            require(other in names, "输出应指向对象 " + other)
+            require(other in object_ids, "输出应指向对象 " + other)
             link(key, other, "影响", "output")
         for other in dict.fromkeys(d["depends"]):
             link(key, other, "参考上游判断", "input")
@@ -99,9 +99,20 @@ def catalog(base, decisions):
         for i, a in enumerate(d["actions"], 1):
             name = f"{key}-a{i}"
             require(text(a["label"]) and text(a["does"]) and a["outputs"], "动作应说明可见结果")
-            actions.append(
-                {k: a[k] for k in ("label", "does", "outputs")} | {"id": name, "only_outputs": True}
-            )
+            action = {k: a[k] for k in ("label", "does", "outputs")} | {"id": name, "only_outputs": True}
+            for field, allowed in (
+                ("reads", {*d["inputs"], *d["depends"]}),
+                ("result_fields", {*d["outputs"], key}),
+            ):
+                if field not in a:
+                    continue
+                paths = names(a[field], field)
+                owners = {"business." + k for k in allowed}
+                for path in paths:
+                    target = property_ref("business", path).rpartition(".")[0]
+                    require(target in owners, f"{name} 的 {field} 超出决策范围 {path}")
+                action[field] = list(dict.fromkeys(paths))
+            actions.append(action)
             obj["actions"].append(name)
     ontology = {
         "module": "business",
