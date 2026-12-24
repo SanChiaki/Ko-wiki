@@ -44,6 +44,30 @@ def _scoped(report):
     return {**report, "scopeMetrics": capability.history(report["cases"])}
 
 
+def _replay_overview(store, s, result):
+    """Keep the latest autonomous replay separate from held-out scores and controls."""
+    records = result.get("decisionReports", [])
+    sources = {v["id"]: v["report"] for v in s.get("decisionReports", [])}
+
+    def metrics(entry):
+        if not entry.get("scopeMetrics"):
+            prior = runs.get_json(store, s, sources[entry["id"]])
+            entry["scopeMetrics"] = _scoped(prior)["scopeMetrics"]
+        return entry["scopeMetrics"]
+
+    for entry in records[-4:]:
+        if entry["current"]:
+            metrics(entry)
+    latest = next((r for r in reversed(records) if r["current"]), None)
+    if not latest or result["gates"]["validation"]:
+        return
+    metrics(latest)
+    # A version change alone does not establish a comparable before/after pair.
+    previous = next((r for r in records if r["id"] == latest.get("previous")
+                     and r["baseline"] == latest["baseline"]), None)
+    result["replayOverview"] = {"id": latest["id"], "prior": metrics(previous) if previous else None}
+
+
 def _public_cards(record):
     """Preserve the opaque card ids and the historical review hashes."""
     decisions = {v["key"] for v in record["items"].values() if v["kind"] == "decision"}
@@ -238,11 +262,7 @@ def get(store, b, actor, lab):
         if op == "detail":
             result = detail(db, s, actor, validation=b.get("section") == "validation")
             if result["validationView"]:
-                sources = {v["id"]: v["report"] for v in s.get("decisionReports", [])}
-                for entry in result.get("decisionReports", [])[-4:]:
-                    if entry["current"] and not entry.get("scopeMetrics"):
-                        prior = runs.get_json(store, s, sources[entry["id"]])
-                        entry["scopeMetrics"] = _scoped(prior)["scopeMetrics"]
+                _replay_overview(store, s, result)
             if "submit" in result["releaseActions"]:
                 preview = defs.assemble(store, s, s["id"], s["name"])
                 result["plannedOntology"] = preview["selection"]["ontology"]

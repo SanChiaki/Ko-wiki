@@ -44,8 +44,7 @@ import { checklistLink, deskPanel, draftChecks, job, openBrief, swapCanvas } fro
 import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
 import { knowledge, mountKnowledge } from './build-knowledge.js';
 import { trial, acceptance, archivedReport, release, hydrate } from './build-verification.js';
-import { benchmarkPanel, openReport } from './build-benchmark.js';
-import { scorecard } from './capability.js';
+import { assessmentOverview, benchmarkPanel, openReport } from './build-benchmark.js';
 
 import { modePicker } from './build-growth.js';
 const surfaces = [job, job, knowledge, trial, acceptance, release];
@@ -58,10 +57,10 @@ function logoHead(label = 'Agent 中心') {
   const s = B.s;
   const revision = s?.history[0];
   return `<header class="${s ? 'build-head' : ''}">
-  ${logo}<span class="slash">/</span>
+  ${logo}<span class="slash" aria-hidden="true"></span>
   ${
     s
-      ? `<button class="crumb" data-act="home">Agent 中心</button><span class="slash">/</span>
+      ? `<button class="crumb" data-act="home">Agent 中心</button><span class="slash" aria-hidden="true"></span>
     <div class="build-name"><b class="crumb name" title="${e(s.name)}">${e(s.name)}</b>
       <small class="stamp" title="${e(revision.actor + ' 更新于 ' + date(revision.time))}">v${e(s.version)} · r${s.rev}${B.index.lab ? ' · 合成演练' : ''}</small></div>
     <div class="push"></div>
@@ -362,10 +361,10 @@ async function go(step, keep = false) {
   suspendGraph();
   const blocked = `<div class="card pad">${notice(g.steps[g.step].missing[0] || '请核对发布条件。', 'amber', 'lock')}
     <div class="actions">${primary('step', g.steps[g.step].title, g.step)}</div></div>`;
-  const assessment = validation ? scorecard(s.scorecard, s.gates.validation && s.validation) + benchmarkPanel() : '';
+  const assessment = validation ? assessmentOverview() + benchmarkPanel() : '';
   const body = desk ? '<div id="desk-host"></div>' : redirect
     ? assessment + blocked + (r.view === 'archived' ? archivedReport() : '')
-    : (pane || step < 2 ? '' : `<div class="top-title"><h1>${e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}</div>`) +
+    : (pane || step < 2 ? '' : `<div class="top-title"><h1>${validation ? '评测' : e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}</div>`) +
       assessment + (validation ? draftChecks() : '') + surfaces[step]();
   swapCanvas({
     s, header: logoHead(), body,

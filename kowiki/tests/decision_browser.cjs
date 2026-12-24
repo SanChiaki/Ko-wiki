@@ -94,9 +94,16 @@ async function main() {
   await click('#job-rail [data-arg="4"]');
   assert.match(await page.locator('.ac-total').innerText(), /未测/);
   assert.equal(await page.locator('.ac-panel .ac-rate').count(), 4);
+  assert.match(await page.locator('.ac-replay .ac-heading').innerText(), /跟进/);
+  assert.match(await page.locator('.ac-replay .ac-rate').nth(2).innerText(), /决策覆盖率\s+100%/);
+  assert.match(await page.locator('.ac-replay .ac-rate').nth(3).innerText(), /决策用例通过率\s+0%/);
+  assert.equal(await page.locator('.ac-prior').count(), 0);
   await page.locator('.ac-panel summary').click();
   assert.match(await page.locator('.ac-panel').innerText(), /50.*覆盖率/);
   const key = await page.locator('.bk-panel [data-act=benchmarkReport]').getAttribute('data-arg');
+  await click('.ac-heading [data-act=benchmarkReport]');
+  await original.waitFor();
+  await page.keyboard.press('Escape');
   await page.goto('about:blank');
   await page.goto(root + '#work/benchmark/' + key);
   await page.locator('dialog[open] .bk-report').waitFor();
@@ -148,6 +155,10 @@ async function main() {
   assert.equal(await page.locator('.ar-score .bk-stats').count(), 2);
   await click('.bk-report [data-act=map-show]');
   assert.equal((await page.locator('.dr-topic').innerText()).trim(), '跟进');
+  assert.deepEqual(await page.locator('.build-head .slash').allTextContents(), ['', '']);
+  await click('#job-rail [data-arg="4"]');
+  await page.locator('.ac-replay .ac-prior').first().waitFor();
+  assert.equal(await page.locator('.ac-replay .ac-prior').count(), 2);
   await page.goto('about:blank');
   await page.goto(root + '#work/decision-business.chase/element/' + encodeURIComponent('待核登记'));
   await page.locator('.dr-topic').filter({hasText:'待核登记'}).waitFor();

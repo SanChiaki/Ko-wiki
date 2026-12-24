@@ -4,7 +4,7 @@ import {
   space, canEdit, fetchData, update, select, link, line,
 } from './build-base.js';
 import { address } from './decision-review.js';
-import { replayRates } from './capability.js';
+import { replayCard, replayRates, scorecard } from './capability.js';
 import { auditTitle, comparisonPanel, reflectionPanel, registerAssessment } from './assessment.js';
 
 const status = {
@@ -15,6 +15,15 @@ const tag = (key, text = status[key]) => `<span class="bk-tag bk-${e(key)}">${e(
 const tracks = [['history', '历史结果'], ['constraints', '客观约束']];
 const decisions = () => Object.values(space().items).filter(row => row.kind === 'decision');
 const records = () => space().decisionReports || [];
+
+export function assessmentOverview() {
+  const s = space();
+  const latest = s.replayOverview && records().find(r => r.id === s.replayOverview.id);
+  if (!latest) return scorecard(s.scorecard, s.gates.validation && s.validation);
+  return replayCard(latest, s.replayOverview.prior, s.scorecard,
+    small('benchmarkReport', '查看原件与对照', latest.id, 'eye'));
+}
+
 function counts(r) {
   return `<div class="bk-stats">${tracks.map(([k, label]) => {
     const values = r.summary[k];

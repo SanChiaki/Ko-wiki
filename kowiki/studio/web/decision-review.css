@@ -147,9 +147,19 @@ dialog.bk-dialog { width: min(1120px, 96vw); }
 .ac-panel summary, .ac-scope summary { color: var(--primary); font-size: 13px; cursor: pointer; padding: 8px 0 0; }
 .ac-panel p, .ac-scope p { font-size: 13px; line-height: 1.65; margin: 6px 0; color: var(--muted); }
 .ac-panel .ac-reason { margin: 10px 0 0; }
+.ac-heading, .ac-heading > div {
+  display: flex; flex-wrap: wrap; gap: 7px 14px; align-items: center;
+}
+.ac-heading { justify-content: space-between; margin-bottom: 14px; }
+.ac-heading > div { flex: 1; min-width: 220px; }
+.ac-heading span { color: var(--muted); font-size: 13px; }
+.ac-heading b { font-size: 16px; }
+.ac-grid .ac-prior { color: #405d8b; }
+.ac-replay .ac-grid { grid-template-columns: 1fr .95fr .95fr 1.2fr 1.2fr; }
+.ac-replay .ac-rate { align-content: start; }
 .ac-scope { margin: 0 0 8px; }
 @container (max-width: 730px) {
-  .ac-grid { grid-template-columns: repeat(2,1fr); }
+  .ac-grid, .ac-replay .ac-grid { grid-template-columns: repeat(2,1fr); }
   .ac-grid .ac-total { grid-column: 1/-1; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .ac-grid .ac-rate:nth-child(even) { border-left: 0; }
 }

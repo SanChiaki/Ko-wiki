@@ -302,6 +302,10 @@ class DecisionHosts(unittest.TestCase):
         key = updated["decisionReports"][0]["id"]
         web = self.get("decisionReport", key=key)
         self.assertEqual(json.loads(report.read_text()), web)
+        dashboard = self.get(section="validation")
+        self.assertEqual(dashboard["replayOverview"], {"id": key, "prior": None})
+        self.assertIsNone(dashboard["scorecard"]["total"])
+        self.assertNotIn("replayOverview", updated)
         self.assertFalse(web["businessAccepted"])
         self.assertEqual(web["summary"]["history"]["mismatch"], 2)
         self.assertEqual(web["summary"]["constraints"]["match"], 1)
@@ -310,6 +314,7 @@ class DecisionHosts(unittest.TestCase):
                   body="先核对到期日。", why="补充到期条件")
         self.post("review", key=next(iter(self.get()["changes"])), outcome="merge", why="已核实")
         self.assertFalse(self.get()["decisionReports"][0]["current"])
+        self.assertNotIn("replayOverview", self.get(section="validation"))
         with self.assertRaises(ValueError):
             self.get("decisionReport", key=key)
         edited = self.get("graph")["reading"]["reviews"][KEY]
@@ -433,6 +438,9 @@ class DecisionHosts(unittest.TestCase):
         self.assertFalse(detail["decisionReports"][0]["current"])
         self.assertEqual(len(detail["decisionReports"]), 2)
         successor = detail["decisionReports"][-1]
+        dashboard = self.get(section="validation")
+        self.assertEqual(dashboard["replayOverview"], {"id": successor["id"], "prior": original["scopeMetrics"]})
+        self.assertIsNone(dashboard["scorecard"]["decisions"]["coverage"])
         comparison = self.get("decisionComparison", key=successor["id"])
         after = self.get("decisionReport", key=successor["id"])
         review = self.get("decisionInvestigation", key=successor["id"])
