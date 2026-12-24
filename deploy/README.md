@@ -1,6 +1,12 @@
 # 从指定提交生成内网移交包
 
-Ko-wiki 源码和内网配套都在同一仓库维护。每次推送到 `main` 后，现有 CI 使用该次提交构建并复测，全部通过后在该次 GitHub Actions 运行的 **Artifacts** 下提供 `Ko-wiki-offline-<完整提交号>`。下载后先解开 GitHub 的外包装，保留内层移交 ZIP 及同名 `.sha256`。PR 校验也会执行构建和复测，不上传发行物。
+日常更新可直接将 `main` 源码同步到内网 GitLab。PR 和主线推送保留自动检查与架构报告，均不构建或上传内网移交包。单个 Agent 的运行包仍可在 Studio 导出。
+
+## 在 GitHub Actions 手动打包
+
+1. 打开 [Actions → 内网移交包](https://github.com/SanChiaki/Ko-wiki/actions/workflows/offline.yml)，点击 **Run workflow**，选择 `main` 并确认。选择其他分支只会运行检查。
+2. 工作流先对本次选定的提交执行完整 CI。检查通过后，构建并解压移交包，核对摘要、版本与源码，再仅用包内缓存重建。两份 ZIP 逐字节一致后才上传。
+3. 在本次运行的 **Artifacts** 中下载 `Ko-wiki-offline-<完整提交号>`。解开 GitHub 的外层压缩包，保留移交 ZIP 及同名 `.sha256` 文件。
 
 ## 在本机构建
 
