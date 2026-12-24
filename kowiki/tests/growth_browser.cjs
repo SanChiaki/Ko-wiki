@@ -144,6 +144,7 @@ async function main() {
   assert.deepEqual(await page.locator('dialog[open] [name]:visible').evaluateAll(rows => rows.map(r => r.name)),
     ['title', 'body', 'why']);
   await page.keyboard.press('Escape');
+  await page.locator('#job-rail [data-arg="1"]').click();
   await click('step', '[data-arg="3"]');
   assert.match(await page.locator('.trial-input').innerText(), /历史输入/);
   await field('request', '仅这次突出待核事项');

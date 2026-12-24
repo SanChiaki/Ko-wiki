@@ -180,7 +180,7 @@ def prepare(store, s, b, actor, reusable=None):
             gates.previous(s, 1)
             require(b.get("authorized") is True, "请先确认资料版本、范围和学习授权")
         if b.get("use") in docs.SEALED:
-            gates.previous(s, gates.TASK_KEYS.index("validation"))
+            gates.exercise(s, independent=True)
         return docs.prepare(store, s, b, actor)
     if op == "criteria":
         return criteria.prepare(store, s, b, actor)
@@ -216,12 +216,12 @@ def prepare(store, s, b, actor, reusable=None):
     if op == "trial":
         if s.get("mode") == "grow":
             require(b.get("consent") is True, "请允许 dsh Flash 分析试做输入和候选定义")
-        gates.previous(s, gates.TASK_KEYS.index("trial"))
+        gates.exercise(s)
         return runs.trial(store, s, b, actor)
     if op == "issue":
         return runs.incident(store, s, b, actor)
     if op == "validate":
-        gates.previous(s, gates.TASK_KEYS.index("validation"))
+        gates.exercise(s, independent=True)
         return runs.validate(store, s, b, actor)
     return None
 
@@ -691,7 +691,7 @@ def apply(db, s, b, actor, prepared):
         s.pop("witness", None)
         return "完成独立验收 · " + ("两项通过" if prepared["passed"] else "需复核")
     if op == "feedback":
-        progress = gates.previous(s, gates.TASK_KEYS.index("validation"))
+        progress = gates.exercise(s, independent=True)
         require(progress["canReviewReport"], "请先完成本版独立验收")
         issue = _record(
             actor,

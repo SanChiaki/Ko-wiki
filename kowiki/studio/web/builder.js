@@ -1,4 +1,4 @@
-import { chatEntry, openChat } from './harness.js';
+import { accessButton, chatEntry, mountDesk, openChat, parkChat } from './harness.js';
 import { agentLabel, exportsFor, runtimeButton } from './build-runtime.js';
 import { projectFields, projectOptions } from './adaptive.js';
 import { accountActions, accountForms, accountInfo, connectionError, destination, setupAccount } from './account.js';
@@ -40,7 +40,7 @@ import {
   file64,
   progress,
 } from './build-base.js';
-import { job, openBrief, swapCanvas } from './authoring-work.js';
+import { checklistLink, deskPanel, draftChecks, job, openBrief, swapCanvas } from './authoring-work.js';
 import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
 import { knowledge, mountKnowledge } from './build-knowledge.js';
 import { trial, acceptance, archivedReport, release, hydrate } from './build-verification.js';
@@ -64,12 +64,12 @@ function logoHead(label = 'Agent 中心') {
       <small class="stamp" title="${e(revision.actor + ' 更新于 ' + date(revision.time))}">v${e(s.version)} · r${s.rev}${B.index.lab ? ' · 合成演练' : ''}</small></div>
     <div class="push"></div>
     <div class="quick-tools">
-      ${chatEntry(s)}
+      ${s.canConverse ? accessButton(s) : ''}
       ${runtimeButton(s)}
       ${who(s.gates.steps[B.step].key, '分工')}
       <button class="ib" data-act="note" aria-label="给同事留言" title="给同事留言" ${canEdit() ? '' : 'hidden'}>${ic('chat', 17)}</button>
       <button class="online" data-act="team" id="presence" title="团队与协作留言" aria-label="查看团队协作">${ic('user')} 协作</button>
-      <button class="status-trigger" data-act="gates" aria-label="${e(s.gates.label)}，查看发布条件、任务和动态" title="查看发布条件、任务和动态">${ic('history', 16)}<span>${e(s.gates.label)}</span>${todoBadge()}</button>
+      <button class="status-trigger" data-act="gates" aria-label="${e(s.gates.label)}，查看发布条件、任务和动态" title="查看发布条件、任务和动态">${ic('history', 16)}<span>${s.canConverse ? '发布检查' : e(s.gates.label)}</span>${todoBadge()}</button>
     </div>`
       : `<b class="crumb">${e(label)}</b>${B.index.lab ? pill('合成演练', 'amber') : ''}<div class="push"></div>`
   }
@@ -118,7 +118,7 @@ function showHome() {
   const card = (
     a
   ) => `<article class="card agent-card"><div class="headrow">${iconTile('cube')}${pill(caption(a), a.status === 'published' ? 'green' : 'blue')}</div><h2>${e(a.name)}</h2>
- ${agentLabel(a)}<small>${e(a.team)}　·　v${e(a.version)}　·　r${a.rev}</small><div class="actions between"><small>${e(a.actor)} 更新于 ${date(a.time)}</small><div class="actions">${link('open', a.status === 'published' ? '查看发布' : '打开工作台', a.id, 'arrow')}${chatEntry(a)}</div></div></article>`;
+ ${agentLabel(a)}<small>${e(a.team)}　·　v${e(a.version)}　·　r${a.rev}</small><div class="actions between"><small>${e(a.actor)} 更新于 ${date(a.time)}</small><div class="actions">${link('open', a.status === 'published' ? '查看发布' : '打开工作台', a.id, 'arrow')}</div></div></article>`;
   const releaseCard = (
     a
   ) => `<article class="card agent-card"><div class="headrow">${iconTile('play', 'green')}${pill('v' + a.version, 'green')}</div><h2>${e(a.name)}</h2><p>${e(a.contract.deliver)}</p>
@@ -131,7 +131,7 @@ function showHome() {
  <div class="actions">${B.hasProjects ? '<a class="btn" href="/">已有项目</a>' : ''}${create}${ico('home', 'refresh', '刷新')}</div></div>
  ${unavailable ? notice(unavailable, 'amber') : ''}
  ${s.lab ? notice('本机演练与正式版本分开保存。要体验多人协作，请分别在不同浏览器或浏览器个人资料中选择身份。', 'blue', 'info') : ''}
- ${!use && (agents.length || create) ? `<div class="section-title"><h2>开发中的 Agent <span class="count">${agents.length}</span></h2></div><section class="card-grid">${agents.map(card).join('') || `<div class="card start-card">${iconTile('stack')}<h2>从空白定义开始</h2><p>在作业区写下交付目标，放入历史样例或专家资料。</p>${link('create', '新建 Agent', '', 'arrow')}</div>`}</section>` : ''}
+ ${!use && (agents.length || create) ? `<div class="section-title"><h2>开发中的 Agent <span class="count">${agents.length}</span></h2></div><section class="card-grid">${agents.map(card).join('') || `<div class="card start-card">${iconTile('stack')}<h2>从空白定义开始</h2><p>在工作台写下交付目标，放入历史样例或专家资料。</p>${link('create', '新建 Agent', '', 'arrow')}</div>`}</section>` : ''}
  ${previews.length ? `<div class="section-title"><h2>受邀试用 <span class="count">${previews.length}</span></h2></div>
  <section class="card-grid">${previews.map(r=>`<article class="card agent-card">
    <div class="headrow">${iconTile('chat')}${pill('草稿 r'+r.rev+' · 未发布','amber')}</div>
@@ -140,8 +140,12 @@ function showHome() {
  ${releases.length || (use && !previews.length) ? `<div class="section-title"><h2>开放给团队的版本 <span class="count">${releases.length}</span></h2></div>${releases.length ? `<section class="card-grid">${releases.map(releaseCard).join('')}</section>` : `<section class="card ar-empty-release">${iconTile('cube')}<div><h2>团队还没有已发布版本。</h2><p>${B.hasProjects?'可以继续使用已有项目。':'开发者邀请你试用草稿，或向团队发布 Agent 后，你就能在这里对话并上传资料。'}</p></div>${btn('home','刷新版本','refresh','slim')}</section>`}` : ''}
  </main>`;
 }
+function resetDesk() {
+  B.harness = B.parked = B.nextConversation = null;
+  B.workPane = 'draft';
+}
 function leaveWorkspace() {
-  B.harness = null;
+  resetDesk();
   B.brief = null;
   resetGraph();
   close();
@@ -158,10 +162,15 @@ async function home() {
   showHome();
 }
 async function open(id, n) {
-  B.harness = null;
+  resetDesk();
   B.brief = null;
   resetGraph();
   B.s = await fetchData('detail', { id });
+  const route = location.hash.match(/^#(?:chat\/draft|work\/chat)(?:\/(.*))?$/);
+  if (route && B.s.canConverse) {
+    const [, session = '', focus = ''] = (route[1] || '').match(/^([^/]*)(?:\/(.*))?$/);
+    B.nextConversation = session === 'try' ? {trialOf: focus} : {thread: session};
+  }
   const focus = location.hash.startsWith('#work/') ? decodeURIComponent(location.hash.slice(6)) : '';
   if (focus && Object.hasOwn(B.s.items, focus)) {
     B.mapTarget = focus;
@@ -186,11 +195,13 @@ function conversationRoute(target) {
     [...B.index.releases,...(B.index.previews||[])].some(a => a.id === target && a.version === version);
 }
 function chat(target) {
+  if (location.hash.startsWith('#chat/draft')) return open(target);
   close();
+  resetDesk();
   resetGraph();
   B.s = null;
   B.brief = null;
-  return openChat(target, logoHead('Agent 对话'));
+  return openChat(target, logoHead('工作台'));
 }
 async function boot() {
   const info = await accountInfo();
@@ -327,6 +338,9 @@ async function go(step, keep = false) {
   const g = s.gates;
   const same = B.step === step;
   const scroll = keep && same ? window.scrollY : 0;
+  if (step === 3) B.workPane = 'team';
+  else if (step < 2 && (!s.canConverse || step === 0)) B.workPane = 'learn';
+  else if (step === 1 && !keep) B.workPane = 'draft';
   B.step = step;
   const r = g.steps[step];
   const url = '/?agent=' + encodeURIComponent(s.id) + '#work';
@@ -336,26 +350,37 @@ async function go(step, keep = false) {
   if (r.view === 'preview') B.tab = 'map';
   const pane = step === 2 && !redirect && s.connector;
   const isGraph = pane && B.tab === 'map';
+  const desk = s.canConverse && !redirect && [0,1,3].includes(step);
+  if (!desk) parkChat();
   suspendGraph();
   const blocked = `<div class="card pad">${notice(g.steps[g.step].missing[0] || '请核对发布条件。', 'amber', 'lock')}
-    <div class="actions">${primary('step', g.steps[g.step].title, g.step)}
-       ${step === 3 && s.canConverse ? chatEntry(s) + '<small>可先用新输入对话试用，不计入正式验收。</small>' : ''}</div></div>`;
-  const body = redirect
+    <div class="actions">${primary('step', g.steps[g.step].title, g.step)}</div></div>`;
+  const body = desk ? '<div id="desk-host"></div>' : redirect
     ? blocked + (r.view === 'archived' ? archivedReport() : '')
     : (pane || step < 2 ? '' : `<div class="top-title"><h1>${e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}</div>`) +
-      surfaces[step]();
+      (validation ? draftChecks() : '') + surfaces[step]();
   swapCanvas({
     s, header: logoHead(), body,
-    layout: isGraph ? 'map-stage' : pane ? 'review-stage' : step < 2 ? 'job-stage' : '',
+    layout: desk ? 'desk-stage' : isGraph ? 'map-stage' : pane ? 'review-stage' : step < 2 ? 'job-stage' : '',
     draft: B.localDraft?.id === s.id,
     locked: s.status !== 'draft' && step !== 5 && !isGraph,
   });
+  if (desk) {
+    const target = B.nextConversation;
+    B.nextConversation = null;
+    await mountDesk(B.workPane, deskPanel(B.workPane, trial), target);
+  }
   showPresence();
   if (isGraph) await mountKnowledge();
   else if (!redirect) await hydrate();
   window.scrollTo(0, scroll);
 }
 B.go = go;
+B.showDesk = (pane, target = null) => {
+  B.workPane = pane;
+  B.nextConversation = target;
+  return go(pane === 'team' ? 3 : 1, true);
+};
 async function presence() {
   if (!B.s || document.hidden) return;
   const s = B.s;
@@ -378,7 +403,7 @@ function checklist() {
   modal(
     '进度与待办',
     right() +
-      `<div class="checklist"><h3>发布检查清单</h3>${g.steps.map((v, i) => line(v.done ? 'check' : icons[i], v.title, v.done ? v.criterion : v.missing.join('。'), link('step', v.done ? '查看' : '去处理', i), v.done ? 'green' : i === g.step ? 'amber' : 'gray')).join('')}</div>`,
+      `<div class="checklist"><h3>发布检查清单</h3>${g.steps.map((v, i) => line(v.done ? 'check' : icons[i], v.title, v.done ? v.criterion : v.missing.join('。'), checklistLink(space(), v, i), v.done ? 'green' : i === g.step ? 'amber' : 'gray')).join('')}</div>`,
     'progress-drawer'
   );
 }
@@ -458,7 +483,7 @@ function newProject(key, sameRelease = false, trial = null) {
   );
 }
 function clearWorkspace() {
-  B.harness = null;
+  resetDesk();
   B.brief = null;
   resetGraph();
   clearTimeout(B.pendingNavigation);
@@ -480,6 +505,11 @@ handlers({
   open,
   edition,
   brief: openBrief,
+  workPane: (pane) => B.showDesk(pane),
+  draftEvidence: () => {
+    if (B.parked) B.parked.tab = 'evidence';
+    return B.showDesk('draft');
+  },
   step: (value) => (Number(value) === 2 ? toGraph() : go(Number(value))),
   gates: checklist,
   team,

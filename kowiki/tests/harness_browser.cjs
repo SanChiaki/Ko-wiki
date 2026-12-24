@@ -203,8 +203,8 @@ async function main() {
   await box.locator('button[value=merge]').click();
   await p.locator('dialog[open]').waitFor({ state: 'hidden' });
   await wait();
-  await p.getByText('与 Agent 对话', { exact: true }).first().click();
-  await p.locator('.h-workspace').waitFor();
+  await p.locator('#job-rail [data-arg="1"]').click();
+  await p.locator('#job-canvas .h-workspace').waitFor();
   await fit();
   await shot('07-draft');
   const developer = p;
@@ -238,7 +238,7 @@ async function main() {
   await click('hRevokeNow');
   await wait();
   await click('hCase');
-  await click('hSelect');
+  await p.locator('dialog[open] [data-act=hSelect]').first().click();
   await field('text').fill('请生成归还复核方案。');
   await submit('hTalk');
   await p.locator('.h-artwork').waitFor();
@@ -250,8 +250,10 @@ async function main() {
       .toString(),
     'PK'
   );
-  await p.getByText('返回开发', { exact: true }).click();
-  await p.locator('#job-canvas').waitFor();
+  await p.locator('#job-rail [data-arg="2"]').click();
+  await p.locator('#builder-graph').waitFor();
+  await p.locator('#job-rail [data-arg="1"]').click();
+  await p.locator('#job-canvas .h-artwork').waitFor();
   p = userPage;
   await p.goto(url);
   await p.locator('.h-tabs [data-arg=review]').click();

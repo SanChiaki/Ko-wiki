@@ -1,4 +1,4 @@
-"""The same predicates drive navigation, write authorization and release."""
+"""Readiness to run a draft and evidence required for release are independent."""
 
 from __future__ import annotations
 
@@ -79,8 +79,29 @@ def _open_tasks(s, progress, pending, issues):
     return [key for key in s.get("tasks", {}) if key in active]
 
 
-def _step_view(s, n, current):
+def runnable(s):
+    """A portable candidate can run before interviews, acknowledgements and sign-off.
+
+    Components and old learning engines still need their compiled configuration.
+    The runtime enforces team access and the source separation on every call.
+    """
+    return bool(
+        s["status"] == "draft" and s.get("mode") == "grow" and s.get("runtime")
+        and s.get("contract") and s.get("connector") and s.get("learned")
+    )
+
+
+def exercise(s, *, independent=False):
+    if not runnable(s):
+        return previous(s, TASK_KEYS.index("validation" if independent else "trial"))
+    _check_inputs(s["items"])
+    return statuses(s)
+
+
+def _step_view(s, n, current, explore):
     key = TASK_KEYS[n]
+    if explore and key in ("trial", "validation"):
+        return "open"
     if n <= current or key == "release" or (key == "trial" and s["attempts"]):
         return "open"
     if key == "definition" and s.get("connector") and s.get("growth", {}).get("next"):
@@ -121,6 +142,7 @@ def statuses(s):
     components = bool(s.get("connector"))
     err = None
     grow = s.get("mode") == "grow"
+    progress = s.get("growth") or {}
     if components and not grow:
         try:
             defs.provider(s)
@@ -131,10 +153,9 @@ def statuses(s):
         misses[0].append("请先说明这版要交付什么")
     if not groups:
         misses[1].append("至少登记一份通用资料或一个历史项目")
-    elif grow and (len(studies) < len(groups) or s.get("growth", {}).get("next")):
-        progress = s.get("growth", {})
+    elif grow and (len(studies) < len(groups) or progress.get("next") or progress.get("waiting")):
         misses[1].append(
-            "请答复待确认的 DORA 访谈"
+            f"发布前需完成 {len({key for key, _ in progress['waiting']})} 组 DORA 访谈"
             if progress.get("waiting")
             else progress.get("nextLabel") or "请从历史交付开始试做"
         )
@@ -146,10 +167,12 @@ def statuses(s):
         misses[2].append("请先完成差异对照" if grow else "请选择生成交付件所用的组件")
     if err:
         misses[2].append(err)
+    explore = runnable(s)
     if grow and s.get("runtime"):
         try:
             _check_inputs(s["items"])
         except ValueError as exc:
+            explore = False
             misses[2].append(str(exc))
     if not delivery.ready(s):
         misses[2].append("请核对交付定义，确认各版本的页序、主题和样本授权")
@@ -170,14 +193,14 @@ def statuses(s):
     if not confirmed and (not grow or s.get("runtime")):
         misses[2].append("请检查业务问题和本体，确认当前定义")
     if not trial:
-        misses[3].append("当前版本尚未试做" if not s["attempts"] else "定义或输入已变更，请用新版重做")
+        misses[3].append("本版还没有团队试做记录" if not s["attempts"] else "定义或输入已变更，请用新版重做")
     elif not runs.replay_ok(s):
         misses[3].append("仍有防错检查或原问题回放未通过")
     if any(runs.amending(i) for i in open_issues):
         misses[3].append("请复核试做预期更正")
     if open_issues:
         misses[3].append(f"还有 {len(open_issues)} 个问题需要处理")
-    if not trial or s.get("proof", {}).get("id") != trial["id"]:
+    if trial and s.get("proof", {}).get("id") != trial["id"]:
         misses[3].append("请确认试做结果")
     if grow and s.get("simulationOnly"):
         misses[4].append(
@@ -218,7 +241,8 @@ def statuses(s):
         label = "待判读" if validation["delivery"]["awaiting"] else "验收未通过"
     elif cur == 5:
         label = {"review": "审核中", "approved": "可以发布"}.get(status, label)
-    can_review = bool(status == "draft" and validation and cur >= TASK_KEYS.index("validation"))
+    can_review = bool(status == "draft" and validation and (explore or cur >= TASK_KEYS.index("validation")))
+    can_sign = cur >= TASK_KEYS.index("validation")
     report_delivery = validation["delivery"] if validation else {}
     return {
         "step": min(cur, 5),
@@ -230,23 +254,24 @@ def statuses(s):
         "pending": len(pending),
         "confirmable": confirmable,
         "prepared": confirmed,
-        "canRunTrial": status == "draft" and cur >= TASK_KEYS.index("trial"),
+        "canRunTrial": status == "draft" and (explore or cur >= TASK_KEYS.index("trial")),
+        "canEvaluate": status == "draft" and (explore or can_sign),
         "canReviewReport": can_review,
-        "canAttestReport": can_review and validation["passed"] and not ready(s),
+        "canAttestReport": can_review and can_sign and validation["passed"] and not ready(s),
         "needsReading": can_review and bool(report_delivery.get("awaiting") or report_delivery.get("unreviewed")),
         "canExportTrial": bool(s.get("runtime")) and status == "draft" and confirmed and confirmable,
         "openTasks": _open_tasks(s, cur, pending, open_issues),
         "changes": len(waiting),
         "unresolved": len(open_issues),
         "trial": trial and trial["id"],
-        "canConfirmTrial": runs.passed_attempt(trial) and not open_issues,
+        "canConfirmTrial": status == "draft" and cur >= 3 and runs.passed_attempt(trial) and not open_issues,
         "closable": [i["id"] for i in open_issues if not runs.closure_blocker(s, i)],
         "validation": validation and validation["id"],
         "steps": [
             {
                 "key": TASK_KEYS[n],
-                "view": _step_view(s, n, cur),
-                "title": ("定义任务", "学习与试做", "本体图谱", "试做稿", "验证能力", "发布版本")[n]
+                "view": _step_view(s, n, cur, explore),
+                "title": ("交付目标", "资料与访谈", "本体图谱", "团队试做", "独立评测", "发布版本")[n]
                 if grow
                 else name,
                 "criterion": (

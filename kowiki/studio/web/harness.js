@@ -29,11 +29,13 @@ import { artwork } from './drawing.js';
 import { runText, steps } from './run-details.js';
 import { reviewPanel, selectedEdits, withChatWait } from './harness-review.js';
 import { composeInterview, interviewCanvas, interviewHistory, interviewPicker } from './harness-interview.js';
+import { workspaceTabs, deskStart, myDrafts, restoreBrief } from './authoring-work.js';
 
 const state = () => B.harness;
 const page = () => state().page;
 const thread = () => state().data.thread;
 function route(key, version = '', conversation = '') {
+  if (!version) return '/?agent=' + encodeURIComponent(key) + '#work' + (conversation ? '/chat/' + conversation : '');
   return (
     '/?agent=' +
     encodeURIComponent(key) +
@@ -46,10 +48,8 @@ export function chatEntry(row, version = '') {
   if (!row.canConverse) return '';
   return `<a class="btn primary h-entry" data-chat-entry href="${e(route(row.id, version))}">${ic('chat', 16)}与 Agent 对话</a>`;
 }
-export async function openChat(id, header) {
-  const [, target, session, focus] = location.hash.split('/');
-  const selectTopic = ['select', 'correct'].includes(session);
-  B.harness = {
+function fresh(header = '') {
+  return {
     header,
     page: 0,
     tab: 'work',
@@ -60,13 +60,42 @@ export async function openChat(id, header) {
     scope: '',
     edits: new Map(),
   };
+}
+
+// Keep drafts in this page and account only, even while the graph uses the whole canvas.
+export function parkChat() {
+  if (B.harness?.desk) {
+    B.parked = B.harness;
+    B.harness = null;
+  }
+}
+
+export async function mountDesk(pane, content, target) {
+  const s = B.s;
+  const h = B.harness = B.harness || B.parked || fresh();
+  B.parked = null;
+  h.desk = {pane, content};
+  if (target) {
+    return newSession(target.thread, target.trialOf, true);
+  }
+  if (!h.data || h.data.rev !== s.rev) {
+    return load({id: s.id, thread: h.data?.thread?.id || '', trialOf: h.data?.thread ? '' : h.data?.trialOf?.id || ''}, true);
+  }
+  render();
+}
+
+export async function openChat(id, header) {
+  const [, target, session, focus] = location.hash.split('/');
+  const selectTopic = ['select', 'correct'].includes(session);
+  B.harness = fresh(header);
   const trialOf = session === 'try' ? focus : '';
   await load({ id, version: target === 'draft' ? '' : target, thread: selectTopic || trialOf ? '' : session || '', trialOf });
   if (selectTopic) interviewPicker(state().data, decodeURIComponent(focus || ''), session === 'correct');
 }
-async function load(params) {
+async function load(params, mounting = false) {
   const h = state();
   const data = await fetchData('conversation', params);
+  if (h !== state()) return;
   h.data = data;
   for (const key of h.edits.keys()) {
     if (!data.thread?.suggestions.some((r) => r.id === key)) h.edits.delete(key);
@@ -76,8 +105,11 @@ async function load(params) {
   const dora = data.thread?.dora;
   if (dora) h.tab = dora.finding || dora.confirmed ? 'review' : 'work';
   else if (!data.thread?.project) h.tab = data.thread ? 'review' : 'work';
-  document.title = '对话 · ' + data.name + ' | Ko-wiki';
-  history.replaceState(null, '', route(data.id, data.version, data.thread?.id || (data.trialOf ? 'try/' + data.trialOf.id : '')));
+  if (h.desk && !mounting) {
+    if (B.s.rev !== data.rev || dora) await current();
+    return B.showDesk('draft');
+  }
+  if (!h.desk) document.title = '工作台 · ' + data.name + ' | Ko-wiki';
   render();
 }
 function scope(t = thread()) {
@@ -124,7 +156,7 @@ async function accessChange(action, params) {
   if (state()) {
     const fresh = await fetchData('conversation', scope());
     state().data = fresh;
-    const previous = $('.h-title [data-act=hInvite]');
+    const previous = $('[data-act=hInvite]');
     if (previous) previous.outerHTML = accessButton(fresh);
   } else await current();
   toast(result.message);
@@ -210,6 +242,7 @@ function selections() {
 }
 function welcome(d) {
   const trial = d.trialOf;
+  if (state().desk && !trial) return deskStart(d);
   return `<div class="h-welcome">
     <div class="h-sample">${ic('chat', 28)}<span>${ic('spark', 16)}</span></div>
     <h2>${trial ? '用草稿 r' + d.rev + ' 验证修改' : '从一句话或一份输入开始'}</h2>
@@ -296,7 +329,7 @@ function tabs() {
   const h = state(),
     t = thread();
   const names = [
-    ['work', '工作稿', 'ppt'],
+    ['work', h.desk ? '预览' : '工作稿', 'ppt'],
     ['review', 'Agent 修改建议', 'edit'],
     ...(t?.project ? [['evidence', '检查与依据', 'flow']] : []),
   ];
@@ -310,13 +343,19 @@ function tabs() {
       ${ic(icon, 16)}${label}${key === 'review' && t?.suggestions.length ? `<em>${t.suggestions.length}</em>` : ''}</button>`
     )
     .join('')}
-    <div class="push"></div>${t?.canSave && !h.preview ? btn('hSave', '保存为项目', 'project', 'slim') : ''}</div>`;
+    <div class="push"></div>
+    ${t?.trialOffer && !h.preview ? btn('hOffer', '登记团队试做', 'history', 'slim') : ''}
+    ${t?.recorded && !h.preview ? btn('workPane', '已登记首稿', 'check', 'slim', 'team') : ''}
+    ${t?.canSave && !h.preview ? btn('hSave', '保存为项目', 'project', 'slim') : ''}</div>`;
 }
 function canvas() {
   const h = state(),
     d = h.data,
     t = thread();
+  if (h.desk?.content) return `<div class="desk-content" tabindex="0">
+    ${h.desk.pane === 'team' ? myDrafts(d) : ''}${h.desk.content}</div>`;
   if (t?.dora) return interviewCanvas(h);
+  if (h.desk && !t) return `<div class="h-content">${welcome(d)}</div>`;
   const review = t
     ? reviewPanel(t, t.messages, {
         share: d.canShare,
@@ -352,21 +391,27 @@ function render() {
   const badge = !interview && d.waiting ? `<small>仍有 ${d.waiting} 组 DORA 访谈待答复，不影响试用</small>` : '';
   const review = t && !interview && (t.problem || t.suggestions.length || t.shared.length || t.merged.length);
   const from = interview || d.trialOf;
-  const back = '/?agent=' + encodeURIComponent(d.id) + '#work' + (from ? '/' + encodeURIComponent(from.focus) : '');
-  $('#root').innerHTML =
-    h.header +
-    `<main class="h-workspace${interview ? ' h-interview' : ''}">
-    <div class="h-title"><div><h1>${interview ? 'DORA 访谈 · ' + e(interview.title) : e(d.name)}</h1>${pill(label, d.version && !d.previewRev ? 'green' : 'amber')}${badge}</div>
-      <div class="actions">${from ? '' : accessButton(d)}${!d.version ? `<a class="btn slim" data-back-graph href="${e(back)}">${ic('back', 16)}${from ? '返回图谱' : '返回开发'}</a>` : ''}
-      ${btn('home', 'Agent 中心', 'cube', 'slim')}</div></div>
+  const path = route(d.id, d.version, t?.id || (d.trialOf ? 'try/' + d.trialOf.id : ''));
+  history.replaceState(null, '', path);
+  const top = h.desk ? '' : `<div class="h-title"><div><h1>${interview ? 'DORA 访谈 · ' + e(interview.title) : e(d.name)}</h1>${pill(label, d.version && !d.previewRev ? 'green' : 'amber')}${badge}</div>
+    <div class="actions">${btn('home', 'Agent 中心', 'cube', 'slim')}</div></div>`;
+  const context = h.desk && from ? `<div class="desk-context"><b>${e(from.title)}</b>
+      ${interview && !interview.confirmed ? btn('hPauseDora', h.lastWork?.id ? '返回工作稿' : '先试做', 'ppt', 'slim') : ''}
+      <button type="button" class="btn slim" data-back-graph data-act="growthMap" data-arg="${e(from.focus)}">${ic('graph',15)}返回图谱</button></div>`
+    : h.desk && h.pausedTalk ? `<div class="desk-context"><b>${e(h.pausedTalk.title)}</b>
+      ${btn('hDoraRead', '继续访谈', 'interview', 'slim', h.pausedTalk.id)}</div>` : '';
+  const root = h.desk ? $('#desk-host') : $('#root');
+  root.innerHTML = h.header +
+    `<div class="h-workspace${interview ? ' h-interview' : ''}">${top}
     <div class="h-layout"><aside class="h-chat">
-      <div class="h-chatbar"><b>${ic('chat')}对话</b>${btn('hHistory', '历史', 'history', 'link slim')}${btn('hNew', '新对话', 'add', 'slim')}</div>
+      <div class="h-chatbar"><b>${ic(interview ? 'interview':'chat')}${interview ? 'DORA 访谈' : '与 Agent 对话'}</b>${btn('hHistory', '历史', 'history', 'link slim')}${btn('hNew', '新对话', 'add', 'slim')}</div>
+      ${context}
       ${d.trialOf ? `<div class="h-trial"><div><b>试做 · ${e(d.trialOf.title)}</b>
         <small>${d.trialOf.unchanged ? '修改合入 r' + d.trialOf.mergedAt : '合入后说明有更新'} · 试用 r${t?.base || d.rev}</small></div>
         ${btn('hHistoryGo','回看访谈','history','slim', d.trialOf.id)}</div>` : ''}
       <div class="h-stream">
         <div class="h-assistant"><span>${ic('spark', 18)}</span><b>dsh · Flash</b></div>
-        <p>${e(interview ? d.name : d.goal)}</p>
+        ${!interview ? `<p>${e(d.goal)}</p>` : ''}
         ${
           t
             ? t.messages.map(turn).join('')
@@ -380,12 +425,15 @@ function render() {
         }
       </div>
       ${compose(d, t)}
-    </aside><section class="h-canvas">${canvas()}</section></div></main>`;
+    </aside><section class="h-canvas">${h.desk ? workspaceTabs(h.desk.pane, d, interview) : ''}
+      <div class="desk-view">${canvas()}</div></section></div></div>`;
+  if (h.desk) restoreBrief();
   const stream = $('.h-stream');
   stream.scrollTop = stream.scrollHeight;
 }
 function canvasOnly() {
-  $('.h-canvas').innerHTML = canvas();
+  if (state().desk?.content) return B.showDesk('draft');
+  $('.desk-view').innerHTML = canvas();
 }
 
 async function submit(action, extra = {}, tab) {
@@ -413,13 +461,14 @@ async function submit(action, extra = {}, tab) {
   await load({ id: result.id, version: result.version, thread: result.thread });
   if (action === 'confirmInterview') toast(h.data.canShare ? '已保存个人纪要' : '已保存纪要，定义修改需单独确认');
   if (action === 'merge') toast('已合入草稿，原工作稿与发布版保持不变');
+  if (action === 'recordTrial') toast('已登记为团队试做，尚未签认或发布');
   if (action === 'share') toast('已提交选中的说明，等待专家确认');
 }
 function inputUI() {
   $('#h-selected').innerHTML = selections();
   $('.h-textbox textarea')?.focus();
 }
-function newSession(id = '', trialOf = '') {
+function newSession(id = '', trialOf = '', mounting = false) {
   const h = state(),
     d = h.data;
   close();
@@ -432,7 +481,39 @@ function newSession(id = '', trialOf = '') {
     scope: '',
     edits: new Map(),
   });
-  return load({ id: d.id, version: d.version, thread: id, trialOf });
+  return load({ id: d?.id || B.s.id, version: d?.version || '', thread: id, trialOf }, mounting);
+}
+
+// A work request and an interview are separate inputs. Keep an unsent draft only
+// in this browser, scoped to the current account, Agent, revision and thread.
+async function openInterview(id) {
+  const h = state() || B.parked;
+  if (h?.desk && !h.data.thread?.dora) {
+    h.lastWork = {
+      id: h.data.thread?.id || '', trialOf: h.data.trialOf?.id || '', rev: h.data.rev,
+      input: h.input, files: h.files, selection: h.selection, scope: h.scope, page: h.page,
+    };
+  }
+  if (h?.data.thread?.id === id && h.desk) return B.showDesk('draft');
+  await (state() ? newSession(id) : B.showDesk('draft', {thread: id}));
+  if (h && state() === h && h.pausedTalk?.id === id && thread()?.id === id) {
+    if (h.pausedTalk.serial === thread().serial && thread().canWrite) h.input = h.pausedTalk.input;
+    h.pausedTalk = null;
+    render();
+  }
+}
+
+async function pauseInterview() {
+  const h = state(), t = thread(), prior = h.lastWork;
+  h.pausedTalk = { id: t.id, serial: t.serial, title: t.dora.title, input: h.input };
+  await newSession(prior?.id || '', prior?.id ? '' : prior?.trialOf);
+  if (state() !== h) return;
+  if (prior && prior.rev === h.data.rev && (!thread() || thread().canWrite)) {
+    const {input, files, selection, scope, page} = prior;
+    Object.assign(h, {input, files, selection, scope, page});
+    render();
+  }
+  h.lastWork = null;
 }
 function rerun(source) {
   state().repeatSource = {thread: source.id, serial: source.serial};
@@ -450,7 +531,9 @@ export function startDora(focus = '', issue = '') {
 }
 handlers({
   hDoraStart: (focus) => startDora(focus, state() ? '' : B.mapIssue || ''),
-  hDoraRead: (id) => state() ? newSession(id) : location.assign(route(B.s.id, '', id)),
+  hDoraRead: openInterview,
+  hPauseDora: pauseInterview,
+  hWork: () => thread()?.dora ? pauseInterview() : B.showDesk('draft'),
   hDoraLogs: interviewHistory,
   hDoraAgain: (focus) => startDora(focus),
   hDoraReview: () => state().input.trim()
@@ -467,6 +550,16 @@ handlers({
   hRevokeNow: (key) => accessChange('revoke', { key, confirmed: true }),
   hHistory: historyPanel,
   hHistoryGo: id => newSession(id),
+  hOffer: () => {
+    const t = thread();
+    modal('将这份首稿登记为团队试做',
+      `<h3>${e(t.name)}</h3><p>历史输入 · ${e(t.trialOffer.case)}　·　${t.project.review.pages} 页</p>
+       <p>以下出稿要求将随成品、依据和检查结果一起提供给开发团队。</p>
+       <blockquote>${e(t.trialOffer.request)}</blockquote>
+       <p>直接沿用本次生成的文件。此稿将成为最新团队记录，需重新签认。其他对话和修改建议保持私有。</p>
+       ${primary('hRecordTrial', '确认登记', '', 'check')}`, 'small-dialog');
+  },
+  hRecordTrial: () => submit('recordTrial', { confirmed: true }),
   hTrial: id => newSession('', id),
   hNew: () => newSession(),
   hPick: () => $('#h-attachments')?.click(),
@@ -563,8 +656,8 @@ forms({
       authorized: true, focus: data.focus, issue: data.issue, correction: data.correction,
     }));
     close();
-    if (state()) return newSession(result.thread);
-    location.assign(route(result.id, result.version, result.thread));
+    if (!state()) await current();
+    return openInterview(result.thread);
   },
   hDoraConfirm: (data) => state().input.trim()
     ? toast('还有未发送的补充，请先发送或清空输入框。', true)

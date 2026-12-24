@@ -261,7 +261,10 @@ export function trial() {
  ${variantResults(t.presentations)}
  ${scores(t) || (s.mode === 'grow' ? '<p>模型给出的业务判断仍需核实。选中出错的内容标记问题，复验将检查修改后的结果。</p>' : '<p>组件未指定额外的防错用例。</p>')}
  ${!ok(t) && can ? notice('请从试做稿标记问题，或核对计算选项、输入口径和适用范围。', 'amber') + link('k-tab', '检查业务定义', 'definition') : ''}
- ${can && valid && !s.gates.steps[3].done ? `<div class="end-row">${primary('proof', '确认试做结果', '', 'check', latestOK ? '' : 'disabled')}</div>` : ''}
+ ${can && valid && !s.gates.steps[3].done
+   ? latestOK ? `<div class="end-row">${primary('proof', '确认试做结果', '', 'check')}</div>`
+     : `<div class="end-row">试做稿已保留，签认条件见${link('step', '发布检查', 5)}</div>`
+   : ''}
  ${s.proof?.id === t.id ? notice(s.proof.by + ' 已确认 · ' + s.proof.why, 'green', 'check') : ''}
  </article>`
   );
@@ -771,6 +774,21 @@ function reviewEvidence() {
  ${r && s.gates.validation ? metrics(r) : ''}</details>`;
 }
 import { versionStrip } from './version-summary.js';
+import { checklistLink } from './authoring-work.js';
+
+function releaseChecks(s, row, index) {
+  const view = checklistLink(s, row, index);
+  const g = s.gates;
+  if (!s.runtime || row.done || !canEdit()) return view;
+  if (row.key === 'definition' && g.confirmable && !g.prepared)
+    return view + small('k-confirm', '确认本体', '', 'check');
+  if (row.key === 'trial' && g.canConfirmTrial)
+    return view + small('proof', '确认试做结果', '', 'check');
+  if (row.key === 'validation' && g.canAttestReport)
+    return view + small('attest', '签认独立验收', '', 'check');
+  return view;
+}
+
 export function release() {
   const s = space(),
     g = s.gates,
@@ -787,7 +805,9 @@ export function release() {
   const text = done
     ? '已开放给 ' + s.team + '。可在 Agent 中心用这一版创建项目，已有项目保持原版本。'
     : g.steps[g.step].key !== 'release'
-      ? g.steps[g.step].missing[0]
+      ? s.canConverse && g.canRunTrial
+        ? '以下事项需在送审前完成。可继续在工作台试做、访谈或改稿，也可先进行独立评测。'
+        : g.steps[g.step].missing[0]
       : status === 'draft'
         ? '验收已完成。请固定送审内容。'
         : status === 'review'
@@ -805,7 +825,7 @@ export function release() {
        r.done ? 'check' : 'alert',
        r.title,
        r.done ? r.criterion : r.missing.join('。'),
-       link('step', r.done ? '查看' : '去处理', i),
+       releaseChecks(s, r, i),
        r.done ? 'green' : 'amber'
      )
    )

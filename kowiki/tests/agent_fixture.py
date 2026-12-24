@@ -236,6 +236,11 @@ def trial_and_validate(x):
     x.approve_definition()
     x.edit("trial", scope="合成试做", consent=True)
     x.edit("proof", why="核对人工指定的日期缺口")
+    return independent_review(x)
+
+
+def independent_review(x):
+    """The same sealed case can be evaluated before or after team sign-off."""
     for name, use, data in [
         ("独立输入.csv", "blind", "租约,借出,归还\nR9,9,5\n".encode()),
         ("独立核对.pptx", "gold", reference()),

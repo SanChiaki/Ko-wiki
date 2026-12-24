@@ -157,7 +157,7 @@ export async function update(op, data = {}, after) {
   await current();
   close();
   if (after) await after(reply);
-  else if (op === 'confirm' && B.s.runtime) await B.go(3);
+  else if (op === 'confirm' && B.s.runtime && B.step !== 5) await B.go(3);
   else await B.go(B.step, true);
   toast(reply.message + (reply.updated ? ' · 已合并其他人的不同条目' : ''));
   return reply;

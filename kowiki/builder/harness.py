@@ -197,7 +197,7 @@ def _files(store, p):
     ]
 
 
-def _generate(store, s, snapshot, t, actor, inputs, request):
+def _generate(store, s, snapshot, t, actor, inputs, request, *, case=None):
     require(inputs, "请先提供本次输入资料")
     # The user may only select historical inputs explicitly. Reject sealed holdout inputs too.
     if not t["version"]:
@@ -208,6 +208,10 @@ def _generate(store, s, snapshot, t, actor, inputs, request):
         ]
         if forbidden:
             definition.Files(inputs, forbidden)
+    def keep_scene(scene):
+        t["sourceCase"] = case
+        t["sourceScene"] = store.put(t["id"], encode(scene).encode())
+
     p = runs.generate(
         store,
         snapshot,
@@ -216,6 +220,7 @@ def _generate(store, s, snapshot, t, actor, inputs, request):
         actor,
         name=t["name"],
         instructions=request,
+        on_scene=keep_scene if case and not t["version"] and not request.get("history") else None,
         keep_files=True,
     )
     if snapshot.get("ontologyLock"):
@@ -354,6 +359,10 @@ def _public(store, db, t, s, snapshot, enabled):
     )
     if t.get("project"):
         result["project"] = _project_view(store, t)
+        if not t["version"] and enabled and not stale:
+            result["recorded"] = t.get("recorded")
+            if t.get("sourceScene") and runs.trial_case(s, t):
+                result["trialOffer"] = {"case": t["sourceCase"], "request": t["request"]["request"]}
     return result
 
 
@@ -426,6 +435,7 @@ def write(store, b, actor, lab, reauthorize):
             "merge",
             "share",
             "save",
+            "recordTrial",
             "interview",
             "retryInterview",
             "confirmInterview",
@@ -490,12 +500,18 @@ def write(store, b, actor, lab, reauthorize):
         require(b.get("authorized") is True, "请确认将本次对话及所选输入交给 dsh Flash")
     if not version and action != "interview" and not (old and old.get("dora")):
         gates._check_inputs(s["items"])
+    if action == "recordTrial":
+        actor.check("developer")
+        require(not version and b.get("confirmed") is True, "请确认将本稿、要求和依据交给开发团队")
+        gates.exercise(s)
+        attempt = runs.record_first_draft(store, s, old, actor)
     if action == "repeat":
         require(old.get("project"), "还没有可复用的输入")
         t = _thread(s, version, snapshot, actor, old["name"])
         t["repeatFrom"] = old["id"]
         _generate(
-            store, s, snapshot, t, actor, _files(store, old["project"]), old["request"]
+            store, s, snapshot, t, actor, _files(store, old["project"]), old["request"],
+            case=old.get("sourceCase"),
         )
     else:
         t = old or _thread(
@@ -537,6 +553,7 @@ def write(store, b, actor, lab, reauthorize):
                 actor,
                 inputs,
                 {"request": text, "format": b.get("formats", []), "history": history},
+                case=b.get("case"),
             )
         elif t.get("project"):
             _chat(store, t, b, actor)
@@ -562,7 +579,13 @@ def write(store, b, actor, lab, reauthorize):
             raise Conflict("处理期间版本已变更，未写入，请重新读取")
         if key and _latest(db, live, pin, actor, key)["serial"] != b["serial"]:
             raise Conflict("对话已从其他窗口更新，未写入")
-        if action == "confirmInterview":
+        if action == "recordTrial":
+            require(not pin and live["status"] == "draft", "仅草稿可登记团队试做")
+            t["recorded"] = attempt["id"]
+            live["attempts"].append(attempt)
+            live.pop("proof", None)
+            repo.save(db, live, actor, "登记已有工作稿为团队试做 · " + str(attempt["pages"]) + " 页")
+        elif action == "confirmInterview":
             interview_chat.confirm(live, t, b, actor)
             if not pin:
                 repo.save(db, live, actor, "确认访谈纪要 · " + t["dora"]["title"])

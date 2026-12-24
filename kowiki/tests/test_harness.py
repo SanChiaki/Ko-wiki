@@ -106,7 +106,8 @@ class Conversations(unittest.TestCase):
         self,
     ):
         original = self.x.load()
-        self.assertFalse(self.get(op="detail")["gates"]["canRunTrial"])
+        self.assertTrue(self.get(op="detail")["gates"]["canRunTrial"])
+        self.assertFalse(self.get(op="detail")["gates"]["prepared"])
         t = self.do(inputs=SAMPLE)
         self.assertEqual(t["project"]["pages"][0]["title"], "归还复核")
         self.assertEqual(self.x.load(), original)
@@ -198,7 +199,7 @@ class Conversations(unittest.TestCase):
         )
         self.assertNotEqual(download(applied)[1], first_content)
 
-    def test_pre_interview_uses_private_copy_then_preserves_feedback(self):
+    def _pending_interview(self):
         x = self.x
         with self.store.connection(write=True) as db:
             early = repository.load(db, self.ident, self.dev, False, x.meta["rev"] - 2)
@@ -206,7 +207,16 @@ class Conversations(unittest.TestCase):
             repository.save(db, early, self.dev, "合成待访谈草稿")
             x.meta["rev"] = early["rev"]
         self.assertTrue(early["growth"]["waiting"])
-        self.assertEqual(self.get(op="detail")["gates"]["steps"][3]["view"], "locked")
+        return early
+
+    def test_pre_interview_uses_private_copy_then_preserves_feedback(self):
+        x = self.x
+        early = self._pending_interview()
+        progress = self.get(op="detail")["gates"]
+        self.assertEqual(progress["steps"][3]["view"], "open")
+        self.assertTrue(progress["canRunTrial"])
+        self.assertTrue(progress["canEvaluate"])
+        self.assertFalse(progress["prepared"] or progress["canExportTrial"])
         t = self.do(case="S1")
         self.assertEqual(t["project"]["files"], ["借出.csv"])
         saved = self.do(**self.key(t), action="merge", **self.approve(t))
@@ -220,7 +230,76 @@ class Conversations(unittest.TestCase):
                 "guidance"
             ],
         )
-        self.assertFalse(self.get(op="detail")["gates"]["canRunTrial"])
+        self.assertTrue(self.get(op="detail")["gates"]["canRunTrial"])
+        self.assertFalse(self.get(op="detail")["gates"]["prepared"])
+
+    def test_offer_team_trial_keeps_exact_file_and_never_replays_or_shares_private_discussion(self):
+        previous = self.x.load()
+        private = self.do(inputs=SAMPLE)
+        discussed = self.do(text="私人讨论")
+        discussed = self.do(**self.key(discussed), case="S1")
+        for t in (private, discussed):
+            self.assertNotIn("trialOffer", t)
+            with self.assertRaises(ValueError):
+                self.do(**self.key(t), action="recordTrial", confirmed=True)
+        t = self.do(case="S1", text="直接出稿")
+        self.assertEqual(t["trialOffer"], {"case": "S1", "request": "直接出稿"})
+        with self.assertRaises(ValueError):
+            self.do(**self.key(t), action="recordTrial")
+        self.assertEqual(self.x.load(), previous)
+        with patch.object(dsh, "run", side_effect=AssertionError("登记已有工作稿不得再次调用模型")):
+            saved = self.do(**self.key(t), action="recordTrial", confirmed=True)
+        live = self.x.load()
+        attempt = live["attempts"][-1]
+        self.assertNotIn("trialOffer", saved)
+        self.assertEqual(saved["recorded"], attempt["id"])
+        self.assertEqual(attempt["deck"], attempt["agentReview"]["artifacts"]["pptx"]["sha256"])
+        self.assertEqual(attempt["agentRun"]["id"], t["project"]["run"]["id"])
+        self.assertTrue(runs.trial_receipt(self.store, live, attempt, archive=True))
+        self.assertNotIn("私人讨论", str(live))
+        self.assertNotIn("proof", live)
+        with self.assertRaises(ValueError):
+            self.do(**self.key(saved), action="recordTrial", confirmed=True)
+
+    def test_team_trial_before_interview_does_not_authorize_release(self):
+        x = self.x
+        early = self._pending_interview()
+        with self.assertRaisesRegex(ValueError, "允许"):
+            x.edit("trial", scope="R1")
+        x.edit("trial", consent=True, scope="R1")
+        draft = x.load()
+        self.assertEqual(draft["growth"], early["growth"])
+        self.assertNotIn("proof", draft)
+        self.assertEqual(len(draft["attempts"]), 1)
+        info = self.get(op="detail")
+        self.assertTrue(info["gates"]["trial"])
+        self.assertFalse(info["gates"]["canConfirmTrial"] or info["releaseActions"])
+        for op in ("proof", "submit", "attest", "confirm"):
+            with self.subTest(op), self.assertRaises(ValueError):
+                x.edit(op, checked=True, why="尚未复核，不能签认")
+        self.assertEqual(x.load(), draft)
+
+    def test_independent_evaluation_without_trial_or_interview_is_readable_but_cannot_be_signed(self):
+        early = self._pending_interview()
+        self.assertEqual(self.get(op="criteria", use="rubric")["pages"], [])
+        self.assertTrue(self.get(op="criteria", use="probes")["objects"])
+        report = fixture.independent_review(self.x)
+        status = self.get(op="detail")
+        self.assertEqual(status["gates"]["validation"], report["id"])
+        self.assertTrue(status["gates"]["canReviewReport"])
+        self.assertFalse(status["gates"]["canAttestReport"] or status["releaseActions"])
+        with self.assertRaises(ValueError):
+            self.x.audit("attest", checked=True, why="还有未处理的访谈")
+        self.assertEqual(early["growth"]["waiting"], self.x.load()["growth"]["waiting"])
+        self.assertEqual(self.x.load()["attempts"], [])
+        self.assertNotIn("独立输入.csv", str(self.get()["cases"]))
+        sealed = [d for d in self.x.load()["docs"].values() if d["use"] == "blind"]
+        with patch.object(dsh, "run", side_effect=AssertionError("独立资料不得进入试做")):
+            with self.assertRaises(ValueError):
+                self.do(inputs=[{
+                    "name": "私下改名.csv",
+                    "data": base64.b64encode(self.store.blob(self.ident, sealed[0]["sha"])).decode(),
+                }])
 
     def test_private_text_and_failed_collection_do_not_require_artifact_or_change_draft(
         self,
@@ -414,6 +493,9 @@ class Conversations(unittest.TestCase):
         t = self.do(self.user, **args, inputs=SAMPLE)
         self.assertFalse(t["canSave"])
         self.assertEqual(t["project"]["run"]["agent"]["status"], "trial")
+        self.assertNotIn("trialOffer", t)
+        with self.assertRaises(Forbidden):
+            self.do(self.user, action="recordTrial", confirmed=True, **args, **self.key(t))
         with self.assertRaises(ValueError):
             self.do(self.user, action="save", confirmed=True, **args, **self.key(t))
         with self.assertRaises(Forbidden):
