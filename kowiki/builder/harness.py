@@ -197,7 +197,7 @@ def _files(store, p):
     ]
 
 
-def _generate(store, s, snapshot, t, actor, inputs, request, *, case=None):
+def _generate(store, s, snapshot, t, actor, inputs, request, *, case=None, on_step=None):
     require(inputs, "请先提供本次输入资料")
     # The user may only select historical inputs explicitly. Reject sealed holdout inputs too.
     if not t["version"]:
@@ -220,6 +220,7 @@ def _generate(store, s, snapshot, t, actor, inputs, request, *, case=None):
         actor,
         name=t["name"],
         instructions=request,
+        on_step=on_step,
         on_scene=keep_scene if case and not t["version"] and not request.get("history") else None,
         keep_files=True,
     )
@@ -245,7 +246,7 @@ def _generate(store, s, snapshot, t, actor, inputs, request, *, case=None):
     )
 
 
-def _chat(store, t, b, actor):
+def _chat(store, t, b, actor, *, on_step=None):
     p = t["project"]
     spec = json.loads(store.blob(t["id"], t["spec"]))
     p["messages"] = t["messages"]
@@ -257,6 +258,7 @@ def _chat(store, t, b, actor):
         spec,
         allow_trial=not p["selection"].get("releaseHash"),
         keep_files=True,
+        on_step=on_step,
     )
     p["messages"] = []
     p["rev"] += 1
@@ -368,6 +370,10 @@ def _public(store, db, t, s, snapshot, enabled):
 
 def read(store, db, body, actor, lab):
     s, version, snapshot = _scope(store, db, body, actor, lab)
+    if body["op"] == "conversationProgress":
+        from . import progress
+
+        return progress.read(store, body, actor, lab)
     enabled = available(s, released=bool(version))
     key = body.get("thread")
     t = _load(store, db, s, version, actor, key) if key else None
@@ -422,7 +428,7 @@ def download(store, db, b, actor, lab):
     return f"{s['id']}-{t['id']}-r{t['fileRev']}.{fmt}", raw
 
 
-def write(store, b, actor, lab, reauthorize):
+def write(store, b, actor, lab, reauthorize, *, on_step=None):
     action = b["action"]
     require(
         action
@@ -511,7 +517,7 @@ def write(store, b, actor, lab, reauthorize):
         t["repeatFrom"] = old["id"]
         _generate(
             store, s, snapshot, t, actor, _files(store, old["project"]), old["request"],
-            case=old.get("sourceCase"),
+            case=old.get("sourceCase"), on_step=on_step,
         )
     else:
         t = old or _thread(
@@ -554,9 +560,10 @@ def write(store, b, actor, lab, reauthorize):
                 inputs,
                 {"request": text, "format": b.get("formats", []), "history": history},
                 case=b.get("case"),
+                on_step=on_step,
             )
         elif t.get("project"):
-            _chat(store, t, b, actor)
+            _chat(store, t, b, actor, on_step=on_step)
         else:
             t["messages"].append(_new_turn(actor, "user", text))
         _collect(s, t, reply=not t.get("project"))

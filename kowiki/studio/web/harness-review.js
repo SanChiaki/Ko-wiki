@@ -5,7 +5,7 @@ const labels = { guidance: '适用说明', action: '动作', decision: '决策',
 const statuses = { pending: '等待专家评审', merge: '已合入开发草稿', dismiss: '专家未采纳' };
 
 // Some model calls can take several minutes. Show elapsed time, never a guessed completion rate.
-export async function withChatWait(request) {
+export async function withChatWait(request, readProgress) {
   const target =
     document.querySelector('#progress span') ||
     document.querySelector('dialog[open] .hr-panel, .chat-side .compose');
@@ -13,9 +13,29 @@ export async function withChatWait(request) {
   const clock = document.createElement('small');
   clock.className = 'h-elapsed';
   const start = performance.now();
+  let completed = '', reading = false;
+  async function refresh() {
+    if (!readProgress || reading || document.hidden) return;
+    reading = true;
+    try {
+      const status = await readProgress();
+      if (status.step) {
+        const summary = [`第 ${status.step} 轮`, status.label + (status.ok ? '完成' : '需修正')];
+        if (status.records) summary.push(`已登记 ${status.records} 条记录`);
+        if (status.pages) summary.push(`已回读 ${status.pages} 页`);
+        completed = summary.join(' · ') + '\n';
+      }
+    } catch {
+      // Progress is best effort. It must never replace the actual submission result.
+      readProgress = null;
+    } finally {
+      reading = false;
+    }
+  }
   const interval = setInterval(() => {
     const s = Math.floor((performance.now() - start) / 1000);
-    clock.textContent =
+    if (s % 5 === 2) void refresh();
+    clock.textContent = completed +
       '已等待 ' + (s >= 60 ? Math.floor(s / 60) + ' 分 ' : '') + (s % 60) + ' 秒 · 请保持页面打开';
     if (!clock.isConnected) target.append(clock);
   }, 1000);

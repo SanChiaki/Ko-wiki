@@ -118,7 +118,7 @@ def parser():
         )
         q.add_argument("--style", type=Path)
         q.add_argument("--out", type=Path, required=True)
-        q.add_argument("--turns", type=int, default=24)
+        q.add_argument("--turns", type=int, help="模型调用上限，默认出稿 48 轮，对话 24 轮")
         q.add_argument(
             "--render-check",
             action="store_true",

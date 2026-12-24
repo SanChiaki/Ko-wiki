@@ -24,11 +24,22 @@ try:
         x.setUp()
         fx.trial_and_validate(x)
     x.audit('attest',checked=True,why='合成流程签认')
+    original=fx.task
+    resume=threading.Event()
+    def pause_first_delivery(prompt):
+        reply=original(prompt)
+        if reply.get("tool")=="finish" and not resume.is_set():
+            resume.wait(14)
+        return reply
+    fx.task=pause_first_delivery
     dev=account(x.store,'建模人','developer',[fx.history.TEAM])
     http=server.Server(x.store)
     threading.Thread(target=http.serve_forever,daemon=True).start()
     print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id'],fx.history.fixture.HISTORY]))
-    sys.stdin.readline()
+    if sys.stdin.readline().strip()=="resume":
+        resume.set()
+        sys.stdin.readline()
+    resume.set()
     http.shutdown()
     http.server_close()
 finally:
@@ -102,6 +113,9 @@ async function authorFromBlank(table, history) {
   assert.equal(await field('text').inputValue(), '这一次只用历史输入试做。');
   assert.equal(await p.locator('.h-chips>span').count(), 1);
   await submit('hTalk');
+  await p.locator('#progress .h-elapsed').filter({hasText: '已回读 1 页'}).waitFor();
+  await shot('generating');
+  server.stdin.write('resume\n');
   await p.locator('#job-canvas .h-artwork').waitFor();
   assert.match(p.url(), /#work\/chat\//);
   assert.equal(await p.locator('[data-act=workPane][data-arg=gaps] em').innerText(), '1');

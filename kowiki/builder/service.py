@@ -177,7 +177,7 @@ def get(store, b, actor, lab):
     repo.initialize(store)
     op = b.get("op", "list")
     with store.connection() as db:
-        if op in ("conversation", "conversationPreview"):
+        if op in ("conversation", "conversationPreview", "conversationProgress"):
             return harness.read(store, db, b, actor, lab)
         if op == "list":
             actor.check(*repo.ROLES)
@@ -338,7 +338,10 @@ def write(store, b, actor, lab, reauthorize):
     repo.initialize(store)
     op = b["op"]
     if op == "conversation":
-        return harness.write(store, b, actor, lab, reauthorize)
+        from . import progress
+
+        with progress.observe(store, b, actor, lab) as observe:
+            return harness.write(store, b, actor, lab, reauthorize, on_step=observe)
     if op == "previewAccess":
         return preview_access.change(store, b, actor, lab, reauthorize)
     if op == "decideSuggestion":

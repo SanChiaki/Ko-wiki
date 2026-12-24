@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from kowiki.agent import dsh
 from kowiki.agent.authoring import refinement
-from kowiki.builder import harness_changes, repository, runs, service
+from kowiki.builder import harness_changes, progress, repository, runs, service
 from kowiki.registry import digest
 from kowiki.tests import agent_fixture as fixture
 from kowiki.workspace import agent_host, commands
@@ -261,6 +261,34 @@ class Conversations(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.do(**self.key(saved), action="recordTrial", confirmed=True)
 
+    def test_inflight_progress_is_owner_scoped_content_free_and_removed_even_on_failure(self):
+        token = "a7" * 16
+        request = {"op": "conversationProgress", "progressId": token}
+        updates = []
+        original = dsh.run
+
+        def observe(prompt, *, timeout):
+            status = self.get(**request)
+            updates.append(status)
+            self.assertEqual(set(status) - {"step", "label", "ok", "records", "pages"}, set())
+            self.assertNotIn("借出", str(status))
+            self.assertEqual(self.get(**{**request, "progressId": "c1" * 16}), {})
+            other = self.dev._replace(name="另一位开发者")
+            self.assertEqual(progress.read(self.store, dict(request, id=self.ident), other, False), {})
+            return original(prompt, timeout=timeout)
+
+        with patch.object(dsh, "run", observe):
+            self.do(case="S1", progressId=token)
+        self.assertTrue(any(x["records"] == 5 for x in updates))
+        self.assertTrue(any(x["pages"] == 1 for x in updates))
+        self.assertEqual(self.get(**request), {})
+        with (
+            patch.object(dsh, "run", side_effect=ValueError("未返回结果")),
+            self.assertRaisesRegex(ValueError, "未返回结果"),
+        ):
+            self.do(case="S1", progressId=token)
+        self.assertEqual(self.get(**request), {})
+
     def test_team_trial_before_interview_does_not_authorize_release(self):
         x = self.x
         early = self._pending_interview()
@@ -294,12 +322,14 @@ class Conversations(unittest.TestCase):
         self.assertEqual(self.x.load()["attempts"], [])
         self.assertNotIn("独立输入.csv", str(self.get()["cases"]))
         sealed = [d for d in self.x.load()["docs"].values() if d["use"] == "blind"]
-        with patch.object(dsh, "run", side_effect=AssertionError("独立资料不得进入试做")):
-            with self.assertRaises(ValueError):
-                self.do(inputs=[{
-                    "name": "私下改名.csv",
-                    "data": base64.b64encode(self.store.blob(self.ident, sealed[0]["sha"])).decode(),
-                }])
+        with (
+            patch.object(dsh, "run", side_effect=AssertionError("独立资料不得进入试做")),
+            self.assertRaises(ValueError),
+        ):
+            self.do(inputs=[{
+                "name": "私下改名.csv",
+                "data": base64.b64encode(self.store.blob(self.ident, sealed[0]["sha"])).decode(),
+            }])
 
     def test_private_text_and_failed_collection_do_not_require_artifact_or_change_draft(
         self,

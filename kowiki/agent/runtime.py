@@ -22,6 +22,8 @@ from .prompt_view import DefinitionView, draft_content, recent_events
 from .tools import Ledger
 
 PROTOCOL = "ko-agent-tools/1"
+DELIVERY_TURNS = 48
+CHAT_TURNS = 24
 TABLES = """
 表格从 job.inputs.tables 取证，文件名、ref、profile 样例都不是记录，不能作事实。每个表都有实际表号与 columns 列字母。每项只选以下一种。
 {"id":"a","label":"数量","cell":"T1!A2"} 读取物理单元格，首行为标题。columns 为 [表头,非空数,不同值数,样例]。
@@ -124,11 +126,13 @@ class Run:
         capabilities=None,
         history=(),
         page=None,
-        max_turns=24,
+        max_turns=None,
         render_check=None,
     ):
         require(pin, "请由宿主提供已认可版本的摘要")
         definition.verify(bundle, pin=pin, allow_trial=allow_trial)
+        if max_turns is None:
+            max_turns = CHAT_TURNS if question else DELIVERY_TURNS
         require(type(max_turns) is int and 1 <= max_turns <= 80, "回合预算超出范围")
         self.bundle = deepcopy(bundle)
         self.scope = short(scope, 120)
@@ -168,6 +172,15 @@ class Run:
             capabilities=capabilities,
         )
         self.instructions = _instructions(self.ledger)
+        if not self.chat:
+            self.instructions += (
+                "\n多页交付应尽早分批出稿。取得开篇需要的依据就用 draft 生成首批，后续按需补证。"
+                "续写用 draft 并在顶层指定 append:true，通常一次 1 至 3 页，图表密集时一次一页。"
+                "在每次请求顶层可附 remaining 字符串，仅列尚待交付的章节和待修问题，不写思考过程。"
+                "下一轮的 deliveryProgress 保留最近成功提交的清单、已生成的页名和检查摘要。"
+                "逐批完成交付，避免重新制作已有页。全部完成并核对后直接 finish，不必用完回合。"
+            )
+        self.remaining = ""
         self.max_turns = max_turns
         self.render_check = render_check
         self.steps = []
@@ -381,6 +394,11 @@ class Run:
         return self.result
 
     def context(self):
+        if not self.result and len(self.steps) == self.max_turns:
+            raise ValueError(
+                f"已用完 {self.max_turns} 轮，未生成可保留的工作稿。"
+                f"已登记 {len(self.ledger.facts)} 项依据，请分批出稿或调整回合预算。"
+            )
         require(
             not self.result and len(self.steps) < self.max_turns,
             "运行已结束或模型回合耗尽",
@@ -413,6 +431,13 @@ class Run:
             "events": events,
             "turnsLeft": self.max_turns - len(self.steps),
         }
+        if not self.chat and self.steps:
+            context["deliveryProgress"] = {
+                "records": len(self.ledger.facts),
+                "pages": [[p["id"], p["title"]] for p in self.view["pages"]] if self.view else [],
+                "checks": self.checked["counts"] if self.checked else None,
+                "remaining": self.remaining,
+            }
         if self.failures:
             context["retry"] = {
                 "consecutiveFailures": self.failures,
@@ -423,7 +448,12 @@ class Run:
                     else "本轮未保存。不得引用失败批次。已有记录可直接用于 draft，无需复制。"
                 ),
             }
-        if context["turnsLeft"] <= 3:
+        if context["turnsLeft"] == 1 and self.project:
+            context["budgetReminder"] = (
+                "这是最后一轮。请直接调用 finish，准确说明已交付的范围。"
+                "仍有未交付内容或阻断问题时必须写 incomplete:true 并指出缺口。"
+            )
+        elif context["turnsLeft"] <= 3:
             context["budgetReminder"] = (
                 "回合即将用尽。已有成品先检查当前回读，只修阻断项。"
                 "保留最后一轮 finish，确实无法补全须写 incomplete:true 并列出缺口。"
@@ -465,6 +495,8 @@ class Run:
             msg = parse(request)
             focused = self.definitions.select(msg["focus"]) if "focus" in msg else None
             response = self._apply(msg)
+            if not self.chat and isinstance(msg.get("remaining"), str):
+                self.remaining = msg["remaining"][:1200]
             if focused is not None:
                 self.job["definition"] = focused
             ok = True
@@ -553,6 +585,18 @@ class Run:
                 "result": "结果已登记。内容过长，请缩小范围，按 id 使用 inspect 回看。",
             }
         self.memory.append(event)
+        if not self.result and len(self.steps) == self.max_turns and self.project and not self.chat:
+            # Keep the exact last checked candidate. Never invent a model finish,
+            # turn an unanswered question into a proposal or approve a partial file.
+            self.result = {
+                "kind": "delivery",
+                "incomplete": True,
+                "stopReason": "turn_limit",
+                "message": (
+                    f"已达到 {self.max_turns} 轮上限，保留最近一次回读的 {len(self.project['pages'])} 页工作稿。"
+                    "Agent 未确认完稿，请核对缺口后继续补充。"
+                ),
+            }
         return deepcopy(event)
 
     def finish(self):

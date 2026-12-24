@@ -164,7 +164,7 @@ def _inputs(store, s, src):
     return [(d["name"], store.blob(s["id"], d["sha"])) for d in src]
 
 
-def generate(store, definition, scope, files_in, actor, name=None, *, sealed_id=None, instructions=None, on_scene=None, keep_files=False):
+def generate(store, definition, scope, files_in, actor, name=None, *, sealed_id=None, instructions=None, on_scene=None, keep_files=False, on_step=None):
     """The execution boundary accepts only a frozen definition and this run's user inputs."""
     scope = short(scope, 120)
     p = defs.assemble(
@@ -175,7 +175,7 @@ def generate(store, definition, scope, files_in, actor, name=None, *, sealed_id=
 
         return agent_host.generate(
             store, definition, p, files_in, scope, instructions,
-            sealed=bool(sealed_id), on_scene=on_scene, keep_files=keep_files,
+            sealed=bool(sealed_id), on_scene=on_scene, keep_files=keep_files, on_step=on_step,
         )
     if definition.get("mode") == "grow":
         from .bridge import generate as write
@@ -431,7 +431,7 @@ def trial_case(s, t):
         not p or t["version"] or t.get("recorded") or t.get("merged")
         or t["request"].get("history") or t["request"].get("format")
         or len(t["messages"]) != 2 or len(t["request"]["request"]) > 1600
-        or p["agentRun"].get("mode") != "create" or p.get("presentation")
+        or p["agentRun"].get("mode") != "create" or p["agentRun"].get("incomplete") or p.get("presentation")
         or docs.reserved(s, t["name"]) or docs.pick(s, {"trial"})
         or any(i["origin"] == "trial" for i in s["issues"].values())
     ):

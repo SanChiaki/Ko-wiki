@@ -76,10 +76,10 @@ def _options(instructions):
     }
 
 
-def _run(store, s, p, runtime, *, sealed):
+def _run(store, s, p, runtime, *, sealed, on_step=None):
     """Freeze a blind submission once. Human grading must not cause a second generation."""
     if not sealed:
-        return runtime.drive_flash()
+        return runtime.drive_flash(on_step=on_step)
     key = fingerprint(
         [
             p["id"],
@@ -99,8 +99,10 @@ def _run(store, s, p, runtime, *, sealed):
                 and record["run"]["agent"]["digest"] == runtime.bundle["digest"],
                 "独立验收稿与当前版本不一致",
             )
+            require(not record["run"]["incomplete"], "独立交付未完成，不能将部分工作稿用于验收")
             return record
         result = runtime.drive_flash()
+        require(not result["run"]["incomplete"], "独立交付未完成，不能将部分工作稿用于验收")
         entry = {"key": key, **{k: result[k] for k in ("run", "project", "review")}}
         write_once(target, store.put(s["id"], encode(entry).encode()))
         return entry
@@ -143,12 +145,12 @@ def _keep_files(store, result):
         )
 
 
-def generate(store, s, p, attachments, scope, instructions=None, *, sealed=False, on_scene=None, keep_files=False):
+def generate(store, s, p, attachments, scope, instructions=None, *, sealed=False, on_scene=None, keep_files=False, on_step=None):
     # An explicitly enabled release must work on a run-only host with no authoring grants.
     allowed = (s.get("ontologyLock") and not s.get("lab")
                and providers.release_allowed(s["team"], s["id"], s["version"]))
     require(allowed or bridge.enabled(s), "当前团队未启用 dsh Flash，未生成替代稿")
-    require(not sealed or (on_scene is None and not keep_files), "独立验收的封存稿不得转作试做附件")
+    require(not sealed or (on_scene is None and not keep_files and on_step is None), "独立验收的封存稿不得转作试做附件")
     spec = bundle(s, p)
     runtime = Run(
         spec,
@@ -161,7 +163,7 @@ def generate(store, s, p, attachments, scope, instructions=None, *, sealed=False
         revision=p["rev"],
         **_options(instructions or {}),
     )
-    result = _run(store, s, p, runtime, sealed=sealed)
+    result = _run(store, s, p, runtime, sealed=sealed, on_step=on_step)
     if keep_files:
         _keep_files(store, result)
     if on_scene is not None:
@@ -272,7 +274,7 @@ def chat(store, s, body, actor):
     return converse(store, s, body, actor, _pinned(store, s), allow_trial=bool(s["demo"]))
 
 
-def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False):
+def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_step=None):
     """Shared run for a project or a private development conversation, after host authorization."""
     require(spec["digest"] == s["selection"]["agentDigest"], "会话与 Agent 版本不一致")
     question = short(body.get("text"), 2400)
@@ -310,7 +312,7 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False):
         fingerprint(engine.files.docs) == s["agentRun"]["inputDigest"],
         "原始输入已变化，请从对应版本另建工作稿",
     )
-    result = engine.drive_flash()
+    result = engine.drive_flash(on_step=on_step)
     run = result["run"]
     proposal = None
     if run["kind"] == "proposal":
