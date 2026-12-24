@@ -32,10 +32,9 @@ python3 -m unittest discover -s kowiki/tests
 ```sh
 python3 -m kowiki batch --help
 python3 -I -B examples/check_batch.py
-python3.12 -I -B deploy/build_offline.py --ref HEAD --out dist
 ```
 
-[内网指南](docs/intranet.md) 介绍安装、学习隔离、项目选版和回滚。[发行说明](deploy/README.md) 介绍如何从指定提交生成离线包。
+内网可直接将 `main` 源码同步到 GitLab。PR 和主线推送只运行检查。需要离线移交时，在 GitHub Actions 中手动运行「内网移交包」，选择 `main`。详见[发行说明](deploy/README.md)和[内网指南](docs/intranet.md)。
 
 ## 在网页中生成和验收交付件
 

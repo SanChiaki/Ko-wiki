@@ -55,7 +55,9 @@ python3 -IB ci/check.py --report /tmp/ko-architecture.json
 python3 -B -m unittest discover -s kowiki/tests
 ```
 
-[持续集成](../.github/workflows/ci.yml) 在 PR 和 main 推送执行同一组检查，失败会阻止该次流水线进入打包。检查摘要列出每项结果，JSON 仅保存检查名、耗时、结果和固定回执标识。脚本运行在临时目录，不需要真实 dsh 账号和内部资料。
+[持续集成](../.github/workflows/ci.yml) 在 PR 和 `main` 推送时运行相同的检查。批量学习回放、空项目初始化和两种 Studio 工作稿导出直接从源码验证，不依赖内网移交包。只有手动触发[内网移交包](../.github/workflows/offline.yml)并选择 `main` 时，工作流才会在同一提交通过上述检查后打包。
+
+架构检查摘要列出每项结果，JSON 仅保存检查名、耗时、结果和固定回执标识。脚本运行在临时目录，不需要真实 dsh 账号和内部资料。
 
 | 检查 | 失败示例 |
 |---|---|
