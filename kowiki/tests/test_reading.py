@@ -3,10 +3,89 @@
 from copy import deepcopy
 from unittest import TestCase
 
+from kowiki.agent import projection
+from kowiki.agent.authoring.induction import catalog
 from kowiki.agent.reading import action_text, field_labels, prose, reading
 
 
 class ActionReading(TestCase):
+    def test_action_fields_and_decision_evidence_do_not_leak_between_siblings(self):
+        graph = {
+            "objects": {
+                "a.batch": {"label": "盘点批次", "properties": {
+                    "qty": {"label": "数量", "unit": "件"}, "state": {"label": "状态"},
+                }},
+                "b.note": {"label": "复核单", "properties": {"state": {"label": "状态"}}},
+            },
+            "functions": {
+                "a.gate": {"kind": "check", "statement": "数量大于零", "reads": ["a.batch.qty"]},
+                "a.bound": {"kind": "check", "statement": "qty=1", "reads": ["a.batch.state"]},
+            },
+            "actions": {
+                "a.submit": {
+                    "label": "提交", "does": "有差异时提交",
+                    "reads": ["a.batch.qty"], "criteria": ["a.gate"], "uses": ["a.batch"],
+                    "edits": ["b.note.state"], "creates": ["b.note"],
+                },
+                "a.hold": {"label": "暂缓", "only_outputs": True, "outputs": ["待核清单"],
+                           "reads": ["a.batch.未登记的属性"]},
+            },
+        }
+        agent = {"decisions": {"a.review": {
+            "actions": list(graph["actions"]), "functions": ["a.bound"], "description": "核对状态",
+        }}}
+        snapshot = deepcopy((graph, agent))
+        view = reading(graph, agent)
+        submit, hold = view["actions"].values()
+        self.assertEqual(submit["checks"], ["数量大于零"])
+        self.assertEqual(submit["reads"], [
+            {"object": "盘点批次", "property": "数量", "unit": "件", "result": False}
+        ])
+        self.assertEqual(submit["edits"][0]["object"], "复核单")
+        self.assertEqual(submit["edits"][0]["property"], "状态")
+        self.assertEqual(submit["creates"][0]["property"], "")
+        self.assertEqual(hold["reads"], [])
+        self.assertTrue(hold["onlyOutputs"])
+        self.assertFalse(hold["edits"] or hold["creates"] or hold["results"])
+        context = view["actionContext"]["a.review"]
+        self.assertEqual([r["property"] for r in context["reads"]], ["状态"])
+        self.assertNotIn("qty=1", str(view))
+        self.assertEqual((graph, agent), snapshot)
+
+    def test_annotated_action_compiles_and_round_trips_without_write_permission(self):
+        base = {"objects": [
+            {"id": "item", "identity": "编号", "label": "物品", "description": "台账",
+             "fields": {"qty": ["数量", "integer", "件"]}},
+            {"id": "note", "identity": "单号", "label": "复核单", "description": "结论",
+             "fields": {"reason": ["原因", "string"]}},
+        ], "relations": []}
+        action = {"label": "复核", "does": "数量不足时标记待核", "outputs": ["复核单"],
+                  "reads": ["item.qty"], "result_fields": ["review.state", "note.reason"]}
+        decision = {
+            "id": "review", "label": "是否复盘", "goal": "确认缺口", "method": "核对计量口径",
+            "fields": {"state": ["结论", "string"]}, "inputs": ["item"], "outputs": ["note"],
+            "depends": [], "functions": [], "actions": [action],
+        }
+        module = dict(catalog(base, [decision]), version="1.0.0")
+        project = projection.separate_decisions({
+            "modules": {"business": deepcopy(module)}, "selection": {}, "questions": {},
+            "methods": {}, "name": "复核", "guidance": "核实后提交",
+        })
+        self.assertEqual(projection.reference_modules(project)["business"], module)
+        graph, agent = projection.definition_views(project)
+        key = "business.review-a1"
+        detail = reading(graph, agent)["actions"][key]
+        self.assertEqual(detail["reads"][0]["property"], "数量")
+        self.assertEqual([(x["object"], x["property"], x["result"]) for x in detail["results"]],
+                         [("是否复盘", "结论", True), ("复核单", "原因", False)])
+        self.assertTrue(detail["onlyOutputs"])
+        self.assertFalse(detail["edits"] or detail["creates"])
+        self.assertEqual(detail, reading(projection.portable_graph(project), {})["actions"][key])
+        for field, path in (("reads", "item.unknown"), ("reads", "note.reason"),
+                            ("result_fields", "review.unknown"), ("result_fields", "item.qty")):
+            with self.subTest(field=field, path=path), self.assertRaises(ValueError):
+                catalog(base, [dict(decision, actions=[{**action, field: [path]}])])
+
     def test_reading_preserves_real_wording_and_does_not_expose_the_engine(self):
         row = {
             "label": "请求复核",

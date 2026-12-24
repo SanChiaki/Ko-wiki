@@ -273,6 +273,9 @@ class Interview(unittest.TestCase):
 
     def test_manual_wording_before_distill_and_protected_structure(self):
         s = self.before()
+        action = s["items"][self.action]
+        self.assertEqual(action["reads"], ["loan.qty"])
+        self.assertEqual(action["result_fields"], ["memo.state"])
         for key in [self.action, self.decision]:
             card = s["items"][key]
             body = card["title"] + "仅合成说明"
@@ -285,6 +288,8 @@ class Interview(unittest.TestCase):
             }
             with self.assertRaises(ValueError):
                 self.x.edit("change", **request, properties=[])
+            with self.assertRaises(ValueError):
+                self.x.edit("change", **request, result_fields=[])
             self.x.edit("change", **request)
             pending = next(
                 c["id"]
@@ -299,6 +304,8 @@ class Interview(unittest.TestCase):
         self.x.edit("grow", authorized=True)
         for key in [self.action, self.decision]:
             self.assertIn("仅合成说明", self.x.load()["items"][key]["body"])
+        for key in ("reads", "result_fields"):
+            self.assertEqual(self.x.load()["items"][self.action][key], action[key])
 
     def test_unplanned_does_not_touch_definition_or_publish(self):
         s = self.x.load()

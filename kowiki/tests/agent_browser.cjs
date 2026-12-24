@@ -164,6 +164,9 @@ async function authorFromBlank(table, history) {
   await p.goto('about:blank');
   await p.goto(target.href);
   await panel.locator('.act-reading').waitFor();
+  assert.equal(await panel.locator('.act-read .act-path').innerText(), '租约.数量');
+  assert.equal(await panel.locator('.act-write .act-path').innerText(), '核对单.追查状态');
+  assert.match(await panel.locator('.act-write').innerText(), /核对单/);
   assert.equal(await panel.locator('[data-act=hDoraStart]').getAttribute('data-arg'), actionId);
   await p.locator('#at-graph .ob-lens').waitFor();
   await panel.locator('.ob-up').click();
@@ -273,6 +276,10 @@ async function main() {
   await detail.locator('[data-dora-link]').waitFor();
   assert.match(await detail.locator('[data-dora-link]').getAttribute('href'), /#chat\/1\.0\.0\/select\/decision-business.chase/);
   await detail.locator('.act-item').first().click();
+  assert.equal(await detail.locator('.act-read .act-path').innerText(), '租约.数量');
+  assert.equal(await detail.locator('.act-write .act-path').innerText(), '核对单.追查状态');
+  assert.match(await detail.locator('.act-write').innerText(), /核对单/);
+  await shot('action-fields');
   const correction = detail.locator('[data-correct-link]');
   assert.match(await correction.getAttribute('href'), /#chat\/1\.0\.0\/correct\/action-/);
   const popup = consumer.waitForEvent('popup');

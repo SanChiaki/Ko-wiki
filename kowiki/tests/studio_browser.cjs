@@ -197,6 +197,9 @@ async function main() {
   const wording = await page.locator('.act-reading').innerText();
   assert.match(wording, /提交复核/);
   assert.match(wording, /把复核建议交给盘点负责人/);
+  assert.match(wording, /判断逻辑[\s\S]*读取[\s\S]*写入/);
+  assert.match(wording, /决策共用[\s\S]*盘点批次\.实盘件数[\s\S]*盘点批次\.账面件数/);
+  assert.match(wording, /仅交付结果[\s\S]*复核建议/);
   assert.doesNotMatch(wording, /函数|绝对差额|inventory\.|计算逻辑/);
   assert.equal(await page.locator('.fn-spec, .at-inspector [data-arg^="functions:"]').count(), 0);
   await page.locator('.ob-up').click();

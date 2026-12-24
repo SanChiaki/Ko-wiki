@@ -114,6 +114,7 @@ def _cards(p, app):
                     target=target,
                     reads=f.get("reads", []),
                     outputs=f.get("outputs", []),
+                    **({"result_fields": f["result_fields"]} if kind == "action" and "result_fields" in f else {}),
                 )
     for oid, q in p["questions"].items():
         add("question", oid, q["question"], q["acceptance"], target=q.get("object", ""))
@@ -255,7 +256,8 @@ def proposed(s, b, old=None):
         from ..agent.reading import prose
 
         require(old and old["kind"] in ("decision", "action"), "请选择已有决策或动作")
-        require(not set(b).intersection(("target", "reads", "properties", "outputs", "criteria", "functionKind")),
+        require(not set(b).intersection(("target", "reads", "properties", "outputs", "result_fields",
+                                         "criteria", "functionKind")),
                 "文字修订不能变更关联、校验或结果字段")
         title = short(b["title"], 180)
         body = short(b["body"], 5200)

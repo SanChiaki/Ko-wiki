@@ -429,7 +429,7 @@ function capabilityDetail(it) {
   const task = openTask(getA());
   const back = task ? btn('atTask', '返回决策', 'back', 'slim plain ob-up', task.key) : '';
   if (it.tab === 'actions')
-    return back + actionView(it.key, running() ? rec('actions', it.key, task) : '');
+    return back + actionView(it.key, running() ? rec('actions', it.key, task) : '', task?.id || getA().select);
   // Audit-only lookups remain separate from the expert action editor.
   return back + functionDescription(it.key);
 }

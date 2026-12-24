@@ -541,7 +541,7 @@ function graphDef(arg) {
     g = ag();
   const v = g[{ fn: 'functions', action: 'actions' }[t]]?.[key];
   if (!v) return;
-  if (t === 'action') return modal('动作说明', actionView(key));
+  if (t === 'action') return modal('动作说明', actionView(key, '', U.gSelected));
   modal(palette[t][3], functionDescription(key));
 }
 function edgeDetail(ix) {

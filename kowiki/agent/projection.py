@@ -20,7 +20,7 @@ def _split_bindings(s, decisions):
     for owner, module in s["modules"].items():
         for section, fields in (
             ("functions", ("reads",)),
-            ("actions", ("edits", "uses", "creates")),
+            ("actions", ("reads", "result_fields", "edits", "uses", "creates")),
         ):
             for item in module.get(section, []):
                 refs = {}

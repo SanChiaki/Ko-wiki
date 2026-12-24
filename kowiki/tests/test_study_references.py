@@ -89,6 +89,7 @@ class StudyReferences(unittest.TestCase):
             prompt = json.loads(paths[0].read_text())["prompt"]
             if tag == "decisions":
                 self.assertIn("动作说明写给业务专家", prompt)
+                self.assertIn("result_fields", prompt)
             else:
                 self.assertNotIn("动作说明写给业务专家", prompt)
                 self.assertNotIn("应关注归还方式", prompt)
@@ -98,6 +99,18 @@ class StudyReferences(unittest.TestCase):
                 Session(folder)
 
     def test_older_studies_replay_the_original_action_instruction(self):
+        folder = self.root / "semantic-v1"
+        start(folder, "租约复查", [self.book], [self.out])
+        path = folder / "intake.json"
+        manifest = json.loads(path.read_text())
+        manifest["actionStyle"] = "semantic-v1"
+        path.write_text(json.dumps(manifest))
+        old = Session(folder, invoke=Fake())
+        pipeline.advance(old)
+        old.verified_turn("decisions")
+        self.assertTrue(any("动作说明写给业务专家" in p for p in old.invoke.prompts))
+        self.assertFalse(any("result_fields" in p for p in old.invoke.prompts))
+
         folder = self.root / "earlier"
         start(folder, "租约复查", [self.book], [self.out])
         path = folder / "intake.json"

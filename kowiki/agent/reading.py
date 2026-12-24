@@ -33,7 +33,7 @@ def field_labels(rows):
     """Resolve only explicit property names with one unambiguous display label."""
     candidates = defaultdict(set)
     for key, row in rows:
-        props = row.get("properties", {})
+        props = row.get("properties", row.get("results", {}))
         pairs = (
             props.items() if isinstance(props, dict) else ((p["key"], p) for p in props)
         )
@@ -109,13 +109,86 @@ def action_text(row, labels=None):
     }
 
 
+def _paths(subjects, refs, *, objects=False):
+    """Translate declared, fully qualified paths. Never join on a display name."""
+    paths = []
+    for ref in dict.fromkeys(refs):
+        owner, _, field = (ref, "", "") if objects else ref.rpartition(".")
+        obj = subjects.get(owner, {})
+        name = prose(obj.get("label"))
+        if not name:
+            continue
+        props = obj.get("fields") or obj.get("properties", obj.get("results", {}))
+        if field and field not in props:
+            continue
+        spec = props.get(field, {})
+        if isinstance(spec, str):
+            spec = {"label": spec}
+        label = prose(spec.get("label") or (field if re.search(r"[\u3400-\u9fff]", field) else ""))
+        if field and not label:
+            continue
+        paths.append({
+            "object": name,
+            "property": label,
+            "unit": prose(spec.get("unit")),
+            "result": "results" in obj,
+        })
+    return paths
+
+
+def _action(row, subjects, functions, labels):
+    view = action_text(row, labels)
+    checks = [functions.get(k, {}) for k in row.get("criteria", [])]
+    # A check guards this action only if the action references it directly.
+    checks = [c for c in checks if c.get("kind") == "check"]
+    refs = list(row.get("reads", []))
+    for check in checks:
+        refs.extend(check.get("reads", []))
+    owners = {p.rpartition(".")[0] for p in refs}
+    uses = [k for k in row.get("uses", []) if k not in owners]
+    view.update(
+        checks=_lines([c.get("statement") for c in checks], labels),
+        reads=_paths(subjects, refs) + _paths(subjects, uses, objects=True),
+        # A field recorded in a deliverable grants no permission to edit a source.
+        results=_paths(subjects, row.get("result_fields", [])),
+        edits=_paths(subjects, row.get("edits", [])),
+        creates=_paths(subjects, row.get("creates", []), objects=True),
+        onlyOutputs=bool(row.get("only_outputs")),
+    )
+    return view
+
+
+def _context(row, subjects, functions, links, labels):
+    """Decision-wide evidence stays separate, even when there is just one action."""
+    sources = [functions.get(k, {}) if isinstance(k, str) else k for k in row.get("functions", [])]
+    refs = [v for fn in sources for v in fn.get("reads", [])]
+    for link in links:
+        refs.extend(f"{link['to']}.{name}" for name in link.get("fields", {}))
+    logic = _lines([fn.get("statement") for fn in sources if fn.get("kind") == "logic"], labels)
+    return {
+        "reads": _paths(subjects, refs),
+        "inputs": _paths(subjects, [e["to"] for e in links] + row.get("inputs", []), objects=True),
+        "logic": logic or _lines(row.get("description") or row.get("goal"), labels),
+    }
+
+
 def reading(graph, agent):
-    decisions = agent.get("decisions", {})
-    labels = field_labels({**graph.get("objects", {}), **decisions}.items())
+    decisions = agent.get("decisions", graph.get("decisions", {}))
+    subjects = {**graph.get("objects", {}), **decisions}
+    functions = graph.get("functions", {})
+    labels = field_labels(subjects.items())
+    inputs = defaultdict(list)
+    for link in (*graph.get("links", {}).values(), *agent.get("dependencies", {}).values()):
+        if link.get("role") == "input":
+            inputs[link["from"]].append(link)
     return {
         "actions": {
-            key: action_text(row, labels)
+            key: _action(row, subjects, functions, labels)
             for key, row in graph.get("actions", {}).items()
+        },
+        "actionContext": {
+            key: _context(row, subjects, functions, inputs[key], labels)
+            for key, row in subjects.items() if row.get("actions")
         },
         "decisions": {
             key: prose(row.get("description") or row.get("goal"), labels)

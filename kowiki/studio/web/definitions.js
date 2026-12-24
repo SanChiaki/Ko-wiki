@@ -153,7 +153,9 @@ export function implementation(tab, key) {
     ...(def.uses || []),
     ...checks.flatMap((c) => c.reads || []),
   ]);
-  const changed = distinct([...(def.edits || []), ...(def.creates || []), def.returns]);
+  const changed = distinct([
+    ...(def.edits || []), ...(def.creates || []), ...(def.result_fields || []), def.returns,
+  ]);
   const resolve = (path) => objectForPath(path, key);
   const outputs = (def.outputs || []).filter((v) => typeof v === 'string');
   return {
