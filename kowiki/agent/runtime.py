@@ -224,8 +224,28 @@ class Run:
         self.job["inputNames"] = {k: d["name"] for k, d in self.files.docs.items()}
 
     def _index(self):
-        return {
-            k: {
+        # Each model invocation starts without the earlier conversation.
+        # Preserve lookup keys for the whole ledger when detailed rows age out.
+        facts = self.ledger.facts
+        compact = len(facts) - 250
+        result = {}
+        for pos, (k, r) in enumerate(facts.items()):
+            if pos < compact:
+                value = r.get("value")
+                row = {"label": r["label"][:40]}
+                if isinstance(value, (float, int)) or (isinstance(value, str) and len(value) <= 48):
+                    row["value"] = str(value)
+                    if r.get("unit"):
+                        row["unit"] = r["unit"]
+                else:
+                    row["inspect"] = True
+                if r.get("pending"):
+                    row["pending"] = True
+                if r.get("object"):
+                    row["decision"] = r["object"]
+                result[k] = row
+                continue
+            result[k] = {
                 "label": r["label"],
                 "value": str(r.get("value"))[:220],
                 "unit": r.get("unit", ""),
@@ -233,8 +253,7 @@ class Run:
                 "decision": r.get("object"),
                 **({"formula": r["formula"]} if r.get("formula") else {}),
             }
-            for k, r in list(self.ledger.facts.items())[-250:]
-        }
+        return result
 
     def _inspect(self, msg):
         if "focus" in msg and "page" not in msg and "record" not in msg:
@@ -431,6 +450,11 @@ class Run:
             "events": events,
             "turnsLeft": self.max_turns - len(self.steps),
         }
+        if len(self.ledger.facts) > 250:
+            context["recordGuide"] = (
+                "较早记录保留简明索引。inspect 为 true 表示值未展开，按需用 inspect 加 record 回看。"
+                "可直接引用已登记的 id，无需重复登记。"
+            )
         if not self.chat and self.steps:
             context["deliveryProgress"] = {
                 "records": len(self.ledger.facts),

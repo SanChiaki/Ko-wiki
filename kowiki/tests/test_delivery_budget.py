@@ -91,6 +91,36 @@ FINISH = {"tool": "finish", "message": "保留一条登记。日后归还情况�
 
 
 class DeliveryBudget(TestCase):
+    def test_earlier_evidence_stays_discoverable_after_many_batches_and_in_followup(self):
+        spec = example()
+        r = run(spec)
+        statement = "先核对归还凭证，未核实时不能据此扣款。" * 4
+        records = [
+            {**RECORD["items"][0], "unit": "件"},
+            {
+                "id": "old", "label": "归还凭证", "state": "pending",
+                "statement": statement, "why": "尚未收到凭证。", "refs": ["n"],
+            },
+        ]
+        self.assertTrue(r.accept({"tool": "record", "items": records})["ok"])
+        for batch in range(4):
+            items = [{"id": f"k{batch}_{i}", "cell": "T1!B2"} for i in range(64)]
+            self.assertTrue(r.accept({"tool": "record", "items": items})["ok"])
+        for _ in range(10):
+            self.assertTrue(r.accept({"tool": "inspect", "record": "k3_0"})["ok"])
+        ctx = r.context()
+        self.assertEqual(set(ctx["records"]), set(r.ledger.facts))
+        self.assertEqual(ctx["records"]["n"], {"label": "数量", "value": "5", "unit": "件"})
+        self.assertTrue(ctx["records"]["old"]["pending"])
+        self.assertTrue(ctx["records"]["old"]["inspect"])
+        self.assertNotIn("value", ctx["records"]["old"])
+        self.assertTrue(r.accept(DRAFT)["ok"])
+        self.assertTrue(r.accept(FINISH)["ok"])
+        chat = run(spec, current=r.finish()["project"], question="回看首批证据")
+        self.assertEqual(set(chat.context()["records"]), set(r.ledger.facts))
+        detail = chat.accept({"tool": "inspect", "record": "old"})
+        self.assertEqual(detail["result"]["old"]["value"], statement)
+
     def test_long_delivery_keeps_outline_without_replacing_an_explicit_budget(self):
         bundle = example()
         self.assertEqual(run(bundle).context()["turnsLeft"], 48)
