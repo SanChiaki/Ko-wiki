@@ -33,7 +33,13 @@ try:
         return reply
     fx.task=pause_first_delivery
     dev=account(x.store,'建模人','developer',[fx.history.TEAM])
-    http=server.Server(x.store)
+    from kowiki.tests.test_page_vision import export, flash
+    from kowiki.quality import visual
+    from kowiki.agent import dsh
+    text_turn=dsh.run
+    dsh.run=lambda prompt,**kw: (flash if "images" in kw else text_turn)(prompt, **kw)
+    visual._renderers=lambda: iter([("合成渲染",export)])
+    http=server.Server(x.store,render_local=True)
     threading.Thread(target=http.serve_forever,daemon=True).start()
     print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id'],fx.history.fixture.HISTORY]))
     if sys.stdin.readline().strip()=="resume":
@@ -318,6 +324,20 @@ async function authorFromBlank(table, history) {
   assert.match(await example.innerText(),/实际输入[\s\S]*本次判断逻辑[\s\S]*本次输出/);
   await example.locator('[data-xr-page]').first().click();
   await execution.locator('.xr-pair-detail').waitFor();
+  const vision = execution.locator('[data-vision]');
+  assert.equal(await vision.isDisabled(), true);
+  assert.match(await vision.innerText(), /dsh Flash.*生成图片并判读/);
+  await execution.locator('[data-render-pages]').click();
+  await execution.locator('img[data-frame=actual][src]').waitFor();
+  assert.match(await execution.innerText(), /页面图 · 合成渲染/);
+  assert.match(await execution.innerText(), /0 张试做页已读/);
+  assert.equal(await vision.isDisabled(), true);
+  await execution.locator('[data-send-pages]').check();
+  await vision.click();
+  await execution.locator('.xr-verdict').filter({hasText:'合成图 · 已检查文字和图形'}).waitFor();
+  assert.match(await execution.innerText(), /1 张试做页已读/);
+  assert.equal(await vision.count(), 0);
+  await shot('page-vision');
   await execution.locator('[data-show-key]').first().click();
   await execution.locator('.xr-case').first().waitFor();
   await shot('review-execution');

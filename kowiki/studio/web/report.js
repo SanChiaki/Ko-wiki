@@ -551,7 +551,7 @@ function setupRun() {
  )}
  ${label('通过线（两轨分别适用）', `<input type="number" name="threshold" min="1" max="100" step="0.1" value="${r()?.threshold ?? U.s.scoringPolicy?.threshold ?? ''}" required>`)}</div>
  ${U.info.canRender ? `<label class="check"><input type="checkbox" name="render" id="render-local" ${U.submission ? 'disabled' : 'checked'}>使用本机渲染当前工作稿（已有页面图会复用）</label>` : ''}
- ${U.info.canVision ? '<label class="check"><input type="checkbox" name="multimodal">调用本机视觉模型对照实际页面（需先登记参考稿渲染图）</label>' : ''}
+ ${U.s.vision?.enabled ? `<label class="check"><input type="checkbox" name="multimodal">${U.s.vision.remote ? '允许将参考稿与受测稿的页图发送给 dsh Flash 判读' : '使用本机 MLX 判读实际页面'}（需先登记参考稿渲染图）</label>` : ''}
  ${tip('外部 PPTX 直接核对文稿结构。已登记两侧页面图时，自动增加渲染相似度。外部文件不会由网页服务启动 Office 打开。')}
  <div class="actions end">${btn('close', '取消')}${submit('开始评测')}</div><div id="run-feedback" role="status" hidden>正在解析文稿、核对依据并回放用例…</div></form>`
   );
@@ -776,6 +776,7 @@ form({
         threshold: +f.threshold,
         render: f.render === 'on',
         multimodal: f.multimodal === 'on',
+        allowDsh: f.multimodal === 'on' && U.s.vision?.remote,
       });
       U.report = result;
       U.previous = null;

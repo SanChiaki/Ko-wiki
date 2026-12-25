@@ -226,6 +226,36 @@ class OfflineQuality(unittest.TestCase):
         self.assertIn("回归", report["referenceCaution"])
         self.assertNotEqual(report["state"], "pass")
 
+    def test_vision_requires_dsh_consent_and_keeps_image_order(self):
+        from PIL import Image
+
+        from kowiki.agent import dsh
+        from kowiki.registry import digest
+        from kowiki.tests.test_page_vision import flash
+
+        self.run_agent()
+        gold = self.root / "reference.pptx"
+        gold.write_bytes(fixture.reference())
+        args = ["run", *self.options, "--dir", str(self.dest), "--gold", str(gold), "--multimodal"]
+        images = []
+        for name, color in [("gold", "yellow"), ("actual", "blue")]:
+            folder = self.root / name
+            folder.mkdir()
+            Image.new("RGB", (320, 180), color).save(folder / "1.png")
+            images.append(digest((folder / "1.png").read_bytes()))
+            args.extend(["--" + name + "-images", str(folder)])
+        with patch.dict(os.environ, KOWIKI_VISION_PROVIDER="dsh"), patch.object(dsh, "run", side_effect=flash) as run:
+            with self.assertRaisesRegex(ValueError, "发送"):
+                cli.execute(cli.arguments().parse_args(args))
+            run.assert_not_called()
+            cli.execute(cli.arguments().parse_args([*args, "--allow-dsh"]))
+            run.assert_called_once()
+        report = json.loads(self.out.read_bytes())
+        result = report["delivery"]["pages"][0]["multimodal"]
+        self.assertEqual(result["receipts"][0]["image_sha256"], images)
+        self.assertEqual(result["verdict"], "different")
+        self.assertFalse(report["businessAccepted"])
+
     def test_actual_bytes_and_coverage(self):
         self.run_agent()
         baseline = len(self.x.runner.prompts)

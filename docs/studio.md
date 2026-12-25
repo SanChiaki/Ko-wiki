@@ -9,7 +9,7 @@ python3 -m pip install -r kowiki/requirements.txt
 python3 -m kowiki studio serve --dir "$HOME/ko-studio-demo" --demo
 ```
 
-打开 [本机工作台](http://127.0.0.1:8765/)。底座演示盘点复核。需要对比实际渲染时，在已安装 LibreOffice 和 Poppler 的主机上加 `--render-local`，确保 `soffice`、`pdftoppm` 在 PATH 内。演示项目仅在首次启动时创建，重启相同目录会保留已有修订。不要在演示目录使用内部资料。
+打开 [本机工作台](http://127.0.0.1:8765/)。底座演示盘点复核。需要对比实际渲染时，在启动命令中加 `--render-local`。Windows 可直接使用桌面版 PowerPoint 或 WPS 演示，也可在 PATH 中提供 `soffice` 和 `pdftoppm`。试做稿可按需交给 [dsh Flash 判读页面](studio-assessment.md#多模态判读)。演示项目仅在首次启动时创建，重启相同目录会保留已有修订。不要在演示目录使用内部资料。
 
 站点方案等应用通过[四个扩展接口](extensions.md)在独立仓库注册。使用对应企业入口启动，按业务选择 `--type`。旧应用的工作区必须由兼容的宿主提供服务。
 

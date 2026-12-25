@@ -6,10 +6,10 @@ averaged away. Unmatched pages, inconclusive readings and failures stay visible.
 
 from __future__ import annotations
 
-from collections import Counter
-from io import BytesIO
 import json
 import re
+from collections import Counter
+from io import BytesIO
 
 from PIL import Image, ImageChops
 
@@ -232,6 +232,9 @@ def execute(store, pid, rows, *, observer=None, factory=vision_model.reader, mod
             require(digest(rb) == b and (not a or digest(ra) == a), "渲染图与版本不符")
             review = judge(reader, ra, rb)
             record = {**review, "schema": SCHEMA, "model": identity, "gold": a, "actual": b}
+            if getattr(reader, "receipts", None):
+                record["receipts"] = list(reader.receipts)
+                reader.receipts.clear()
             write_once(_location(store, pid, row, identity), json.dumps(record, ensure_ascii=False))
             if observer:
                 observer(row, record)

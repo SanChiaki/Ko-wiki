@@ -178,32 +178,47 @@ python3 -m kowiki studio render --dir "$W" --id design --ref current --trusted-l
 
 ### 多模态判读
 
-本机适配器使用 Apple Silicon 上独立的 MLX 环境。已验证的组合为 Python 3.12、`mlx-vlm==0.8.6` 和本地 Qwen3-VL-4B-Instruct 4-bit 权重。运行时离线加载。运维人员在启动服务或独立核查前指定经过审核的解释器、模型目录和名称。网页不能更改这些参数。
+**Windows 试做稿**。如果服务已使用 dsh，保留原有的工作区、团队授权和启动参数，增加 `--render-local` 后重启即可。例如在 PowerShell 中启动一个已授权团队的工作区，先把示例团队和目录换成实际值。
 
-```sh
-export KOWIKI_VISION_PYTHON=/absolute/path/vision/bin/python
-export KOWIKI_VISION_MODEL=/absolute/path/local-visual-model
-export KOWIKI_VISION_NAME=Qwen3-VL-4B-Instruct-4bit
+```powershell
+$env:KOWIKI_MODEL_PROVIDER = "dsh"
+$env:KOWIKI_BUILDER_MODEL_TEAMS = "team-example"
+python -m kowiki studio serve --dir "D:\KoWork" --render-local
 ```
 
-独立运行时，在生成结束并冻结文稿之后执行。两个目录各放相应 PPT 的逐页图片，末尾编号从 1 开始。试做版定义按需增加 `--trial`。
+1. 在运行 Studio 的 Windows 桌面账号下完成 Office PowerPoint 或 WPS 演示的安装、激活和首次启动。服务通过 Windows PowerShell 调用已注册的 COM 组件，优先 PowerPoint，再尝试 WPS 演示。直接导出 PNG，无需另装 Python COM 库或 PDF 转图工具。两者都不可用时仍可使用 PATH 中的 `soffice` 和 `pdftoppm`。非 Windows 主机沿用 LibreOffice 和 Poppler。
+2. 打开「评测 → 页面评测」。选择「仅生成页面图」可先本机检查页面，不调用模型。网页只会打开核验过生成回执的试做稿副本或服务内部工作稿。已登记的页面图会复用。若 COM 不可用，检查服务是否使用交互式桌面账号以及演示软件是否注册了自动化组件，也可以离线导入图片。
+3. 允许发送评测页图后，点击「dsh Flash · 生成图片并判读」或「dsh Flash · 运行视觉评测」。未登记参考稿时，每页独立检查主题、图表、文字大小、越界和遮挡，不计算还原度。有参考稿时，先登记原件页图，可选择「比对这两页」。查看已有记录不会触发渲染或模型请求。
+4. 团队试做沿用 `KOWIKI_BUILDER_MODEL_TEAMS` 授权。项目双轨评测沿用该项目或版本的 dsh 权限，另需勾选允许发送两侧页图。请先确认试做稿及参考稿的发送范围和 Harness 会话留存要求。页面评测使用独立会话，参考图不会送入出稿会话。
+
+`KOWIKI_MODEL_PROVIDER=dsh` 时优先使用 dsh Flash。已用 DeepSeek Harness `0.3.0-rc.5` 验证。评测器通过临时加载的[图片附件适配器](../kowiki/agent/dsh-images.mjs)发送整页或裁剪图，校验附件顺序和回执。传送内容不含 PPTX 文件、工作区路径或项目输入表。模型没有文件工具和命令权限。模型不支持图片、未能加载附件或没有返回有效回执时，本次判读不写入成功记录。检查服务账号的 `dsh --version`、Flash 访问权限和网络后重试，已完成的页会按图片摘要和模型配置复用。
+
+**独立对照**。在生成结束并冻结文稿之后执行。两个目录各放相应 PPT 的逐页图片，末尾编号从 1 开始。试做版定义按需增加 `--trial`。使用 dsh 判读时需显式授权 `--allow-dsh`。
 
 ```sh
+export KOWIKI_MODEL_PROVIDER=dsh
 python3 -m kowiki quality run --agent agent.json --pin "$PIN" --dir result \
   --gold reference.pptx --gold-images "$GOLD_IMAGES" --actual-images "$ACTUAL_IMAGES" \
-  --multimodal --out comparison.json
+  --multimodal --allow-dsh --out comparison.json
 ```
 
-工作台试做时，工作区管理员先为已登记的历史原稿离线导入图片，核对文件与图片逐页对应。命令用文件摘要确认原稿属于此 Agent。相同内容的图片可以重复登记，其他图片不能覆盖已有记录。
+工作区管理员可为已登记的历史原稿或试做稿离线导入图片，核对文件与图片逐页对应。命令用文件摘要确认原稿属于此 Agent。相同的登记可以重复执行，其他图片不能覆盖已有记录。
 
 ```sh
 python3 -m kowiki quality attach-images --dir "$W" --id "$AGENT_ID" \
   --pptx reference.pptx --images "$GOLD_IMAGES"
 ```
 
-重启时加 `--render-local` 并确保 LibreOffice、Poppler 和所需字体可用，允许网页按需渲染 Agent 自己的已核验成品。关闭本机渲染时，也可以用相同的登记命令提供试做稿及其逐页图片。在「页面评测」点击「运行本地视觉评测」，或选择一对页后点击「比对这两页」。查看记录不会自动启动推理。
+**可选离线判读**。如须全程离线，可在 Apple Silicon 上明确选择 MLX。已验证的组合为 Python 3.12、`mlx-vlm==0.8.6` 和本地 Qwen3-VL-4B-Instruct 4-bit 权重。未启用 dsh 时，旧版 MLX 配置仍可使用。切换模型不会混用两者的判读结果。
 
-真实图片和模型记录留在各自工作区。判读依据包括整页对读、局部差异区放大后分别读取、同版面文字位置与无文字图形核查。局部差异可能改变整页判断。版面变化过大时局部自动核对的范围有限。服务按页面图摘要、模型标识和判读版本复用已完成结果。无模型、缺图片或响应不完整时显示未测、错误或需复核，不能据此计为通过。没有对应页时允许观察单页，无法由单页得出还原度。
+```sh
+export KOWIKI_VISION_PROVIDER=mlx
+export KOWIKI_VISION_PYTHON=/absolute/path/vision/bin/python
+export KOWIKI_VISION_MODEL=/absolute/path/local-visual-model
+export KOWIKI_VISION_NAME=Qwen3-VL-4B-Instruct-4bit
+```
+
+判读依据包括整页对读、局部差异区放大后分别读取、同版面文字位置与无文字图形核查。局部差异可能改变整页判断。版面变化过大时局部自动核对的范围有限。无模型、缺图片或响应不完整时显示未测、错误或需复核，不能据此计为通过。
 
 ## 第二轨　本体能力
 

@@ -38,6 +38,8 @@
 .xr .xr-controls>span:last-child{margin-left:auto;color:var(--xr-muted)}
 .xr select,.xr input,.xr .xr-search button,.xr .xr-pager button {width:auto;max-width:100%;min-height:36px;font:inherit;padding:6px 11px;border:1px solid #d4dfec;border-radius:8px;background:white;color:var(--xr-ink)}
 .xr input[type=search]{min-width:235px}
+.xr .xr-consent{display:flex;align-items:center;gap:6px;color:var(--xr-muted);font-size:13px}
+.xr .xr-consent input{min-height:0;margin:0}
 .xr .xr-controls select{max-width:32%}
 .xr .xr-manual{margin:0 0 10px}
 .xr .xr-manual select{max-width:min(66%,560px);text-overflow:ellipsis}
