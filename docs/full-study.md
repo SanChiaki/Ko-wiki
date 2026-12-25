@@ -4,13 +4,69 @@
 
 在有终端权限的会话中打开含 `.agents/skills/kowiki-learn/SKILL.md` 和 `kowiki/` 的源码仓根目录。dsh 按最近的 Git 仓库查找技能，打开外层工作区时不会递归加载子仓库的技能。使用已登录的 dsh 及安装了仓库依赖的 Python。无需启动 Studio。
 
-> /kowiki-learn 学习「资料」文件夹。目标是逐笔核对租借与归还记录，输出缺口和待核事项。我同意把这批合成资料的文字和图片发送给 dsh。
+> /kowiki-learn 学习「资料」文件夹。我同意把这批合成资料的全部文字和图片（含局部放大）发给 dsh Flash。
 
-同一历史项目的原始输入放 `资料/历史输入/`，对应成品放 `资料/历史交付/`，手册、规范等放可选的 `资料/通用参考/`。各目录可有子目录。单独保管验收对照。角色明确时也可直接点名输入、交付和参考路径。只有参考资料时要先补足配对。
+单个文件、手册目录、书籍、扫描件和混合资料都可以直接登记。先将独立验收件移出目录。文件名、扩展名、目录结构和用户的目标都不能单独证明一份文档是历史成品。以下流程适用于 dsh 中的统一 Skill，工作台和旧项目的显式配对入口仍可用。
+
+| 实际内容和约束 | 自动判断与结果 |
+| --- | --- |
+| 只有教材、规范、案例说明或无配对的成品 | `knowledge`，写来源页、主题页和总览，保留出处和疑点 |
+| 可交叉核对的同一项目原始输入、实际成品，可另有手册 | `ability`，先整理知识再继续试做、原件对照和归纳，缺少明示目标时从成品中推断 |
+| 同类交付分散在多个项目，每个项目的输入和成品都有明确的对应标识 | 按原文标识分开核对，每组都通过且目标一致才学共同能力。查询按项目隔离 |
+| 输入和成品只在不同项目间凑得齐、对象不符或一个文件混入两种角色 | 保留知识，说明配对缺口。请按实际项目分开，不跨项目拼接 |
+| 明确要求只建库 | `--mode knowledge`，即使材料齐全也不试做 |
+| 明确要求学会交付、材料却不足 | 指定 `--goal` 或 `--mode ability`，只创建有依据的知识，状态 `needs_examples` 提示缺口 |
+
+资料角色先由 dsh 逐块判断，输入不含文件名或用户诉求。引擎核对每块引文和主题引用。发现输入与成品后，再把双方依据和诉求交给 dsh 检查项目、对象、时间范围、可重做性和目标。同一项目的大批候选分窗口核对，窗口间保留共同的输入和成品。多个项目需要能在原文核实的项目代号或完整名称，每份候选原件只能归属一个项目。各自复核后，再核对是否能复用同一交付目标。`route.cases` 是对应关系，盲试只接收输入一侧的匿名分组。任一组不能确认时保留为知识。对模型判断存疑可查看完整 `status` 的 `route.evidence` 和 `route.checks`。图像观察是待核推断。全量送读的覆盖报告和知识归纳的正确性应分别核对。
 
 技能先登记并核对数量。尚未明确授权的批次应停在登记阶段，确认图文发送范围后继续。已授权则按默认图文流程运行，获准的非空内容全量送读，并发上限默认 4。首次只授权文字就不发送图像。模型调用会消耗额度。外层会话可读技能和执行命令，内层学习请求关闭 shell、文件和技能工具，用独立临时目录保存 dsh 运行状态，登录仍由 dsh 自己管理。
 
 学习目录默认放 `.kowiki-study/项目名`，已加入本仓的 Git 忽略列表。可以指定其他受控位置。用 `/kowiki-learn 只查看 .kowiki-study/项目名 的进度` 检查覆盖、图像疑点和访谈待办。恢复同一批次时指明原学习目录。目录不会自动同步改动过的原件。答复由人提供并记录来源，技能不代答、审批或发布。
+
+## 从通读到独立试做
+
+使用安装了项目依赖的 Python。模型调用只通过 dsh。以下示例中的目录都可替换，`init` 只登记。请在获准发送本批图文后执行 `learn`。
+
+```sh
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo init --materials ./资料 --summary
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo learn --allow-dsh --allow-images --summary
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo status --summary
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo notes --ref doc1@1
+python3 -m kowiki wiki --root .kowiki-study/demo/knowledge search "盘点"
+```
+
+- 可重复 `--materials`，可加 `--goal '核对每笔借还，标出待核项'`。只通读和判断时在首次 `learn` 加 `--once`，下一次单步才建库，之后每次推进一个能力阶段。继续原批次时沿用首次授权，运行同一条 `learn`，不要重复 `init`。在原学习目录用 `answer` 答复待访谈项，用 `export` 导出试做定义。
+- 学习目录保存受控的原件快照、核图记录、分块引文与 `route.json`。默认 Wiki 在本批次的 `knowledge/` 内，`wiki/overview.md` 是阅读入口。`derived/learning.json` 将资料编号、原件摘要、角色与来源页及主题页相连。页面在临时目录中编排，通过校验、推理、索引后整体写入。看见 `complete_with_gaps` 时检查未读文件和图像。
+- 下一批需要续写指定库时，在**新目录**初始化时附加 `--base-wiki .kowiki-study/demo/knowledge`。这会复制选定库的原件、页面、规约和日志到受控快照，按内容摘要去重，在同类型同名的自动主题后补充新依据。旧库不变。旧库只供本轮续写，模型只会读取本次明确登记的材料。要复用以前的说明，可对每篇获准页面加一个 `--wiki-ref 页面ID`，或把获准的 Markdown 页面单独加入 `--materials`，同时核对来源版本。不会自动遍历个人库或向其他项目共享。
+- `ability/` 存放独立能力学习项目。前面读过的资料改按核实后的角色使用，同一批文字和图片不再整体送读。盲试只可见本次输入，历史交付、手册、Wiki 综述和评测答案不进入盲试。后续核对和归纳可回查授权原件。完整 `status` 的 `knowledgeTrace` 按决策列出直接引用的原件位置和对应来源页，关联主题只供进一步阅读。
+- `kowiki-ingest` 保留为旧兼容入口，默认走知识学习。只有明确要求维护已有全局库时才按原 Wiki 规约办理。
+
+### 复用旧 Wiki，检查版本变化
+
+> /kowiki-learn 学习「新案例」，基于「前一轮」的 Wiki 快照续写。只允许复用里面 ID 为 stock-count 的旧页，旧页只用作参考。本次允许将新案例图文和这一页提交给 dsh Flash。
+
+```sh
+python3 -m kowiki.agent.authoring --dir .kowiki-study/next init --materials ./新案例 \
+  --base-wiki ./前一轮 --wiki-ref stock-count --summary
+python3 -m kowiki.agent.authoring --dir .kowiki-study/next learn --allow-dsh --allow-images --summary
+python3 -m kowiki.agent.authoring --dir .kowiki-study/next impact
+python3 -m kowiki.agent.authoring --dir .kowiki-study/next impact --wiki ./待对照的知识库
+```
+
+换成实际知识库目录和页面 ID。只复制旧库不会把整库交给模型。`--wiki-ref` 锁定指定 Markdown 版本，不自动发送引用的其他页面或原始附件。即使该页引用了完整历史结论，也不能补齐缺少的交付案例。引用处可回查冻结的 `base-wiki/`。普通 Markdown 按正文判断，带 Ko-wiki 页面标识、类型和领域或关系的旧文只作参考。
+
+`impact` 在指定的学习目录内反查候选。直接引文列在 `direct`，按决策依赖受影响的项列在 `downstream`。对比库只读，按页面 ID 和字节摘要报告变动、缺失或旧记录缺版本的情况。普通原件另保留文件摘要，对比的是对应来源页。检查 `review` 中的判断是否需要用新材料重新验证。页面变化本身无法说明原规则错误。这里不跨目录扫描其他 Agent，不修改原库、候选、版本锁或运行结果。
+
+### 导出与交付
+
+在归纳完成并处理访谈后，可另存一份符合[独立 Agent](portable-agent.md)目录约定的试做包。明确要在访谈完成前试评时，先完成原件对照与修订，然后加 `--preview`。只有 Wiki 的批次无法导出交付能力。
+
+```sh
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo export --id stock --name 盘点助手 --out-dir ./试做包
+python3 -m kowiki.agent inspect --agent ./试做包/agent.json
+```
+
+`--out-dir` 生成 `agent.json`、`AGENTS.md`、`manifest.json` 和精简运行时，与同一定义的 ZIP 包清单一致。也可用 `--out ./agent.json` 仅保存定义。两种方式均不发布。核对试做版本摘要，使用新项目的输入[出稿、核验与独立对照](skill-handoff.md)。不要将整个学习目录、原始资料或独立答案交给出稿模型。作业记录由执行时产生。
 
 ## 在工作台使用
 
@@ -21,7 +77,7 @@
 
 工作台一个构建最多同时登记 500 份资料，单文件上限 24 MiB。请给输入、历史交付、参考和独立验收留出总量。多次上传不改变总量限制。批量学习会增加模型请求量，先用同类文件确认图像质量与团队额度。
 
-## 独立运行
+## 已标注角色的兼容入口
 
 使用已安装 `kowiki/requirements.txt` 的源码环境和获准的 dsh Flash。独立命令登记一个历史项目，工作台可登记多个。初始化时学习目录应为空或尚未创建，且放在资料目录之外。
 

@@ -5,7 +5,9 @@ description: 给 Ko-wiki 知识库做体检：校验、查孤立页面和缺出�
 
 # Ko-wiki 体检
 
-这个 skill 不含规则，只负责把你带到规则那里。
+如果用户指定了新版学习目录，先看 `docs/full-study.md`，仅在该批次 `knowledge/` 范围内执行 `python3 -m kowiki wiki --root "<学习目录>/knowledge" validate`。核对索引、推断、矛盾、待印证与未读的内容。用 `python3 -m kowiki.agent.authoring --dir "<学习目录>" impact` 反查直接引用和下游决策。对比获准的新快照时加 `--wiki "<对比库>"`，变化项须复核。未经授权不改页，不切换到个人库。
+
+明确要求操作原有全局知识库时，按以下步骤执行。
 
 1. 读 `kowiki/wiki/AGENTS.md`。
 2. 运行 `python3 -m kowiki wiki where` 找到知识库目录。找不到就问人，不要猜。

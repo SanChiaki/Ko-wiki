@@ -263,7 +263,8 @@ def public(data):
 
 
 def prepare(session, *, authorized):
-    reader = Study(session.path / "vision", session.goal, authorized=authorized, invoke=session.invoke)
+    purpose = "核对图示原意及其限制，材料角色待定" if session.manifest.get("collection") else session.goal
+    reader = Study(session.path / "vision", purpose, authorized=authorized, invoke=session.invoke)
 
     def jobs():
         for info in session.manifest["files"]:
@@ -340,6 +341,14 @@ def verify(sources, item, data):
     )
     intake = load(sources.folder.parent / "intake.json")
     held = sorted(k.partition("/")[2] for k in intake.get("hold", []) if k.startswith(ref + "/"))
+    original_role = row["role"]
+    if "originalVision" in intake:
+        # Automatic intake reads an unclassified file as a reference before pairing. Never
+        # rewrite the model event or verify it against a role it did not actually receive.
+        require(intake.get("batch") and not held, "缺少原始学习范围")
+        prior = restore(root.parent, intake["originalVision"])
+        require({**row, "role": "reference"} in prior["rows"], "分流前后的图像观察不符")
+        original_role = "reference"
     for i, key in enumerate(row["calls"]):
         event = load(_file(root, key, ".json"))
         pages = [image(root, row["image"])]
@@ -349,7 +358,7 @@ def verify(sources, item, data):
         require(
             scope["ref"] == ref
             and scope["sha"] == row["file"]
-            and scope["role"] == row["role"]
+            and scope["role"] == original_role
             and scope["where"] == row["where"]
             and scope["source"] == row["source"]
             and scope["held"] == held

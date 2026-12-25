@@ -46,7 +46,8 @@ PPT 出件后，按实际文件写 reference。location 可用“第1页/本页�
 """
 
 
-def portable(bundle):
+def entries(bundle):
+    """Single allowlist and manifest for directory exports and portable ZIPs."""
     definition.verify(bundle, allow_trial=True)
     root = Path(__file__).resolve().parents[1]
     trial = bundle["status"] != "released"
@@ -122,6 +123,11 @@ delivery.*、evaluation.json、run.json 和 scene.json 是受控的项目材料�
     content["README.md"] = guide.encode()
     manifest["files"] = {name: digest(data) for name, data in content.items()}
     content["manifest.json"] = definition.encode(manifest).encode()
+    return content
+
+
+def portable(bundle):
+    content = entries(bundle)
     out = BytesIO()
     with ZipFile(out, "w") as z:
         for name, data in sorted(content.items()):

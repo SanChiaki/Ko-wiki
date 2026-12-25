@@ -168,6 +168,10 @@ def _read(s, job):
     }
     if headers := _headers(s, ref, rows):
         payload["headers"] = headers
+    if s.manifest.get("collection"):
+        from . import selection
+
+        return selection.block(s, tag, payload, rows)
     raw = s.call(tag, READ, payload, check=lambda obj: _notes(obj, rows))
     return {"part": tag, "role": meta["role"], **_notes(raw, rows)}
 
@@ -364,7 +368,7 @@ def prepare(s):
     stream = jobs()
     pending = []
     total = 0
-    inline = len(s.manifest["files"]) <= 4
+    inline = not s.manifest.get("collection") and len(s.manifest["files"]) <= 4
     if inline:
         for job in stream:
             pending.append(job)
@@ -372,7 +376,7 @@ def prepare(s):
             if total > INLINE_BYTES:
                 inline = False
                 break
-    notes, merges, cautions, points = [], 0, [], {}
+    notes = []
     if inline:
         for entry in files:
             entry["blocks"] = int(bool(entry["blocks"]))
@@ -381,8 +385,22 @@ def prepare(s):
             lambda job: _read(s, job), chain(pending, stream), progress=lambda n: s.progress("reading", n)
         )
         require(len(notes) == sum(r["blocks"] for r in files), "资料尚未全部通读")
+    persist(s, files, notes, inline=inline)
+
+
+def persist(s, files, notes, *, inline=False):
+    """Keep unabridged notes for the Wiki. Reduce only after roles are known, separately by role."""
+    merges, cautions, points = 0, [], {}
+    if not inline:
         points = _retain(s.path, notes, files)
-        notes, merges, cautions = _summarize(s, notes, files)
+        if s.manifest.get("collection"):
+            by_ref = defaultdict(int)
+            for note in notes:
+                by_ref[note["ref"]] += sum(p["kind"] in CAUTIONS for p in note["evidence"])
+            for file in files:
+                file["cautions"] = by_ref[file["ref"]]
+        else:
+            notes, merges, cautions = _summarize(s, notes, files)
     body = {
         "version": VERSION,
         "scope": fingerprint(s.manifest),

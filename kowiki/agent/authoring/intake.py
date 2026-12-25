@@ -1,5 +1,6 @@
 """Resolve explicitly labelled learning folders without guessing roles or sampling files."""
 
+import re
 from pathlib import Path
 
 from ... import sources
@@ -69,3 +70,23 @@ def resolve(destination, folder, *, inputs, history, references, elements):
         result[role] = files
     require(result["input"] and result["history"], "同一项目的历史输入和历史交付各需至少一份文件")
     return result
+
+
+def materials(paths, destination):
+    """Expand the complete unlabelled batch. Do not silently skip possible evaluation material."""
+    destination = Path(destination).resolve()
+    selected, seen = [], set()
+    for root in paths:
+        _check_link(root)
+        for item in _expand(root, destination):
+            key = item.resolve()
+            require(key not in seen, f"资料路径重复，请核对登记范围：{item}")
+            seen.add(key)
+            for part in (root.name, *item.relative_to(root).parts):
+                require(not re.search(
+                    r"独立验收|独立对照|验收答案|标准答案|验收对照|(?:^|[._ -])(?:holdout|expected|ground[-_ ]?truth)(?:$|[._ -])",
+                    part, re.IGNORECASE,
+                ), f"请将独立验收资料另存，不得混入学习范围：{item}")
+            selected.append(item)
+    require(selected, "请至少登记一份可读取的学习资料")
+    return selected

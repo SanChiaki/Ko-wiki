@@ -61,6 +61,7 @@ def catalog(base, decisions):
     links = []
     actions = []
     functions = []
+    invalid_scope = []
 
     def link(a, b, label, role="relation"):
         require(a in object_ids | ds and b in object_ids | ds and a != b and text(label), f"关系端点无效 {a} {b}")
@@ -108,12 +109,15 @@ def catalog(base, decisions):
                     continue
                 paths = names(a[field], field)
                 owners = {"business." + k for k in allowed}
-                for path in paths:
-                    target = property_ref("business", path).rpartition(".")[0]
-                    require(target in owners, f"{name} 的 {field} 超出决策范围 {path}")
+                invalid = [path for path in paths if property_ref("business", path).rpartition(".")[0] not in owners]
+                if invalid:
+                    invalid_scope.append(f"{name} 的 {field} 超出决策范围 " + "、".join(invalid))
                 action[field] = list(dict.fromkeys(paths))
             actions.append(action)
             obj["actions"].append(name)
+    # Let dsh correct the whole proposal together. Never strip invalid paths or expand its scope.
+    require(not invalid_scope, "\n".join(invalid_scope) +
+            "\n请同时核对所有动作。reads 只取本决策的 inputs 与 depends，result_fields 只取 outputs 与本决策自身。")
     ontology = {
         "module": "business",
         "objects": objects,

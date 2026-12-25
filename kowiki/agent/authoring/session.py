@@ -272,7 +272,7 @@ class Session:
         self.field_hints = {}
         self.visual = None
         self.reading = None
-        self.inputs = Inputs(self.source, self.manifest.get("groups"))
+        self.inputs = None if self.manifest.get("collection") else Inputs(self.source, self.manifest.get("groups"))
 
     @cached_property
     def history(self):
@@ -413,6 +413,12 @@ class Session:
             instruction += DECISION_WORDING
         if style in ("semantic-v1", ACTION_STYLE) and directive in ("decisions", "reconcile"):
             instruction += ACTION_GUIDE if style == ACTION_STYLE else ACTION_GUIDE_V1
+            if self.manifest.get("batch"):
+                allowed = [f["ref"] for f in self.manifest["files"] if f["role"] != "input"]
+                instruction += (
+                    "\n只有下列历史或参考原件编号可作规则的 evidence，不能引用 input 中的示例值。"
+                    "逐个核对规则 reads 的属性，引用前置判断时，该属性必须已在其 fields 声明。\n" + encode(allowed)
+                )
         if self.manifest.get("groups") and not tag.startswith("read-"):
             scope = self.manifest["groups"]
             if tag == "trial" or tag.startswith("trial-"):
@@ -420,6 +426,10 @@ class Session:
             data = {"scopeBySource": scope, "evidence": data}
             instruction += "\n只在同一项目内关联同一主体，不跨项目拼接。通用资料按其范围引用。每条查询只能读取一个项目的表，跨项目比较应使用各项目独立查询结果。"
         base = f"{POLICY}\n交付目标\n{self.goal}\n{instruction}\n材料\n{encode(data)}"
+        if self.manifest.get("collection"):
+            # Form the file-level opinion independently of the user's desired result.
+            purpose = self.goal if tag.startswith("check-pair") else "根据材料本身归纳知识和用途"
+            base = f"{POLICY}\n学习诉求\n{purpose}\n{instruction}\n材料\n{encode(data)}"
         prompt = base
         for attempt in range(1, attempts + 1):
             key = registry.digest(prompt.encode())
@@ -464,10 +474,11 @@ class Session:
                 save(folder / "error.json", str(e))
                 if attempt >= attempts:
                     raise ValueError(f"{tag} 结果未通过校验：{e}") from e
+                limit = 4800 if self.manifest.get("batch") and directive in ("decisions", "reconcile") else 700
                 prompt = (
                     base
                     + "\n上次输出有误，修正后完整输出。错误："
-                    + str(e)[:700]
+                    + str(e)[:limit]
                     + "\n先前输出："
                     + answer[:35000]
                 )
@@ -524,7 +535,8 @@ def discover(s):
 
     from . import reading
 
-    reading.prepare(s)
+    if not s.reading:
+        reading.prepare(s)
 
     def check(result):
         check_questions(result)

@@ -62,7 +62,8 @@ class StudySkill(unittest.TestCase):
         results = []
         for line in recipe.read_text(encoding="utf-8").splitlines():
             line = line.strip("`")
-            if not line.startswith(".venv/bin/python "):
+            # Replay the explicitly paired recipe here. The automatic intake is exercised separately.
+            if not line.startswith(".venv/bin/python ") or " init --materials " in line:
                 continue
             argv = [values.get(arg, arg) for arg in shlex.split(line)]
             self.assertEqual(argv[1:3], ["-m", "kowiki.agent.authoring"])
