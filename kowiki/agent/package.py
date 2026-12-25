@@ -13,7 +13,7 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ _files common ontology registry sources source_grids source_documents",
-    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence instances citations canvas review dsh reading",
+    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence instances attributes citations canvas review dsh reading",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word",
 }
@@ -90,6 +90,7 @@ investigation.json 记录问题、依据、建议、访谈首问和查证过程�
 请勿向模型提供文件系统、命令行或发布权限。本包不包含 Studio、账号、项目、历史交付件或独立答案。
 如外部技能未注册，模型只能提示缺口。宿主通过 Python 接口 Run(..., capabilities=...) 绑定审核过的只读工具。
 delivery.*、evaluation.json、run.json 和 scene.json 是受控的项目材料。用新的输出目录保存改稿。
+如有 instance-values.json，它包含按标识登记的项目原始行和属性来源。请与输入同等保管，续问时保留原文件。
 """
     content["README.md"] = guide.encode()
     manifest["files"] = {name: digest(data) for name, data in content.items()}

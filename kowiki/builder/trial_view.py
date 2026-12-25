@@ -7,7 +7,15 @@ from ..agent.provenance import bound_inputs, tag
 from ..ontology import require
 from ..quality import element_review, page_review, vision_model, visual
 from ..workspace import model, population, providers
-from . import definitions, discovery, knowledge, materials, repository, runs
+from . import (
+    definitions,
+    discovery,
+    instance_values,
+    knowledge,
+    materials,
+    repository,
+    runs,
+)
 
 
 def _element_documents(store, s):
@@ -110,10 +118,18 @@ def read(store, s, params, actor, lab, *, render_local=False):
     graph, agent = model.definition_views(p)
     index = None
     if trial:
-        index = population.recover(store, s["id"], graph, trial["inputs"],
-                                   trial.get("deliveryPlan", {}).get("instancePlan"))
+        from ..agent.reading import reading
+        from .graph import input_columns
+
+        columns = ()
+        if not trial.get("deliveryPlan", {}).get("instanceData"):
+            reviews = reading(graph, agent, origins=knowledge.origins(record))["reviews"]
+            columns = input_columns(store, record, instance_values.available(s, trial), reviews, graph["objects"])
+        index = instance_values.read(store, s, trial, graph, columns)
     if params["op"] == "trialInstances":
-        return population.selection(index, params, runs.get_json(store, s, trial["rendered"])["facts"])
+        require(trial, "请先选择试做稿")
+        output = runs.output(trial, params.get("variant"))
+        return population.selection(index, params, runs.get_json(store, s, output["rendered"])["facts"])
     code = record.get("growth", {})
     refs = {k: record["docs"][v]["name"] for k, v in code.get("references", {}).items() if v in record["docs"]}
     docs = _element_documents(store, record)
@@ -125,6 +141,8 @@ def read(store, s, params, actor, lab, *, render_local=False):
         input_tags={d["sha"]: tag(d) for d in trial["inputs"]} if trial else {},
     )
     documents = bound_inputs(trial["inputs"], view["facts"]) if trial else {}
+    if index:
+        documents.update(instance_values.available(s, trial))
     targets = {}
     if index:
         for key in {k for d in result["decisions"] for k in d["targets"]}:

@@ -11,7 +11,7 @@ from graphlib import TopologicalSorter
 
 from ..ontology import require
 from ..sources import fingerprint
-from . import instances
+from . import attributes, instances
 from .artifacts.scene import ancestors, short
 from .citations import _source, query_evidence
 from .definition import encode
@@ -498,8 +498,13 @@ class Ledger:
                     "只有单元格、完整的单值查询、计算或工具结果可以绑定对象属性")
             require(mode != "cell" or not re.fullmatch(r"[A-Z]+1", row["evidence"][0]["address"]),
                     "表头不能作为对象属性的取值")
+            if "targets" in task and task["targets"] != []:
+                attributes.target(self.instances, task, row, facts)
+                visible["instance"] = row["instance"]
             instances.bind_field(self.graph, task["field"], row)
             visible["field"] = task["field"]
+        elif "targets" in task:
+            require(mode == "decision", "只有决策或绑定属性的取值可以指定 targets")
         require(len(ancestors(facts, row["parents"])) <= 240, "血缘过长，请汇总或分组")
         require(len(encode(row).encode()) < 100000, "记录过大，请分组")
         facts[k] = row

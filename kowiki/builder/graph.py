@@ -13,7 +13,15 @@ from ..agent.provenance import bound_inputs, tag
 from ..ontology import require
 from ..sources import fingerprint
 from ..workspace import model
-from . import definitions, knowledge, materials, repository, runs, study
+from . import (
+    definitions,
+    instance_values,
+    knowledge,
+    materials,
+    repository,
+    runs,
+    study,
+)
 
 
 def _item_ids(s, graph, agent):
@@ -165,22 +173,6 @@ def _history(s, key):
     return {"kind": "history", "scope": group[0]["case"], "docs": docs, "facts": facts}
 
 
-def _example(rows, ref, sheet, col, header):
-    """Sample the actual input, never the learning quote or a neighboring row."""
-    pos = column_index_from_string(col) - 1
-    if not rows or pos >= len(rows[0]) or str(rows[0][pos]).strip() != header:
-        return None
-    for n, row in enumerate(rows, 1):
-        if n == 1 or pos >= len(row) or row[pos] is None or not str(row[pos]).strip():
-            continue
-        value = row[pos]
-        if isinstance(value, str) and len(value) > 180:
-            value = value[:180] + "…"
-        return {"properties": {}, "ref": ref, "header": header,
-                "location": f"{sheet}!{col}{n}", "value": value}
-    return None
-
-
 def _read_trail(facts, docs, sheets):
     """Resolve authorizer columns and physical cells. COUNT(*) names no column."""
     columns, trail = {}, defaultdict(set)
@@ -226,12 +218,12 @@ def _related_reads(facts, evidence, bindings, trail):
             context["reads"] = [key for key in facts if key in reads]
 
 
-def _input_examples(store, record, docs, reviews, objects, evidence, facts):
+def input_columns(store, record, docs, reviews, objects, evidence=None, facts=None):
     """Join learning and trial aliases only for identical, still available input versions."""
     aliases = record.get("growth", {}).get("references", {})
     inputs = {doc["sha"]: (ref, doc) for ref, doc in docs.items()
               if doc.get("use") in ("trial", "pastIn") and doc.get("ext") in (".csv", ".xlsx")}
-    samples, sheets, bindings = {}, {}, defaultdict(set)
+    columns, sheets, bindings = set(), {}, defaultdict(set)
     for decision, review in reviews.items():
         for field in review["inputs"]:
             owner = field["owner"]
@@ -253,19 +245,17 @@ def _input_examples(store, record, docs, reviews, objects, evidence, facts):
                     try:
                         sheets[ref] = materials.read(store, record, doc).get("tables", {})
                     except (OSError, ValueError):
-                        # Extra examples are optional. Keep the original receipt accessible.
+                        # A missing input must not hide the actual query trail.
                         sheets[ref] = {}
-                identity = (owner, ref, sheet, col, proof.get("quote"))
-                if identity not in samples:
-                    sample = _example(sheets[ref].get(sheet), ref, sheet, col, proof.get("quote"))
-                    samples[identity] = sample
-                    if sample:
-                        evidence.setdefault(owner, {}).setdefault("examples", []).append(sample)
-                if sample := samples[identity]:
-                    sample["properties"][field["field"]] = field["property"]
-                    bindings[owner, decision].add((ref, sheet, col))
-    if bindings:
+                rows = sheets[ref].get(sheet)
+                pos = column_index_from_string(col)-1
+                if not rows or pos >= len(rows[0]) or str(rows[0][pos]).strip() != proof.get("quote"):
+                    continue
+                bindings[owner, decision].add((ref, sheet, col))
+                columns.add((field["field"], ref, sheet, col))
+    if bindings and evidence:
         _related_reads(facts, evidence, bindings, _read_trail(facts, docs, sheets))
+    return columns
 
 
 def view(store, db, s, actor, params):
@@ -291,7 +281,6 @@ def view(store, db, s, actor, params):
             variant=variant or t.get("variant", ""),
             scope=t["scope"],
             trialId=t["id"],
-            hasPopulation=bool(t.get("deliveryPlan", {}).get("instancePlan")),
             archived=t["id"] != (runs.trial_now(s) or {}).get("id"),
             docs=docs,
             facts=data["facts"],
@@ -304,11 +293,17 @@ def view(store, db, s, actor, params):
 
     description = reading(graph, agent, origins=knowledge.origins(record), edits=_logic_edits(record))
     if case["kind"] == "trial":
-        evidence = object_evidence(graph["objects"], agent["decisions"], case["facts"],
-                                   t.get("deliveryPlan", {}).get("instancePlan"))
-        active = {k: d for k, d in docs.items() if s["docs"].get(d["id"], {}).get("sha") == d["sha"]}
-        _input_examples(store, record, active, description.get("reviews", {}), graph["objects"], evidence,
-                        case["facts"])
+        active = instance_values.available(s, t)
+        evidence = object_evidence(graph["objects"], agent["decisions"], case["facts"])
+        columns = input_columns(store, record, active, description.get("reviews", {}), graph["objects"],
+                                evidence, case["facts"])
+        index = instance_values.read(store, s, t, graph, columns)
+        case["hasPopulation"] = bool(index)
+        if index:
+            case["docs"].update(active)
+            case["instanceInfo"] = {"total": len(index["entities"]), "label": index["label"],
+                                    "historical": index["historical"]}
+            evidence.setdefault(index["object"], {})["indexed"] = True
         case["objectEvidence"] = evidence
     return {
         **case,

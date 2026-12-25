@@ -56,7 +56,7 @@
   color: var(--muted);
   font-size: 12px;
 }
-.ob-sample, .ob-outcome {
+.ob-outcome {
   display: block;
   width: 100%;
   padding: 8px;
@@ -67,9 +67,7 @@
   margin: 5px 0;
   white-space: normal;
 }
-.ob-sample:hover, .ob-outcome:hover { background: #eff4fc; color: var(--primary); }
-.ob-sample small { display: block; }
-.ob-sample strong { color: #08745e; margin-left: 8px; }
+.ob-outcome:hover { background: #eff4fc; color: var(--primary); }
 .ob-field-values { margin: 4px 0 12px; }
 .ob-field-values div { padding: 6px 0; border-bottom: 1px solid var(--line2); }
 .ob-field-values dd { margin: 1px 0 0; font-weight: 550; }

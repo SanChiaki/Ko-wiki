@@ -87,8 +87,6 @@ class ObjectRecords(unittest.TestCase):
         graph._related_reads(facts, indexed, {("loan", "judge"): {("i1", "data", "B")}}, trail)
         self.assertEqual(indexed["loan"]["reads"], ["alias", "pos"])
         self.assertFalse(any(trail.get(k) for k in ("same_name", "all", "old")))
-        self.assertEqual(graph._example(sheets["i1"]["data"], "i1", "data", "B", "件数")["value"], 0)
-        self.assertIsNone(graph._example([["数量"], [None], ["  "]], "i1", "data", "A", "数量"))
 
     def test_unassigned_scope_stays_out_of_members_even_if_it_names_one(self):
         raw = "租约,数量\n" + "".join(f"R{i},{i}\n" for i in range(42))
@@ -120,7 +118,7 @@ class SameEdition(unittest.TestCase):
         x.setUp()
         x.approve_definition()
 
-    def test_legacy_trial_examples_use_only_same_input_and_header_without_rewriting_facts(self):
+    def test_trial_reads_use_only_same_input_and_header_without_rewriting_facts(self):
         x = self.x
         x.edit("trial", scope="合成回放", consent=True)
         state = x.load()
@@ -135,17 +133,17 @@ class SameEdition(unittest.TestCase):
         self.assertIsNone(live["facts"]["lent"]["object"])
         self.assertEqual(live["objectEvidence"]["business.memo"], {"related": ["audit"]})
         self.assertEqual(live["objectEvidence"]["business.loan"]["reads"], ["lent"])
-        sample = live["objectEvidence"]["business.loan"]["examples"][0]
-        self.assertEqual((sample["value"], sample["location"], sample["header"]), ("8", "data!B2", "借出"))
-        self.assertEqual(live["docs"][sample["ref"]]["sha"], trial["inputs"][0]["sha"])
+        self.assertFalse(any("examples" in v for v in live["objectEvidence"].values()))
         self.assertEqual(x.load()["rev"], state["rev"])
         reviews = live["reading"]["reviews"]
         different = {k: {**doc, "sha": "0"*64} for k, doc in live["docs"].items()}
         evidence = {}
         with patch.object(x.store, "blob", side_effect=AssertionError("不能打开同名异版输入")):
-            graph._input_examples(x.store, state, different, reviews, live["graph"]["objects"], evidence, live["facts"])
+            self.assertEqual(graph.input_columns(x.store, state, different, reviews, live["graph"]["objects"],
+                                                 evidence, live["facts"]), set())
         with patch.object(graph.materials, "read", return_value={"tables": {"data": [["编号", "其他"], ["R1", 5]]}}):
-            graph._input_examples(x.store, state, live["docs"], reviews, live["graph"]["objects"], evidence, live["facts"])
+            self.assertEqual(graph.input_columns(x.store, state, live["docs"], reviews, live["graph"]["objects"],
+                                                 evidence, live["facts"]), set())
         self.assertFalse(evidence)
         with patch.object(graph.materials, "read", side_effect=FileNotFoundError):
             archived = get(trial["id"])
@@ -167,7 +165,7 @@ class SameEdition(unittest.TestCase):
         row = picked["rows"][0]
         self.assertEqual(row["key"], "R2")
         submit(tool="record", items=[
-            {"id": "n", "field": "business.loan.qty", "scope": "R2",
+            {"id": "n", "field": "business.loan.qty", "scope": "R2", "targets": [],
              "sql": "SELECT CAST(B AS INTEGER) FROM T1 WHERE _row=3"},
             {"id": "j", "decision": "business.chase", "refs": ["n"], "targets": [row["id"]],
              "value": "待核", "state": "pending", "why": "缺日期"},
