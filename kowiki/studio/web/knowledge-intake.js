@@ -1,6 +1,7 @@
+import { consent, visualRows, completed, submitFiles } from './study-progress.js';
 // The authoring service supplies evidence, classification, suggestions and eligibility.
 import { B, e, space, canEdit, modal, btn, area, form, hidden, input, check,
-  select, file64, notice, handlers, forms, progress, update, date, pill, watch } from './build-base.js';
+  select, file64, notice, handlers, forms, progress, update, date, pill, watch, send } from './build-base.js';
 import { sourceBadge } from './ui.js';
 
 export function addKnowledge(s, cls = 'slim soft') {
@@ -17,20 +18,20 @@ function entry() {
     notice('供当前 Agent 的开发团队使用。提交后自动分类和学习，修改建议由专家确认后合入草稿。仅供本次试做使用的文件，请选“添加新输入”。') +
     `<div class="ki-switch"><label><input type="radio" name="mode" value="file" checked>上传文件</label>
       <label><input type="radio" name="mode" value="text">粘贴文字</label></div>
-      <fieldset data-ki-form="file"><label class="field"><span>学习资料 · 单份不超过 24 MB</span>
-        <input type="file" name="attachment" required accept="${e(allowed)}"></label><small>${e(allowed.split(',').join('　'))}</small></fieldset>
+      <fieldset data-ki-form="file"><label class="field"><span>学习资料 · 可多选，单份不超过 24 MB</span>
+        <input type="file" name="attachment" multiple required accept="${e(allowed)}"></label><small>${e(allowed.split(',').join('　'))}</small>${consent(s)}</fieldset>
       <fieldset data-ki-form="text" disabled hidden>
         ${input('title','资料名称','','例如，现场反馈纪要','required maxlength="170"')}
         ${area('text','原文','','保留适用条件、例外和原始表述',5,'required maxlength="50000"')}
       </fieldset>` +
     input('edition','资料版本','1.0','','required maxlength="80"') +
     input('scope','适用范围（可选）','','例如，仅限某一系列产品','maxlength="200"') +
-    check('authorized','已获团队使用授权，允许 dsh Flash 读取这份材料、交付目标和相关业务说明。'),
+    check('authorized','已获团队使用授权，允许 dsh Flash 读取所选材料、交付目标和相关业务说明。'),
     '添加并自动学习'), 'ki-dialog');
 }
 
 function quotes(doc, rows) {
-  return rows.map(v=>`<blockquote>${btn('readQuote',v.where,'file','slim plain',JSON.stringify([doc.id,v.where]))}
+  return rows.map(v=>`<blockquote>${btn('readQuote',v.kind==='visual' ? '图像判读 · 待核' : v.where,'file','slim plain',JSON.stringify([doc.id,v.where,v.offset || 0]))}
     <span>${e(v.quote)}</span></blockquote>`).join('');
 }
 
@@ -40,7 +41,7 @@ function candidate(doc, row) {
   return `<article class="ki-candidate">
     <div class="ki-head"><b>${e(row.title)}</b>${row.status === 'merge' ? pill('已合入草稿','green') :
       handled ? pill('不采纳') : pill(row.target ? '建议修订' : '建议新增','amber')}</div>
-    <p>${e(row.applied || row.body)}</p><details><summary>依据与复验建议 · ${row.evidence.length} 处原文</summary>
+    <p>${e(row.applied || row.body)}</p><details><summary>依据与复验建议 · ${row.evidence.length} 处依据</summary>
       ${row.before ? `<p>原说明　${e(row.before)}</p>` : ''}<p>${e(row.why)}</p>
       ${quotes(doc,row.evidence)}<p>复验　${e(row.test)}</p></details>
     ${handled ? `<small>${e(row.reviewedBy)} · ${date(row.reviewedAt)}</small>` :
@@ -55,6 +56,9 @@ export function studyResult(doc) {
     ${canEdit()?btn('retryKnowledge','重试学习','refresh','slim',doc.id):''}</div>`;
   return `<details class="ki-result" ${B.learnedSource === doc.id ? 'open' : ''}>
     <summary>学习摘要与建议 · ${batch.suggestions.filter(v=>v.status==='pending').length} 条待复核</summary>
+    ${batch.coverage ? `<small>已通读 ${batch.coverage.windows} 个分块 · ${batch.coverage.passages} 处文字或表格片段</small>` : ''}
+    ${batch.vision ? `<details><summary>已读 ${batch.vision.read} 图 · 放大 ${batch.vision.zoomed} 处 · 存疑 ${batch.vision.uncertain} 处 · 未读 ${batch.vision.unread} 处</summary>
+      ${visualRows(batch.vision.rows, ()=>doc.id)}</details>` : doc.visualCount ? `<small>${doc.visualCount} 处图像未授权，仅学习文本。</small>` : ''}
     ${batch.notes.map(n=>`<p>${e(n.reply)}</p>
       <details><summary>自动分类依据　${sourceBadge(n.tag)}</summary>
         <p>${e(n.reason)}</p>${quotes(doc,n.support)}</details>`).join('')}
@@ -97,7 +101,7 @@ handlers({
       '确认标签'),'small-dialog');
   },
   retryKnowledge: key => modal('重试学习', form('retryKnowledge', hidden('key',key) +
-    `<p>${e(space().docs[key].name)}</p>` + check('authorized','允许 dsh Flash 重新读取此资料、交付目标和相关说明。'),
+    `<p>${e(space().docs[key].name)}</p>` + consent(space(), [space().docs[key]]) + check('authorized','允许 dsh Flash 重新读取此资料、交付目标和相关说明。'),
     '重试学习'),'small-dialog'),
 });
 watch({
@@ -107,11 +111,18 @@ watch({
   },
 });
 forms({
-  newKnowledge: async ({attachment,mode,title,text,authorized,edition,scope})=>{
-    const file = mode === 'text' ? new File([text],title.trim()+'.txt',{type:'text/plain'}) : attachment;
-    const data = await file64(file);
-    progress('dsh Flash 正在判断来源、学习原文并整理修改建议…');
-    await update('addKnowledge',{name:file.name,data,authorized,edition,scope},reply=>library(reply.document));
+  newKnowledge: async ({mode,title,text,authorized,allowImages,edition,scope},f)=>{
+    const files = mode === 'text' ? [new File([text],title.trim()+'.txt',{type:'text/plain'})] :
+      Array.from(f.elements.attachment.files);
+    if (!files.length) throw Error('请至少选择一份资料');
+    const items = files.map(file=>({file,name:file.name}));
+    const replies = await submitFiles(items, async ({file,name}, revision) => send({
+      op:'addKnowledge', ...revision, name, data:await file64(file), authorized, edition, scope,
+      allowImages: mode==='file' && allowImages,
+    }), 'dsh Flash 正在学习并核对证据');
+    const first = replies.find(result => result.reply)?.reply;
+    if (first) await library(first.document);
+    completed(items, replies, '已学习', reply => space().supplements[reply.document]?.error);
   },
   tagKnowledge: data=>update('tagKnowledge',data,()=>library(data.key)),
   retryKnowledge: data=>{

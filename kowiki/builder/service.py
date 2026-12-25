@@ -136,7 +136,12 @@ def detail(db, s, actor, *, validation=False):
         from .decision_loop import public as assessment
 
         public.update(assessment(s))
+    from ..agent.authoring import parallel, vision
+
     public["materialOptions"] = docs.options(s)
+    public["canStudyWithDsh"] = bridge.enabled(s)
+    public["canStudyImages"] = public["canStudyWithDsh"] and vision.available()
+    public["studyWorkers"] = parallel.workers()
     learned = knowledge.learned(s)
     public["docs"] = {
         k: {**d, "sourceTag": tag(d), "learned": k in learned} if d["use"] in docs.SOURCES else d
@@ -348,6 +353,21 @@ def get(store, b, actor, lab, *, render_local=False):
                 "origin": runs.get_json(store, s, original["report"]) if original != before else None,
                 "audit": audit, "sources": proposal_sources(store, s, original, change["id"]),
                 "proposal": {k: v for k, v in change.items() if k != "asset"}}
+    if op == "studyFindings":
+        from .bridge import study_findings
+
+        actor.check("developer")
+        start = b.get("start", "0")
+        require(str(start).isascii() and str(start).isdigit() and len(str(start)) < 10, "笔记位置无效")
+        return study_findings(store, s, b["key"], int(start))
+    if op == "studyProgress":
+        from .bridge import activity
+
+        return activity(store,s)
+    if op == "visualEvidence":
+        from .knowledge import visual_evidence
+
+        return visual_evidence(store, s, b["key"], b.get("location"))
     if op == "source":
         doc = s["docs"][b["key"]]
         require(doc["use"] in docs.SOURCES or doc["use"] == "trial", "这里只能查阅授权学习和试做资料")

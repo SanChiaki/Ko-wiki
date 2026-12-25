@@ -7,7 +7,9 @@ import re
 from collections import defaultdict
 
 from ..agent import dsh
+from ..agent.authoring import parallel
 from ..ontology import require
+from ..registry import digest
 from ..sources import compact, fingerprint
 from ..workspace import providers as assistant
 from ..workspace.store import encode, now, short, uid
@@ -89,27 +91,37 @@ def outstanding(s):
     return [c for c in conflicts(s) if "key" in c and not c["resolution"]]
 
 
+def passages(data, doc):
+    """Keep consecutive offsets addressable even when a source has a single very long line."""
+    for location, text, label in docs._anchors(data):
+        for start in range(0, len(text), 1100):
+            yield {"doc": doc["id"], "where": location, "quote": text[start:start+1100],
+                   "label":label[:90], "edition":doc["edition"], "use":doc["use"], "scope":doc["scope"],
+                   **({"offset":start} if start else {})}
+
+
+def _dsh_batches(store, s, group):
+    """The legacy connector can also have an entire archive in a single group."""
+    entries, size = [], 0
+    for doc in group:
+        for entry in passages(docs.read(store, s, doc), doc):
+            amount = len(encode(entry).encode()) + 100
+            require(amount <= 120_000, "证据位置过大，请核对原件")
+            if entries and size + amount > 120_000:
+                yield entries
+                entries, size = [], 0
+            entries.append(entry)
+            size += amount
+    if entries:
+        yield entries
+
+
 def _windows(store, s, group):
     entries = []
-    for d in group:
-        section = []
-        data = docs.read(store, s, d)
-        for location, text, label in docs._anchors(data):
-            for start in range(0, len(text), 1100):
-                section.append(
-                    {
-                        "doc": d["id"],
-                        "where": location,
-                        "quote": text[start : start + 1100],
-                        "label": label[:90],
-                        "edition": d["edition"],
-                        "use": d["use"],
-                        "scope": d["scope"],
-                    }
-                )
-                require(len(section) <= 30000, "学习范围太大，请将材料按章节拆分")
-        entries.extend(section)
-        require(len(entries) <= 60000, "同一项目的学习资料过多，请分批整理")
+    for doc in group:
+        for row in passages(docs.read(store, s, doc), doc):
+            entries.append(row)
+            require(len(entries) <= 60000, "同一项目的学习资料过多，请分批整理")
     require(entries, "未找到文本依据")
     return entries
 
@@ -182,7 +194,8 @@ def _infer(s, entries):
     prompt = SYSTEM + "\n" + encode(project) + "\n" + request
     require(len(prompt.encode()) <= 400000, "模型上下文过长，请按项目或章节分组，或选用本地提取")
     if dsh.configured():
-        answer, receipt = dsh.run(prompt)
+        with parallel.slot():
+            answer, receipt = dsh.run(prompt)
     else:
         answer = assistant.http_text(SYSTEM, project, request)
         receipt = {"driver": "http", "model": assistant.model_name(), "input_sha256": fingerprint(project)}
@@ -194,18 +207,16 @@ def _infer(s, entries):
     require(
         isinstance(suggestions, list) and 1 <= len(suggestions) <= 120, "模型建议为空或过多，请缩小资料范围"
     )
+    if dsh.configured():
+        require(all(isinstance(row, dict) and isinstance(row.get("evidence"), list)
+                    and all(type(i) is int and 1 <= i <= len(entries) for i in row["evidence"])
+                    for row in suggestions), "建议引用了不存在的证据")
+        require(receipt.get("input_sha256") == digest(prompt.encode())
+                and receipt.get("output_sha256") == digest(answer.encode()), "学习回执与本次输入或输出不符")
     return suggestions, receipt
 
 
-def learn(store, s, group, mode, actor):
-    require(bool(s["contract"]), "请先约定交付范围")
-    require(docs.complete(group), "请为这个历史项目同时登记输入与交付件")
-    entries = _windows(store, s, group)
-    if mode == "model":
-        rows, receipt = _infer(s, entries)
-    else:
-        require(mode == "local", "请选择受支持的学习方式")
-        rows, receipt = _local(entries), {"driver": "local", "model": "本地表头、段落与交付对照"}
+def _proposals(entries, rows):
     results = []
     for row in rows:
         if isinstance(row, dict) and row.get("kind") == "method":
@@ -230,6 +241,34 @@ def learn(store, s, group, mode, actor):
                 "evidence": [entries[i - 1] for i in dict.fromkeys(citations)],
             }
         )
+    return results
+
+
+def learn(store, s, group, mode, actor):
+    require(bool(s["contract"]), "请先约定交付范围")
+    require(docs.complete(group), "请为这个历史项目同时登记输入与交付件")
+    if mode == "model" and dsh.configured():
+        def process(entries):
+            rows, receipt = _infer(s, entries)
+            return len(entries), _proposals(entries, rows), receipt
+
+        parts = parallel.ordered(process, _dsh_batches(store, s, group))
+        require(parts, "未找到文本依据")
+        count = sum(n for n, _, _ in parts)
+        receipts = [part[2] for part in parts]
+        receipt = receipts[0] if len(parts) == 1 else {
+            "driver":"dsh", "model":dsh.MODEL, "blocks":receipts,
+        }
+        results = [row for _, proposals, _ in parts for row in proposals]
+    else:
+        entries = _windows(store, s, group)
+        if mode == "model":
+            rows, receipt = _infer(s, entries)
+        else:
+            require(mode == "local", "请选择受支持的学习方式")
+            rows, receipt = _local(entries), {"driver": "local", "model": "本地表头、段落与交付对照"}
+        count = len(entries)
+        results = _proposals(entries, rows)
     from . import delivery
 
     return {
@@ -239,6 +278,6 @@ def learn(store, s, group, mode, actor):
         "by": actor.name,
         "time": now(),
         "receipt": receipt,
-        "count": len(entries),
+        "count": count,
         "suggestions": results,
     }

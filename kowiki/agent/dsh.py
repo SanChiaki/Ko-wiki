@@ -202,6 +202,19 @@ def image_config():
     return digest(patch_bytes() + _image_patch(IMAGE_PLUGIN.name) + IMAGE_PLUGIN.read_bytes())
 
 
+def check_images(prompt, pages, answer, receipt):
+    """Validate the actual PNGs, not just a successful text turn, in both hosts."""
+    require(isinstance(answer, str) and isinstance(receipt, dict) and 1 <= len(pages) <= 2,
+            "dsh 图片回执缺失")
+    require(receipt.get("driver") == "dsh" and receipt.get("provider") == PROVIDER
+            and receipt.get("model") == MODEL and receipt.get("image_config") == image_config()
+            and receipt.get("input_sha256") == digest(prompt.encode())
+            and receipt.get("output_sha256") == digest(answer.encode())
+            and receipt.get("image_sha256") == [digest(raw) for raw in pages],
+            "dsh 图片或模型回执不符，未采用本次判断")
+    require(answer.strip() and len(answer) <= 3200, "dsh 视觉答复为空或过长，请重试")
+
+
 def run(prompt: str, *, timeout=180, images=()):
     """Run a stateless task. Expose only the answer and non-sensitive provenance."""
     exe = shutil.which("dsh")

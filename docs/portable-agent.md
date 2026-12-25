@@ -145,6 +145,8 @@ python -m kowiki.agent.authoring --dir learning learn --allow-dsh
 python -m kowiki.agent.authoring --dir learning status
 ```
 
+首次 `learn` 加 `--allow-images` 可以同时授权 dsh 读取图像。参见[逐块通读、并发设置与断点继续](full-study.md)。
+
 可选的 `--elements focus.txt` 可重复提供。学习时模型可从这些重点反查历史证据，保留适用范围与例外。试做阶段只读取本次项目的输入。留出的验收标准单独交给评测器，不能用同一清单上的覆盖度代表独立验收通过。
 
 查看 `waiting` 和 `interview`。一个待办对应一个决策。新计划用 `focus` 记录需要澄清的分歧。网页端从[决策或动作开始访谈](builder.md#在图谱上访谈和修改)。独立宿主也可调用 `kowiki.agent.authoring.dialogue.context(cards, focus)` 构造授权范围，用 `dialogue.turn(goal, topic, messages)` 生成下一问。每条消息提供 `id`、`role`、`text`，追问时保留先前答复，指定 `review=True` 可要求整理纪要和引用了原话的候选修改。宿主负责保存会话、重新校验版本及权限、由人确认，不应自动采用模型输出。

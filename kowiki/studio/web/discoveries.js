@@ -173,7 +173,7 @@ handlers({
     });
     document.querySelector('[data-library-list]').innerHTML=key==='subjects'?librarySubjects(space()):libraryDocuments(space());
   },
-  readQuote: arg=>{const [key,where]=JSON.parse(arg);return source(key,0,'',where);},
+  readQuote: arg=>{const [key,where,offset=0]=JSON.parse(arg);return source(key,offset,'',where);},
   exploreGraph: id=>toGraph(id,'flow'),
   exploreShow: id=>{B.exploration=id;return B.showDesk('discoveries');},
   exploreReport: key=>{B.reviewFocus={key};return B.go(4);},

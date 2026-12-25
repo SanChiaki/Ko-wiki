@@ -13,7 +13,15 @@ from ..agent.separation import equivalent, input_signature, normal
 from ..ontology import require
 from ..quality import rubric
 from ..registry import digest
-from ..sources import FORMATS, _decode, column, inspect_package, locate
+from ..sources import (
+    FORMATS,
+    STUDY_IMAGES,
+    _decode,
+    column,
+    fingerprint,
+    inspect_package,
+    locate,
+)
 from ..workspace import files
 from ..workspace.store import now, short, uid
 
@@ -99,9 +107,14 @@ def inspect(store, s, doc, query="", start=0, *, location=None):
             kind = {"行": "line", "段": "paragraph", "页": "slide" if "slides" in data else "page"}
             location = f"{kind[display[2]]}:{display[1]}"
         value, header = locate(data, location)
-        return {"rows": [{"where": location,
-                          "value": "" if value is None else str(value)[:12000],
-                          "label": str(header or "")[:90] if header != value else ""}], "more": False}
+        body = "" if value is None else str(value)
+        if display:
+            body = body.strip()
+        offset = int(start)
+        require(0 <= offset <= len(body), "原文位置超出范围")
+        return {"rows": [{"where": location, "value":body[offset:offset+12000],
+                          "label": str(header or "")[:90] if header != value else ""}], "more": False,
+                **({"textNext":offset+12000} if len(body) > offset+12000 else {})}
     query = short(query, 120, empty=True).casefold()
     result = []
     more = False
@@ -156,6 +169,8 @@ def mentions_scope(data, scope):
 
 def allowed_formats(s, use):
     """Offer the same formats to every authoring host that the intake will accept."""
+    if use == "knowledge" or (s.get("mode") == "grow" and use in TRAIN):
+        return SUPPORTED.union(STUDY_IMAGES)
     inputs = SUPPORTED if s.get("mode") == "grow" else {".xlsx", ".csv"}
     return {
         "trial": inputs,
@@ -222,13 +237,26 @@ def prepare(store, s, b, actor, raw=None):
         data = decode(raw, ext)
     if use == "rubric":
         rubric.parse_rows(data)
+    visual = {}
+    if use in SOURCES and (s.get("mode") == "grow" or use == "knowledge"):
+        from ..agent.authoring import figures
+
+        images = figures.inventory(raw, ext, data)
+        if ext in figures.SUPPORTED:
+            visual["visualCount"] = len(images)
+        if images:
+            visual["visualKey"] = figures.content_key(raw, ext, data, images)
+        if images and not next(_anchors(data), None) and any(not r.get("blocked") for r in images):
+            visual["visualOnly"] = True
     if use in SOURCES or use in ("trial", "blind") or (use == "gold" and ext != ".pptx"):
         first = next(_anchors(data), None)
-        require(first, "没有可学习的文本或表格，扫描件请先做文字识别")
+        require(first or visual.get("visualOnly"), "没有可学习的文本或表格，请提供可读取的原件或截图")
     case = short(b.get("case", ""), 90, empty=use not in HISTORY and use != "blind")
     version = short(b.get("edition", ""), 80, empty=use not in SOURCES)
     scope = short(b.get("scope", ""), 200, empty=use not in GENERAL)
     signature = input_signature(data)
+    if visual.get("visualOnly"):
+        signature["content"] = fingerprint(["visual", digest(raw)])
     # Old immutable revisions lack cross-format digests. Re-read only such originals
     # during preparation. The live validation below also catches concurrent uploads.
     for old in [*s["docs"].values(), *s["retired"]]:
@@ -246,6 +274,7 @@ def prepare(store, s, b, actor, raw=None):
         "sha": sample["sha"] if sample else store.put(s["id"], raw),
         **({"sample": sample} if sample else {}),
         **signature,
+        **visual,
         "edition": version,
         "scope": scope,
         "by": actor.name,
@@ -279,6 +308,11 @@ def validate(s, doc):
         if equivalent(old, doc):
             if reason := _separation(old["use"], doc["use"]):
                 raise ValueError(reason)
+            # Keep the stronger text-equivalence test above for held-out and answer isolation.
+            # Only same-side intake de-duplication can consider differences in the visible figures.
+            if (old["use"] in SOURCES and doc["use"] in SOURCES and old["sha"] != doc["sha"]
+                    and old.get("visualKey", "") != doc.get("visualKey", "")):
+                continue
             if old in active:
                 if "knowledge" in (old["use"], doc["use"]):
                     require({old["use"], doc["use"]} - SOURCES, "已登记相同知识，请查看现有材料或重试学习")

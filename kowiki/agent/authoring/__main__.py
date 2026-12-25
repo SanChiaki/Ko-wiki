@@ -59,14 +59,20 @@ def main():
             required=role != "reference",
             default=[],
         )
+    init.add_argument("--hold", action="append", default=[], help="隔离原件位置及所含图像，如 out1@1/slide:2")
     init.add_argument("--criteria", default="")
     init.add_argument("--format", action="append", choices=briefing.FORMATS, default=[])
     learn = sub.add_parser(
         "learn", help="让 dsh 根据所选资料归纳候选，有待访谈项时暂停"
     )
     learn.add_argument("--allow-dsh", action="store_true", required=True)
+    learn.add_argument("--allow-images", action="store_true",
+                       help="首次学习时，另行授权 dsh Flash 按需读取获准资料中的图片和局部放大图")
     learn.add_argument("--once", action="store_true")
     sub.add_parser("status")
+    notes = sub.add_parser("notes", help="查看指定资料在汇总前的分块笔记和原始位置")
+    notes.add_argument("--ref", required=True)
+    notes.add_argument("--start", type=int, default=0)
     reply = sub.add_parser("answer", help="逐项记录专家原话，模拟访谈须显式标记")
     reply.add_argument("--decision", required=True)
     reply.add_argument("--field", choices=[interview.NOTE, *interview.DIMENSIONS], default=interview.NOTE)
@@ -86,11 +92,17 @@ def main():
             a.input,
             a.history,
             references=a.reference,
+            hold=a.hold,
             elements=a.elements,
             contract={"deliver": a.goal, "criteria": a.criteria, "formats": a.format},
         )
         return {"status": "registered"}
     session = Session(a.dir)
+    if a.action == "notes":
+        from . import reading
+
+        require((session.path / "progress.json").is_file(), "请先完成逐块通读")
+        return reading.findings(session.path, session.get("progress").get("readingDigest"), a.ref, a.start)
     if a.action == "export":
         result = candidate(session, name=a.name, agent_id=a.id, version=a.version, preview=a.preview)
         write_once(a.out, definition.encode(result))
@@ -110,8 +122,10 @@ def main():
             by=a.by,
         )
     if a.action == "learn":
-        return pipeline.advance(session, once=a.once)
+        return pipeline.advance(session, once=a.once, allow_images=a.allow_images)
     if not (session.path / "progress.json").is_file():
+        if (session.path / "reading-progress.json").is_file():
+            return {"status":"incomplete", "activity":session.get("reading-progress")}
         return {"status": "registered"}
     return pipeline.describe(session, session.get("progress")["done"])
 

@@ -1,3 +1,4 @@
+import { consent, coverage, monitor, showFindings } from './study-progress.js';
 import {
   B,
   e,
@@ -354,7 +355,7 @@ export function learning() {
       ${s.simulationOnly ? notice(g?.answers?.some(a => a.simulated) ? '含模拟答复，只能用于试做。发布前需要真实专家评审。' : '当前为演练工作区，候选仅供试做。', 'amber') : ''}
       ${g && active && !s.canConverse ? sessions(s, g) : ''}
       ${g && !s.canConverse ? pendingEvidence(s, g) : ''}
-      ${!g ? sources(s) : ''}
+      ${!g ? sources(s) : coverage(s,g)}
       ${samples && canEdit() ? `<div class="card pad headrow"><b>样例中有 ${samples} 项编排建议</b>${small('brief', '查看交付要求', '', 'form')}</div>` : ''}
       ${g ? details('历史资料与参考样式', sources(s)) : ''}
       ${g && !active && !s.canConverse ? details('访谈记录', sessions(s, g)) : ''}
@@ -366,11 +367,13 @@ export function learning() {
 }
 
 function askGrowth() {
+  const s = space(), docs = s.groups.flatMap(group => group.docs.map(key => s.docs[key])).filter(Boolean);
   modal(
     '使用 dsh Flash',
     form(
       'continueGrowth',
-      notice('学习结果会逐步保存。生成候选后即可试做。分歧记入知识缺口，供你随时访谈。') +
+      notice(`资料逐份通读，较长内容自动分块，最多 ${s.studyWorkers} 路并发。已校验的请求可以续用。${s.growth ? '' : '分歧留待访谈。'}`) +
+        (!s.growth ? consent(s, docs) : '') +
         check(
           'authorized',
           '允许将当前学习材料、相关输入记录和已提交的访谈答复交由配置的模型服务处理。独立验收对照不会交给它。'
@@ -380,12 +383,17 @@ function askGrowth() {
     'small-dialog'
   );
 }
-async function continueGrowth({ authorized }) {
+async function continueGrowth({ authorized, allowImages }) {
   close();
   for (let i = 0; i < 8; i++) {
     const s = space();
     progress((s.growth?.nextLabel || '从历史交付识别要求') + ' · 正在等待 dsh Flash，已完成的步骤会保留');
-    await send({ op: 'grow', id: s.id, rev: s.rev, authorized });
+    const stop = !s.growth || ['families','reconcile'].includes(s.growth.next) ? monitor(s.id) : null;
+    try {
+      await send({ op: 'grow', id: s.id, rev: s.rev, authorized, allowImages });
+    } finally {
+      stop?.();
+    }
     await current();
     await B.go(1, true);
     const g = space().growth;
@@ -433,6 +441,7 @@ function doraGrowth(key) {
   );
 }
 handlers({
+  studyFindings: showFindings,
   'work-bind': pickTool,
   'work-unbind': (key) =>
     modal(

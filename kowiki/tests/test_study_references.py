@@ -172,7 +172,11 @@ class StudyReferences(unittest.TestCase):
         self.assertFalse(list(families.groups(s.examples)))
         pipeline.advance(s)
         self.assertEqual(s.get("families"), [])
-        self.assertEqual(s.get("previews/references")["sources"][0]["shortened"], 1)
+        self.assertFalse((s.path / "previews/references.json").exists())
+        expected = self.manual.read_text().splitlines()[0]
+        self.assertEqual(s.reading["files"][2]["characters"], len(expected))
+        self.assertTrue(any(expected in prompt for prompt in s.invoke.prompts))
+        self.assertFalse(any("referencePreview" in prompt for prompt in s.invoke.prompts))
         result = s.get("reference-reads/decisions-1")["results"][0]["items"][0]
         self.assertEqual(result["source"], "ref1@1/line:1")
         self.assertIn("展品例外", result["quote"])

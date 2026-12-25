@@ -2,7 +2,7 @@
 import { U, act, btn, esc, ic, modal, sourceBadge } from './ui.js';
 import { label } from './definitions.js';
 
-const titles = { input: '项目输入', reference: '通用资料', history: '历史交付', elements: '要素表',
+const titles = { visual: '图像判读 · 待核', input: '项目输入', reference: '通用资料', history: '历史交付', elements: '要素表',
   edit: '修订说明', interview: '访谈记录' };
 const basis = { stated: '原文概括', inferred: '模型归纳', open: '依据待核' };
 const control = (id, field = '', index = -1, trail = []) => JSON.stringify([id, field, index, trail]);
@@ -10,6 +10,7 @@ const fieldLabel = (v) => esc(v.object) + '<span>.</span>' + esc(v.property);
 const unit = (v) => v.unit ? `<small>${esc(v.unit)}</small>` : '';
 
 export function address(name) {
+  if (/^visual:[0-9]+$/.test(name)) return '图像 ' + name.slice(7);
   const [, type, index] = /^(slide|page|paragraph|line):(\d+)$/.exec(name) || [];
   return type ? `第 ${index} ${{line:'行', paragraph:'段'}[type] || '页'}` : name;
 }
@@ -18,7 +19,7 @@ export function origins(list) {
   if (!list.length) return '<small class="dr-warn">未绑定原文</small>';
   return `<details class="dr-evidence"><summary>${ic('file', 13)} ${esc([...new Set(list.map(v =>
     v.simulated ? '模拟访谈' : titles[v.kind]))].join(' · '))}　${list.length} 处</summary>
-    ${list.map(v => `<div>${sourceBadge(v.sourceTag)}${v.ref ? U.graphHost.citation(v.ref, address(v.location), v.location) ||
+    ${list.map(v => `<div>${sourceBadge(v.sourceTag)}${v.ref ? U.graphHost.citation(v.ref, address(v.location), v.location, v.offset) ||
       esc(address(v.location)) : esc(v.by)}
       <blockquote>${esc(v.quote)}</blockquote>
       ${v.column ? `<small class="${v.present ? '' : 'dr-warn'}">${v.present

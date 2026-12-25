@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 from ...ontology import require
-from . import decisions, families, induction, interview, trial
+from . import decisions, families, induction, interview, reading, trial, vision
 from .session import discover
 
 STAGES = {
@@ -53,13 +53,25 @@ def step(s, stage):
     return stage
 
 
-def advance(s, *, once=False):
+def advance(s, *, once=False, allow_images=False):
     progress = s.get("progress") if (s.path / "progress.json").is_file() else {"done": []}
     require(progress["done"] == list(STAGES)[: len(progress["done"])], "学习进度异常")
+    if progress.get("visualDigest"):
+        s.visual = vision.restore(s.path, progress["visualDigest"])
+    elif not progress["done"] and allow_images is True:
+        vision.prepare(s, authorized=True)
+        progress["visualDigest"] = s.visual["digest"]
+    else:
+        require(not allow_images, "已按纯文本开始学习。请在新的学习目录中授权读图。")
+        s.visual = None
+    if progress.get("readingDigest"):
+        reading.restore(s, progress["readingDigest"])
     for stage in list(STAGES)[len(progress["done"]) :]:
         if stage == "distill" and waiting(s):
             break
         step(s, stage)
+        if s.reading:
+            progress["readingDigest"] = s.reading["digest"]
         progress["done"].append(stage)
         s.put("progress", progress)
         if once:
@@ -88,6 +100,16 @@ def describe(s, done):
         "version": version,
         "steps": STAGES,
     }
+    if (s.path / "progress.json").is_file():
+        progress = s.get("progress")
+        if not s.visual and progress.get("visualDigest"):
+            s.visual = vision.restore(s.path, progress["visualDigest"])
+        if not s.reading and progress.get("readingDigest"):
+            reading.restore(s, progress["readingDigest"])
+    if s.reading:
+        status["coverage"] = reading.public(s)
+    if s.visual:
+        status["vision"] = vision.public(s.visual)
     if (s.path / "previews").is_dir():
         status["previews"] = {
             p.stem: s.get("previews/" + p.stem) for p in sorted((s.path / "previews").glob("*.json"))

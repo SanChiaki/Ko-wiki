@@ -144,6 +144,19 @@ def inspect_draft(folder, releases=None, *, source=None):
         if any(spec.get("role") == "decision" for spec in obj.get("properties", {}).values()):
             blockers.append(f"{name} 将决策角色写在属性上，请核对是否应由对象承载")
     probes = _probe(sources, delivery["mappings"], blockers)
+    visual_reports = {}
+
+    def checked(item, basis):
+        if not isinstance(item, dict) or "visualDigest" not in item:
+            return sources.verify(item)
+        from .agent.authoring import vision
+
+        pin = item["visualDigest"]
+        require(basis == "hypothesis" and text(pin), "图像判读仅可作为待复核的假设")
+        if pin not in visual_reports:
+            visual_reports[pin] = vision.restore(folder, pin)
+        return vision.verify(sources, item, visual_reports[pin])
+
     for row in findings:
         require(isinstance(row, dict) and text(row.get("question")) and row["question"] in questions,
                 "发现条目应引用已定义的问题")
@@ -152,8 +165,8 @@ def inspect_draft(folder, releases=None, *, source=None):
                 f"{key} 需要历史 answer 和依据类型 basis")
         require(isinstance(row.get("evidence"), list) and row["evidence"], f"{key} 缺少原始依据")
         require(isinstance(row.get("counterevidence", []), list), f"{key} 反证需要列表")
-        evidence = [sources.verify(e) for e in row["evidence"]]
-        counter = [sources.verify(e) for e in row.get("counterevidence", [])]
+        evidence = [checked(e, row["basis"]) for e in row["evidence"]]
+        counter = [checked(e, row["basis"]) for e in row.get("counterevidence", [])]
         if row["basis"] != "observed":
             require(text(row.get("limits")), f"{key} 请保留待核原因 limits")
             blockers.append(f"{key} 仍为 {row['basis']}")

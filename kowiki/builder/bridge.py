@@ -7,8 +7,14 @@ from copy import deepcopy
 from .. import learning, sources
 from ..adaptive import author, pages
 from ..agent import dsh
-from ..agent.authoring import interview, pipeline, review
-from ..agent.authoring.session import ACTION_STYLE, DECISION_STUDY, Session, save, staging
+from ..agent.authoring import interview, pipeline, reading, review, vision
+from ..agent.authoring.session import (
+    ACTION_STYLE,
+    DECISION_STUDY,
+    Session,
+    save,
+    staging,
+)
 from ..ontology import require
 from ..registry import digest, identifier
 from ..sources import fingerprint
@@ -40,9 +46,34 @@ def validate_sources(s):
     return cases
 
 
+def folder_for(store, s):
+    return store.root / "growth" / identifier(s["id"]) / source_key(s)
+
+
+def activity(store, s):
+    from ..agent.authoring.session import load
+
+    require(s.get("mode") == "grow" and s.get("contract"), "需要已设定目标的空白构建任务")
+    checkpoint = folder_for(store, s) / "reading-progress.json"
+    if checkpoint.is_file():
+        return load(checkpoint)
+    return {"phase":"intake", "completed":0, "files":len(docs.pick(s, docs.TRAIN))}
+
+
+def study_findings(store, s, key, start):
+    growth = s.get("growth", {})
+    doc = s["docs"].get(key)
+    require(doc and doc["use"] in docs.TRAIN and growth.get("source") == source_key(s),
+            "只能查看本轮学习的有效资料")
+    ref = next((k for k, value in growth.get("references", {}).items() if value == key), None)
+    pin = growth.get("coverage", {}).get("digest")
+    require(ref and pin, "这份资料没有对应的通读记录")
+    return reading.findings(folder_for(store,s), pin, ref, start)
+
+
 def _session(store, s):
     validate_sources(s)
-    folder = store.root / "growth" / identifier(s["id"]) / source_key(s)
+    folder = folder_for(store,s)
     mapping = {}
     if not (folder / "intake.json").exists():
         with staging(folder) as base:
@@ -80,7 +111,13 @@ def _session(store, s):
                     "contract": s["contract"],
                 },
             )
-    return Session(folder)
+    session = Session(folder)
+    progress = s.get("growth", {})
+    if progress.get("vision"):
+        session.visual = vision.restore(folder, progress["vision"]["digest"])
+    if progress.get("coverage"):
+        reading.restore(session, progress["coverage"]["digest"])
+    return session
 
 
 def benchmark(store, s, b, actor):
@@ -168,7 +205,7 @@ def package(s, session, status, actor):
                 v
                 for v in docs.pick(s, docs.TRAIN)
                 if v["sha"] == entry["sha256"]
-                and ("case" not in scope or scope["case"] == v["case"])
+                and all(k not in scope or scope[k] == v[k] for k in ("case", "use", "edition", "scope"))
                 and v["name"] == entry["name"]
             ),
             None,
@@ -263,7 +300,7 @@ def reply(s, b, actor):
     return "答复本轮 DORA · " + key
 
 
-def build(store, s, actor):
+def build(store, s, actor, *, allow_images=False):
     require(enabled(s), "请为当前团队启用 dsh Flash")
     previous = s.get("growth", {})
     if previous.get("next") == "improve":
@@ -277,6 +314,11 @@ def build(store, s, actor):
     with exclusive((store.root, s["id"])):
         session = _session(store, s)
         stage = list(pipeline.STAGES)[len(done)]
+        if stage == "discover":
+            require(allow_images is True or not any(d.get("visualOnly") for d in docs.pick(s, docs.TRAIN)),
+                    "纯图像资料需另行授权 dsh Flash 读图")
+            if allow_images is True:
+                vision.prepare(session, authorized=True)
         if stage == "distill":
             session.put("responses", previous.get("answers", []))
         pipeline.step(session, stage)
