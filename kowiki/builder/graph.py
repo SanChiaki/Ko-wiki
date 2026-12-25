@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 
+from openpyxl.utils import column_index_from_string
+
+from ..agent.decision_review import object_evidence
+from ..agent.evidence import sql_columns
 from ..agent.provenance import bound_inputs, tag
 from ..ontology import require
 from ..sources import fingerprint
@@ -160,6 +165,109 @@ def _history(s, key):
     return {"kind": "history", "scope": group[0]["case"], "docs": docs, "facts": facts}
 
 
+def _example(rows, ref, sheet, col, header):
+    """Sample the actual input, never the learning quote or a neighboring row."""
+    pos = column_index_from_string(col) - 1
+    if not rows or pos >= len(rows[0]) or str(rows[0][pos]).strip() != header:
+        return None
+    for n, row in enumerate(rows, 1):
+        if n == 1 or pos >= len(row) or row[pos] is None or not str(row[pos]).strip():
+            continue
+        value = row[pos]
+        if isinstance(value, str) and len(value) > 180:
+            value = value[:180] + "…"
+        return {"properties": {}, "ref": ref, "header": header,
+                "location": f"{sheet}!{col}{n}", "value": value}
+    return None
+
+
+def _read_trail(facts, docs, sheets):
+    """Resolve authorizer columns and physical cells. COUNT(*) names no column."""
+    columns, trail = {}, defaultdict(set)
+    for key, fact in facts.items():
+        for ev in fact.get("evidence", []):
+            ref = ev.get("ref")
+            if ref not in sheets or ev.get("sha") != docs[ref]["sha"]:
+                continue
+            sheet = ev.get("sheet") or ev.get("location")
+            rows = sheets[ref].get(sheet)
+            if not rows:
+                continue
+            match = re.fullmatch(r"([A-Z]{1,3})([1-9]\d*)", ev.get("address", ""))
+            if match and match[2] != "1":
+                trail[key].add((ref, sheet, match[1]))
+            if ev.get("columns"):
+                if (ref, sheet) not in columns:
+                    columns[ref, sheet] = sql_columns(rows[0])
+                names = columns[ref, sheet]
+                trail[key].update((ref, sheet, names[c]) for c in ev["columns"] if c != "*" and c in names)
+    return trail
+
+
+def _related_reads(facts, evidence, bindings, trail):
+    """Trace only this decision's own inputs. A filter column is not an output assignment."""
+    for owner, context in evidence.items():
+        reads = set()
+        for key in context.get("related", []):
+            judgment = facts[key]
+            bound = bindings.get((owner, judgment["judgment"]["decision"]))
+            if not bound:
+                continue
+            pending, seen = list(judgment.get("parents", [])), set()
+            while pending:
+                parent = pending.pop()
+                if parent in seen or parent not in facts or facts[parent].get("judgment"):
+                    continue
+                seen.add(parent)
+                if bound.intersection(trail.get(parent, ())):
+                    reads.add(parent)
+                pending.extend(facts[parent].get("parents", []))
+        if reads:
+            context["reads"] = [key for key in facts if key in reads]
+
+
+def _input_examples(store, record, docs, reviews, objects, evidence, facts):
+    """Join learning and trial aliases only for identical, still available input versions."""
+    aliases = record.get("growth", {}).get("references", {})
+    inputs = {doc["sha"]: (ref, doc) for ref, doc in docs.items()
+              if doc.get("use") in ("trial", "pastIn") and doc.get("ext") in (".csv", ".xlsx")}
+    samples, sheets, bindings = {}, {}, defaultdict(set)
+    for decision, review in reviews.items():
+        for field in review["inputs"]:
+            owner = field["owner"]
+            if owner not in objects:
+                continue
+            for proof in field["sources"]:
+                if proof.get("kind") != "input" or not proof.get("present"):
+                    continue
+                source = record["docs"].get(aliases.get(proof.get("ref")), {})
+                entry = inputs.get(source.get("sha"))
+                if not entry or source.get("use") != "pastIn":
+                    continue
+                ref, doc = entry
+                col = proof.get("column")
+                sheet, _, address = proof.get("location", "").rpartition("!")
+                if not sheet or not isinstance(col, str) or not re.fullmatch("[A-Z]{1,3}", col) or address != col + "1":
+                    continue
+                if ref not in sheets:
+                    try:
+                        sheets[ref] = materials.read(store, record, doc).get("tables", {})
+                    except (OSError, ValueError):
+                        # Extra examples are optional. Keep the original receipt accessible.
+                        sheets[ref] = {}
+                identity = (owner, ref, sheet, col, proof.get("quote"))
+                if identity not in samples:
+                    sample = _example(sheets[ref].get(sheet), ref, sheet, col, proof.get("quote"))
+                    samples[identity] = sample
+                    if sample:
+                        evidence.setdefault(owner, {}).setdefault("examples", []).append(sample)
+                if sample := samples[identity]:
+                    sample["properties"][field["field"]] = field["property"]
+                    bindings[owner, decision].add((ref, sheet, col))
+    if bindings:
+        _related_reads(facts, evidence, bindings, _read_trail(facts, docs, sheets))
+
+
 def view(store, db, s, actor, params):
     """Select only a study on this build or the exact snapshot of one of its trials."""
     if str(params.get("rev", s["rev"])) != str(s["rev"]):
@@ -194,6 +302,14 @@ def view(store, db, s, actor, params):
     graph, agent = model.definition_views(p)
     from ..agent.reading import reading
 
+    description = reading(graph, agent, origins=knowledge.origins(record), edits=_logic_edits(record))
+    if case["kind"] == "trial":
+        evidence = object_evidence(graph["objects"], agent["decisions"], case["facts"],
+                                   t.get("deliveryPlan", {}).get("instancePlan"))
+        active = {k: d for k, d in docs.items() if s["docs"].get(d["id"], {}).get("sha") == d["sha"]}
+        _input_examples(store, record, active, description.get("reviews", {}), graph["objects"], evidence,
+                        case["facts"])
+        case["objectEvidence"] = evidence
     return {
         **case,
         "docs": {k: {**d, "sourceTag": tag(d)} for k, d in case["docs"].items()},
@@ -207,10 +323,7 @@ def view(store, db, s, actor, params):
         "guidance": p["guidance"],
         "graph": graph,
         "agent": agent,
-        "reading": reading(
-            graph, agent, origins=knowledge.origins(record),
-            edits=_logic_edits(record),
-        ),
+        "reading": description,
         "itemIds": _item_ids(record, graph, agent),
     }
 

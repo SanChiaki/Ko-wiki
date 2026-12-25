@@ -11,11 +11,11 @@ from graphlib import TopologicalSorter
 
 from ..ontology import require
 from ..sources import fingerprint
+from . import instances
 from .artifacts.scene import ancestors, short
 from .citations import _source, query_evidence
 from .definition import encode
 from .evidence import Inputs
-from . import instances
 
 _KEY = re.compile(r"[a-z][a-zA-Z0-9_]{0,48}")
 _CELL = re.compile(r"(T[1-9]\d*)!([A-Z]{1,3})([1-9]\d{0,8})")
@@ -295,6 +295,7 @@ class Ledger:
             "kind": "mapping",
         }
         visible = {}
+        scalar = mode in ("cell", "formula", "skill")
         if mode == "cell":
             raw = self.cell(task[mode])
             row.update(
@@ -434,7 +435,8 @@ class Ledger:
                 ref = short(task["decision"], 180)
                 decision = self.graph["decisions"].get(ref)
                 require(decision, "决策必须引用当前版本中的完整 id")
-                upstream = {facts[t].get("object") for t in ancestors(facts, refs)}
+                upstream = {facts[t]["judgment"]["decision"] for t in ancestors(facts, refs)
+                            if facts[t].get("judgment")}
                 missing = [d for d in decision.get("depends", []) if d not in upstream]
                 if missing and not unresolved:
                     raise _MissingUpstream(
@@ -491,6 +493,13 @@ class Ledger:
                         ],
                     },
                 )
+        if "field" in task:
+            require(scalar and mode in ("cell", "sql", "formula", "skill"),
+                    "只有单元格、完整的单值查询、计算或工具结果可以绑定对象属性")
+            require(mode != "cell" or not re.fullmatch(r"[A-Z]+1", row["evidence"][0]["address"]),
+                    "表头不能作为对象属性的取值")
+            instances.bind_field(self.graph, task["field"], row)
+            visible["field"] = task["field"]
         require(len(ancestors(facts, row["parents"])) <= 240, "血缘过长，请汇总或分组")
         require(len(encode(row).encode()) < 100000, "记录过大，请分组")
         facts[k] = row

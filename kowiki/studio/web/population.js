@@ -53,6 +53,7 @@ export async function mountPopulation(root, load, initial={}) {
       if (!root.isConnected || id !== ticket) return;
       const {population:p, rows, total} = result;
       const a = result.association;
+      const other = result.unassigned;
       const master = p.tables[p.table];
       const current = p.views[view];
       groupStart = current?.start || 0;
@@ -65,6 +66,10 @@ export async function mountPopulation(root, load, initial={}) {
         ${sources(p)}
         <div class="xr-summary">全项目　<b>单项关联 ${a.individual}</b>　仅所属组有关联 ${a.groupOnly}　未关联 ${a.unlinked}
           <span>　按实例去重。关联包含待核与不适用，不能作为通过率。</span></div>
+        ${other?.total ? `<details class="xr-sources"><summary>未指定实例或分组的判断 · ${other.total} 条</summary>
+          <p>这些记录只保留原范围，不计入下方任一实例的判断数。${other.total>other.records.length?'此处展示前 '+other.records.length+' 条。':''}</p>
+          <div class="xr-over"><table aria-label="未指定实例或分组的判断"><thead><tr><th>决策</th><th>记录范围</th><th>判断结果</th></tr></thead>
+          <tbody>${other.records.map(d=>`<tr><td>${e(d.title)}<small>${d.outside?'不适用':d.pending?'待核':'条件结论'}</small></td><td>${e(d.scope)}</td><td>${text(d.outcome)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
         <div class="xr-line xr-controls">
         ${p.views.length?`<select aria-label="分组口径" data-scope>${opts(p.views.map((v,i) => [String(i),v.label+' · '+v.total+' 组']),String(view))}</select>
         <select data-group aria-label="选择实例组">${opts([['','全部实例'],...current.groups.map(g=>[g.id,title(g)+'　'+g.count+' 项'])],group)}</select>`:''}

@@ -28,6 +28,7 @@ fields 取主表中区分场景的现状、目标及核验字段。单列用 col
 
 USAGE = """
 job.population 已有索引时直接使用其中编号。若未列出需要的组，使用 {"tool":"inspect","groups":["真实维度值"]}，也可传空数组和 offset 分页。inspect 加 group 可查组内标识。
+知道实例标识时用 {"tool":"inspect","instance":"标识"} 查编号，核对返回的 key 和原行。逐项判断要逐项记录不同的值和依据。若同一结论和依据确实适用于多个成员，可在同一条判断的 targets 列出这些 E 编号。只写 scope 或在表格中列出成员不会建立关联。
 组号只标范围，组内数量和资格仍要取证。对具体实例或分组作判断时，record 中的 decision 项请填 targets:["G…"] 或 ["E…"]（用索引返回的真实编号），范围写 scope，项目级判断省略 targets。只判断一个成员时用其 E 编号；所属组可写入依据，不能把成员个案绑定给整组。
 用 results 对象登记能明确的决策结果，以已定义的结果字段名作键。严格核对 resultTypes 或 results 中的 type。
 number / integer 只填数值，boolean 只填 true/false，未知填 null。描述、范围、单位写在 value 和 why 中。
@@ -267,6 +268,34 @@ def targets(index, value):
     return value
 
 
+def _check_type(field, name, value, *, attribute=False):
+    if value is None:
+        return
+    kind = field.get("type")
+    hint = (f"请核对属性类型 {name} 应为 {kind or 'string'}，原值不符时请省略 field"
+            if attribute else f"请核对结果类型 {name} 应为 {kind or 'string'}，未知可留 null，把说明写入 value")
+    require((kind in ("number", "integer") and type(value) in (int, float)
+             and math.isfinite(value) and (kind != "integer" or type(value) is int))
+            or (kind == "boolean" and type(value) is bool)
+            or (kind not in ("boolean", "number", "integer") and isinstance(value, str)
+                and 0 < len(value.strip()) <= 720),
+            hint)
+
+
+def bind_field(graph, path, row):
+    """Only bind an explicit, typed attribute. A scope or matching label is insufficient."""
+    require(isinstance(path, str), "请提供完整的对象属性路径")
+    owner, _, name = path.rpartition(".")
+    require(owner not in graph["decisions"], "决策取值请使用 results")
+    obj = graph["objects"].get(owner, {})
+    field = (obj.get("fields") or obj.get("properties") or {}).get(name)
+    require(isinstance(field, dict) and field.get("type"), "未定义的对象属性，请核对完整路径 " + path[:100])
+    _check_type(field, name, row["value"], attribute=True)
+    unit = field.get("unit") or ""
+    require(not unit or not row["unit"] or unit == row["unit"], "记录单位与对象属性定义不符")
+    row.update(object=owner, field=name, unit=row["unit"] or unit)
+
+
 def result_fields(decision, key, data):
     require(isinstance(data, dict), "results 必须是字段与值的对应表")
     out = {}
@@ -274,13 +303,6 @@ def result_fields(decision, key, data):
         name = prop.removeprefix(key + ".")
         field = decision.get("results", {}).get(name)
         require(field and name not in out, "未定义或重复的决策结果 " + name[:70])
-        kind = field.get("type")
-        if value is not None:
-            require((kind in ("number", "integer") and type(value) in (int, float)
-                     and math.isfinite(value) and (kind != "integer" or type(value) is int))
-                    or (kind == "boolean" and type(value) is bool)
-                    or (kind not in ("boolean", "number", "integer") and isinstance(value, str)
-                        and 0 < len(value.strip()) <= 720),
-                    f"请核对结果类型 {name} 应为 {kind or 'string'}，未知可留 null，把说明写入 value")
+        _check_type(field, name, value)
         out[name] = value
     return out

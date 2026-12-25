@@ -27,7 +27,15 @@ try:
     original=fx.task
     resume=threading.Event()
     def pause_first_delivery(prompt):
+        data=json.loads(prompt.split(fx.MARK, 1)[1])
+        if data["job"]["mode"]=="create" and data["job"]["scope"]=="R1":
+            if not data["events"]:
+                return {"tool":"instances","plan":{"object":"business.loan","table":"T1","key":"A",
+                        "fields":{"lent":{"label":"借出","column":"B"}},"views":[]}}
         reply=original(prompt)
+        if reply.get("tool")=="record" and data["job"].get("population"):
+            reply["items"].insert(0,{"id":"loans","label":"借出台账","sql":"SELECT A, 借出 FROM T1 ORDER BY _row"})
+            reply["items"][-1]["refs"].append("loans")
         if reply.get("tool")=="finish" and not resume.is_set():
             resume.wait(14)
         return reply
@@ -295,6 +303,44 @@ async function authorFromBlank(table, history) {
   assert.equal(definition.status, 'trial');
   assert.equal(definition.format, 'ko-agent/1');
   await click('close');
+  await click('step', '2');
+  await click('gMode', 'project');
+  const population = p.locator('#instance-index');
+  await population.getByText('未指定实例或分组的判断 · 1 条').click();
+  assert.match(await population.locator('table[aria-label="未指定实例或分组的判断"]').innerText(),
+    /是否追查[\s\S]*R1[\s\S]*核对实物，日期待补/);
+  assert.match(await population.locator('.xr-summary').innerText(), /单项关联 0[\s\S]*未关联 2/);
+  await p.locator('button[data-pop="graph"]').click();
+  const loan = p.locator('#lp-svg [data-id="business.loan"].ob-card');
+  await loan.filter({hasText:'原表示例'}).waitFor();
+  assert.match(await loan.getAttribute('aria-label'), /原表示例 · 8/);
+  await loan.click();
+  const sample = panel.locator('.ob-sample').first();
+  await sample.waitFor();
+  await panel.locator('button[data-pop="list"]').waitFor();
+  assert.match(await panel.locator('.ob-reads').innerText(), /借出[\s\S]*8/);
+  assert.match(await sample.innerText(), /借出[\s\S]*8[\s\S]*data!B2/);
+  assert.match(await panel.locator('.ob-evidence').innerText(), /核对实物，日期待补/);
+  await shot('object-evidence');
+  await panel.locator('.ob-reads [data-arg="loans"]').click();
+  const tableSample = p.locator('dialog[open] .xr-sample');
+  assert.match(await tableSample.innerText(), /借出[\s\S]*R1\s+8[\s\S]*R2\s+3/);
+  await p.keyboard.press('Escape');
+  await closed();
+  await sample.click();
+  await p.locator('dialog[open]').filter({hasText:'data!B2'}).waitFor();
+  await p.keyboard.press('Escape');
+  await closed();
+  await click('gEvidenceMap');
+  await click('gEvidenceDecision', 'business.chase');
+  await p.locator('.g-detail').filter({hasText:'核对实物，日期待补'}).waitFor();
+  await click('gEvidenceMap');
+  await p.locator('#lp-svg [data-id="business.memo"].ob-card').click();
+  assert.equal(await panel.locator('.ob-sample').count(), 0);
+  await panel.locator('.ob-outcome').first().click();
+  await p.locator('dialog[open]').filter({hasText:'未明确约定归还日期'}).waitFor();
+  await p.keyboard.press('Escape');
+  await closed();
   await click('step', '4');
   const execution = p.locator('#trial-observer');
   await execution.locator('.xr-row').first().waitFor();

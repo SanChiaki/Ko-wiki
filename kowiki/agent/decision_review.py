@@ -12,6 +12,25 @@ def clauses(body):
     return [line.strip() for line in re.split(r"(?<=[。！？；])|\n", body) if line.strip()]
 
 
+def object_evidence(objects, decisions, facts, plan=None):
+    """Index actual judgment ids without inventing facts, property writes or instance membership."""
+    result = {}
+    if plan and plan.get("object") in objects:
+        result[plan["object"]] = {"indexed": True}
+    for key, fact in facts.items():
+        judgment = fact.get("judgment") or {}
+        decision = judgment.get("decision")
+        if not decision or decision not in decisions or fact.get("object") != decision:
+            continue
+        # inputs/outputs on a receipt describe the decision's declared scope.
+        # They do not establish which of the object's properties were actually read.
+        owners = [*judgment.get("inputs", []), *judgment.get("outputs", [])]
+        for owner in dict.fromkeys(owners):
+            if owner in objects:
+                result.setdefault(owner, {}).setdefault("related", []).append(key)
+    return result
+
+
 def current_rules(row, functions):
     keys = {fingerprint(line) for k in row.get("functions", []) if functions[k]["kind"] == "logic"
             for line in clauses(functions[k]["statement"])}

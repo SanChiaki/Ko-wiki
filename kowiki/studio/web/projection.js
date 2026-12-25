@@ -41,6 +41,27 @@ export function enterGraphView(mode, scope = 'definition') {
 }
 export const factText = (f) =>
   display(f.value) + (f.value == null ? '' : f.unit === 'm' ? '米' : f.unit || '');
+
+// Cross-references are display context, never input to stateOf, caseFacts or link evidence.
+export function objectContext(key) {
+  const info = U.s.objectEvidence?.[key] || {};
+  return {
+    examples: info.examples || [],
+    related: rowsFor(info.related || [], U.s.facts),
+    reads: rowsFor(info.reads || [], U.s.facts),
+    indexed: info.indexed,
+  };
+}
+
+export function resultFields(row) {
+  const j = row.judgment;
+  const declared = judgements()[j?.decision]?.results || {};
+  return Object.entries(j?.results || {}).map(([key,value]) => {
+    const field = declared[key];
+    return {label:field?.label || key, value:typeof value === 'boolean' ? (value ? '是' : '否') :
+      factText({value, unit:field?.unit})};
+  });
+}
 export const statusLabel = {
   proposed: '待评审',
   unrelated: '未关联',
@@ -131,7 +152,7 @@ function runFor(objId, qid, data) {
   const direct = new Set(ids);
   for (const k of ids) for (const parent of facts[k]?.parents || []) if (facts[parent]) ids.add(parent);
   const rows = rowsFor([...ids], facts);
-  const inputs = rows.filter(([k, f]) => !direct.has(k) && f.kind === 'input');
+  const inputs = rows.filter(([k, f]) => !direct.has(k) && (f.kind === 'input' || (f.queryId && f.evidence?.length)));
   const results = outputs.concat(rowsFor(derived, facts));
   const pages = new Map();
   for (const k of direct)

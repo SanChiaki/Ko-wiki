@@ -161,6 +161,36 @@ class HostContract(unittest.TestCase):
             ["模型请求", "决策与事实"],
         )
 
+    def test_object_field_and_target_survive_both_hosts(self):
+        original = fixture.task
+
+        def indexed(prompt):
+            events = json.loads(prompt.split(fixture.MARK, 1)[1])["events"]
+            if not events:
+                return {"tool": "instances", "plan": {"object": "business.loan", "table": "T1", "key": "A"}}
+            if events[-1]["tool"] == "instances":
+                return {"tool": "inspect", "instance": "R1"}
+            reply = original(prompt)
+            if reply["tool"] == "record":
+                row, = events[-1]["result"]["rows"]
+                self.assertEqual((row["key"], row["rows"]), ("R1", [2]))
+                items = {item["id"]: item for item in reply["items"]}
+                items["lent"].pop("cell")
+                items["lent"].update(sql="SELECT CAST(B AS INTEGER) FROM T1 WHERE _row=2",
+                                     field="business.loan.qty", scope="R1")
+                items["audit"]["targets"] = [row["id"]]
+            return reply
+
+        with patch.object(fixture, "task", indexed):
+            original_run, hosted = self.standalone(), self.workspace()
+        for name, expected, observed in zip(CHECKS, original_run, hosted, strict=True):
+            with self.subTest(dimension=name):
+                self.assertEqual(observed, expected, name)
+        facts = hosted[3]
+        self.assertEqual((facts["lent"]["object"], facts["lent"]["field"], facts["lent"]["value"]),
+                         ("business.loan", "qty", 8))
+        self.assertEqual(len(facts["audit"]["judgment"]["targets"]), 1)
+
     def test_model_request_or_reply_drift_is_rejected_before_persistence(self):
         x = self.x
         before = list(x.store.projects())

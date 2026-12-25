@@ -68,6 +68,12 @@ draft/edit 回读的 preview.repairTargets 直接给出待修元素，unlinkedDe
 
 def _instructions(ledger):
     parts = [TABLES] if ledger.inputs.tables else []
+    if ledger.inputs.tables and ledger.graph.get("objects"):
+        parts.append(
+            '取值明确对应本体属性时，在单元格、单值查询、计算或工具结果上填写 field（对象完整id.属性键）和实际 scope。'
+            '如 {"id":"qty","label":"数量","cell":"T1!B2","field":"业务对象完整id.qty","scope":"实际对象标识"}。'
+            '先核对定义、类型和单位。不得将表头、多行结果、整组统计或判断结论当成某个成员的属性。无法确定时省略 field。'
+        )
     if ledger.inputs.documents:
         parts.append(
             '仅 job.inputs.documents 列明的文档可按位置或关键词取证。检索示例 {"id":"c","label":"查询","search":"关键词"}。'
@@ -290,8 +296,10 @@ class Run:
                     row["inspect"] = True
                 if r.get("pending"):
                     row["pending"] = True
-                if r.get("object"):
-                    row["decision"] = r["object"]
+                if r.get("judgment"):
+                    row["decision"] = r["judgment"]["decision"]
+                elif r.get("field") and r.get("object"):
+                    row["field"] = r["object"] + "." + r["field"]
                 result[k] = row
                 continue
             result[k] = {
@@ -299,7 +307,8 @@ class Run:
                 "value": str(r.get("value"))[:220],
                 "unit": r.get("unit", ""),
                 "pending": r.get("pending"),
-                "decision": r.get("object"),
+                "decision": r.get("judgment", {}).get("decision"),
+                **({"field": r["object"] + "." + r["field"]} if r.get("field") and r.get("object") else {}),
                 **({"targets": r["judgment"]["targets"]} if r.get("judgment", {}).get("targets") else {}),
                 **({"sample": True} if r.get("sample") else {}),
                 **({"formula": r["formula"]} if r.get("formula") else {}),
@@ -310,11 +319,11 @@ class Run:
         if "groups" in msg:
             require(self.ledger.instances, "请先建立实例索引")
             return instances.find_groups(self.ledger.instances, msg["groups"], offset=msg.get("offset", 0))
-        if "group" in msg:
+        if "group" in msg or "instance" in msg:
             require(self.ledger.instances, "请先建立实例索引")
-            group = msg["group"]
+            group = msg.get("group", "")
             sample = instances.page(self.ledger.instances, group=group,
-                                    offset=msg.get("offset", 0), limit=10)
+                                    query=msg.get("instance", ""), offset=msg.get("offset", 0), limit=10)
             return {"total": sample["total"], "rows": [
                 {k: row[k] for k in ("id", "key", "rows", "values", "disputed")}
                 for row in sample["rows"]
@@ -339,6 +348,7 @@ class Run:
                         "pending",
                         "scope",
                         "object",
+                        "field",
                         "sample",
                         "judgment",
                     )
@@ -559,9 +569,10 @@ class Run:
             context["instanceReview"] = {
                 "locked": bool(self.current or self.project or any(j.get("targets") for j in judgments)),
                 "decisionsWithTargets": len({v["decision"] for v in judgments if v.get("targets")}),
+                "recordsWithoutTargets": sum(not v.get("targets") for v in judgments),
                 "decisionsWithResults": len({v["decision"] for v in judgments
                                               if any(x is not None for x in v.get("results", {}).values())}),
-                "note": "范围针对具体实例或分组时登记 targets，结构化结果请用 results。项目判断不得均摊。"
+                "note": "请核对未关联的判断。逐项或分组判断用 inspect 查编号，登记 targets 与 results。项目判断不得均摊。"
             }
         if self.current and self.ledger.instances and not self.project:
             context["resume"] = "实例已锁定，使用已有编号继续编辑。要增加新页，用 draft 并传 append:true。"
@@ -700,7 +711,7 @@ class Run:
                     k: v
                     for k, v in t.items()
                     if k
-                    in ("id", "cell", "decision", "formula", "why", "scope", "refs", "targets", "results")
+                    in ("id", "cell", "field", "decision", "formula", "why", "scope", "refs", "targets", "results")
                 }
                 for t in msg["items"]
             ]
