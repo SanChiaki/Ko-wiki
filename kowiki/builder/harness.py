@@ -377,6 +377,7 @@ def _public(store, db, t, s, snapshot, enabled):
 
 def _release_context(store, s, t):
     """Same read-only projection as a project. Never load a draft, study, expert identities or held data."""
+    from ..agent.decision_review import object_evidence
     from ..agent.reading import reading
     from . import definitions
 
@@ -388,6 +389,7 @@ def _release_context(store, s, t):
         "id": s["id"], "version": s["version"], "name": s["name"],
         "graph": graph, "agent": agent, "reading": reading(graph, agent),
         "guidance": p.get("guidance", []), "factStates": model.fact_states(facts["facts"]),
+        "objectEvidence": object_evidence(graph["objects"], agent["decisions"], facts["facts"]),
         "kind": "trial" if draft else "definition", "rev": p.get("rev", 0),
         "docs": {}, "ref": "", "sourceTags": _source_tags(p) if draft else {}, **facts,
     }

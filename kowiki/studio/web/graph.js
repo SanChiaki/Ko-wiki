@@ -25,7 +25,7 @@ import { mountPopulation } from './population.js';
 import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
 import { atlas, afterAtlas, showAtlas, syncInstance } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
-import { enterGraphView, running, projection, taskFor, factText } from './projection.js';
+import { enterGraphView, running, projection, taskFor, factText, objectContext } from './projection.js';
 import { decisionDirectory, mountDirectory, manyTasks } from './decision-directory.js';
 import { decisionReview } from './decision-review.js';
 import { functionDescription } from './function-detail.js';
@@ -890,10 +890,23 @@ act({
   },
   gEvidenceMap: () => {
     if (!instanceOverview()) return;
+    if (!U.gEvidenceMap && U.gSelected && !caseFacts(U.gSelected).length) {
+      const { related } = objectContext(U.gSelected);
+      const decisions = [...new Set(related.map(([, f]) => f.judgment.decision))];
+      if (decisions.length) return modal('选择要追溯的决策',
+        `<p>${esc(nameOf(U.gSelected))} 没有单独登记的属性值。以下决策涉及这个对象，可按决策查看实际依据与稿件引用。</p>
+        <div class="actions">${decisions.map(id => btn('gEvidenceDecision', nameOf(id), 'flow', 'slim', id)).join('')}</div>`);
+    }
     U.gEvidenceMap = !U.gEvidenceMap;
     U.gTransform = null;
     if (U.atlas) U.atlas.big = false;
     U.render();
+  },
+  gEvidenceDecision: (id) => {
+    if (!instanceOverview() || !caseFacts(id, '').length) return;
+    U.gEvidenceMap = true;
+    if (U.atlas) U.atlas.big = false;
+    U.handlers.gPick(id);
   },
   gMode: (mode) => {
     if (U.gMode === mode) return;

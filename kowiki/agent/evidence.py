@@ -93,6 +93,12 @@ def _header_aliases(headers):
     }
 
 
+def sql_columns(headers):
+    """Map real SQL read names to column letters. Synthetic columns and '*' are not evidence."""
+    letters = {letter: letter for letter in map(column, range(1, len(headers) + 1))}
+    return {**letters, **_header_aliases(headers)}
+
+
 def summary(data, ext, kind, keys):
     """A bounded overview. Large decks and images are not expanded into model context."""
     count = len(data[kind])
@@ -197,12 +203,8 @@ class Inputs:
 
     def read_columns(self, table, names):
         """Resolve the authorizer's read trail, never an output alias or guessed neighboring column."""
-        headers = self.tables[table][0]
-        aliases = _header_aliases(headers)
-        letters = {column(i + 1) for i in range(len(headers))}
-        # '*' represents a columnless table read (e.g. COUNT(*)). _row is also synthetic.
-        resolved = (aliases.get(name, name) for name in names if name != "*")
-        return list(dict.fromkeys(col for col in resolved if col in letters))
+        columns = sql_columns(self.tables[table][0])
+        return list(dict.fromkeys(columns[name] for name in names if name != "*" and name in columns))
 
     def read(self, ref, location):
         """An exact read. No history, reference material, arbitrary paths or external resources."""

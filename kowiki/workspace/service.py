@@ -55,6 +55,7 @@ def doc_allowed(s, actor, ref):
 
 
 def state(store, s, actor):
+    from ..agent.decision_review import object_evidence
     from ..agent.reading import reading
 
     authorize(s, actor)
@@ -145,6 +146,10 @@ def state(store, s, actor):
         sel = s["selection"]
         public["canRepeatRelease"] = bool(sel.get("releaseHash") and sel.get("team") in actor.projects)
     public["factStates"] = model.fact_states(public["facts"])
+    if s.get("agentRun"):
+        public["objectEvidence"] = object_evidence(
+            graph["objects"], agent["decisions"], public["facts"], s.get("deliveryPlan", {}).get("instancePlan")
+        )
     public["controls"] = scenarios.controls(s, public["facts"])
     for ref, doc in s["docs"].items():
         try:

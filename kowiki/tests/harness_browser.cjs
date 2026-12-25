@@ -232,6 +232,9 @@ async function main() {
   await p.locator('#builder-graph').filter({hasText:'核对实物，日期待补'}).waitFor();
   assert.ok((await p.locator('#builder-graph .lp-sources .source-badge').allTextContents()).includes('一线输入'));
   await shot('release-instance');
+  await p.locator('#lp-svg .ob-card[data-id="business.loan"]').click();
+  await p.locator('.at-inspector .ob-outcome').filter({hasText:'核对实物，日期待补'}).waitFor();
+  assert.equal(await p.locator('.at-inspector .ob-sample').count(),0);
   await releaseView('work');
   await p.locator('.h-artwork').waitFor();
   await click('hSave');

@@ -70,6 +70,16 @@ python -m kowiki.agent run --agent agent.json --pin "$PIN" --allow-dsh \
 
 出稿达到上限时，已有成功回读的稿件会按原样保留，运行记录标明 `incomplete: true` 和 `stopReason: "turn_limit"`，退出码为 1。尚无稿件或续问没有有效答复时，调用失败。宿主应区分未完成稿与正式提交，检查缺口后再决定如何补充。
 
+### 记录对象属性和判断范围
+
+在 `record` 中，单元格、完整单值查询、计算和只读工具结果可以用 `field` 指明对象属性。下例假设已定义 `business.loan.qty` 为数量，且原表 B2 是对应的数值。运行时核对属性路径、原值类型和单位，保留原始依据。没有确定对应关系时省略 `field`。
+
+```json
+{"tool":"record","items":[{"id":"qty","label":"借出数量","cell":"T1!B2","field":"business.loan.qty","scope":"R1","unit":"件"}]}
+```
+
+建立实例索引后，可用 `{"tool":"inspect","instance":"R1"}` 搜索标识。核对返回的 `key` 和原行，再在决策记录的 `targets` 中填写真实的实例或组编号。成员取值、依据不同就分开记录。只有结论和依据共同适用时才合列多个编号。用 `results` 保存类型明确的判断结果，未知值保留 `null`。文字范围 `scope` 仅作说明。
+
 ### Honeycomb 或其他宿主
 
 对接点是通用进程协议和 Python 接口。没有绑定某一款 Honeycomb 产品的私有 SDK。宿主负责选择可信运行环境、授权输入、提供模型和工具、保存结果。可沿用同一份 Agent 定义。

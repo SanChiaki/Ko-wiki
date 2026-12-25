@@ -35,16 +35,20 @@ const source = (v,sourceButton) => {
     ${v.quote ? `<p>${e(v.quote)}</p>` : ''}</div>`;
 };
 
-function evidenceInput(x, hooks) {
-  const s=x.sample;
+export function querySample(s, open=false) {
+  if (!s?.rows?.length) return '';
   const columns=s?.columns || [];
+  return `<details ${open?'open':''}><summary>${s.partial?'查看摘录（非全量）':'查看取值'}</summary>
+    <div class="xr-over"><table class="xr-sample"><thead><tr>${columns.map(c=>`<th>${e(c)}</th>`).join('')}</tr></thead>
+    <tbody>${s.rows.map(r=>`<tr>${r.map(c=>`<td>${value(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`;
+}
+
+function evidenceInput(x, hooks) {
   const origin=x.sources?.filter(Boolean).join('、');
   return `<div class="xr-input"><b>${e(x.label)}</b>　${value(x.value)}${x.pending?' · 待核':''}
     <small>${(x.sourceTags || []).map(sourceBadge).join('')}${e([inputs[x.kind]||'引用记录',origin].filter(Boolean).join(' · '))}</small>
     ${x.decision&&hooks.decision?`<button type="button" class="xr-link" data-upstream="${e(x.decision)}" data-record="${e(x.key)}">查看上游判断</button>`:''}
-    ${s?`<details><summary>${s.partial?'查看摘录（非全量）':'查看取值'}</summary>
-      <div class="xr-over"><table class="xr-sample"><thead><tr>${columns.map(c=>`<th>${e(c)}</th>`).join('')}</tr></thead>
-      <tbody>${s.rows.map(r=>`<tr>${r.map(c=>`<td>${value(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`:''}</div>`;
+    ${querySample(x.sample)}</div>`;
 }
 
 function example(d, row, hooks) {

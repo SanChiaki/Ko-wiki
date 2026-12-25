@@ -32,7 +32,7 @@ def task(prompt):
             "refs": ["delta"],
             "message": "已核对本项目的借出和归还两列，请补充到期日。",
         }
-    if not steps:
+    if not steps or steps[-1]["tool"] in ("instances", "inspect"):
         key = "business.chase"
         fn = job["definition"]["decisions"][key]["functions"][0]["id"]
         return {

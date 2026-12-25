@@ -1,6 +1,6 @@
-import { esc, ic } from './ui.js';
+import { esc, ic, display } from './ui.js';
 import { object, label, graphData, linkName } from './definitions.js';
-import { evidence, factText, running, statusLabel } from './projection.js';
+import { evidence, factText, objectContext, running, statusLabel } from './projection.js';
 
 function symbol(name, size, x, y) {
   return ic(name, size).replace('<svg ', `<svg x="${x}" y="${y}" `);
@@ -33,10 +33,13 @@ export function objectCard(k, p, task, pressed, icons) {
   const caption = values.map(([, f]) => f.label + ' ' + reading(f));
   const scopes = new Set(values.map(([, v]) => JSON.stringify(v.scope)).filter(Boolean));
   const current = scopes.size > 1 ? scopes.size + ' 个范围 · ' + values.length + ' 项记录' : caption[0];
+  const {examples, related, indexed} = objectContext(k);
+  const context = examples.length ? '原表示例 · ' + display(examples[0].value) :
+    related.length ? '关联判断 ' + related.length + ' 条' : indexed ? '查看实例清单' : '';
   const hint = running()
-    ? current || (task?.objects.includes(k) ? '本次未见依赖' : '未记录取值')
+    ? current || context || (task?.objects.includes(k) ? '本次未见依赖' : '未记录取值')
     : usage || props.slice(0, 2).join(' · ') || o.description || (p.degree || 0) + ' 条关系';
-  const summary = [name, ...(running() ? caption : props), usage, running() && statusLabel[state]]
+  const summary = [name, ...(running() ? caption : props), usage, running() && (current || !context ? statusLabel[state] : context)]
     .filter(Boolean)
     .join(' · ');
   // Keep the full object name legible before spending space on an icon

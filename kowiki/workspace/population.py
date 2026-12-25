@@ -56,16 +56,23 @@ def selection(index, params, facts=None):
     require(index, "本次交付没有可查阅的实例分组")
     group = params.get("group", "")
     by_target = {}
+    unassigned = []
     for k, fact in (facts or {}).items():
         judgment = fact.get("judgment", {})
-        for target in judgment.get("targets", []):
-            by_target.setdefault(target, []).append({
-                "key": k, "decision": judgment["decision"], "title": judgment.get("title", fact["label"]),
-                "scope": fact.get("scope", judgment.get("entity", "")),
-                "outcome": judgment.get("outcome", fact.get("value")),
-                "pending": fact.get("pending", False) or judgment.get("status") == "unknown",
-                "outside": judgment.get("applicability") == "outside", "target": target,
-            })
+        if not judgment:
+            continue
+        item = {
+            "key": k, "decision": judgment["decision"], "title": judgment.get("title", fact["label"]),
+            "scope": fact.get("scope", judgment.get("entity", "")),
+            "outcome": judgment.get("outcome", fact.get("value")),
+            "pending": fact.get("pending", False) or judgment.get("status") == "unknown",
+            "outside": judgment.get("applicability") == "outside",
+        }
+        targets = judgment.get("targets", [])
+        if not targets:
+            unassigned.append(item)
+        for target in targets:
+            by_target.setdefault(target, []).append({**item, "target": target})
     mode = params.get("association", "")
     require(mode in ("", "linked", "unlinked"), "请选择有效的判断关联范围")
     single = index["entities"].keys() & by_target.keys()
@@ -77,6 +84,8 @@ def selection(index, params, facts=None):
                             offset=int(params.get("offset", 0)), limit=int(params.get("limit", 25)))
     result["association"] = {"individual": len(single), "groupOnly": len(linked) - len(single),
                              "unlinked": len(index["entities"]) - len(linked), "linked": len(linked)}
+    # These belong to the run. Never assign them to a matching name, scope or selected group.
+    result["unassigned"] = {"total": len(unassigned), "records": unassigned[:50]}
 
     def relevant(row):
         # A judgment can reference both this entity and several overlapping groups.

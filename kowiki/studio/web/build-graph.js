@@ -37,6 +37,7 @@ import { enterGraphView } from './projection.js';
 import { focusElement } from './decision-directory.js';
 import { caseFacts } from './instances.js';
 import { evidenceLink } from './sources.js';
+import { querySample } from './execution.js';
 import { source } from './build-study.js';
 import { logsFor, resumeFor } from './harness-interview.js';
 
@@ -378,6 +379,7 @@ function showFact(key) {
     f.label,
     `<div class="fact-detail"><h2>${e(display(f.value))}${e(f.unit)}</h2>
     ${f.logic ? `<p>${e(f.logic)}</p>` : ''}
+    ${f.sample ? `<div class="xr">${querySample(f.sample, true)}</div>` : ''}
     ${(f.parents || [])
       .map((k) => {
         const p = U.s.facts[k];
@@ -630,6 +632,7 @@ const shared = [
   'atRestoreLayers',
   'atShelf',
   'gEvidenceMap',
+  'gEvidenceDecision',
   'atTask',
   'atExplore',
   'atImpl',

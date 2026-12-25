@@ -1,5 +1,5 @@
 // A single focus for the hierarchy, the layered canvas and the detail panel.
-import { U, $, $$, act, btn, cut, esc, ic, ico, inputTag, modal, navigate, pill, search, sourceBadge } from './ui.js';
+import { U, $, $$, act, btn, cut, display, esc, ic, ico, inputTag, modal, navigate, pill, search, sourceBadge } from './ui.js';
 import { decisionReview } from './decision-review.js';
 import {
   arc,
@@ -27,9 +27,11 @@ import {
   enterGraphView,
   evidence,
   factText,
+  objectContext,
   ownersOf,
   projection,
   resource,
+  resultFields,
   running,
   statusLabel,
   taskFor,
@@ -228,10 +230,11 @@ function sourceMarks(rows) {
 }
 function factList(rows) {
   const multiple = new Set(rows.map(([, f]) => f.scope).filter(Boolean)).size > 1;
+  const property = f => f.field && obj(f.object)?.properties?.[f.field]?.label;
   return rows
     .map(
       ([k, f]) =>
-        `<button class="at-fact lp-fact" data-act="openFact" data-arg="${esc(k)}"><span>${sourceMarks([[k, f]])}${esc(f.label)}${multiple && f.scope ? `<small> · ${esc(f.scope)}</small>` : ''}</span><b>${esc(short(factText(f), 64))}</b>${stateOfOne(f)}</button>`
+        `<button class="at-fact lp-fact" data-act="openFact" data-arg="${esc(k)}"><span>${sourceMarks([[k, f]])}${esc(property(f) || f.label)}${(multiple || f.field) && f.scope ? `<small> · ${esc(f.scope)}</small>` : ''}</span><b>${esc(short(factText(f), 64))}</b>${stateOfOne(f)}</button>`
     )
     .join('');
 }
@@ -241,6 +244,41 @@ function stateOfOne(f) {
   if (f.pending || f.value == null || f.value === '待核') return chip('missing');
   if (f.source?.type === 'manual') return chip('manual', '修订 r' + f.source.rev);
   return '';
+}
+function structuredResults(f) {
+  const fields = resultFields(f);
+  if (!fields.length) return '';
+  return `<dl class="ob-field-values">${fields.map(v => `<div><dt>${esc(v.label)}</dt><dd>${esc(v.value)}</dd></div>`).join('')}</dl>`;
+}
+
+function contextualValues(id, direct) {
+  const {examples, related, indexed, reads} = objectContext(id);
+  if (!examples.length && !related.length && !indexed)
+    return direct ? '' : '<div class="lp-missing">当前修订未记录该对象的取值。</div>';
+  const samples = examples.map(v => `<button class="ob-sample" data-act="locate" data-arg="${esc(JSON.stringify([v.ref,v.location]))}">
+    <span>${esc(v.header)}<strong>${esc(display(v.value))}</strong></span>
+    <small>${esc(Object.values(v.properties).join('、'))}</small><small>${esc(v.location)}</small></button>`);
+  return `<section class="ob-evidence">
+    ${indexed ? '<button class="at-go" data-pop="list" type="button">查看实例清单中的各项取值</button>' : ''}
+    ${reads.length ? `<details open class="ob-reads"><summary>本次取数 · ${reads.length} 条</summary>
+      <p>相关判断引用的记录读过对应列，可能用于筛选或汇总。点击查看依据。</p>
+      ${factList(reads.slice(0, 2))}
+      ${reads.length > 2 ? `<details><summary>其余 ${reads.length-2} 条</summary>${factList(reads.slice(2))}</details>` : ''}
+      </details>` : ''}
+    ${examples.length ? `<details open><summary>本次输入样例 · ${examples.length} 列</summary>
+      <p>按定义指向的原表列展示首个非空值。各列可能来自不同行，点击可核对原文。</p>
+      ${samples.slice(0, 2).join('')}
+      ${samples.length > 2 ? `<details><summary>其余 ${samples.length-2} 列</summary>${samples.slice(2).join('')}</details>` : ''}
+      </details>` : ''}
+    ${related.length ? `<h3>相关判断 · ${related.length} 条</h3>
+      <p>这些决策的定义涉及此对象。结果保留原判断范围，不能直接当作单个对象的属性值。</p>
+      ${related.map(([key,f],i) => `<details ${i===0?'open':''}><summary>${esc(f.judgment.title || f.label)}　${f.judgment.applicability==='outside'?'不适用':f.pending || f.judgment.status==='unknown'?'待核':'有结果'}</summary>
+        <small>${esc(f.scope || f.judgment.entity || '')}</small>
+        <button class="ob-outcome" data-act="openFact" data-arg="${esc(key)}">${esc(factText(f))}${ic('right',14)}</button>
+        ${structuredResults(f)}
+      </details>`).join('')}` : ''}
+    ${!direct ? '<small>本次未单独登记该对象的属性值。</small>' : ''}
+  </section>`;
 }
 export function runFacts(task) {
   const run = task.run;
@@ -260,6 +298,8 @@ export function runFacts(task) {
  ${sources ? `<p class="lp-sources">输入来源　${sources}</p>` : ''}
  ${basis ? `<p class="lp-basis">定义依据　${basis}</p>` : ''}
  ${factList(run.results)}
+ ${run.outputs.map(([, f]) => resultFields(f).length ?
+   `<details open><summary>结果字段${f.scope ? ' · ' + esc(f.scope) : ''}</summary>${structuredResults(f)}</details>` : '').join('')}
  ${run.outputs
    .filter(([, f]) => f.kind !== 'calc' && f.logic)
    .map(([, f]) => `<p>${esc(short(f.logic, 260))}</p>`)
@@ -341,7 +381,8 @@ function features(id) {
   const pageCount = new Set(affected.map((t) => t.page)).size;
 
   return `${affected.length ? `<button class="at-go" data-act="traceObject" data-arg="${esc(id)}">${ic('flow', 16)}影响 ${pageCount} 页 · ${affected.length} 个要素${ic('arrow', 14)}</button>` : ''}
- ${running() ? (facts.length ? `<details open><summary>项目数据与判断 · ${facts.length}</summary>${factList(facts)}</details>` : '<div class="lp-missing">当前修订未记录该对象的取值。</div>') : ''}
+ ${facts.length ? `<details open><summary>项目数据与判断 · ${facts.length}</summary>${factList(facts)}</details>` : ''}
+ ${running() ? contextualValues(id, facts.length) : ''}
  ${declared.length ? `<details open><summary>属性 · ${declared.length}</summary>${declared.map(([k, r]) => `<div class="at-field"><span title="${esc(k)}">${esc(r.label || k)}</span><small>${esc(r.unit || r.type || '未指定')}</small></div>`).join('')}</details>` : ''}
 `;
 }
