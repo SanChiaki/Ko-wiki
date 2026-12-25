@@ -16,6 +16,7 @@ ROLES = ("input", "history", "reference")
 FORMATS = (".xlsx", ".pptx", ".csv", ".md", ".txt", ".docx", ".pdf")
 
 
+STUDY_IMAGES = (".png", ".jpg", ".jpeg")
 LIMIT = 24 * 1024 * 1024
 
 
@@ -99,6 +100,14 @@ def same(a, b):
 
 
 def _decode(data, suffix):
+    if suffix in STUDY_IMAGES:
+        from PIL import Image
+
+        with Image.open(BytesIO(data), formats=("PNG", "JPEG")) as im:
+            require(im.format == ("PNG" if suffix == ".png" else "JPEG") and im.width * im.height <= 24000000,
+                    "图片格式不符或超过 2400 万像素")
+            im.verify()
+        return {"image": registry.digest(data)}
     if suffix == ".csv":
         rows = list(csv.reader(StringIO(data.decode("utf-8-sig")), strict=True))
         return {"tables": {"data": [[v or None for v in row] for row in rows]}}
@@ -174,6 +183,10 @@ def locate(data, location):
     return rows[row-1][col-1] if len(rows[row-1]) >= col else None, rows[0][col-1]
 
 
+def _allowed(suffix, role):
+    return suffix in FORMATS or (role in ROLES and suffix in STUDY_IMAGES)
+
+
 class Sources:
     def __init__(self, folder: Path):
         self.folder = folder / "sources"
@@ -192,7 +205,8 @@ class Sources:
     def _register(self, read_bytes, suffix, ref, role):
         versioned(ref)
         require(role in ROLES, f"未知资料角色 {role}")
-        require(suffix in FORMATS, f"不支持该文件类型 {suffix}")
+        require(_allowed(suffix, role),
+                f"不支持该文件类型 {suffix}")
         data = read_bytes()
         inspect_package(data, suffix)
         sha = registry.digest(data)
@@ -213,7 +227,7 @@ class Sources:
         entry = read_mapping(self.folder / (ref + ".yaml"))
         sha = entry.get("sha256")
         require(entry.get("project") == self.project and entry.get("ref") == ref
-                and entry.get("role") in ROLES and entry.get("format") in FORMATS
+                and entry.get("role") in ROLES and _allowed(entry.get("format"), entry.get("role"))
                 and text(sha) and re.fullmatch("[0-9a-f]{64}", sha), f"资料登记不一致 {ref}")
         return entry
 

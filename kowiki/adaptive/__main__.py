@@ -73,6 +73,7 @@ def arguments(argv):
     review.add_argument("--follow-up", action="store_true", help="答复试做后的补访")
     run = ops.add_parser("learn", help="从上次检查点继续，遇到访谈暂停")
     run.add_argument("--step", action="store_true")
+    run.add_argument("--allow-images", action="store_true", help="首次学习时允许 dsh 读取获准材料的图像和局部放大图")
     write = ops.add_parser("replay", help="在只包含输入的独立工程试做候选")
     write.add_argument("--candidate", default="revised")
     write.add_argument("--out", type=Path, required=True)
@@ -363,7 +364,7 @@ def main(argv=None):
         require(review["ok"], "成品与工作稿核对有异常，已保存诊断文件 output-review.json，请勿作为正式交付")
         return
     if args.op == "learn":
-        status = pipeline.advance(session, once=args.step)
+        status = pipeline.advance(session, once=args.step, allow_images=args.allow_images)
     elif (folder / "progress.json").exists():
         status = pipeline.describe(session, session.get("progress")["done"])
     else:
@@ -373,7 +374,7 @@ def main(argv=None):
             {
                 k: v
                 for k, v in status.items()
-                if k in {"done", "next", "label", "nextLabel", "counts", "waiting", "interview", "version"}
+                if k in {"done", "next", "label", "nextLabel", "counts", "waiting", "interview", "version", "coverage", "vision"}
             },
             ensure_ascii=False,
             indent=2,

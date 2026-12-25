@@ -5,7 +5,9 @@ description: 从 Ko-wiki 知识库里回答问题或辅助决策：先读索引�
 
 # 查询 Ko-wiki
 
-这个 skill 不含规则，只负责把你带到规则那里。
+如果用户指定了新版学习目录，先看 `docs/full-study.md`，仅在该批次 `knowledge/` 范围内执行 `python3 -m kowiki wiki --root "<学习目录>/knowledge" search "关键词"`。从索引到来源页核对原始位置，再用完整学习状态的 `knowledgeTrace` 查决策引文。区分知识说明、专家待核项和正式发布的规则。未经授权不改页，不切换到个人库。
+
+明确要求操作原有全局知识库时，按以下步骤执行。
 
 1. 读 `kowiki/wiki/AGENTS.md`。
 2. 运行 `python3 -m kowiki wiki where` 找到知识库目录。找不到就问人，不要猜。

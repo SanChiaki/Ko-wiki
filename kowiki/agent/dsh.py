@@ -120,6 +120,20 @@ def _env(folder):
     }
 
 
+def _nested_profile(env, settings):
+    """Keep each nested Harness turn's mutable profile, sessions and attachments in its sandbox."""
+    if not os.environ.get("DSH_SESSION_ID"):
+        return []
+    # The workspace sandbox cannot write the calling user's profile or chmod its attachment root.
+    # Let dsh's own credentials plugin use the signed-in account. Never read or copy the key file.
+    home = env.get("DSH_HOME") or str(Path.home() / ".dsh")
+    require(Path(home).is_absolute(), "dsh 配置目录须为绝对路径")
+    env["DSH_HOME"] = str(settings / "harness")
+    overlay = settings / "account.yml"
+    overlay.write_text(json.dumps([{"id": "credentials", "config": {"dshHome": home}}]), encoding="utf-8")
+    return ["--patch", str(overlay)]
+
+
 def _check(config, *, effort=None):
     # dsh config includes JS tags. Do not evaluate it, or persist any of its values.
     blocks = dict(re.findall(r"(?ms)^- id: (\S+)\s*\n(.*?)(?=^- id: |\Z)", config))
@@ -202,6 +216,19 @@ def image_config():
     return digest(patch_bytes() + _image_patch(IMAGE_PLUGIN.name) + IMAGE_PLUGIN.read_bytes())
 
 
+def check_images(prompt, pages, answer, receipt):
+    """Validate the actual PNGs, not just a successful text turn, in both hosts."""
+    require(isinstance(answer, str) and isinstance(receipt, dict) and 1 <= len(pages) <= 2,
+            "dsh 图片回执缺失")
+    require(receipt.get("driver") == "dsh" and receipt.get("provider") == PROVIDER
+            and receipt.get("model") == MODEL and receipt.get("image_config") == image_config()
+            and receipt.get("input_sha256") == digest(prompt.encode())
+            and receipt.get("output_sha256") == digest(answer.encode())
+            and receipt.get("image_sha256") == [digest(raw) for raw in pages],
+            "dsh 图片或模型回执不符，未采用本次判断")
+    require(answer.strip() and len(answer) <= 3200, "dsh 视觉答复为空或过长，请重试")
+
+
 def run(prompt: str, *, timeout=180, images=()):
     """Run a stateless task. Expose only the answer and non-sensitive provenance."""
     exe = shutil.which("dsh")
@@ -225,7 +252,7 @@ def run(prompt: str, *, timeout=180, images=()):
             plugin.write_bytes(IMAGE_PLUGIN.read_bytes())
             patch += _image_patch(plugin.as_uri())
         config_path.write_bytes(patch)
-        base = [exe, "headless", "--patch", str(config_path)]
+        base = [exe, "headless", *_nested_profile(env, Path(settings).resolve()), "--patch", str(config_path)]
         try:
             config = subprocess.run(
                 [*base, "--dump-config"],

@@ -165,7 +165,8 @@ class Inputs:
             for kind in DOCUMENTS:
                 if kind in data:
                     self.documents[ref] = summary(data, info["format"], kind, keys)
-        require(self.tables or self.documents, "未找到可用于试做的输入资料")
+        require(self.tables or self.documents or any("image" in data for data in self._data.values()),
+                "未找到可用于试做的输入资料")
 
     def overview(self):
         return {

@@ -36,13 +36,12 @@ def illustrations(session, keys):
     return result
 
 
-def sample_group(session, keys):
-    """Bound the optional drawing context. Never fill gaps with withheld pages."""
+def group_pages(session, keys):
+    """The caller partitions all visible pages into bounded comparison groups."""
     if len(keys) < 2:
         return {}
-    sample = [keys[round(i * (len(keys) - 1) / 11)] for i in range(12)] if len(keys) > 12 else keys
     try:
-        return illustrations(session, sample)
+        return illustrations(session, keys)
     except (ValueError, LookupError, OSError):
         # Older or oversized decks may be usable solely via the text extractor.
         return {}
@@ -56,24 +55,22 @@ def sketches(pages):
         items = page["items"]
         result[key] = {
             "text": [
-                [round(x["box"][0] * 100), round(x["box"][1] * 100), x["text"][:160]]
+                [round(x["box"][0] * 100), round(x["box"][1] * 100), x["text"]]
                 for x in items
                 if x["text"] and x["kind"] != "table"
-            ][:180],
+            ],
             "tables": [
-                {"box": [round(v * 100, 1) for v in x["box"]], "rows": x["text"][:1200]}
+                {"box": [round(v * 100, 1) for v in x["box"]], "rows": x["text"]}
                 for x in items
                 if x["kind"] == "table"
-            ][:4],
+            ],
             "drawing": [
                 [*[round(v * 100, 1) for v in x["box"]], x["color"], x["kind"]]
                 for x in items
                 if not x["text"] and x["kind"] != "text"
-            ][:180],
+            ],
         }
-        if len(encode(result).encode()) > 120000:
-            del result[key]
-            break
+        require(len(encode(result[key]).encode()) < 400_000, "单页布局过大，请按页面区域拆分")
     return result
 
 

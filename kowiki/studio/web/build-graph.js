@@ -363,7 +363,7 @@ function showCitations(id) {
         (
           ev
         ) => `<div class="quote"><small>${e(space().docs[ev.doc].name + ' · ' + ev.where)}</small><p>${e(ev.quote)}</p>
-    ${link('map-source', '看原文', JSON.stringify([ev.doc, ev.where]), 'file')}</div>`
+    ${link('map-source', '看原文', JSON.stringify([ev.doc, ev.where, ev.where, ev.offset || 0]), 'file')}</div>`
       )
       .join('')}</article>`
       )
@@ -568,9 +568,9 @@ export async function mountGraph(toolbar) {
   if (!$('#builder-graph')) return;
   U.graphHost = {
     user: mine(),
-    citation(ref, where, location) {
+    citation(ref, where, location, offset = 0) {
       const doc = space().docs[ref] || space().docs[U.s.documents?.[ref]];
-      return doc ? link('map-source', doc.name + ' · ' + where, JSON.stringify([doc.id, where, location]), 'file') : '';
+      return doc ? link('map-source', doc.name + ' · ' + where, JSON.stringify([doc.id, where, location, offset]), 'file') : '';
     },
     logicTools(id) {
       if (!canEdit() || U.s.archived || !space().runtime) return '';
@@ -683,8 +683,8 @@ handlers({
   'map-proof': showCitations,
   'map-options': showOptions,
   'map-source': (arg) => {
-    const [id, q, location] = JSON.parse(arg);
-    return source(id, 0, q, location);
+    const [id, q, location, offset = 0] = JSON.parse(arg);
+    return source(id, offset, q, location);
   },
   'map-check': (key) => update('checkItem', { key, checked: !Object.hasOwn(checked(key), mine()) }),
   'map-version': versionInfo,

@@ -41,6 +41,16 @@ assert data.manifest["preset"] == 0
 assert [f["role"] for f in data.manifest["files"]] == ["input", "history", "reference"]
 assert data.manifest["elementRefs"] == ["ref1@1"]
 assert set(data.references) == {"ref1@1"} and all(key.startswith("out1@1/") for key in data.examples)
+for name, role in [("sample.csv", "历史输入"), ("prior.txt", "历史交付"), ("focus.txt", "通用参考")]:
+    group = Path("materials", role, "子目录")
+    group.mkdir(parents=True)
+    Path(name).rename(group / name)
+sys.argv = ["agent.authoring", "--dir", "from-folder", "init", "--goal", "核对归还",
+            "--folder", "materials", "--summary"]
+receipt = main()
+assert receipt["registered"] == {"input": 1, "history": 1, "reference": 1}
+sys.argv = ["agent.authoring", "--dir", "from-folder", "status", "--summary"]
+assert main() == receipt and not Path("from-folder", "calls").exists()
 print("独立登记完成")
 """
 HEADLESS = """
@@ -57,16 +67,25 @@ assert not (root / "kowiki" / "studio").exists()
 assert importlib.util.find_spec("kowiki.studio") is None
 assert importlib.util.find_spec("kowiki.viewer") is None
 
-from kowiki.tests import (
-    test_decision_cases, test_discovery, test_knowledge,
-    test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
-    test_reading, test_study_references, test_harness, test_dialogue, test_delivery_budget, test_canvas_feedback,
-)
-modules = (
-    test_decision_cases, test_discovery, test_knowledge,
-    test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
-    test_reading, test_study_references, test_harness, test_dialogue, test_delivery_budget, test_canvas_feedback,
-)
+suite, = sys.argv[1:]
+if suite == "archive":
+    from kowiki.tests import test_mixed_study
+    modules = (test_mixed_study,)
+elif suite == "study":
+    from kowiki.tests import test_complete_study, test_multimodal_study, test_unified_study
+    modules = (test_complete_study, test_multimodal_study, test_unified_study)
+else:
+    assert suite == "contract"
+    from kowiki.tests import (
+        test_decision_cases, test_discovery, test_knowledge,
+        test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
+        test_reading, test_study_references, test_harness, test_dialogue, test_delivery_budget, test_canvas_feedback,
+    )
+    modules = (
+        test_decision_cases, test_discovery, test_knowledge,
+        test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
+        test_reading, test_study_references, test_harness, test_dialogue, test_delivery_budget, test_canvas_feedback,
+    )
 loader = unittest.defaultTestLoader
 tests = [loader.loadTestsFromModule(module) for module in modules]
 assert all(t.countTestCases() for t in tests)
@@ -75,7 +94,8 @@ assert not any(m == "kowiki.studio" or m.startswith("kowiki.studio.") for m in s
 if not result.wasSuccessful() or result.skipped or not result.testsRun:
     raise SystemExit(1)
 print("完全移除 Studio 目录后通过", result.testsRun, "个测试")
-print("逐项一致", "、".join(test_host_contract.CHECKS))
+if suite == "contract":
+    print("逐项一致", "、".join(test_host_contract.CHECKS))
 """
 
 
@@ -147,12 +167,14 @@ def isolated():
             )
         shutil.rmtree(root / "kowiki/studio")
         shutil.rmtree(root / "kowiki/viewer")
+        # Each suite gets the same process deadline. The 300-file archive performs
+        # thousands of file operations and must not consume the contract suite's time.
         checks = [
-            run(
-                "移除 Studio 后构建、回放、运行、双入口逐项对照和独立评测",
-                [*PYTHON, "-I", "-c", HEADLESS],
-                cwd=root,
-                marker="逐项一致",
+            run(label, [*PYTHON, "-I", "-c", HEADLESS, suite], cwd=root, marker=marker)
+            for suite, label, marker in (
+                ("contract", "移除 Studio 后构建、回放、运行、双入口逐项对照和独立评测", "逐项一致"),
+                ("study", "移除 Studio 后图文通读、知识建库和能力分流", "完全移除 Studio 目录后通过"),
+                ("archive", "移除 Studio 后 300 份混合资料学习至人工复核", "完全移除 Studio 目录后通过"),
             )
         ]
         package = root / "kowiki"
@@ -199,6 +221,12 @@ def main():
             marker="0 项违规",
         ),
         *isolated(),
+        run(
+            "批量全量学习、图像授权、原图与局部回查",
+            ["node", "kowiki/tests/study_browser.cjs"],
+            marker="OK full study, approved image and crop, concurrent files",
+            timeout=120,
+        ),
         run(
             "决策要素、输入输出与逻辑溯源、隔离回放与评测",
             ["node", "kowiki/tests/decision_browser.cjs"],

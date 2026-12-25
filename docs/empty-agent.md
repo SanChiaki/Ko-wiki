@@ -38,7 +38,7 @@ learn_delivery learn --allow-dsh
 learn_delivery status
 ```
 
-多份输入重复传 `--input`。普通参考资料用 `--reference`，专家梳理的学习重点用 `--elements`。二者均不充当项目输入或独立验收答案。如需对照，在单独的新目录初始化时传 `--hold out1@1/slide:2`。该项屏蔽指定原件的文字位置，其余页面仍可能描述同类案例。批量调用应分别使用不同工作目录。访谈暂停时逐条写入答复，再执行 `learn`，已完成步骤的回执会复用。
+多份输入重复传 `--input`。普通参考资料用 `--reference`，专家梳理的学习重点用 `--elements`。二者均不充当项目输入或独立验收答案。如需对照，在单独的新目录初始化时传 `--hold out1@1/slide:2`。该项屏蔽指定原件位置的文字和图像，其余页面仍可能描述同类案例。批量调用应分别使用不同工作目录。访谈暂停时逐条写入答复，再执行 `learn`，已完成步骤的回执会复用。
 
 ```sh
 learn_delivery reply --decision "$DECISION" --field D --file answer-D.txt --by "$EXPERT" --simulated
@@ -58,6 +58,6 @@ learn_delivery case --candidate reviewed --entity "$ENTITY" --allow-dsh --out "$
 
 ## 当前范围
 
-- 历史输入、历史交付、通用资料和本次输入支持混合使用 CSV、XLSX、PPTX、DOCX、TXT、Markdown 和可提取文字的 PDF。PDF 需配置 `pdftotext` 和 `KOWIKI_BUILDER_PDF=1`。支持演示文稿的原生文字、表格、图元和带显式端点的连接，图片、扫描稿及图中隐含的连线语义需另行确认。过长的历史原文按资料抽样，工作台显示抽样范围。
+- 学习支持 CSV、XLSX、PPTX、DOCX、TXT、Markdown、PDF 及独立 PNG 和 JPEG。允许读图时，dsh 可核对扫描页、嵌图和简单的原生连线示意。独立图片只用于学习。长资料逐块通读，工作台显示每份的文字、分块及读图情况。参见[混合资料的全量学习](full-study.md)。
 - 项目原文可按位置读取或检索。表格可在本地进入只读内存查询。模型接收表头、分布、查询结果及选中实例的有限行。每张表的明细、样本池和上下文均有限，稀有组合可能遗漏。查看入池、已选和未选，勿把样本数当站点总数。
 - 条件试算、引文命中、可追溯路径和版式相似度分别提供不同证据。事实上的批准、适用范围和跨项目迁移仍由独立验收决定。CLI 不替代团队审核。

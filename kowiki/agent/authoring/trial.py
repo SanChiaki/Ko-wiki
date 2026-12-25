@@ -18,7 +18,7 @@ def compact_results(data, count=12):
             return value
         result = {
             **({"source": value["request"]} if value.get("kind") == "document" else {}),
-            **({"role": "history"} if value.get("role") == "history" else {}),
+            **({"role": value["role"]} if value.get("role") in ("history", "visual-input") else {}),
             "purpose": value["purpose"],
             "sql": value["sql"],
             "columns": value["columns"],
@@ -40,16 +40,23 @@ def compact_results(data, count=12):
 
 def _investigate(s, jobs, exhibits):
     """Only contrast stages may read from their explicit subset of visible examples."""
-    if not exhibits:
-        return s.inputs.run(jobs)
     views = {}
+    if getattr(s, "visual", None):
+        for row in s.visual["rows"]:
+            if row["role"] == "input" and row["state"] == "read":
+                views.setdefault(row["ref"], {})[row["source"]] = row["observation"]
+    if not exhibits and not views:
+        return s.inputs.run(jobs)
     for key in exhibits:
         if key in s.examples:
             views.setdefault(key.partition("/")[0], {})[key] = s.examples[key]
     inputs, historical = [], {}
     for job in jobs:
         ref = job.get("ref")
-        if "sql" in job or not isinstance(ref, str) or ref not in views:
+        visual = (isinstance(ref, str) and ref in s.inputs._data
+                  and str(job.get("location", "")).removeprefix(ref+"/").startswith("visual:"))
+        if ("sql" in job or not isinstance(ref, str) or ref not in views
+                or (ref in s.inputs._data and not visual)):
             inputs.append(job)
             continue
         request = {k: job[k] for k in ("ref", "search", "location", "offset") if k in job}
@@ -58,7 +65,7 @@ def _investigate(s, jobs, exhibits):
             "request": request,
             "sql": "",
             "kind": "document",
-            "role": "history",
+            "role": "visual-input" if visual else "history",
         }
         try:
             read = references.read(views, request)

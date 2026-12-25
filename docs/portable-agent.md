@@ -160,6 +160,8 @@ def deliver(call_model, approved_digest, inputs, scope):
 
 ## 从源码独立学习与访谈
 
+DeepSeek Harness 用户可直接在源码仓调用 [`/kowiki-learn`](full-study.md)，授权后默认并发通读图文，按原目录续学。
+
 使用完整源码和仓库依赖。运行包用于消费既有定义，学习命令另在源码里提供。以下 CLI 登记单个历史项目，可重复传入输入、历史交付件和通用参考。多项目分组及团队审核使用开发工作台。
 
 ```sh
@@ -168,6 +170,8 @@ python -m kowiki.agent.authoring --dir learning init --goal "生成可复核的�
 python -m kowiki.agent.authoring --dir learning learn --allow-dsh
 python -m kowiki.agent.authoring --dir learning status
 ```
+
+首次 `learn` 加 `--allow-images` 可以同时授权 dsh 读取图像。参见[逐块通读、并发设置与断点继续](full-study.md)。
 
 可选的 `--elements focus.txt` 可重复提供。学习时模型可从这些重点反查历史证据，保留适用范围与例外。试做阶段只读取本次项目的输入。留出的验收标准单独交给评测器，不能用同一清单上的覆盖度代表独立验收通过。
 

@@ -48,7 +48,8 @@ def input_signature(data):
     if not isinstance(data, dict):
         return {"content": fingerprint(data), "equivalents": []}
     # Legacy PPTX snapshots contained only slide text. Keep this digest layout-independent.
-    original = {"slides": data["slides"]} if "slides" in data else data
+    original = ({"slides": data["slides"]} if "slides" in data else
+                {"pages": data["pages"]} if "pages" in data else data)
     forms = []
     for kind in ("slides", "paragraphs", "pages", "lines"):
         if kind in data:

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from ..agent.authoring import knowledge
+from ..agent.authoring import knowledge, vision
 from ..agent.provenance import TAGS, tag
 from ..ontology import require
+from ..registry import identifier
 from ..sources import fingerprint
 from ..workspace.store import now, uid
 from . import bridge, harness_changes, materials, study
@@ -21,10 +22,18 @@ def _document(s, key):
 def learned(s):
     """Count unique source files, including a candidate awaiting its first interview."""
     growth = s.get("growth", {})
-    ids = set(growth.get("references", {}).values()) if growth.get("version") else set()
+    refs = growth.get("references", {})
+    if growth.get("coverage"):
+        ids = {refs[row["ref"]] for row in growth["coverage"]["files"] if row["blocks"] and row["ref"] in refs}
+    else:
+        ids = set(refs.values()) if growth.get("version") else set()
     ids.update(k for row in study.active(s) for k in row["docs"])
     ids.update(k for k, v in s.get("supplements", {}).items() if v["state"] == "ready")
     return ids
+
+
+def folder(store, s, doc):
+    return store.root / "knowledge-study" / identifier(s["id"]) / doc["sha"]
 
 
 def prepare(store, s, b, actor):
@@ -37,10 +46,31 @@ def prepare(store, s, b, actor):
     else:
         doc = deepcopy(_document(s, b.get("key")))
         require(s.get("supplements", {}).get(doc["id"], {}).get("state") == "failed", "请仅重试失败的学习")
-    entries = study._windows(store, s, [doc])
+    images = b.get("allowImages") is True
+    require(not doc.get("visualOnly") or images, "纯图像资料需另行授权 dsh Flash 读图")
+    data = materials.read(store, s, doc)
+    coverage = {"passages": 0, "characters": 0}
+
+    def entries():
+        for entry in study.passages(data, doc):
+            coverage["passages"] += 1
+            coverage["characters"] += len(entry["quote"])
+            yield entry
+
     meta = {"by": actor.name, "time": now(), "base": s["rev"], "document": doc["id"]}
     try:
-        result = knowledge.learn(s["contract"], s["items"], doc, entries)
+        visual = None
+        root = folder(store, s, doc)
+        if images and doc.get("visualCount"):
+            reader = vision.Study(root / "vision", s["contract"]["deliver"], authorized=True)
+            rows = reader.document("ref1@1", "reference", store.blob(s["id"], doc["sha"]),
+                                   doc["ext"], data)
+            visual = vision.persist(root / "vision", rows)
+            meta["vision"] = vision.public(visual)
+        result = knowledge.learn(s["contract"], s["items"], doc, entries(), visual=visual, cache=root)
+        meta["coverage"] = {"windows":len(result["notes"]), **coverage}
+    except vision.BudgetReached as exc:
+        return doc, {**meta, "state": "failed", "suggestions": [], "error": str(exc)}
     except (ValueError, OSError, TimeoutError):
         # Do not persist an exception possibly containing a model reply, local path or private input.
         return doc, {**meta, "state": "failed", "suggestions": [],
@@ -51,6 +81,30 @@ def prepare(store, s, b, actor):
         target = s["items"].get(row["target"])
         row.update(id=uid("suggestion"), basis=fingerprint(target), status="pending")
     return doc, {**meta, **result, "state": "ready"}
+
+
+def visual_evidence(store, s, key, location):
+    """Only return the normalized pixels actually sent for this recorded citation."""
+    from base64 import b64encode
+
+    doc = _document(s, key)
+    if doc["use"] == "knowledge":
+        root = folder(store, s, doc)
+        pin = s.get("supplements", {}).get(key, {}).get("vision", {}).get("digest")
+        ref = "ref1@1"
+    else:
+        growth = s.get("growth", {})
+        require(growth.get("source") == bridge.source_key(s), "学习材料已更换")
+        root = bridge.folder_for(store, s)
+        pin = growth.get("vision", {}).get("digest")
+        ref = next((k for k, value in growth.get("references", {}).items() if value == key), None)
+    require(ref and pin and isinstance(location,str), "该材料没有已授权的视觉证据")
+    data = vision.restore(root, pin)
+    row = next((r for r in data["rows"] if r["source"] == ref+"/"+location), None)
+    require(row and row["file"] == doc["sha"] and row.get("image"), "无对应的图像观察")
+    return {**{k:row[k] for k in ("label","kind","where","observation","uncertain","reason")},
+            **{k: "data:image/png;base64," + b64encode(vision.image(root / "vision", row[k])).decode("ascii")
+               for k in ("image","crop") if k in row}}
 
 
 def compatible(s, row):
@@ -132,7 +186,8 @@ def references(s):
             item = c["after"]
             for v in row["evidence"]:
                 yield item, {"ref": k, "name": doc["name"], "sourceTag": tag(doc),
-                             "location": v["where"], "quote": v["quote"], "kind": "reference"}
+                             "location": v["where"], "quote": v["quote"], "kind": v.get("kind", "reference"),
+                             **({"offset":v["offset"]} if v.get("offset") else {})}
 
 
 def origins(s):

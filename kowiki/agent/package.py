@@ -13,12 +13,12 @@ from .prompt_view import EXPERIENCE, OBSERVATION
 from .runtime import PROTOCOL
 
 _FILES = {
-    "": "__init__ _files common ontology registry sources source_grids source_documents",
+    "": "__init__ _files common ontology registry sources source_grids source_documents source_pdf",
     "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence instances attributes citations canvas review dsh reading",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word",
 }
-_REQUIREMENTS = "PyYAML>=6.0\nopenpyxl>=3.1\npython-pptx>=1.0\nPillow>=10.0\nlxml>=4.9\nXlsxWriter>=3.0\n"
+_REQUIREMENTS = "PyYAML>=6.0\nopenpyxl>=3.1\npython-pptx>=1.0\nPillow>=10.1\nlxml>=4.9\nXlsxWriter>=3.0\npypdfium2>=5.0,<6\n"
 
 DIRECTORY_GUIDE = f"""# 本次作业
 
@@ -46,7 +46,8 @@ PPT 出件后，按实际文件写 reference。location 可用“第1页/本页�
 """
 
 
-def portable(bundle):
+def entries(bundle):
+    """Single allowlist and manifest for directory exports and portable ZIPs."""
     definition.verify(bundle, allow_trial=True)
     root = Path(__file__).resolve().parents[1]
     trial = bundle["status"] != "released"
@@ -95,7 +96,7 @@ def portable(bundle):
 
 {"此包仅限试做，不代表正式发布。" if trial else "此包对应 Studio 中选定的发布版本。"}
 请在受信环境核对包来源和宿主批准的 agent.json 摘要。摘要用于核对内容变化，不提供身份认证。
-使用 Python 3.11+，先在隔离环境执行 `python -m pip install -r requirements.txt`。读取 PDF 还需 pdftotext。
+使用 Python 3.11+，先在隔离环境执行 `python -m pip install -r requirements.txt`。PDF 文字和页面由随依赖安装的 PDFium 读取。
 本机 dsh 已授权且输入允许提交给模型时，示例命令为
 
 ```sh
@@ -122,6 +123,11 @@ delivery.*、evaluation.json、run.json 和 scene.json 是受控的项目材料�
     content["README.md"] = guide.encode()
     manifest["files"] = {name: digest(data) for name, data in content.items()}
     content["manifest.json"] = definition.encode(manifest).encode()
+    return content
+
+
+def portable(bundle):
+    content = entries(bundle)
     out = BytesIO()
     with ZipFile(out, "w") as z:
         for name, data in sorted(content.items()):

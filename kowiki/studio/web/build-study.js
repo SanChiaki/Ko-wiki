@@ -1,3 +1,4 @@
+import { submitFiles, completed, showImage } from './study-progress.js';
 import { address } from './decision-review.js';
 import { outputData } from './adaptive.js';
 import { learned } from './build-delivery.js';
@@ -232,29 +233,27 @@ async function uploadFiles(data, f) {
     shared: data.shared,
   }));
   if (rows.some((r) => options().history.includes(r.use) && !r.case.trim())) throw Error('每份历史资料都要有项目编号');
-  let saved = 0;
-  const rev = B.s.rev;
-  try {
-    for (const row of rows) {
-      progress(`正在核对 ${saved + 1} / ${rows.length}　${row.name}`);
-      const { file, i, ...fields } = row;
-      const r = await send({ op: 'upload', id: B.s.id, rev: B.s.rev, ...fields, data: await file64(file) });
-      B.s.rev = r.rev;
-      saved++;
-      $$('.pick', f)[i].hidden = true;
-    }
-  } catch (err) {
-    if (B.s.rev !== rev) await current();
-    err.message = `已登记 ${saved} 份。${rows[saved]?.name || ''} · ${err.message}`;
-    throw err;
-  }
-  await current();
+  const results = await submitFiles(rows, async ({file, i, ...fields}, revision) => {
+    const reply = await send({ op: 'upload', ...revision, ...fields, data: await file64(file) });
+    $$('.pick', f)[i].hidden = true;
+    return reply;
+  }, '登记资料');
   await B.go(B.step, true);
-  toast(`已登记 ${saved} 份资料`);
+  completed(rows, results, '已登记');
 }
 async function learn(key) {
   const mode = $('[name=engine]')?.value || 'local';
   const groups = space().groups.filter((g) => !g.study && (!key || g.key === key));
+  if (mode === 'model' && space().canStudyWithDsh) {
+    const items = groups.map(g => {
+      const doc = space().docs[g.docs[0]];
+      return {key:g.key, name:g.history ? doc.case : doc.name};
+    });
+    const outcomes = await submitFiles(items, (item, revision) =>
+      send({op:'learn', ...revision, key:item.key, mode}), 'dsh Flash 正在分组学习');
+    await B.go(1, true);
+    return completed(items, outcomes, '已学习');
+  }
   let count = 0;
   try {
     for (const group of groups) {
@@ -271,6 +270,7 @@ async function learn(key) {
   toast('学习记录已保存，请核对候选和原文。');
 }
 export async function source(key, start = 0, query = '', location = '') {
+  if (location.startsWith('visual:')) return showImage(key, location);
   const doc = space().docs[key],
     r = await fetchData('source', { key, start, query, location });
   modal(
@@ -282,7 +282,7 @@ export async function source(key, start = 0, query = '', location = '') {
       input('query', '查找原文', query, '按内容、页码或单元格筛选', 'type="search"'),
       '查找'
     ) +
-      `<div class="doc-body">${r.rows.map((x) => `<div class="quote"><small>${e([address(x.where), x.label].filter(Boolean).join(' · '))}</small><p>${e(x.value)}</p></div>`).join('') || '<p>没有找到对应文本。</p>'}</div>${r.more ? btn('doc-next', '下一批', 'arrow', '', key + '|' + r.more) : ''}`
+      `<div class="doc-body">${r.rows.map((x) => `<div class="quote"><small>${e([address(x.where), x.label].filter(Boolean).join(' · '))}</small><p>${e(x.value)}</p></div>`).join('') || '<p>没有找到对应文本。</p>'}</div>${r.textNext ? btn('doc-text','继续阅读','arrow','',JSON.stringify([key,location,r.textNext])) : ''}${r.more ? btn('doc-next', '下一批', 'arrow', '', key + '|' + r.more) : ''}`
   );
 }
 handlers({
@@ -336,6 +336,10 @@ handlers({
   learn: () => learn(),
   'learn-one': (key) => learn(key),
   source: (key) => source(key),
+  'doc-text': arg => {
+    const [key, location, offset] = JSON.parse(arg);
+    return source(key, offset, '', location);
+  },
   'doc-next': (arg) => {
     const [key, row] = arg.split('|');
     const fields = $('form[data-form="search-doc"]').elements;

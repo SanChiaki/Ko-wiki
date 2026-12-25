@@ -148,6 +148,9 @@ def propose(goal, cards, messages, *, ignored=(), has_artifact=False, invoke=Non
     return request(prompt, lambda raw: _interpret(raw, targets, messages), invoke)
 
 
+REPAIR = "\n上轮格式未通过校验，请重新完整输出。校验提示为 "
+
+
 def request(prompt, parse, invoke=None):
     """Run a bounded read-only turn. No retry may bypass response/receipt checks."""
     run = invoke or dsh.run
@@ -165,4 +168,4 @@ def request(prompt, parse, invoke=None):
         except ValueError as exc:
             if attempt:
                 raise
-            prompt += "\n上轮格式未通过校验，请重新完整输出。校验提示为 " + str(exc)
+            prompt += REPAIR + str(exc)

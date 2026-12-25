@@ -98,3 +98,17 @@
 @media(max-width:920px) {
   .ov-cards, .ov-charts { grid-template-columns: 1fr; }
 }
+
+/* Document-level coverage and the exact image sent for inspection. */
+.study-file { padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.study-file > div, .study-figure > div { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: space-between; align-items: center; }
+.study-file details, .study-figure { margin-top: 8px; }
+.study-file summary, .study-figures summary { cursor: pointer; }
+.study-figure { background: #f5f7fa; padding: 14px; border-radius: 10px; line-height: 1.65; overflow-wrap: anywhere; }
+.study-figure p, .study-inspect p { margin: 8px 0 0; white-space: pre-wrap; }
+.study-figure .study-caution { color: #92400e; }
+dialog.study-image-dialog { width: min(920px, 94vw); }
+.study-inspect { overflow-wrap: anywhere; line-height: 1.7; }
+.study-inspect figure { margin: 15px 0; }
+.study-inspect img { width: 100%; height: auto; display: block; border: 1px solid #d8dee8; border-radius: 8px; background: white; }
+.study-inspect figcaption { font-size: 13px; margin-bottom: 6px; }

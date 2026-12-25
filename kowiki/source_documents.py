@@ -58,6 +58,12 @@ def word(raw):
 
 
 def pdf(raw):
+    # Dsh deployments can decode pages without Poppler. Respect an explicit host opt-out.
+    mode = os.getenv("KOWIKI_BUILDER_PDF")
+    if mode in (None, "pdfium") or (mode == "1" and os.getenv("KOWIKI_MODEL_PROVIDER") == "dsh"):
+        from .source_pdf import decode
+
+        return decode(raw)
     exe = shutil.which("pdftotext")
     require(exe and os.getenv("KOWIKI_BUILDER_PDF") == "1", "宿主未开启 PDF 文本解析，请改用 Word 或导出文本")
     require(raw.startswith(b"%PDF-"), "PDF 文件无效")
@@ -76,7 +82,7 @@ def pdf(raw):
         raise ValueError("无法读取 PDF 文本，请核对文件或先做文字识别") from exc
 
 
-def _slides(z):
+def _slides(z, *, with_paths=False):
     """Resolve the presentation's actual slide order, not ZIP filenames."""
     main = _xml(z, "ppt/presentation.xml")
     rels = _xml(z, "ppt/_rels/presentation.xml.rels")
@@ -94,7 +100,7 @@ def _slides(z):
         slide = _xml(z, path)
         tree = slide.find(f"./{P}cSld/{P}spTree")
         require(tree is not None, "未找到原生幻灯片")
-        yield tree
+        yield (path, tree) if with_paths else tree
 
 
 def _words(node):

@@ -1,50 +1,83 @@
 """Contrast recurrent exhibits separately so a long document cannot crowd out short counterexamples."""
 
-from itertools import combinations
+from collections import Counter, defaultdict
 
 from ...ontology import require, text
 from ...sources import compact
-from . import unit_learning
-from .session import DECISION_STUDY, QUERY
+from . import parallel, unit_learning, vision
+from .session import DECISION_STUDY, QUERY, encode
 from .trial import query_batch
 
 
 def groups(history):
+    """Exact Jaccard join. Only pairs sharing a prefix token can reach the threshold."""
     diagrams = {}
+    counts = Counter()
     for key, value in history.items():
         if "/slide:" not in key:
             continue
-        normalized = compact(value).casefold()[:8000]
+        normalized = compact(value).casefold()
         if len(normalized) >= 75:
-            diagrams[key] = {normalized[i : i + 3] for i in range(len(normalized) - 2)}
-    require(len(diagrams) <= 500, "请将历史演示文稿按业务主题拆分")
-    clusters = {k: {k} for k in diagrams}
-    for a, b in combinations(diagrams, 2):
-        x, y = diagrams[a], diagrams[b]
-        if clusters[a] is clusters[b] or len(x & y) / len(x | y) < 0.43:
-            continue
-        together = clusters[a] | clusters[b]
-        for key in together:
-            clusters[key] = together
-    seen = set()
+            tokens = {normalized[i:i+3] for i in range(len(normalized)-2)}
+            counts.update(tokens)
+            diagrams[key] = tokens
+    parent = {key:key for key in diagrams}
+
+    def find(key):
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    postings = defaultdict(list)
+    for key, x in diagrams.items():
+        # Prefix filtering in a common ordering cannot discard a qualifying pair:
+        # intersection must have at least ceil(0.43 * max(size)) common tokens.
+        width = len(x) - (43 * len(x) + 99) // 100 + 1
+        prefix = sorted(x, key=lambda word:(counts[word], word))[:width]
+        matches = dict.fromkeys(k for token in prefix for k in postings[token])
+        for other in matches:
+            y = diagrams[other]
+            if find(key) == find(other) or 100*min(len(x),len(y)) < 43*max(len(x),len(y)):
+                continue
+            common = len(x & y)
+            if 100*common >= 43*(len(x)+len(y)-common):
+                parent[find(key)] = find(other)
+        for token in prefix:
+            postings[token].append(key)
+    clusters = defaultdict(list)
     for key in diagrams:
-        if key not in seen and len(clusters[key]) >= 2:
-            seen.update(clusters[key])
-            yield [k for k in diagrams if k in clusters[key]]
+        clusters[find(key)].append(key)
+    for keys in clusters.values():
+        if len(keys) >= 2:
+            yield keys
+
+
+def batches(history):
+    """Keep complete cases together. Balance batch sizes to avoid a one-page tail."""
+    for group in groups(history):
+        count = (len(group) + 11) // 12
+        for i in range(count):
+            yield group[i*len(group)//count:(i+1)*len(group)//count]
 
 
 def investigate(s):
     history = s.examples
-    records = []
-    proposals = []
-    for n, group in enumerate(groups(history), 1):
-        pages = unit_learning.sample_group(s, group)
+    per_page = defaultdict(list)
+    for row in vision.observations(s.visual, ("history",)):
+        ref = row["source"].partition("/")[0]
+        per_page[ref + "/" + row["where"]].append(row)
+
+    def compare(job):
+        n, group = job
+        pages = unit_learning.group_pages(s, group)
         diagrams = unit_learning.sketches(pages)
+        images = [row for page in group for row in per_page.get(page, ())]
         request = ""
         if diagrams:
             request = (
                 "\n同时在同一个 JSON 对象中增加 unit 字段，作为交付说明草案。"
-                "另附页面位置样本 sketches。若无法提炼可重复结构，unit 填 null。"
+                "另附本组全部页面的布局 sketches。若无法提炼可重复结构，unit 填 null。"
                 + unit_learning.INSTRUCTION
             )
 
@@ -79,10 +112,11 @@ presentation 的 xyText 为原页文字片段的横坐标、纵坐标、原文�
 "together":["要在同一实例中一起交付的分项或图文关系，保留数量、去向、动作和例外等语义，不含历史具体结论"],
 "contract":"跨项目复用的交付方法。说明如何从输入中找出所有需分别处理的组合，同一范围必须一起说明哪些项以及为何联动。禁止复制历史答案、具体数字、地名、型号及页码。","queries":[...]}。
 只需最多 4 条简洁查询。主动查询能复核同一实例关键条件的联合明细，优先提供可追溯的主键及原始行号。不得为了复现结果任意对齐，不要用聚合值编造实例。"""
-            + request,
+            + request + ("\n" + vision.NOTE if images else ""),
             {
                 "exhibits": {k: history[k] for k in group},
                 "presentation": s.layouts(group),
+                **({"visualReadings": images} if images else {}),
                 **({"sketches": diagrams} if diagrams else {}),
                 **s.inputs.overview(),
             },
@@ -91,16 +125,22 @@ presentation 的 xyText 为原页文字片段的横坐标、纵坐标、原文�
         outcome = query_batch(s, tag, observations["queries"], exhibits=group)
         s.put(tag + "-facts", outcome)
         # Keep evidence and unconfirmed output requirements out of the released ontology.
-        records.append({k: v for k, v in observations.items() if k not in ("queries", "unit")})
+        record = {k: v for k, v in observations.items() if k not in ("queries", "unit")}
+        proposal = None
         if pages and observations.get("unit"):
             try:
                 calibrated = unit_learning.propose(observations["unit"], pages)
             except ValueError as exc:
                 # A malformed optional draft must not invalidate the evidence comparison.
                 calibrated = {"error": str(exc)[:220]}
-            proposals.append({"group": n, "total": len(group), **calibrated})
-    s.put("delivery-examples", proposals)
-    return s.put("families", records)
+            proposal = {"group": n, "total": len(group), **calibrated}
+        return record, proposal
+
+    s.progress("families")
+    results = parallel.ordered(compare, enumerate(batches(history), 1),
+                               progress=lambda n:s.progress("families", n))
+    s.put("delivery-examples", [item for _, item in results if item])
+    return s.put("families", [record for record, _ in results])
 
 
 def delivery_guidance(family):
@@ -120,17 +160,33 @@ def delivery_guidance(family):
 
 def reconcile(s):
     """Ask for changes tied to evidence, without any default decisions, outputs or example fields."""
+    from .trial import compact_results
+
+    s.progress("reconcile")
+    original = s.get("initial")
+    history = s.citable
+    batch, checks, used, step = [], [], 0, 0
+    for n, family in enumerate(s.get("families"), 1):
+        facts = compact_results(s.get(f"family-{n}-facts"), 4)
+        content = [history[row["key"]] for row in family["cases"]]
+        amount = len(encode([family, facts, content]).encode())
+        if batch and used + amount > 220_000:
+            original = _reconcile(s, original, history, batch, checks, step)
+            batch, checks, used, step = [], [], 0, step + 1
+        batch.append(family)
+        checks.append(facts)
+        used += amount
+    if batch:
+        original = _reconcile(s, original, history, batch, checks, step)
+    return s.put("contrasted", original)
+
+
+def _reconcile(s, original, history, families, checks, step):
     from copy import deepcopy
 
     from ..evidence import extract
     from .induction import catalog
-    from .trial import compact_results
 
-    original = s.get("initial")
-    families = s.get("families")
-    if not families:
-        return s.put("contrasted", original)
-    history = s.history
     review = s.manifest.get("decisionStudy") == DECISION_STUDY
     fields = """
 逐项核对同一范围内经常同时出现的分项数量、总量、条件和业务结论。已有决策只记录笼统建议、缺少可分别核验的分项时，
@@ -182,7 +238,7 @@ def reconcile(s):
         return b
 
     updated = s.study(
-        "reconcile",
+        "reconcile" if step == 0 else f"reconcile-{step+1}",
         """
 逐组检查重复交付案例的条件、结果和反例，找出现有定义没有办法解释或无法同时交付的重要差异。用业务语言做必要的增量修正。
 判断动作与记录分开。如果对象名称像判断过程，只有在它确为可追踪的实例时，将其明确成结果记录并说明边界。保留真正的物理对象。若一种独立的权衡有自己的依据和后果且尚未覆盖，补为决策；已覆盖的只修改原判断逻辑。说明怎样从输入推到结果，如何计算；区分必要与充分条件，不能根据相关性硬推。不要把所有分支塞进一个总括决策。
@@ -196,8 +252,8 @@ def reconcile(s):
             "materials": {
                 case["key"]: history[case["key"]] for family in families for case in family["cases"]
             },
-            "checks": [compact_results(s.get(f"family-{n}-facts"), 4) for n in range(1, len(families) + 1)],
+            "checks": checks,
         },
         check=apply,
     )
-    return s.put("contrasted", apply(updated))
+    return apply(updated)

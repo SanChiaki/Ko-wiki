@@ -61,6 +61,7 @@ def catalog(base, decisions):
     links = []
     actions = []
     functions = []
+    invalid_scope = []
 
     def link(a, b, label, role="relation"):
         require(a in object_ids | ds and b in object_ids | ds and a != b and text(label), f"关系端点无效 {a} {b}")
@@ -108,12 +109,15 @@ def catalog(base, decisions):
                     continue
                 paths = names(a[field], field)
                 owners = {"business." + k for k in allowed}
-                for path in paths:
-                    target = property_ref("business", path).rpartition(".")[0]
-                    require(target in owners, f"{name} 的 {field} 超出决策范围 {path}")
+                invalid = [path for path in paths if property_ref("business", path).rpartition(".")[0] not in owners]
+                if invalid:
+                    invalid_scope.append(f"{name} 的 {field} 超出决策范围 " + "、".join(invalid))
                 action[field] = list(dict.fromkeys(paths))
             actions.append(action)
             obj["actions"].append(name)
+    # Let dsh correct the whole proposal together. Never strip invalid paths or expand its scope.
+    require(not invalid_scope, "\n".join(invalid_scope) +
+            "\n请同时核对所有动作。reads 只取本决策的 inputs 与 depends，result_fields 只取 outputs 与本决策自身。")
     ontology = {
         "module": "business",
         "objects": objects,
@@ -147,7 +151,7 @@ def _decision_evidence(history, choices):
                 invalid.append(f"{decision['id']} → {str(ev.get('source', ''))[:64]}")
     require(
         not invalid,
-        f"共 {len(invalid)} 处引文未命中可用原件。仅可使用已展示的 materials 或 referenceMaterials 中"
+        f"共 {len(invalid)} 处引文未命中可用原件。仅可使用已展示的历史或参考证据中"
         "完整位置键和对应的连续原文。没有依据的判断先移出候选。请逐一核对 "
         + "、".join(invalid[:12]),
     )
@@ -178,7 +182,7 @@ id 仅英文字母开头加字母、数字、短横线或下划线。只写对�
     def check_choices(answer):
         choices = answer["decisions"]
         catalog(base, choices)
-        _decision_evidence(s.history, choices)
+        _decision_evidence(s.citable, choices)
         require(text(answer["guidance"]), "请给出适用边界")
 
     choices = s.study(
@@ -193,7 +197,8 @@ id 仅英文字母开头加字母、数字、短横线或下划线。只写对�
 "evidence":[{"source":"给定原始位置键","quote":"该位置的连续短原文"}]}],
 "guidance":"交付时跨主题的通用经验，如何从输入发现需要分别处理的情形、怎样组合输出、哪些不可确定"}。
 id 格式沿用对象，勿重复。每个判断引用一到两条短原文，逐字连续，忽略空白。规则与动作根据实际需要可为空数组。
-evidence.source 必须逐字复制 materials 中的完整位置键，或已展示的 referenceMaterials 中的完整位置键。quote 仅截取该位置对应文本中的连续原句。
+evidence.source 必须逐字复制已展示的 materials、referenceMaterials 或笔记 evidence 中的历史交付、参考资料完整位置键。
+quote 仅截取该位置对应文本中的连续原句。已获准的历史或参考图像可引用 visualReadings 中的 source 和 observation 连续短句，标为待复核推断。
 requirements、试做稿、差异、查询结果和文件代号可供分析，均不能充当原文位置。没有原文支持的推测请保留为未证实的问题，不要编造引文或借用无关原文。""",
         {
             "requirements": needs,
@@ -245,6 +250,7 @@ def freeze(s, skills, name):
     ontology["review_required"] = True
     questions = {}
     findings = []
+    citable = s.citable
     for i, d in enumerate(skills["decisions"], 1):
         key = f"choice-{i}"
         questions[key] = {"question": d["label"], "acceptance": d["goal"], "object": d["id"]}
@@ -254,19 +260,23 @@ def freeze(s, skills, name):
                 "answer": d["goal"],
                 "basis": "hypothesis",
                 "limits": "历史资料推导，需独立验证及真实专家评审",
-                "evidence": [extract(s.history, ev["source"], ev["quote"]) for ev in d["evidence"]],
+                "evidence": [extract(citable, ev["source"], ev["quote"]) for ev in d["evidence"]],
             }
         )
+    if s.visual:
+        # Input observations may locate requirements, never serve as a historical decision quote.
+        citable = {**citable, **{r["source"]:r["observation"] for r in s.visual["rows"]
+                                 if r["state"] == "read" and r["role"] == "input"}}
     items = s.get("turns/discover")["requirements"]
     for need, row in zip(requirements(s), items, strict=True):
         key = need["id"]
         questions[key] = {"question": need["title"], "acceptance": need["acceptance"]}
         citations = []
         for locator in row["sources"]:
-            if locator in s.history:
-                excerpt = s.history[locator].strip()[:80]
+            if locator in citable:
+                excerpt = citable[locator].strip()[:80]
                 if len("".join(excerpt.split())) >= 2 or "!" in locator:
-                    citations.append(extract(s.history, locator, excerpt))
+                    citations.append(extract(citable, locator, excerpt))
             else:
                 source = locator.split(":")[0].split("/")[0]
                 if source in s.inputs.documents and (
@@ -306,6 +316,8 @@ def freeze(s, skills, name):
     # A numerical workbook cell is a typed value, not a quote from a sentence.
     for item in findings:
         for ev in item["evidence"]:
+            if ev["location"].startswith("visual:"):
+                ev["visualDigest"] = s.visual["digest"]
             if "quote" in ev and "!" in ev["location"]:
                 from ...sources import locate
 

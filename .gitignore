@@ -5,6 +5,9 @@ __pycache__/
 .venv/
 .ruff_cache/
 
+# Private CLI study snapshots, model receipts and interview records
+/.kowiki-study/
+
 # Built only from pinned Git revisions. Keep dependencies outside the source tree.
 /dist/
 /wheelhouse/
