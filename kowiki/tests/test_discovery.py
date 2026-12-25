@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from kowiki.agent import dsh
 from kowiki.agent.authoring import discovery
+from kowiki.agent.prompt_view import EXPERIENCE
 from kowiki.builder import runs, service
 from kowiki.builder.discovery import exhibits
 from kowiki.registry import digest
@@ -31,11 +32,11 @@ class Investigation(unittest.TestCase):
         self.addCleanup(x.doCleanups)
         x.setUp()
         self.prompts = []
-        self.fail = False
+        self.model_offline = False
 
         def invoke(prompt, *, timeout):
             if discovery.BRIEF in prompt:
-                if self.fail:
+                if self.model_offline:
                     raise ValueError("模型离线")
                 self.prompts.append(prompt)
                 context = json.loads(prompt.split("\n材料\n", 1)[1])
@@ -66,6 +67,12 @@ class Investigation(unittest.TestCase):
         return service.get(x.store, {"id": x.meta["id"], "thread": result["thread"], "op": "conversation"},
                            x.expert, False)["thread"]
 
+    def assert_job(self, scope, request=""):
+        self.assertTrue(self.prompts)
+        for p in self.prompts:
+            data = json.loads(p.split("\n材料\n", 1)[1])
+            self.assertEqual(data["job"], {"scope": scope, "request": request})
+
     def test_portable_investigation_rejects_substitutions(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -80,7 +87,8 @@ class Investigation(unittest.TestCase):
             source.write_bytes(original)
             agent = folder / "definition.json"
             agent.write_text(json.dumps(spec))
-            work = runtime.Run(spec, [(source.name, original)], "R1", pin=spec["digest"], allow_trial=True)
+            work = runtime.Run(spec, [(source.name, original)], "R1", pin=spec["digest"], allow_trial=True,
+                               instruction="只核对当前租约")
             cli._save(work.drive_flash(), folder / "work")
             opts = cli.parser().parse_args([
                 "investigate", "--allow-dsh", "--trial", "--agent", str(agent), "--pin", spec["digest"],
@@ -94,6 +102,7 @@ class Investigation(unittest.TestCase):
             receipt = cli.execute(opts)
             report = json.loads((folder / "audit" / "investigation.json").read_text())
             self.assertEqual(receipt["digest"], report["digest"])
+            self.assert_job("R1", "只核对当前租约")
             self.assertEqual(report["findings"], [FINDING])
             opts.out = folder / "another"
             (folder / "work" / "delivery.pptx").write_bytes(b"stale")
@@ -119,6 +128,8 @@ class Investigation(unittest.TestCase):
         self.assertEqual(a["findings"], [FINDING])
         self.assertIsNone(other["observation"])
         self.assertNotIn("R1", a["evidence"])
+        self.assertIn(EXPERIENCE, self.prompts[0])
+        self.assert_job("R1")
         self.assertNotIn("历史输入", self.prompts[0])
         with self.assertRaises(ValueError):
             conversation.update(x.store, p, actor, dict(action="investigate", rev=p["rev"], serial=user["serial"],
@@ -144,7 +155,7 @@ class Investigation(unittest.TestCase):
         x = self.x
         x.approve_definition()
         x.seal_fixture("1.0.0")
-        self.fail = True
+        self.model_offline = True
         key = x.use(investigate=True)
         p = x.store.get(key)
         actor = x.store.session_actor(x.user_session)
@@ -154,7 +165,7 @@ class Investigation(unittest.TestCase):
         body = dict(action="investigate", rev=p["rev"], serial=info["serial"])
         with self.assertRaises(ValueError):
             conversation.update(x.store, p, actor, body, lambda: actor)
-        self.fail = False
+        self.model_offline = False
         info = conversation.update(x.store, p, actor, {**body, "authorized": True}, lambda: actor)
         self.assertTrue(info["observation"]["current"])
         self.assertEqual(x.store.get(key)["agentRun"]["id"], p["agentRun"]["id"])
@@ -164,10 +175,11 @@ class Investigation(unittest.TestCase):
     def test_investigate_merge_and_retest(self):
         x = self.x
         start = x.load()
-        x.edit("trial", scope="合成试做", consent=True, investigate=True)
+        x.edit("trial", scope="合成试做", request="核对所有租约", consent=True, investigate=True)
         s = x.load()
         self.assertEqual(runs.definition(start), runs.definition(s))
         audit = s["investigations"][0]
+        self.assert_job("合成试做", "核对所有租约")
         self.assertEqual(audit["findings"], [FINDING])
         self.assertEqual(len(self.prompts), 2)
         self.assertFalse(s["issues"])
@@ -228,14 +240,14 @@ class Investigation(unittest.TestCase):
 
     def test_optional_failure_never_loses_a_trial(self):
         x = self.x
-        self.fail = True
+        self.model_offline = True
         x.edit("trial", scope="试做", consent=True, investigate=True)
         s = x.load()
         trial = runs.trial_now(s)
         self.assertIn("中断", trial["investigationError"])
         self.assertFalse(s.get("investigations"))
         self.assertTrue(trial["deck"])
-        self.fail = False
+        self.model_offline = False
         with self.assertRaises(ValueError):
             x.edit("investigate", key=trial["id"])
         x.edit("investigate", key=trial["id"], authorized=True)

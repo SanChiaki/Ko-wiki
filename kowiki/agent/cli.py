@@ -196,6 +196,7 @@ def _investigate(args, bundle):
                                      invoke=_host_investigation if args.stdio else None)
         audit = discovery.investigate(
             source, bundle, canvas.resolve(state), run_id=run["id"],
+            scope=run["scope"], request=state["deliveryPlan"].get("instruction", ""),
             checks=[{"name": "回读检查", "detail": report["counts"]},
                     {"name": "稿件完成状态", "detail": {"incomplete": run["incomplete"]}}],
         )

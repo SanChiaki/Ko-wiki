@@ -214,6 +214,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._account(url.path, body)
         listing = store.projects()
         actor = self._actor(listing)
+        if url.path == "/api/studio/directory-trace":
+            require(write and not url.query, "只接受本次选择的作业文件")
+            if self.server.demo:
+                raise Forbidden("请先使用独立工作区账号登录")
+            return self._json(commands.directory_trace(body))
         if url.path in ("/api/studio/builder", "/api/studio/build-file"):
             from ..builder import service as building
 

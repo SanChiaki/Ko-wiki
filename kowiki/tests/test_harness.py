@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from kowiki.agent import dsh
 from kowiki.agent.authoring import refinement
+from kowiki.agent.prompt_view import EXPERIENCE, OBSERVATION
 from kowiki.builder import harness_changes, progress, repository, runs, service
 from kowiki.registry import digest
 from kowiki.tests import agent_fixture as fixture
@@ -198,6 +199,33 @@ class Conversations(unittest.TestCase):
             confirmed=True,
         )
         self.assertNotEqual(download(applied)[1], first_content)
+
+    def test_feedback_observes_applied_copy_only_when_summarized_again(self):
+        original = self.x.load()
+        first = self.do(inputs=SAMPLE)
+        self.assertIn(OBSERVATION, self.x.runner.prompts[-1])
+        preview = self.do(**self.key(first), text="只改本稿标题")
+
+        def last_edit():
+            prompt = self.calls[-1]
+            self.assertIn(EXPERIENCE, prompt)
+            turns = json.loads(prompt.splitlines()[-1])["conversation"]
+            return next(m for m in reversed(turns) if m.get("edits"))
+
+        before = last_edit()
+        self.assertFalse(before["appliedToThisCopy"])
+        count = len(self.calls)
+        copy = self.do(**self.key(preview), action="accept",
+                       turn=preview["messages"][-1]["id"], confirmed=True)
+        self.assertEqual(len(self.calls), count)
+        self.do(**self.key(copy), action="summarize")
+        after = last_edit()
+        self.assertTrue(after["appliedToThisCopy"])
+        self.assertEqual(before["edits"], after["edits"])
+        self.assertTrue(all(set(edit) <= {"page", "label", "before", "after"}
+                            for edit in after["edits"]))
+        self.assertEqual(self.x.load(), original)
+        self.assertFalse(self.get(op="detail")["suggestionInbox"])
 
     def _pending_interview(self):
         x = self.x
