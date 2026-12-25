@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ..agent.provenance import tag
 from ..ontology import require
-from ..quality import reassessment
+from ..quality import capability, reassessment
 from ..sources import fingerprint
 from ..workspace.agent_host import _package_for
 from ..workspace.exclusive import exclusive
@@ -60,6 +60,16 @@ def _labels(s, *, legacy=False):
         for ref, key in s.get("growth", {}).get("references", {}).items()
         if (doc := s["docs"].get(key))
     }
+
+
+def replay_metrics(store, s, record):
+    """Early summaries kept the comparison key and case results only in the original report."""
+    baseline, score = record.get("baseline"), record.get("scopeMetrics")
+    if not baseline or not score:
+        report = runs.get_json(store, s, record["report"])
+        baseline = baseline or report.get("baseline")
+        score = score or report.get("scopeMetrics") or capability.history(report["cases"])
+    return baseline, score
 
 
 def record(store, s, bundle, source, report, actor, *, previous=None):

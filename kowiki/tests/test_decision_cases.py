@@ -344,6 +344,35 @@ class DecisionHosts(unittest.TestCase):
         self.assertEqual(edited["logic"][0]["sources"][0]["kind"], "edit")
         self.assertFalse(edited["logic"][0]["writes"])
 
+    def test_legacy_replay_recovers_baseline_only_from_its_report(self):
+        self.post("decisionBenchmark", decision=KEY, case="A", element="跟进", authorized=True)
+        expected = self.get("overview")
+        state = self.state()
+        entry = state["decisionReports"][0]
+        report = runs.get_json(self.store, state, entry["report"])
+        baseline = entry.pop("baseline")
+        score = entry.pop("scopeMetrics")
+        entry.pop("measurement")
+        report.pop("scopeMetrics", None)
+
+        def save_legacy():
+            entry["report"] = runs.put_json(self.store, state, report)
+            with self.store.connection() as db:
+                repository.save(db, state, self.person, "旧回放摘要")
+            self.meta["rev"] = state["rev"]
+
+        save_legacy()
+        self.assertEqual(self.get("overview")["series"], expected["series"])
+        old = self.get(section="validation")["decisionReports"][0]
+        self.assertEqual((old["baseline"], old["scopeMetrics"]), (baseline, score))
+        self.assertNotIn("baseline", self.state()["decisionReports"][0])
+
+        report.pop("baseline")
+        save_legacy()
+        overview = self.get("overview")
+        self.assertEqual((overview["series"], overview["missing"]), ([], 1))
+        self.assertEqual(self.get(section="validation")["decisionReports"][0]["scopeMetrics"], score)
+
     def test_protection(self):
         for decision, case, authorized in [(KEY, "A", False), ("unknown", "A", True), (KEY, "other", True)]:
             with self.assertRaises(ValueError):

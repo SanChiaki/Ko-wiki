@@ -46,13 +46,14 @@ def _scoped(report):
 
 def _replay_overview(store, s, result):
     """Keep the latest autonomous replay separate from held-out scores and controls."""
+    from .decision_loop import replay_metrics
+
     records = result.get("decisionReports", [])
-    sources = {v["id"]: v["report"] for v in s.get("decisionReports", [])}
+    sources = {v["id"]: v for v in s.get("decisionReports", [])}
 
     def metrics(entry):
-        if not entry.get("scopeMetrics"):
-            prior = runs.get_json(store, s, sources[entry["id"]])
-            entry["scopeMetrics"] = _scoped(prior)["scopeMetrics"]
+        if not entry.get("scopeMetrics") or not entry.get("baseline"):
+            entry["baseline"], entry["scopeMetrics"] = replay_metrics(store, s, sources[entry["id"]])
         return entry["scopeMetrics"]
 
     for entry in records[-4:]:
@@ -63,9 +64,13 @@ def _replay_overview(store, s, result):
         return
     metrics(latest)
     # A version change alone does not establish a comparable before/after pair.
-    previous = next((r for r in records if r["id"] == latest.get("previous")
-                     and r["baseline"] == latest["baseline"]), None)
-    result["replayOverview"] = {"id": latest["id"], "prior": metrics(previous) if previous else None}
+    previous = next((r for r in records if r["id"] == latest.get("previous")), None)
+    prior = None
+    if previous and latest["baseline"]:
+        score = metrics(previous)
+        if previous["baseline"] == latest["baseline"]:
+            prior = score
+    result["replayOverview"] = {"id": latest["id"], "prior": prior}
 
 
 def _public_cards(record):

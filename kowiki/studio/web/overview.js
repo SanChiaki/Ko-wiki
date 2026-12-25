@@ -122,7 +122,7 @@ export async function mountOverview(s) {
       latest.current?open('benchmarkReport','查看原件与对照',item.id):'',
       'r'+latest.rev+' · '+item.case);
   }
-  const missingMsg=missing ? `<p>${missing} 份旧报告缺少版本快照或得分，未计入趋势。</p>`:'';
+  const missingMsg=missing ? `<p>${missing} 份旧报告缺少评测基准、版本快照或得分，未计入趋势。</p>`:'';
   if(!series.length) {
     root.innerHTML=`<p class="ov-empty">尚无可比较的评测。完成首次独立验收或历史回放后，这里会保留当次的本体和知识数量。</p>${missingMsg}`;
     return;

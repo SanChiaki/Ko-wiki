@@ -79,14 +79,17 @@ def read(store, db, s, actor, params):
     groups = {}
     missing = 0
     for kind, r in chain(tests, history):
+        if kind == "history":
+            baseline, score = decision_loop.replay_metrics(store, s, r)
+            if not baseline:
+                missing += 1
+                continue
+            r = {**r, "baseline": baseline}
         meta = r.get("measurement") or _prior(db, s, actor, kind, r)
         if not meta:
             missing += 1
             continue
         if kind == "history":
-            score = r.get("scopeMetrics")
-            if not score:
-                score = capability.history(runs.get_json(store, s, r["report"])["cases"])
             card = {"decisions": score}
             name = "历史回放 · " + (r.get("element") or r["name"])
             valid = decision_loop.current(s, r)
