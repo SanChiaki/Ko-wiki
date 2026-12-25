@@ -76,10 +76,20 @@ def _options(instructions):
     }
 
 
+def _keep_instances(store, pid, result):
+    receipt = result["project"]["deliveryPlan"].get("instanceData")
+    if receipt:
+        require(result.get("instanceData") and
+                store.put(pid, encode(result["instanceData"]).encode()) == receipt["sha"],
+                "实例取值与本次工作稿的摘要不一致")
+
+
 def _run(store, s, p, runtime, *, sealed, on_step=None):
     """Freeze a blind submission once. Human grading must not cause a second generation."""
     if not sealed:
-        return runtime.drive_flash(on_step=on_step)
+        result = runtime.drive_flash(on_step=on_step)
+        _keep_instances(store, p["id"], result)
+        return result
     key = fingerprint(
         [
             p["id"],
@@ -103,6 +113,7 @@ def _run(store, s, p, runtime, *, sealed, on_step=None):
             return record
         result = runtime.drive_flash()
         require(not result["run"]["incomplete"], "独立交付未完成，不能将部分工作稿用于验收")
+        _keep_instances(store, p["id"], result)
         entry = {"key": key, **{k: result[k] for k in ("run", "project", "review")}}
         write_once(target, store.put(s["id"], encode(entry).encode()))
         return entry
@@ -316,6 +327,7 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_s
     run = result["run"]
     proposal = None
     if run["kind"] == "proposal":
+        _keep_instances(store, s["id"], result)
         if keep_files:
             _keep_files(store, result)
         count, changes = _change_set(model.resolve(s), result["view"])

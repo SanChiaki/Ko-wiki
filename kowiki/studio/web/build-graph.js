@@ -592,7 +592,7 @@ export async function mountGraph(toolbar) {
     tools,
     marker,
     hasCases: () => caseOptions().length > 0,
-    population: params=>fetchData('trialInstances',{key:U.s.trialId, rev:space().rev, ...params}),
+    population: params=>fetchData('trialInstances',{key:U.s.trialId, rev:space().rev, variant:U.s.variant||'', ...params}),
     casePicker,
     historyDetail,
     emptyCase,

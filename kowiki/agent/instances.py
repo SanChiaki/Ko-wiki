@@ -16,20 +16,22 @@ from ..sources import fingerprint
 from .artifacts.scene import short
 
 GUIDE = """
-若输入含批量业务对象，先用 instances 依据实际表头建立项目实例索引，再联合查询取证。单个对象或无合适主表时可跳过。
+批量业务对象须用 instances 建立实例索引和属性列映射。job.population 已有索引时先核对主键和 bindings。job.suggestedInstancePlan 仅是建议，须核对和补齐后调用 instances。
 {"tool":"instances","plan":{"object":"主对象完整id","table":"T1","key":"A","sources":{"T2":["A","B"],"T3":["A"]},
+"bindings":{"主对象完整id.标识属性":"A","完整对象id.属性键":"D","其他对象id.属性键":{"table":"T2","key":"B","column":"C"}},
 "fields":{"kind":{"label":"分类","column":"D"},"size":{"label":"规模","sum":["F","G"]},"check":{"label":"另一口径","column":"H"}},
 "views":[{"label":"场景条件组合","by":["kind","size"]},{"label":"对照分组","by":["kind","check"]}]}}
 主表尽量覆盖全部候选，不默认所有行都纳入实施。sources 列出其余表可能对应同一主对象的标识列，不同口径分列，匹配不代表已确认。
+bindings 按 job.instanceFields 或定义逐项核对，填写能直接取值的属性完整路径和列。主表用列字母，跨表须同时指定 sources 中确认的标识列 key。只声明物理映射，运行时自动逐项记录全部原行，不能把合计、示例、单位不符或推断结果当成原值。缺证留空。逐项核对全部属性。仍有未映射属性时，用 plan.unmapped 简要说明缺少哪些列或哪些需要计算，不能默默跳过。
 fields 取主表中区分场景的现状、目标及核验字段。单列用 column，确需合计才用 sum，逐列列举，缺值不补零。
 每种场景视角按会改变结论的少数条件联合分组，可将不同口径分别分组。缺少条件的组单列，不能照搬示例字段。
-建立实例索引后继续取证，落稿后索引锁定，不可重复建立。
+建立实例索引后继续取证，首条 targets 或落稿后索引锁定，不可重复建立。单项 cell 属性或仅据同一实例属性的计算可附 field 和 targets:["E编号"]，不要给汇总 SQL 贴上实例编号。inspect 加 instance 和 properties:["完整属性路径"] 可回查该实例的值和来源。
 """
 
 USAGE = """
 job.population 已有索引时直接使用其中编号。若未列出需要的组，使用 {"tool":"inspect","groups":["真实维度值"]}，也可传空数组和 offset 分页。inspect 加 group 可查组内标识。
 知道实例标识时用 {"tool":"inspect","instance":"标识"} 查编号，核对返回的 key 和原行。逐项判断要逐项记录不同的值和依据。若同一结论和依据确实适用于多个成员，可在同一条判断的 targets 列出这些 E 编号。只写 scope 或在表格中列出成员不会建立关联。
-组号只标范围，组内数量和资格仍要取证。对具体实例或分组作判断时，record 中的 decision 项请填 targets:["G…"] 或 ["E…"]（用索引返回的真实编号），范围写 scope，项目级判断省略 targets。只判断一个成员时用其 E 编号；所属组可写入依据，不能把成员个案绑定给整组。
+组号只标范围，组内数量和资格仍要取证。对具体实例或分组作判断时，record 中的 decision 项请填 targets:["G…"] 或 ["E…"]（用索引返回的真实编号），范围写 scope，项目级判断明确写 targets:[]。有 job.instanceRequirement 时，先建立实例索引。有索引后登记属性或判断必须显式填写 targets。只判断一个成员时用其 E 编号；所属组可写入依据，不能把成员个案绑定给整组。
 用 results 对象登记能明确的决策结果，以已定义的结果字段名作键。严格核对 resultTypes 或 results 中的 type。
 number / integer 只填数值，boolean 只填 true/false，未知填 null。描述、范围、单位写在 value 和 why 中。
 请分批提交决策，每批建议 1 至 4 项。按分组做出的具体判断要在 targets 中指定对应编号。
@@ -193,7 +195,7 @@ def build(inputs, graph, plan):
         native = {}
         if inputs.profile[table].get("native"):
             native = {c: inputs.origin(table, row_ids[0], c)["location"]
-                      for c in {code, *(c for f in fields for c in f["columns"])}}
+                      for c in dict.fromkeys([code, *(c for f in fields for c in f["columns"])])}
         ids[entity] = {"id": entity, "key": key[1], "rows": row_ids, "values": cells,
                        "disputed": ambiguous, "groups": memberships, "links": matches.get(key, {}),
                        **({"native": native} if native else {})}
@@ -228,6 +230,8 @@ def summary(index, limit=12, *, view_number=None, group_start=0, selected=""):
                                      "complete": g["complete"]} for g in shown]})
     return {**{k: index[k] for k in ("label", "object", "table", "column", "tables", "sources", "fields")},
             "total": len(index["entities"]), "missingKeys": len(index["missingKeys"]),
+            "bindings": index["plan"].get("bindings", {}),
+            **({"unmapped": index["plan"]["unmapped"]} if index["plan"].get("unmapped") else {}),
             "alternatives": index.get("alternatives", [])[:20],
             "duplicates": sum(len(x["rows"]) > 1 for x in index["entities"].values()), "views": examples}
 

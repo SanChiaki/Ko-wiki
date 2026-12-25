@@ -72,13 +72,27 @@ python -m kowiki.agent run --agent agent.json --pin "$PIN" --allow-dsh \
 
 ### 记录对象属性和判断范围
 
-在 `record` 中，单元格、完整单值查询、计算和只读工具结果可以用 `field` 指明对象属性。下例假设已定义 `business.loan.qty` 为数量，且原表 B2 是对应的数值。运行时核对属性路径、原值类型和单位，保留原始依据。没有确定对应关系时省略 `field`。
+批量输入的主键与属性列只需登记一次。出现 `job.instanceRequirement` 时，先核对 `job.instanceFields`、`job.inputs.tables` 和已有的 `job.population`。运行时可以识别主对象中能唯一对应标识、属性名或标签的表头。未建立索引时须先用 `instances` 明确主对象、主表和标识列，再出稿。要补齐映射或分组，请在第一次绑定实例或出稿前提交完整计划。
+
+假设借用登记的 A 列是借用单号，B 列是借出数量，第二张表按借用单号记录经手部门。下例用已定义的属性完整路径指定列，不提交手抄值。
 
 ```json
-{"tool":"record","items":[{"id":"qty","label":"借出数量","cell":"T1!B2","field":"business.loan.qty","scope":"R1","unit":"件"}]}
+{"tool":"instances","plan":{"object":"business.loan","table":"T1","key":"A","sources":{"T2":["C"]},"bindings":{"business.loan.loanId":"A","business.loan.qty":"B","business.loan.department":{"table":"T2","key":"C","column":"D"}}}}
 ```
 
-建立实例索引后，可用 `{"tool":"inspect","instance":"R1"}` 搜索标识。核对返回的 `key` 和原行，再在决策记录的 `targets` 中填写真实的实例或组编号。成员取值、依据不同就分开记录。只有结论和依据共同适用时才合列多个编号。用 `results` 保存类型明确的判断结果，未知值保留 `null`。文字范围 `scope` 仅作说明。
+`sources` 只登记候选关联列。跨表取值还须在 `bindings` 内填明该表的 `key`，运行时按标识的类型和值核对。有 `job.suggestedInstancePlan` 时，核对建议并补齐属性列后再提交。批量对象仍有未映射的属性时，在 `plan.unmapped` 说明缺少哪些直接依据，或哪些值须另行计算。未映射的列仍保留在主表原行。不得按行号拼接不同表或将项目合计填进成员属性。
+
+用 `{"tool":"inspect","instance":"R1"}` 搜索标识。核对 `key`、原行和实际返回的 E 编号，再用该编号和 `properties` 列出待查的属性完整路径，单次最多 12 个。运行时保存所有有效标识的行，查询窗口与事实记录数量不限制保存的成员数。取值文件上限为 400 万格及 64 MiB，超出时需拆分输入。
+
+要在稿中引用单项属性，用 `record` 绑定该成员的单元格或同一成员的计算结果。将下例中的编号换成本次查到的 E 编号。
+
+```json
+{"tool":"record","items":[{"id":"qty","label":"借出数量","cell":"T1!B2","field":"business.loan.qty","targets":["E0123456789abcdef"],"scope":"R1","unit":"件"}]}
+```
+
+运行时核对属性路径、标识行、类型和单位。项目级单值查询、计算和只读工具结果可用 `field` 与空数组 `targets: []`。建立索引后，属性与判断都要显式声明范围。单项属性只接受一个 E 编号。判断可以关联 E 编号或 G 分组编号，仅当结论和依据共同适用时才合列多个编号。用 `results` 保存类型明确的判断结果，未知值保留 `null`。文字范围 `scope` 仅作说明。
+
+输出目录和试做复核包内的 `instance-values.json` 含本项目逐项原值，请按原始输入的权限保管。续问和改稿需保留该文件。它不能用作验收时独立编制的 `instances.json`。
 
 ### Honeycomb 或其他宿主
 

@@ -1,5 +1,6 @@
 // A single focus for the hierarchy, the layered canvas and the detail panel.
 import { U, $, $$, act, btn, cut, display, esc, ic, ico, inputTag, modal, navigate, pill, search, sourceBadge } from './ui.js';
+import { propertyRows } from './instance-values.js';
 import { decisionReview } from './decision-review.js';
 import {
   arc,
@@ -252,23 +253,19 @@ function structuredResults(f) {
 }
 
 function contextualValues(id, direct) {
-  const {examples, related, indexed, reads} = objectContext(id);
-  if (!examples.length && !related.length && !indexed)
+  const {member, related, indexed, reads} = objectContext(id);
+  const fields=member?.fields.filter(f=>f.owner===id) || [];
+  if (!fields.length && !related.length && !indexed && !reads.length)
     return direct ? '' : '<div class="lp-missing">当前修订未记录该对象的取值。</div>';
-  const samples = examples.map(v => `<button class="ob-sample" data-act="locate" data-arg="${esc(JSON.stringify([v.ref,v.location]))}">
-    <span>${esc(v.header)}<strong>${esc(display(v.value))}</strong></span>
-    <small>${esc(Object.values(v.properties).join('、'))}</small><small>${esc(v.location)}</small></button>`);
   return `<section class="ob-evidence">
-    ${indexed ? '<button class="at-go" data-pop="list" type="button">查看实例清单中的各项取值</button>' : ''}
+    ${fields.length ? `<h3>实例属性 · ${esc(member.key)}</h3>
+      ${member.historical?'<p>按标识还原本次输入。输入列保留原值，未登记的属性不作推断。</p>':''}
+      ${propertyRows(fields)}` : ''}
+    ${indexed || fields.length ? '<button class="at-go" data-pop="list" type="button">查看实例清单中的各项取值</button>' : ''}
     ${reads.length ? `<details open class="ob-reads"><summary>本次取数 · ${reads.length} 条</summary>
-      <p>相关判断引用的记录读过对应列，可能用于筛选或汇总。点击查看依据。</p>
+      <p>本次全项目引用过对应列，可能用于筛选或汇总。点击查看依据。</p>
       ${factList(reads.slice(0, 2))}
       ${reads.length > 2 ? `<details><summary>其余 ${reads.length-2} 条</summary>${factList(reads.slice(2))}</details>` : ''}
-      </details>` : ''}
-    ${examples.length ? `<details open><summary>本次输入样例 · ${examples.length} 列</summary>
-      <p>按定义指向的原表列展示首个非空值。各列可能来自不同行，点击可核对原文。</p>
-      ${samples.slice(0, 2).join('')}
-      ${samples.length > 2 ? `<details><summary>其余 ${samples.length-2} 列</summary>${samples.slice(2).join('')}</details>` : ''}
       </details>` : ''}
     ${related.length ? `<h3>相关判断 · ${related.length} 条</h3>
       <p>这些决策的定义涉及此对象。结果保留原判断范围，不能直接当作单个对象的属性值。</p>
@@ -277,7 +274,7 @@ function contextualValues(id, direct) {
         <button class="ob-outcome" data-act="openFact" data-arg="${esc(key)}">${esc(factText(f))}${ic('right',14)}</button>
         ${structuredResults(f)}
       </details>`).join('')}` : ''}
-    ${!direct ? '<small>本次未单独登记该对象的属性值。</small>' : ''}
+    ${!direct && !fields.length ? '<small>本次未单独登记该对象的属性值。</small>' : ''}
   </section>`;
 }
 export function runFacts(task) {
@@ -373,8 +370,10 @@ function features(id) {
   const v = obj(id);
   if (!v) return '';
   const declared = running() ? [] : Object.entries(v.properties || {});
+  const member=running() && objectContext(id).member;
   const facts = (!running() ? [] : projection().byObject.get(id) || []).filter(
-    ([, v]) => !U.questionId || !v.question || U.questionId === v.question
+    ([, v]) => (!member || !v.instance || member.id===v.instance)
+      && (!U.questionId || !v.question || U.questionId === v.question)
   );
   const keys = new Set(facts.map(([k]) => k));
   const affected = Object.values(U.s.trace).filter((r) => r.path.some((k) => keys.has(k)));

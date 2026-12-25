@@ -241,7 +241,8 @@ export async function mountExecution(initial={}) {
       const area=slot.firstChild;
       if(name==='pages')pages(area,s,data,navigate,target?.page,target?.side);
       else if(name==='population')mountPopulation(area,params=>fetchData('trialInstances',{rev:s.rev,key,...params}),
-        {...(typeof target==='object'?target:{}),showDecision:true});
+        {...(typeof target==='object'?target:{}),showDecision:true,
+         link:(c,where)=>locate({...c,record:true},c.location)||where});
       else mountDecisions(area,data,{
         decision:true,record:target?.record,number:target?.number,
         target:k=>{

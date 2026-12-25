@@ -31,11 +31,12 @@ try:
         if data["job"]["mode"]=="create" and data["job"]["scope"]=="R1":
             if not data["events"]:
                 return {"tool":"instances","plan":{"object":"business.loan","table":"T1","key":"A",
-                        "fields":{"lent":{"label":"借出","column":"B"}},"views":[]}}
+                        "bindings":{"business.loan.qty":"B"},"fields":{"lent":{"label":"借出","column":"B"}},"views":[]}}
         reply=original(prompt)
         if reply.get("tool")=="record" and data["job"].get("population"):
             reply["items"].insert(0,{"id":"loans","label":"借出台账","sql":"SELECT A, 借出 FROM T1 ORDER BY _row"})
             reply["items"][-1]["refs"].append("loans")
+            reply["items"][-1]["targets"]=[]
         if reply.get("tool")=="finish" and not resume.is_set():
             resume.wait(14)
         return reply
@@ -310,16 +311,30 @@ async function authorFromBlank(table, history) {
   assert.match(await population.locator('table[aria-label="未指定实例或分组的判断"]').innerText(),
     /是否追查[\s\S]*R1[\s\S]*核对实物，日期待补/);
   assert.match(await population.locator('.xr-summary').innerText(), /单项关联 0[\s\S]*未关联 2/);
+  await population.locator('.iv-field[data-status="value"]').filter({hasText:'8件'}).waitFor();
+  await population.getByLabel('按属性对比').selectOption('business.loan.qty');
+  await population.locator('tr[data-entity="1"]').filter({hasText:'3件'}).click();
+  await population.locator('.iv-field[data-status="value"]').filter({hasText:'3件'}).waitFor();
+  await population.getByRole('button',{name:'输入字段 3'}).click();
+  assert.match(await population.locator('.iv-content').innerText(),/借出[\s\S]*data!B3[\s\S]*3/);
+  await population.getByLabel('按属性对比').selectOption('col:C');
+  await population.locator('.iv-content .iv-selected').filter({hasText:'data!C3'}).waitFor();
+  assert.match(await population.locator('.iv-content .iv-input').first().innerText(), /data!C3/);
   await p.locator('button[data-pop="graph"]').click();
   const loan = p.locator('#lp-svg [data-id="business.loan"].ob-card');
-  await loan.filter({hasText:'原表示例'}).waitFor();
-  assert.match(await loan.getAttribute('aria-label'), /原表示例 · 8/);
+  await loan.filter({hasText:'已取值'}).waitFor();
+  assert.match(await loan.getAttribute('aria-label'), /R2.*已取值/);
   await loan.click();
-  const sample = panel.locator('.ob-sample').first();
-  await sample.waitFor();
+  await panel.locator('.iv-field').filter({hasText:'3件'}).waitFor();
+  await p.getByLabel('图谱当前实例').selectOption({label:'租约 · R1'});
+  await panel.locator('.iv-field').filter({hasText:'8件'}).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /原表示例|本次输入样例|3件/);
+  await panel.locator('.iv-field').filter({hasText:'8件'}).locator('summary').click();
+  const valueCell=panel.locator('.iv-source').filter({hasText:'data!B2'}).first();
+  await valueCell.waitFor();
   await panel.locator('button[data-pop="list"]').waitFor();
   assert.match(await panel.locator('.ob-reads').innerText(), /借出[\s\S]*8/);
-  assert.match(await sample.innerText(), /借出[\s\S]*8[\s\S]*data!B2/);
+  assert.match(await panel.locator('.iv-input').first().innerText(), /借出[\s\S]*data!B2[\s\S]*8/);
   assert.match(await panel.locator('.ob-evidence').innerText(), /核对实物，日期待补/);
   await shot('object-evidence');
   await panel.locator('.ob-reads [data-arg="loans"]').click();
@@ -327,7 +342,7 @@ async function authorFromBlank(table, history) {
   assert.match(await tableSample.innerText(), /借出[\s\S]*R1\s+8[\s\S]*R2\s+3/);
   await p.keyboard.press('Escape');
   await closed();
-  await sample.click();
+  await valueCell.click();
   await p.locator('dialog[open]').filter({hasText:'data!B2'}).waitFor();
   await p.keyboard.press('Escape');
   await closed();

@@ -1,11 +1,11 @@
 """Synthetic input only. Verify the same trace is usable without the server and in the desk."""
 
-from contextlib import contextmanager
-from io import BytesIO
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from contextlib import contextmanager
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image, ImageDraw
@@ -15,12 +15,12 @@ from kowiki.agent.evidence import Inputs
 from kowiki.agent.runtime import Run, parse
 from kowiki.agent.tools import Ledger
 from kowiki.builder import service
-from kowiki.quality import cli as quality_cli, element_review, page_review
+from kowiki.quality import cli as quality_cli
+from kowiki.quality import element_review, page_review
 from kowiki.registry import digest
 from kowiki.tests import agent_fixture as fixture
 from kowiki.workspace import population
 from kowiki.workspace.store import Forbidden, Store
-
 
 PLAN = {"object": "business.loan", "table": "T1", "key": "A",
         "fields": {"out": {"label": "借出", "column": "B"}, "sum": {"label": "经手", "sum": ["B","C"]}},
@@ -161,7 +161,7 @@ class ExecutionParity(unittest.TestCase):
             body=json.loads(prompt.split(fixture.MARK,1)[1])
             events=body["events"]
             if not events:
-                request={"tool":"instances","plan":PLAN}
+                request={"tool":"instances","plan":{**PLAN,"bindings":{"business.loan.qty":"B"}}}
             elif events[-1]["tool"]=="instances":
                 group=events[-1]["result"]["views"][0]["groups"][0]["id"]
                 body["events"]=[]
@@ -193,6 +193,14 @@ class ExecutionParity(unittest.TestCase):
         members=get("trialInstances",key=trial["trial"])["rows"]
         self.assertEqual([len(v["decisions"]) for v in members],[1,0])
         self.assertEqual(get("trialInstances",query="R2")["total"],1)
+        detail=get("trialInstances",key=trial["trial"],entity=members[1]["id"])["detail"]
+        self.assertEqual(next(f["value"] for f in detail["fields"] if f["path"]=="business.loan.qty"),3)
+        self.assertFalse(detail["historical"])
+        from zipfile import ZipFile
+
+        from kowiki.builder.runs import trial_receipt
+        with ZipFile(BytesIO(trial_receipt(x.store,state,state["attempts"][-1],archive=True))) as zipped:
+            self.assertEqual(json.loads(zipped.read("instance-values.json")),local["instanceData"])
         self.assertEqual(get("trialPages")["pages"][0]["semantic"],"extra")
         with self.assertRaises(ValueError):
             get("trialPages",key="wrong")

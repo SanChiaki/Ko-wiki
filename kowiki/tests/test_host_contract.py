@@ -89,6 +89,8 @@ class HostContract(unittest.TestCase):
 
         run, scene = load("run.json"), load("scene.json")
         self.assertEqual(run["agent"]["digest"], pin)
+        if scene["deliveryPlan"].get("instanceData"):
+            self.standalone_index = load("instance-values.json")
         return (
             pin,
             run["inputDigest"],
@@ -107,6 +109,12 @@ class HostContract(unittest.TestCase):
         pid = x.use()
         p = x.store.get(pid)
         actor = x.store.session_actor(x.user_session)
+        if receipt := p["deliveryPlan"].get("instanceData"):
+            self.host_index = json.loads(x.store.blob(p["id"], receipt["sha"]))
+            self.host_member = commands.project(
+                x.store, actor, pid, "instances", {"rev":p["rev"], "query":"R2", "compare":"business.loan.qty"},
+                write=False, reauthorize=None,
+            )["rows"][0]
 
         def download(what):
             return commands.project(
@@ -167,7 +175,8 @@ class HostContract(unittest.TestCase):
         def indexed(prompt):
             events = json.loads(prompt.split(fixture.MARK, 1)[1])["events"]
             if not events:
-                return {"tool": "instances", "plan": {"object": "business.loan", "table": "T1", "key": "A"}}
+                return {"tool": "instances", "plan": {"object": "business.loan", "table": "T1", "key": "A",
+                                                        "bindings": {"business.loan.qty": "B"}}}
             if events[-1]["tool"] == "instances":
                 return {"tool": "inspect", "instance": "R1"}
             reply = original(prompt)
@@ -175,9 +184,7 @@ class HostContract(unittest.TestCase):
                 row, = events[-1]["result"]["rows"]
                 self.assertEqual((row["key"], row["rows"]), ("R1", [2]))
                 items = {item["id"]: item for item in reply["items"]}
-                items["lent"].pop("cell")
-                items["lent"].update(sql="SELECT CAST(B AS INTEGER) FROM T1 WHERE _row=2",
-                                     field="business.loan.qty", scope="R1")
+                items["lent"].update(field="business.loan.qty", scope="R1", targets=[row["id"]])
                 items["audit"]["targets"] = [row["id"]]
             return reply
 
@@ -186,10 +193,14 @@ class HostContract(unittest.TestCase):
         for name, expected, observed in zip(CHECKS, original_run, hosted, strict=True):
             with self.subTest(dimension=name):
                 self.assertEqual(observed, expected, name)
+        self.assertEqual(self.standalone_index,self.host_index)
+        self.assertEqual(self.host_member["comparison"]["value"], 3)
+        self.assertFalse(self.host_member["decisions"])
         facts = hosted[3]
         self.assertEqual((facts["lent"]["object"], facts["lent"]["field"], facts["lent"]["value"]),
                          ("business.loan", "qty", 8))
         self.assertEqual(len(facts["audit"]["judgment"]["targets"]), 1)
+        self.assertEqual(facts["lent"]["instance"], facts["audit"]["judgment"]["targets"][0])
 
     def test_model_request_or_reply_drift_is_rejected_before_persistence(self):
         x = self.x

@@ -117,7 +117,7 @@ def _record(bundle, run, review, pptx, label):
     }
 
 
-def result_zip(receipt, scene, files):
+def result_zip(receipt, scene, files, *, instance_data=None):
     """Package the exact run in CLI format. Never include workspace data or exam files."""
     run = receipt["run"]
     require(
@@ -134,6 +134,7 @@ def result_zip(receipt, scene, files):
         **receipt,
         "files": files,
         "project": scene,
+        "instanceData": instance_data,
         "view": canvas.resolve(scene),
     }
     data = BytesIO()
