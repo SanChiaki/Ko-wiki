@@ -205,6 +205,11 @@ async function main() {
   assert.match(await page.locator('.ki-result').innerText(), /2 条待复核/);
   const ki = page.locator('.ws-source').filter({hasText:'合成规范.txt'}).first();
   assert.equal(await ki.locator('.ki-meta .source-badge').innerText(),'产品文档');
+  await ki.locator('.ki-result details summary').first().click();
+  await ki.locator('[data-act=readQuote]:visible').first().click();
+  await page.locator('dialog[open] .doc-body .quote').filter({hasText:'签收规范规定'}).waitFor();
+  assert.equal(await page.locator('dialog[open] .doc-body .quote').count(),1);
+  await page.keyboard.press('Escape');
   await ki.locator('[data-act=tagKnowledge]').click();
   await page.locator('[name=tag]').selectOption('历史方案');
   await submitForm('tagKnowledge');

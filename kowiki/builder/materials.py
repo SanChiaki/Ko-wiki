@@ -85,9 +85,19 @@ def read(store, s, doc):
 
 def inspect(store, s, doc, query="", start=0, *, location=None):
     data = read(store, s, doc)
+    sheet = location if isinstance(location, str) and location in data.get("tables", {}) else ""
+    if sheet:
+        # An aggregate cites the worksheet it read. Do not invent a single
+        # cell, or let the next page of results include other worksheets.
+        data = {"tables": {sheet: data["tables"][sheet]}}
+        location = None
     if location:
         # A citation is an exact address. Substring search for !A1 would also return !A10...
         location = short(location, 240)
+        display = re.fullmatch(r"第\s*([1-9]\d*)\s*([行段页])", location)
+        if display:
+            kind = {"行": "line", "段": "paragraph", "页": "slide" if "slides" in data else "page"}
+            location = f"{kind[display[2]]}:{display[1]}"
         value, header = locate(data, location)
         return {"rows": [{"where": location,
                           "value": "" if value is None else str(value)[:12000],
@@ -102,7 +112,7 @@ def inspect(store, s, doc, query="", start=0, *, location=None):
             more = i
             break
         result.append({"where": where, "value": value[:12000], "label": label[:90]})
-    return {"rows": result, "more": more}
+    return {"rows": result, "more": more, **({"sheet": sheet} if sheet else {})}
 
 
 def _separation(left, right):

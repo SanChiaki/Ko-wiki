@@ -275,9 +275,11 @@ export async function source(key, start = 0, query = '', location = '') {
     r = await fetchData('source', { key, start, query, location });
   modal(
     doc.name,
+    (r.sheet ? notice('引用范围为工作表「' + r.sheet + '」。下方展示该表原文，不能据此认定每一行都参与了计算。') : '') +
     form(
       'search-doc',
-      hidden('key', key) + input('query', '查找原文', query, '按内容、页码或单元格筛选', 'type="search"'),
+      hidden('key', key) + hidden('sheet', r.sheet || '') +
+      input('query', '查找原文', query, '按内容、页码或单元格筛选', 'type="search"'),
       '查找'
     ) +
       `<div class="doc-body">${r.rows.map((x) => `<div class="quote"><small>${e([address(x.where), x.label].filter(Boolean).join(' · '))}</small><p>${e(x.value)}</p></div>`).join('') || '<p>没有找到对应文本。</p>'}</div>${r.more ? btn('doc-next', '下一批', 'arrow', '', key + '|' + r.more) : ''}`
@@ -336,7 +338,8 @@ handlers({
   source: (key) => source(key),
   'doc-next': (arg) => {
     const [key, row] = arg.split('|');
-    return source(key, row, $('input[name=query]').value);
+    const fields = $('form[data-form="search-doc"]').elements;
+    return source(key, row, fields.query.value, fields.sheet.value);
   },
 });
 function reasonRetire(key, d) {
@@ -358,7 +361,7 @@ forms({
   contract: (v) => update('contract', space().mode === 'grow' ? outputData(v) : v, () => B.go(1)),
   adaptiveSettings: (v) => update('delivery', outputData(v), () => B.go(0)),
   upload: uploadFiles,
-  'search-doc': ({ key, query }) => source(key, 0, query),
+  'search-doc': ({ key, query, sheet }) => source(key, 0, query, sheet),
 });
 watch({
   engine: (el) => {

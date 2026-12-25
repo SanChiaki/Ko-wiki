@@ -421,7 +421,7 @@ async function openTrace(token) {
 function locate(arg) {
   const [ref, where] = JSON.parse(arg);
   const d = U.s.docs[ref];
-  if (d && space().docs[d.id]) return source(d.id, 0, String(where || '').slice(0, 120));
+  if (d && space().docs[d.id]) return source(d.id, 0, '', where || '');
   toast('原文件已撤下，仅保留当时的取值依据。');
 }
 

@@ -180,6 +180,24 @@ class IncrementalStudy(unittest.TestCase):
 
 
 class TagIsolation(unittest.TestCase):
+    def test_exact_text_locations_and_scoped_sheet_pagination(self):
+        for content, label, expected in [
+            ("lines", "第 1 行", "line:1"), ("paragraphs", "第 1 段", "paragraph:1"),
+            ("pages", "第 1 页", "page:1"), ("slides", "第 1 页", "slide:1"),
+        ]:
+            with patch.object(materials, "read", return_value={content: ["原文", "其他"]}):
+                item = materials.inspect(None, {}, {}, location=label)
+                self.assertEqual(item["rows"], [{"where": expected, "value": "原文", "label": ""}])
+        tables = {"主表": [[str(i)] for i in range(64)], "主表附录": [["不应出现"]]}
+        with patch.object(materials, "read", return_value={"tables": tables}):
+            first = materials.inspect(None, {}, {}, location="主表")
+            second = materials.inspect(None, {}, {}, location=first["sheet"], start=first["more"])
+            self.assertEqual([len(first["rows"]), len(second["rows"])], [60, 4])
+            self.assertFalse(second["more"])
+            self.assertEqual(materials.inspect(None, {}, {}, location="主表!A1")["rows"][0]["value"], "0")
+            with self.assertRaises(ValueError):
+                materials.inspect(None, {}, {}, location="主")
+
     def test_conflicting_sections_preserve_citations_and_require_label_confirmation(self):
         doc = {"name": "参考资料.txt", "edition": "1", "scope": ""}
         entries = [{"where": f"第 {i} 节", "quote": "资料" * 11000} for i in (1, 2)]
