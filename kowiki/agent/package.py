@@ -12,7 +12,7 @@ from . import definition
 from .runtime import PROTOCOL
 
 _FILES = {
-    "": "__init__ common ontology registry sources source_grids source_documents",
+    "": "__init__ _files common ontology registry sources source_grids source_documents",
     "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence instances citations canvas review dsh reading",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word",

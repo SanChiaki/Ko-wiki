@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from . import dora
+from ._files import publish_directory
 from .ontology import local, names, qualify, require, text
 from .registry import digest, dump, identifier
 
@@ -283,7 +284,7 @@ def write_proposal(target: Path, files: dict[str, str]) -> None:
             path = tmp / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
-        tmp.rename(target)
+        publish_directory(tmp, target)
     finally:
         if tmp.exists():
             shutil.rmtree(tmp)

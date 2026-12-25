@@ -1,13 +1,21 @@
 """Exercise real filesystem semantics on each runner using synthetic data only."""
 
+import os
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
-import unittest
+from unittest.mock import patch
 
-from kowiki import registry
-from kowiki.agent.authoring.session import Session, inputs_only, staging
+from kowiki import _files, registry
+from kowiki.agent.authoring.session import Session, inputs_only, load, save, staging
+
+
+def denial(code):
+    exc = PermissionError("simulated file in use")
+    exc.winerror = code
+    return exc
 
 
 class Publication(unittest.TestCase):
@@ -64,3 +72,77 @@ class Publication(unittest.TestCase):
                 self.assertEqual(result.source.blob("in1@1")[1], inputs[0][1])
                 with self.assertRaises(ValueError):
                     inputs_only(predict, "核对清单", [("清单.csv", b"changed")])
+
+    def test_failed_serialization_or_replace_preserves_previous_record(self):
+        path = self.root / "intake.json"
+        save(path, {"original": 1})
+        with self.assertRaises(ValueError):
+            save(path, {"partial": float("nan")})
+        with patch.object(Path, "replace", side_effect=denial(32)), patch.object(_files, "sleep") as pause:
+            with self.assertRaises(PermissionError) as error:
+                save(path, {"changed": 2})
+        self.assertEqual(error.exception.winerror, 32)
+        self.assertGreater(pause.call_count, 0)
+        self.assertLess(sum(call.args[0] for call in pause.call_args_list), 2)
+        self.assertEqual(load(path), {"original": 1})
+        self.assertEqual(list(self.root.iterdir()), [path])
+
+    def test_retry_only_the_final_rename_on_windows_sharing_errors(self):
+        rename = Path.rename
+        for code in (5, 32, 33):
+            path = self.root / str(code)
+            attempts = []
+            builds = []
+
+            def locked(source, dest):
+                self.assertFalse(path.exists())
+                attempts.append(source)
+                if len(attempts) < 3:
+                    raise denial(code)
+                return rename(source, dest)
+
+            with self.subTest(winerror=code), patch.object(Path, "rename", locked), patch.object(_files, "sleep"):
+                with staging(path) as draft:
+                    builds.append(draft)
+                    draft.mkdir()
+                    (draft / "complete").write_bytes(b"ready")
+                self.assertEqual(attempts, builds * 3)
+                self.assertEqual(len(builds), 1)
+                self.assertEqual((path / "complete").read_bytes(), b"ready")
+
+    def test_keep_original_empty_folder_and_do_not_retry_other_errors(self):
+        path = self.root / "empty"
+        path.mkdir()
+        with patch.object(_files, "_WINDOWS", True), patch.object(_files, "sleep") as pause:
+            with patch.object(Path, "rename", side_effect=denial(17)), self.assertRaises(PermissionError):
+                with staging(path) as draft:
+                    draft.mkdir()
+            pause.assert_not_called()
+        self.assertEqual(list(path.iterdir()), [])
+        self.assertEqual(list(self.root.iterdir()), [path])
+
+    def test_never_remove_files_added_by_a_competing_import(self):
+        path = self.root / "concurrent"
+        path.mkdir()
+        with patch.object(_files, "_WINDOWS", True), self.assertRaises(OSError):
+            with staging(path) as draft:
+                draft.mkdir()
+                (draft / "incoming").write_bytes(b"1")
+                (path / "winner").write_bytes(b"2")
+        self.assertEqual(list(path.iterdir()), [path / "winner"])
+        self.assertEqual((path / "winner").read_bytes(), b"2")
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows file sharing")
+    def test_real_windows_reader_releases_between_attempts(self):
+        path = self.root / "state.json"
+        save(path, {"version": 1})
+        with path.open("rb") as reader:
+            def release(_):
+                self.assertEqual(load(path), {"version": 1})
+                reader.close()
+
+            with patch.object(_files, "sleep", side_effect=release) as pause:
+                save(path, {"version": 2})
+                pause.assert_called()
+        self.assertEqual(load(path), {"version": 2})
+        self.assertEqual(list(self.root.iterdir()), [path])

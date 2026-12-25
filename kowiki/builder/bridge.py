@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from pathlib import Path
 
 from .. import learning, sources
 from ..adaptive import author, pages
 from ..agent import dsh
 from ..agent.authoring import interview, pipeline, review
-from ..agent.authoring.session import ACTION_STYLE, DECISION_STUDY, Session, save
+from ..agent.authoring.session import ACTION_STYLE, DECISION_STUDY, Session, save, staging
 from ..ontology import require
 from ..registry import digest, identifier
 from ..sources import fingerprint
@@ -46,11 +45,7 @@ def _session(store, s):
     folder = store.root / "growth" / identifier(s["id"]) / source_key(s)
     mapping = {}
     if not (folder / "intake.json").exists():
-        from tempfile import TemporaryDirectory
-
-        folder.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-        with TemporaryDirectory(dir=folder.parent) as tmp:
-            base = Path(tmp) / "study"
+        with staging(folder) as base:
             learning.init(base, "build", s["contract"]["deliver"])
             src = sources.Sources(base)
             fs = []
@@ -85,7 +80,6 @@ def _session(store, s):
                     "contract": s["contract"],
                 },
             )
-            base.rename(folder)
     return Session(folder)
 
 

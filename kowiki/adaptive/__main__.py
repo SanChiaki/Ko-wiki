@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 from .. import registry, sources
+from .._files import publish_directory
 from ..agent import dsh
 from ..agent.authoring import interview, pipeline
 from ..agent.authoring import review as feedback
@@ -357,7 +358,7 @@ def main(argv=None):
             save(target / "lineage.json", model.lineage(project, rendered))
             save(target / "project.json", project)
             require(not output.exists(), "请使用新的输出目录")
-            target.rename(output)
+            publish_directory(target, output)
         print(f"已生成 {'、'.join(requested)} 候选试做稿，工作稿共 {len(rendered['pages'])} 页，未经发布")
         require(review["ok"], "成品与工作稿核对有异常，已保存诊断文件 output-review.json，请勿作为正式交付")
         return

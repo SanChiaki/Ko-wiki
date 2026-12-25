@@ -6,13 +6,12 @@ version can change it. No network, dynamic imports or global KB are involved.
 from __future__ import annotations
 
 import hashlib
-import os
 import re
-import tempfile
 from pathlib import Path
 
 import yaml
 
+from . import _files
 from .common import FRONTMATTER, ID_PATTERN
 from .ontology import Catalog, names, require, text
 
@@ -51,17 +50,12 @@ def version(value) -> str:
 
 
 def write_once(path: Path, content: str | bytes) -> None:
-    """Link a complete file into place, including on a race with another publisher."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        try:
+    """Publish complete contents once, including on a race with another publisher."""
+    try:
+        with _files.writer(path) as tmp:
             tmp.write(content.encode("utf-8") if isinstance(content, str) else content)
-            tmp.flush()
-            os.link(tmp.name, path)
-        except FileExistsError:
-            raise ValueError(f"已存在，不能覆盖 {path}") from None
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+    except FileExistsError:
+        raise ValueError(f"已存在，不能覆盖 {path}") from None
 
 
 def parse_document(source: str, method: bool, *, module=None, applies_to=None):
