@@ -109,6 +109,7 @@ async function authorFromBlank(table, history) {
   assert.equal(await p.locator('#job-rail [data-arg="5"]').innerText(), '版本');
   await click('overview');
   await p.locator('.ov-empty').waitFor();
+  assert.equal(await p.locator('.ov-cards h2').first().innerText(), '本体');
   assert.equal(await p.locator('.ov-counts > div').count(), 5);
   assert.equal(await p.locator('.ov-tags .source-badge').count(), 3);
   await p.locator('#job-rail [data-view=work]').click();

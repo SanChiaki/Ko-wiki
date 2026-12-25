@@ -28,7 +28,7 @@ export function overviewPage(s) {
   return `<section class="ov" aria-label="Agent 概览">
     <div class="ov-head"><h1>概览</h1><span>v${e(s.version)}　·　当前修订 r${s.rev}</span></div>
     <div class="ov-cards">
-      <section class="card"><div class="ov-head"><h2>${ic('graph')}本体与决策</h2>
+      <section class="card"><div class="ov-head"><h2>${ic('graph')}本体</h2>
         ${open('step','查看本体',2)}</div>
         <div class="ov-counts">${dimensions.map(([key,name])=>
           `<div data-size="${key}"><span>${name}</span><b>${sizes[key]}</b></div>`).join('')}</div>

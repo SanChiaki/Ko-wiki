@@ -49,6 +49,7 @@ async function main() {
     await page.locator('.lp-topic').filter({hasText:'归还管理'}).waitFor();
     await click('[data-act=dnToggle]');
     await page.locator('.dn-panel').waitFor();
+    assert.deepEqual((await page.locator('.dn-section').allInnerTexts()).map(t => t.replace(/\s*\d+$/, '')), ['决策', '对象']);
     assert.match(await page.locator('.dn-panel').innerText(), /归还管理/);
     await page.locator('#dn-query').fill('数量');
     const loan = page.locator('.dn-object:visible').filter({hasText:'租约'}).first();
