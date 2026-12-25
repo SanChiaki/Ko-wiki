@@ -26,6 +26,17 @@ def _retry(operation, *args, **kwargs):
 
 
 @contextmanager
+def exclusive_marker(path: Path):
+    """Only the writer that created this marker may remove it."""
+    handle = path.open("xb")  # A collision must leave the other writer's marker alone.
+    try:
+        with handle:
+            yield
+    finally:
+        _retry(path.unlink, missing_ok=True)
+
+
+@contextmanager
 def writer(path: Path, *, replace=False, encoding=None):
     """Close the temporary handle before publishing or removing its name."""
     path.parent.mkdir(parents=True, exist_ok=True)

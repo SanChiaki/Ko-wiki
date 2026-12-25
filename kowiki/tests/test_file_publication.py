@@ -22,6 +22,20 @@ class Publication(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
 
+    def test_marker_survives_a_competing_writer_and_releases_on_error(self):
+        marker = self.root / ".writing"
+        with self.assertRaisesRegex(ValueError, "rejected"):
+            with _files.exclusive_marker(marker):
+                with self.assertRaises(FileExistsError):
+                    with _files.exclusive_marker(marker):
+                        self.fail("both writers entered")
+                self.assertTrue(marker.is_file())
+                raise ValueError("rejected")
+        self.assertFalse(marker.exists())
+        with _files.exclusive_marker(marker):
+            self.assertTrue(marker.is_file())
+        self.assertFalse(marker.exists())
+
     def test_publish_once_leaves_only_the_complete_file(self):
         path = self.root / "资料.yaml"
         registry.write_once(path, "版本: 1\n")

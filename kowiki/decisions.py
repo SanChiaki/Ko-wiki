@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from . import registry
+from . import _files, registry
 from .common import Problem
 from .ontology import Catalog, qualify, require, text, values_match
 
@@ -305,19 +305,15 @@ def append(folder, releases, project, record, *, host=None, actor=None):
     path = folder / "records" / (registry.digest(registry.dump(list(key)).encode()) + ".yaml")
     data = {"project": project, "records": [record]}
     path.parent.mkdir(parents=True, exist_ok=True)
-    writer = path.parent / ".writing"
-    with writer.open("x", encoding="utf-8"):
-        try:
-            book = Book(folder, releases, project=project, extra=[(path, data)])
-            errors = [str(p) for p in book.problems if p.level == "error" and
-                      (p.where == book.paths.get(key) or p.code not in ("record-stale", "record-rests-on"))]
-            require(not errors, "\n".join(errors))
-            require(key not in book.retired, "不能追加已被取代的记录")
-            if record.get("status") != "draft":
-                require(host is not None and text(actor) and actor == record.get("reviewed_by"),
-                        "确认或撤销须由宿主授权，确认主体须匹配")
-                host.validate(book, key, actor, record["status"])
-            registry.write_once(path, registry.dump(data))
-        finally:
-            writer.unlink(missing_ok=True)
+    with _files.exclusive_marker(path.parent / ".writing"):
+        book = Book(folder, releases, project=project, extra=[(path, data)])
+        errors = [str(p) for p in book.problems if p.level == "error" and
+                  (p.where == book.paths.get(key) or p.code not in ("record-stale", "record-rests-on"))]
+        require(not errors, "\n".join(errors))
+        require(key not in book.retired, "不能追加已被取代的记录")
+        if record.get("status") != "draft":
+            require(host is not None and text(actor) and actor == record.get("reviewed_by"),
+                    "确认或撤销须由宿主授权，确认主体须匹配")
+            host.validate(book, key, actor, record["status"])
+        registry.write_once(path, registry.dump(data))
     return path
