@@ -91,6 +91,7 @@ const shapes = {
   spark: 'M11 3Q11 12 2 12 11 12 11 21 11 12 20 12 11 12 11 3ZM19 2v5m-2.5-2.5h5m-3 12v5m-2.5-2.5h5',
   time: 'M3 10a9 9 0 1 1 1 7M3 10V4m0 6h5m4-3v5l3 2',
   layout: 'M3 4h18v16H3zM9 4v16M9 10h12',
+  overview: 'M3 3h7v10H3zM14 3h7v6h-7zM3 17h7v4H3zM14 13h7v8h-7z',
   ppt: 'M3 4h18v13H3zM7 21h10m-5-4v4M7 9h10M7 12h5',
   form: 'M4 3h16v18H4zM8 8h2m3 0h3m-8 4h2m3 0h3m-8 4h2m3 0h3',
   site: 'M8 22l4-16 4 16M4 22h16m-11-6h6M12 6V2M8 4Q5 7 8 10m8-6q3 3 0 6M5 2Q0 7 5 12M19 2q5 5 0 10',
@@ -130,6 +131,9 @@ export const btn = (act, name, i = '', cls = '', arg = '', extra = '') =>
 export const ico = (act, i, name, arg = '', cls = '', extra = '') =>
   `<button type="button" data-act="${act}" data-arg="${esc(arg)}" class="ib ${cls}" title="${esc(name)}" aria-label="${esc(name)}" ${extra}>${ic(i, 18)}</button>`;
 export const pill = (text, c = '') => `<span class="pill ${c}">${esc(text)}</span>`;
+export const sourceBadge = tag => tag == null ? '' :
+  `<span class="source-badge" data-tag="${esc(tag)}">${esc(tag || '来源待确认')}</span>`;
+export const inputTag = ref => U.s.docs?.[ref]?.sourceTag ?? U.s.sourceTags?.[ref];
 export const badge = (kind) =>
   pill(
     words[kind] || kind,

@@ -131,14 +131,16 @@ async function main() {
   assert.equal(await shell.evaluate((el) => el.isConnected), true);
   assert.equal(page.url(), workUrl);
   await page.locator('#builder-graph .lp-task').first().click();
-  assert.match(await page.locator('.act-item').first().innerText(), /租约\.数量/);
+  assert.match(await page.locator('.act-item').first().innerText(), /租约（数量）/);
   await page.locator('.act-item').first().click();
   await page.locator('.act-reading').waitFor();
   assert.match(await page.locator('.act-reading').innerText(), /标记疑似缺口/);
   assert.match(await page.locator('.act-rule').innerText(), /判断逻辑[\s\S]*证据不足时/);
-  assert.equal(await page.locator('.act-read .act-path').innerText(), '租约.数量');
+  assert.equal(await page.locator('.act-read .act-owner b').innerText(), '租约');
+  assert.equal(await page.locator('.act-read .act-path span').innerText(), '数量');
   assert.doesNotMatch(await page.locator('.act-read').innerText(), /决策共用|business\./);
-  assert.equal(await page.locator('.act-write .act-path').innerText(), '核对单.追查状态');
+  assert.equal(await page.locator('.act-write .act-owner b').innerText(), '核对单');
+  assert.equal(await page.locator('.act-write .act-path span').innerText(), '追查状态');
   assert.match(await page.locator('.act-write').innerText(), /写入[\s\S]*核对单/);
   await click('k-edit');
   assert.deepEqual(await page.locator('dialog[open] [name]:visible').evaluateAll(rows => rows.map(r => r.name)),

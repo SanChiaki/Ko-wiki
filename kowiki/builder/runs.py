@@ -126,6 +126,12 @@ def snapshot(s):
     if s.get("mode") == "grow":
         from ..adaptive.briefing import publishable
 
+        # Guards participate in the portable definition digest. A pending,
+        # failed or declined suggestion must not change that digest.
+        accepted = {
+            c["learning"]["doc"] for c in s.get("changes", {}).values()
+            if c.get("learning") and c["status"] == "merge"
+        }
         payload.update(
             outputPolicy=deepcopy(s.get("outputPolicy", {})),
             styleReference=publishable(s),
@@ -136,6 +142,7 @@ def snapshot(s):
                 }
                 for d in list(s["docs"].values()) + s.get("retired", [])
                 if d["use"] in ("pastOut", "template", "gold", "rubric", "probes")
+                or d["id"] in accepted
             ],
             mode="grow",
             learned=deepcopy(s["learned"]),

@@ -7,6 +7,7 @@ import re
 
 from ..agent.artifacts.fidelity import norm
 from ..agent.artifacts.scene import ancestors
+from ..agent.provenance import evidence_tag, tag
 from ..sources import tables
 
 
@@ -57,7 +58,8 @@ def inventory(decisions, documents=()):
             item = expected.setdefault(_key(group, name), {
                 "group": group, "name": name, "decisions": [], "sources": []
             })
-            item["sources"].append({"name": doc["name"], "ref": doc["id"], "location": location})
+            item["sources"].append({"name": doc["name"], "ref": doc["id"], "location": location,
+                                    "sourceTag": tag(doc)})
             count += 1
         if not count:
             unsupported.append(doc["name"])
@@ -82,13 +84,15 @@ def _read_name(graph, ref):
     return f"{obj.get('label', owner)}.{label}"
 
 
-def _proof(item, sources):
+def _proof(item, sources, input_tags=None):
     return {**{k: item[k] for k in ("kind", "location", "columns", "ref", "present", "column") if k in item},
             "name": item.get("name") or sources.get(item.get("ref"), item.get("ref", "")),
+            "sourceTag": (evidence_tag(item, input_tags, project=True) if input_tags is not None
+                          else item.get("sourceTag", "")),
             "quote": str(item.get("quote", ""))[:300]}
 
 
-def _example(key, data, by_page, links, sources):
+def _example(key, data, by_page, links, input_tags):
     row = data[key]
     j = row.get("judgment", {})
     parents = row.get("parents", [])
@@ -103,7 +107,8 @@ def _example(key, data, by_page, links, sources):
             if signature not in seen:
                 seen.add(signature)
                 details.append({"record": ref, "label": fact["label"], "value": fact.get("value"),
-                                "direct": ref in parents, "complete": fact.get("complete"), **_proof(e, sources)})
+                                "direct": ref in parents, "complete": fact.get("complete"),
+                                **_proof(e, {}, input_tags)})
     pages = sorted(by_page[key])
     status = ("outside" if j.get("applicability") == "outside" else
               "pending" if row.get("pending") or j.get("status") == "unknown" else "proposed")
@@ -114,14 +119,16 @@ def _example(key, data, by_page, links, sources):
             "inputs": [{"key": ref, "label": data[ref].get("label", ref), "value": data[ref].get("value"),
                         **({"sample": data[ref]["sample"]} if data[ref].get("sample") else {}),
                         "decision": data[ref].get("judgment", {}).get("decision"),
-                        "sources": list(dict.fromkeys(e.get("name") or sources.get(e.get("ref"), "")
+                        "sourceTags": list(dict.fromkeys(evidence_tag(e, input_tags, project=True)
+                                                         for e in data[ref].get("evidence", []) if e.get("ref"))),
+                        "sources": list(dict.fromkeys(e.get("name") or e.get("ref", "")
                                                       for e in data[ref].get("evidence", []))),
                         "kind": data[ref].get("kind"), "pending": data[ref].get("pending", False)}
                        for ref in parents],
             "evidence": details[:80], "evidenceCount": len(details)}
 
 
-def report(graph, view, *, documents=(), origins=None, sources=None, run="", scope=""):
+def report(graph, view, *, documents=(), origins=None, sources=None, input_tags=None, run="", scope=""):
     """Include definitions with no trace and keep execution, publication and grading separate."""
     decisions = graph.get("decisions", {})
     sources, origins = sources or {}, origins or {}
@@ -137,7 +144,7 @@ def report(graph, view, *, documents=(), origins=None, sources=None, run="", sco
         if fact.get("kind") == "decision" or fact.get("judgment"):
             ref = fact.get("judgment", {}).get("decision") or fact.get("object")
             if ref:
-                groups[ref].append(_example(key, facts, by_page, links, sources))
+                groups[ref].append(_example(key, facts, by_page, links, input_tags or {}))
     rows = []
     for key, d in decisions.items():
         cases = sorted(groups[key], key=lambda c: (not c["pages"], not c["indirect"]))
@@ -153,6 +160,7 @@ def report(graph, view, *, documents=(), origins=None, sources=None, run="", sco
                   "sources": [_proof(x, sources) for x in evidence.get(ref, [])]}
                  for ref in d.get("review", {}).get("reads", [])]
         basis = [e for values in origin.get("logic", {}).values() for e in values]
+        actions = [e for values in origin.get("actions", {}).values() for e in values]
         result_defs = {k: v.get("label", k) for k, v in d.get("results", {}).items()}
         elements = []
         for item in d.get("review", {}).get("elements", []):
@@ -167,6 +175,7 @@ def report(graph, view, *, documents=(), origins=None, sources=None, run="", sco
                      "elements": elements, "status": status, "pages": pages, "indirect": via, "cases": cases,
                      "reported": reported,
                      "results": result_defs, "reads": reads, "basis": [_proof(x, sources) for x in basis],
+                     "actionSources": [_proof(x, sources) for x in actions],
                      "targets": sorted({t for v in cases for t in v["targets"]})})
     index = {(_key(v["group"], v["name"]), d["key"]): v for d in rows for v in d["elements"]}
     for kind in ("listed", "additional", "unresolved"):

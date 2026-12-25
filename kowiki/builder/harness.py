@@ -10,6 +10,7 @@ import json
 from copy import deepcopy
 
 from ..agent import definition, review
+from ..agent.provenance import tag
 from ..ontology import require
 from ..sources import fingerprint
 from ..workspace import agent_host, model, providers
@@ -289,6 +290,11 @@ def _collect(s, t, *, reply=False):
         )
 
 
+def _source_tags(p):
+    """Limit the conversation to the input aliases in its own frozen run."""
+    return {ref: tag(p["docs"][ref]) for ref in p["bindingProfile"]["inputs"].values()}
+
+
 def _project_view(store, t):
     p = t["project"]
     view = model.resolve(p)
@@ -297,6 +303,7 @@ def _project_view(store, t):
         revision=t.get("fileRev", p["rev"]),
         review=review.summary(p["agentReview"]),
         run=p["agentRun"],
+        sourceTags=_source_tags(p),
         files=[p["docs"][k]["name"] for k in p["bindingProfile"]["inputs"].values()],
     )
     return result
@@ -382,7 +389,7 @@ def _release_context(store, s, t):
         "graph": graph, "agent": agent, "reading": reading(graph, agent),
         "guidance": p.get("guidance", []), "factStates": model.fact_states(facts["facts"]),
         "kind": "trial" if draft else "definition", "rev": p.get("rev", 0),
-        "docs": {}, "ref": "", **facts,
+        "docs": {}, "ref": "", "sourceTags": _source_tags(p) if draft else {}, **facts,
     }
 
 

@@ -105,8 +105,13 @@ async function authorFromBlank(table, history) {
   }
   await learn();
   const shell = await p.locator('#job-workbench').elementHandle();
-  assert.deepEqual(await p.locator('#job-rail .ws-primary [data-view] span').allTextContents(), ['工作台','本体','知识','评测']);
+  assert.deepEqual(await p.locator('#job-rail .ws-primary [data-view] span').allTextContents(), ['概览','工作台','本体','知识','评测']);
   assert.equal(await p.locator('#job-rail [data-arg="5"]').innerText(), '版本');
+  await click('overview');
+  await p.locator('.ov-empty').waitFor();
+  assert.equal(await p.locator('.ov-counts > div').count(), 5);
+  assert.equal(await p.locator('.ov-tags .source-badge').count(), 3);
+  await p.locator('#job-rail [data-view=work]').click();
   await click('workPane', 'draft');
   await p.locator('.desk-start [data-act=hSelect]').first().click();
   await field('text').fill('这一次只用历史输入试做。');
@@ -234,8 +239,8 @@ async function authorFromBlank(table, history) {
   await p.goto('about:blank');
   await p.goto(target.href);
   await panel.locator('.act-reading').waitFor();
-  assert.equal(await panel.locator('.act-read .act-path').innerText(), '租约.数量');
-  assert.equal(await panel.locator('.act-write .act-path').innerText(), '核对单.追查状态');
+  assert.equal(await panel.locator('.act-read .act-path').getAttribute('aria-label'), '租约.数量');
+  assert.equal(await panel.locator('.act-write .act-path').getAttribute('aria-label'), '核对单.追查状态');
   assert.match(await panel.locator('.act-write').innerText(), /核对单/);
   assert.equal(await panel.locator('[data-act=hDoraStart]').getAttribute('data-arg'), actionId);
   await p.locator('#at-graph .ob-lens').waitFor();
@@ -287,6 +292,7 @@ async function authorFromBlank(table, history) {
   const execution = p.locator('#trial-observer');
   await execution.locator('.xr-row').first().waitFor();
   assert.equal(await execution.locator('.xr-row').count(),1);
+  assert.ok((await execution.locator('.xr-row .source-badge').allTextContents()).includes('一线输入'));
   await execution.locator('[data-act=exploreShow]').first().click();
   await p.locator('.disc-finding').filter({hasText:'需要复核签收范围'}).waitFor();
   await click('exploreEvidence');
@@ -407,8 +413,8 @@ async function main() {
   await detail.locator('[data-dora-link]').waitFor();
   assert.match(await detail.locator('[data-dora-link]').getAttribute('href'), /#chat\/1\.0\.0\/select\/decision-business.chase/);
   await detail.locator('.act-item').first().click();
-  assert.equal(await detail.locator('.act-read .act-path').innerText(), '租约.数量');
-  assert.equal(await detail.locator('.act-write .act-path').innerText(), '核对单.追查状态');
+  assert.equal(await detail.locator('.act-read .act-path').getAttribute('aria-label'), '租约.数量');
+  assert.equal(await detail.locator('.act-write .act-path').getAttribute('aria-label'), '核对单.追查状态');
   assert.match(await detail.locator('.act-write').innerText(), /核对单/);
   await shot('action-fields');
   const correction = detail.locator('[data-correct-link]');

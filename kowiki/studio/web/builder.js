@@ -1,5 +1,6 @@
 import { projectChoices, scopeButton, switchContext } from './workspace-shell.js';
 import { knowledgeLibrary, mountInventory } from './discoveries.js';
+import { overviewPage, mountOverview } from './overview.js';
 import { accessButton, chatEntry, mountDesk, openChat, parkChat } from './harness.js';
 import { agentLabel, exportsFor, runtimeButton } from './build-runtime.js';
 import { projectFields, projectOptions } from './adaptive.js';
@@ -181,7 +182,7 @@ async function open(id, n) {
   const focus = location.hash.startsWith('#work/') ? decodeURIComponent(location.hash.slice(6)) : '';
   const report = B.s.decisionReports?.find(v => v.current && 'benchmark/' + v.id === focus);
   if (report) n = 4;
-  if (focus === 'knowledge') n = 'knowledge';
+  if (focus === 'knowledge' || focus === 'overview') n = focus;
   if (focus === 'discoveries' || focus.startsWith('discoveries/')) {
     n = 1;
     B.openInvestigations = true;
@@ -356,7 +357,8 @@ async function go(step, keep = false) {
   let s = space();
   if (!s) return;
   B.library = step === 'knowledge';
-  if (B.library) step = 1;
+  B.overview = step === 'overview';
+  if (B.library || B.overview) step = 1;
   step = Number.isInteger(step) && step >= 0 && step <= 5 ? step : s.gates.step;
   const validation = step === 4;
   if (validation !== s.validationView && (s.sealedCount || s.decisionReports?.length)) {
@@ -373,21 +375,21 @@ async function go(step, keep = false) {
   if (B.openInvestigations) { B.workPane = 'discoveries'; B.openInvestigations = false; }
   B.step = step;
   const r = g.steps[step];
-  const url = '/?agent=' + encodeURIComponent(s.id) + '#work' + (B.library ? '/knowledge' : '');
+  const url = '/?agent=' + encodeURIComponent(s.id) + '#work' + (B.overview ? '/overview' : B.library ? '/knowledge' : '');
   if (location.pathname + location.search + location.hash !== url) history.replaceState(null, '', url);
   document.title = `${s.name} · 工作台 · Ko-wiki`;
   const redirect = !['open', 'preview'].includes(r.view);
   if (r.view === 'preview') B.tab = 'map';
   const pane = step === 2 && !redirect && s.connector;
   const isGraph = pane && B.tab === 'map';
-  const desk = !B.library && s.canConverse && !redirect && [0,1,3].includes(step);
+  const desk = !B.library && !B.overview && s.canConverse && !redirect && [0,1,3].includes(step);
   if (!desk) parkChat();
   suspendGraph();
   const blocked = `<div class="card pad">${notice(g.steps[g.step].missing[0] || '请核对发布条件。', 'amber', 'lock')}
     <div class="actions">${primary('step', g.steps[g.step].title, g.step)}</div></div>`;
   const review = validation && s.runtime && Object.values(s.items).some(it=>it.kind==='decision');
   const assessment = validation ? assessmentOverview() + benchmarkPanel() : '';
-  const existing = B.library ? knowledgeLibrary(s) : desk ? '<div id="desk-host"></div>' : redirect
+  const existing = B.overview ? overviewPage(s) : B.library ? knowledgeLibrary(s) : desk ? '<div id="desk-host"></div>' : redirect
     ? assessment + blocked + (r.view === 'archived' ? archivedReport() : '')
     : (pane || step < 2 ? '' : `<div class="top-title"><h1>${validation ? '评测' : e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}</div>`) +
       assessment + (validation ? draftChecks() : '') + surfaces[step]();
@@ -411,6 +413,7 @@ async function go(step, keep = false) {
     await mountExecution(focus || {});
   }
   if (isGraph) await mountKnowledge();
+  else if (B.overview) await mountOverview(s);
   else if (B.library) await mountInventory(s);
   else if (!redirect && !B.library) await hydrate();
   window.scrollTo(0, scroll);
@@ -549,6 +552,7 @@ handlers({
   brief: openBrief,
   workContext: () => switchContext({projects:B.projects,index:B.index,agent:B.s.id}),
   library: () => go('knowledge'),
+  overview: () => go('overview'),
   workPane: (pane) => B.showDesk(pane),
   draftEvidence: () => {
     if (B.parked) B.parked.tab = 'evidence';

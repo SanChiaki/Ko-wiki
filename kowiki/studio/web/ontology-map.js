@@ -108,7 +108,7 @@ export function ontologyMap(a, searchBox, tools, directory) {
   return `<div class="lp-board ${task ? 'lp-expanded' : 'lp-overview'} ${running() ? 'in-run' : ''}" id="at-graph">
   <div class="lp-task-band at-bar">
    ${searchBox}
-   ${quick ? `<button data-act="dnToggle" class="lp-band-label" title="打开决策目录">追踪决策</button>${decisions(tasks, a)}` : directory.toggle}
+   ${quick ? `<button data-act="dnToggle" class="lp-band-label" title="查找对象、属性或决策">本体目录</button>${decisions(tasks, a)}` : directory.toggle}
    ${!quick && task && !directory.panel ? `<span class="dn-context" title="${esc(task.name)}">${ic('target', 15)}${esc(task.name)}</span>` : ''}
    <div class="push"></div>${layerButton()}
    ${running() ? '' : `<button class="ob-option" data-act="atLabels" aria-pressed="${!a.noLabels}">${ic('link', 15)}链接名称</button>`}

@@ -415,6 +415,9 @@ class Conversations(unittest.TestCase):
             self.get(self.user, **{**key, "serial": t["serial"] - 1})
         current = self.get(self.user, **key)
         self.assertEqual(current["kind"], "trial")
+        self.assertEqual(current["docs"], {})
+        self.assertEqual(current["sourceTags"], {"in1@1": "一线输入"})
+        self.assertEqual(current["sourceTags"], t["project"]["sourceTags"])
         for kind in ("modules", "objects", "links", "functions", "actions"):
             self.assertEqual(current["graph"][kind], initial["graph"][kind])
         self.assertEqual(current["agent"]["decisions"], initial["agent"]["decisions"])

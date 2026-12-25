@@ -130,6 +130,7 @@ def _paths(subjects, refs, *, objects=False):
         if field and not label:
             continue
         paths.append({
+            "owner": owner,
             "object": name,
             "property": label,
             "unit": prose(spec.get("unit")),

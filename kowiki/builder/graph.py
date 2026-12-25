@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from ..agent.provenance import bound_inputs, tag
 from ..ontology import require
 from ..sources import fingerprint
 from ..workspace import model
-from . import definitions, materials, repository, runs, study
+from . import definitions, knowledge, materials, repository, runs, study
 
 
 def _item_ids(s, graph, agent):
@@ -176,12 +177,7 @@ def view(store, db, s, actor, params):
         record = repository.load(db, s["id"], actor, s["lab"], t["rev"])
         require(runs.definition(record) == t["definition"], "试做定义不一致，请核查该次试做")
         data = runs.get_json(store, s, runs.output(t, variant)["rendered"])
-        docs = {}
-        inputs = {doc["sha"]: doc for doc in t["inputs"]}
-        for row in data["facts"].values():
-            for ev in row.get("evidence", []):
-                if ev.get("sha") in inputs and ev.get("ref"):
-                    docs[ev["ref"]] = inputs[ev["sha"]]
+        docs = bound_inputs(t["inputs"], data["facts"])
         case.update(
             kind="trial",
             variant=variant or t.get("variant", ""),
@@ -200,6 +196,8 @@ def view(store, db, s, actor, params):
 
     return {
         **case,
+        "docs": {k: {**d, "sourceTag": tag(d)} for k, d in case["docs"].items()},
+        "documents": record.get("growth", {}).get("references", {}),
         "factStates": model.fact_states(case["facts"]),
         "ref": ref,
         "id": s["id"],
@@ -210,7 +208,7 @@ def view(store, db, s, actor, params):
         "graph": graph,
         "agent": agent,
         "reading": reading(
-            graph, agent, origins=record.get("growth", {}).get("decisionSources", {}),
+            graph, agent, origins=knowledge.origins(record),
             edits=_logic_edits(record),
         ),
         "itemIds": _item_ids(record, graph, agent),

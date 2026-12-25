@@ -1,7 +1,7 @@
 // The same catalogue is available in the object map, dependency view and replay.
 // Keeping its filters separate from the graph means a text search cannot remove an edge.
 import { U, $, $$, ic, ico, esc, btn, act, search } from './ui.js';
-import { label, object, subject } from './definitions.js';
+import { graphData, label, object, subject } from './definitions.js';
 import { projection, running, statusLabel, resource } from './projection.js';
 
 const state = () => (U.gDirectory ??= { query: '', closed: new Set(), filter: 'all' });
@@ -38,7 +38,8 @@ const topic = (t) => t.topic || '未分组';
 export function decisionDirectory(current, objectId) {
   const d = state(),
     tasks = [...projection().tasks.values()];
-  if (!tasks.length) return { panel: '', toggle: '' };
+  const objects = Object.entries(graphData().objects);
+  if (!tasks.length && !objects.length) return { panel: '', toggle: '' };
   const active = projection().tasks.get(current);
   const scoped = object(objectId) ? objectId : '';
   const linked = (t) =>
@@ -47,10 +48,10 @@ export function decisionDirectory(current, objectId) {
   const overlay =
     compact.matches &&
     (U.gMode === 'flow' || current || objectId || U.atlas?.goal || U.atlas?.impl || U.atlas?.link);
-  const open = d[visibilityKey()] ?? (!overlay && manyTasks());
+  const open = d[visibilityKey()] ?? (!overlay && (manyTasks() || !tasks.length || objects.length > 3));
   const toggle = btn(
     'dnToggle',
-    '决策 ' + tasks.length,
+    '目录',
     'panel',
     'slim dn-toggle',
     '',
@@ -89,14 +90,27 @@ export function decisionDirectory(current, objectId) {
   }
   const ungrouped = !tasks.some(t => t.topic);
   const byElement = tasks.some(t => t.elements.length);
-  const panel = `<aside class="dn-panel card" id="decision-directory" aria-label="决策目录">
- <div class="dn-head"><strong>${byElement ? '按要素看决策' : '决策目录'}</strong><span>${tasks.length}${byElement ? ' 项决策' : ''}</span><div class="push"></div>${ico('dnToggle', 'left', '收起决策目录')}</div>
- <div class="dn-search">${search('dn-query', byElement ? '搜索要素、决策或对象' : '搜索决策、问题或对象', d.query)}</div>
+  const panel = `<aside class="dn-panel card" id="decision-directory" aria-label="本体目录">
+ <div class="dn-head"><strong>本体目录</strong><div class="push"></div>${ico('dnToggle', 'left', '收起本体目录')}</div>
+ <div class="dn-search">${search('dn-query', '搜索对象、属性、要素或决策', d.query)}</div>
+ <button class="dn-section" data-dn-section="objects" aria-controls="dn-objects" ${objects.length ? '' : 'hidden'}>
+   ${ic('down',13)}${ic('cube',15)}对象 <span>${objects.length}</span></button>
+ <div class="dn-objects scroll" id="dn-objects" data-scroll="dn-objects">
+   ${objects.map(([key, obj]) => `<button class="dn-object" data-act="${U.gMode === 'flow' ? 'gPick' : 'atPick'}"
+      data-arg="${esc(key)}" title="${esc(label(key))}" aria-pressed="${key === scoped}"
+      data-connected="${!!active?.objects.includes(key)}">
+      <span>${esc(label(key))}</span><small>${Object.keys(obj.properties || obj.fields || {}).length} 属性</small>
+    </button>`).join('')}
+    <small class="dn-obj-empty" hidden>未找到匹配的对象</small>
+ </div>
+ <button class="dn-section" data-dn-section="decisions" aria-controls="dn-decisions" ${tasks.length ? '' : 'hidden'}>
+   ${ic('down',13)}${ic('target',15)}${byElement ? '按要素看决策' : '决策'} <span>${tasks.length}</span></button>
+ <div class="dn-decisions" id="dn-decisions">
  ${filters.length > 1 ? `<div class="dn-filters">${filters.map(([id, name, n]) => `<button data-dn-filter="${id}" aria-pressed="${id === d.filter}">${name} ${n}</button>`).join('')}</div>` : ''}
  <div class="dn-total"><span aria-live="polite"></span><button data-dn-fold></button></div>
  <div class="dn-list scroll" data-scroll="dn-list" data-flat="${ungrouped}">
  ${[...groups].map(([name, items]) => `<details data-topic="${esc(name)}" open><summary>${ic('down', 13)}<b>${esc(name)}</b><small>${items.length}</small></summary>${items.map(row).join('')}</details>`).join('')}
- <div class="dn-empty" hidden>没有匹配的决策<button data-dn-clear>清除筛选</button></div></div></aside>`;
+ <div class="dn-empty" hidden>没有匹配的决策<button data-dn-clear>清除筛选</button></div></div></div></aside>`;
   return { panel, toggle: '' };
 }
 export function mountDirectory() {
@@ -113,6 +127,25 @@ export function mountDirectory() {
       return searchable(t, t.elements.find(e => e.name === n.dataset.element));
     });
   const selected = $('[aria-pressed=true].dn-row', list);
+  const objList = $('.dn-objects', panel), objRows = $$('.dn-object', objList);
+  const objSelected = objRows.find(n => n.getAttribute('aria-pressed') === 'true');
+  const objValues = objRows.map(n => {
+    const key = n.dataset.arg, obj = object(key);
+    return [key, label(key), ...Object.entries(obj.properties || obj.fields || {})
+      .flatMap(([name, field]) => [name, field.label || field])].join(' ').toLowerCase();
+  });
+  const headings = $$('[data-dn-section]', panel);
+  function expandSection(name, open) {
+    const control = headings.find(n => n.dataset.dnSection === name);
+    const area = $('#dn-' + name, panel);
+    area.hidden = control.hidden || !open;
+    control.setAttribute('aria-expanded', String(!area.hidden));
+  }
+  for (const h of headings) h.onclick = () => {
+    const key = h.dataset.dnSection;
+    d[key] = h.getAttribute('aria-expanded') !== 'true';
+    expandSection(key, d[key]);
+  };
   const visible = () => groups.filter((g) => !g.hidden);
   const fold = $('[data-dn-fold]', panel);
   function updateFold() {
@@ -124,14 +157,30 @@ export function mountDirectory() {
     (d.filter === 'linked' ? n.dataset.related === 'true' : n.dataset.run === String(d.filter === 'used'));
   // A selection made on the graph may fall outside a previous directory
   // search. Keep compatible filters, but always reveal the new selection.
-  if (selected && d.selected !== selected.dataset.id) {
+  if (objSelected && d.selectedObject !== objSelected.dataset.arg) {
+    d.objects = true;
+    if (!words().every(word => objValues[objRows.indexOf(objSelected)].includes(word))) input.value = d.query = '';
+  } else if (selected && d.selected !== selected.dataset.id) {
+    d.decisions = true;
     if (!matchesFilter(selected)) d.filter = 'all';
     const text = values[rows.indexOf(selected)];
     if (!words().every((word) => text.includes(word))) input.value = d.query = '';
   }
   d.selected = selected?.dataset.id;
+  d.selectedObject = objSelected?.dataset.arg;
   function filter(reset) {
     const terms = words();
+    objRows.forEach((n, i) => { n.hidden = !terms.every(term => objValues[i].includes(term)); });
+    const hits = objRows.filter(n => !n.hidden).length;
+    $('.dn-obj-empty', panel).hidden = !!hits;
+    $('[data-dn-section="objects"] span', panel).textContent = terms.length ? hits + ' / ' + objRows.length : hits;
+    expandSection('objects', !!terms.length || d.objects !== false);
+    expandSection('decisions', !!terms.length || d.decisions !== false);
+    if (reset) objList.scrollTop = 0;
+    else if (objSelected && !objSelected.hidden) {
+      const box = objList.getBoundingClientRect(), rect = objSelected.getBoundingClientRect();
+      if (rect.top < box.top || rect.bottom > box.bottom) objList.scrollTop += rect.top - box.top - box.height * .35;
+    }
     let total = 0;
     rows.forEach((n, i) => {
       n.hidden = !matchesFilter(n) || !terms.every((term) => values[i].includes(term));
@@ -180,7 +229,8 @@ export function mountDirectory() {
     if (e.isComposing) return;
     if (e.key === 'Enter') {
       e.preventDefault();
-      $('details[open] .dn-row:not([hidden])', list)?.click();
+      const hit = !$('.dn-decisions', panel).hidden && $('details[open] .dn-row:not([hidden])', list);
+      (hit || $('.dn-object:not([hidden])', objList))?.click();
     }
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -224,7 +274,7 @@ act({
     const d = state();
     focusElement(t.id, name);
     if (d.filter === 'linked') d.filter = 'all';
-    if (!manyTasks() || compact.matches) d[visibilityKey()] = false;
+    if (compact.matches) d[visibilityKey()] = false;
     if (U.gMode !== 'flow') return U.handlers.atTask(key, name ? 'element' : 'directory');
     U.gSelected = t.id;
     U.questionId = projection().shared.has(t.id) || U.questionId === t.qid ? t.qid : '';

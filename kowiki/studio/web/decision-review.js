@@ -1,5 +1,5 @@
 // Show only the field dependencies and excerpts attached to this definition revision.
-import { U, act, btn, esc, ic, modal } from './ui.js';
+import { U, act, btn, esc, ic, modal, sourceBadge } from './ui.js';
 import { label } from './definitions.js';
 
 const titles = { input: '项目输入', reference: '通用资料', history: '历史交付', elements: '要素表',
@@ -13,12 +13,12 @@ export function address(name) {
   const [, type, index] = /^(slide|page|paragraph|line):(\d+)$/.exec(name) || [];
   return type ? `第 ${index} ${{line:'行', paragraph:'段'}[type] || '页'}` : name;
 }
-function origins(list) {
+export function origins(list) {
   if (!U.graphHost) return '';
   if (!list.length) return '<small class="dr-warn">未绑定原文</small>';
   return `<details class="dr-evidence"><summary>${ic('file', 13)} ${esc([...new Set(list.map(v =>
     v.simulated ? '模拟访谈' : titles[v.kind]))].join(' · '))}　${list.length} 处</summary>
-    ${list.map(v => `<div>${v.ref ? U.graphHost.citation(v.ref, address(v.location), v.location) ||
+    ${list.map(v => `<div>${sourceBadge(v.sourceTag)}${v.ref ? U.graphHost.citation(v.ref, address(v.location), v.location) ||
       esc(address(v.location)) : esc(v.by)}
       <blockquote>${esc(v.quote)}</blockquote>
       ${v.column ? `<small class="${v.present ? '' : 'dr-warn'}">${v.present

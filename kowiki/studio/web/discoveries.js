@@ -2,6 +2,7 @@
 import { B, e, ic, btn, date, pill, handlers, forms, fetchData, modal, update, progress, check,
   form, hidden, space, cut, area } from './build-base.js';
 import { documentRow, source } from './build-study.js';
+import { addKnowledge, documentTags, studyResult } from './knowledge-intake.js';
 import { address } from './decision-review.js';
 import { toGraph } from './build-graph.js';
 
@@ -70,16 +71,16 @@ function jumpToQuote(document,location,caption) {
 }
 
 function libraryDocuments(s) {
-  const docs = Object.values(s.docs).filter(d=>!s.materialOptions.sealed.includes(d.use));
+  const docs = Object.values(s.docs).filter(d=>!s.materialOptions.sealed.includes(d.use)).reverse();
   return docs.map(d=>{
     const subjects = new Map();
     for(const v of s.readingIndex||[]) if(v.document===d.id) {
       if(!subjects.has(v.subject)) subjects.set(v.subject,[]);
       subjects.get(v.subject).push(v);
     }
-    return `<article class="ws-source">${documentRow(d,false)}
+    return `<article class="ws-source" data-document="${e(d.id)}">${documentRow(d,false)}${documentTags(d)}${studyResult(d)}
       ${subjects.size?`<details><summary>查看 ${subjects.size} 项引用及原文</summary>${[...subjects].map(([k,refs])=>{
-        const target = s.items['decision-'+k]||s.items['object-'+k];
+        const target = s.items['decision-'+k]||s.items['object-'+k]||s.items['guidance-'+k];
         return `<details><summary>${e(target?.title||'历史依据')} · ${refs.length} 处</summary>
         ${target?btn('exploreGraph','查看定义','graph','slim',target.id):''}
         ${refs.map(r=>`<p>${jumpToQuote(d.id,r.location,r.location)}　${e(r.excerpt)}</p>`).join('')}</details>`;
@@ -132,7 +133,8 @@ export function knowledgeLibrary(s) {
   const unresolved = (s.investigations||[]).filter(a=>a.current)
     .flatMap(a=>a.findings.filter(f=>f.status!=='merged').map(f=>({a,f})));
   return `<section class="ws-library">
-    <div class="disc-title"><h1>知识</h1>${btn('workPane','管理学习资料','book','slim','learn')}</div>
+    <div class="disc-title"><h1>知识</h1><div class="actions">${btn('workPane','管理学习资料','book','slim','learn')}
+      ${addKnowledge(s,'slim primary')}</div></div>
     ${s.canConverse?discoveryBanner(s):''}
     <div class="ws-sources"><section class="card pad"><div class="disc-title"><h2>资料与引用</h2>
       <div class="seg">${btn('libraryBy','按资料','book','slim active','docs')}

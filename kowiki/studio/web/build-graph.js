@@ -567,7 +567,7 @@ export async function mountGraph(toolbar) {
   U.graphHost = {
     user: mine(),
     citation(ref, where, location) {
-      const doc = space().docs[space().growth?.references?.[ref]];
+      const doc = space().docs[ref] || space().docs[U.s.documents?.[ref]];
       return doc ? link('map-source', doc.name + ' · ' + where, JSON.stringify([doc.id, where, location]), 'file') : '';
     },
     logicTools(id) {

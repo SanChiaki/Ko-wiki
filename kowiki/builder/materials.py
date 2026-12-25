@@ -8,6 +8,7 @@ import unicodedata
 from pathlib import Path
 
 from ..agent.artifacts import design
+from ..agent.provenance import TAGS, tag
 from ..agent.separation import equivalent, input_signature, normal
 from ..ontology import require
 from ..quality import rubric
@@ -31,7 +32,8 @@ SEALED = {
     "rubric": "验收要素表",
     "probes": "本体验收用例",
 }
-USES = {**TRAIN, "trial": "试做输入", "template": "版式样本", **SEALED}
+USES = {**TRAIN, "trial": "试做输入", "template": "版式样本", "knowledge": "增量知识", **SEALED}
+SOURCES = {*TRAIN, "knowledge"}
 SUPPORTED = set(FORMATS)
 
 
@@ -157,6 +159,7 @@ def allowed_formats(s, use):
 
 def options(s):
     return {
+        "sourceTags": list(TAGS),
         "general": list(GENERAL),
         "history": list(HISTORY),
         "sealed": list(SEALED),
@@ -209,11 +212,11 @@ def prepare(store, s, b, actor, raw=None):
         data = decode(raw, ext)
     if use == "rubric":
         rubric.parse_rows(data)
-    if use in TRAIN or use in ("trial", "blind") or (use == "gold" and ext != ".pptx"):
+    if use in SOURCES or use in ("trial", "blind") or (use == "gold" and ext != ".pptx"):
         first = next(_anchors(data), None)
         require(first, "没有可学习的文本或表格，扫描件请先做文字识别")
     case = short(b.get("case", ""), 90, empty=use not in HISTORY and use != "blind")
-    version = short(b.get("edition", ""), 80, empty=use not in TRAIN)
+    version = short(b.get("edition", ""), 80, empty=use not in SOURCES)
     scope = short(b.get("scope", ""), 200, empty=use not in GENERAL)
     signature = input_signature(data)
     # Old immutable revisions lack cross-format digests. Re-read only such originals
@@ -228,6 +231,7 @@ def prepare(store, s, b, actor, raw=None):
         "name": name,
         "ext": ext,
         "use": use,
+        **({"sourceTag": tag({"use": use})} if use in SOURCES or use == "trial" else {}),
         "case": case,
         "sha": sample["sha"] if sample else store.put(s["id"], raw),
         **({"sample": sample} if sample else {}),
@@ -266,6 +270,8 @@ def validate(s, doc):
             if reason := _separation(old["use"], doc["use"]):
                 raise ValueError(reason)
             if old in active:
+                if "knowledge" in (old["use"], doc["use"]):
+                    require({old["use"], doc["use"]} - SOURCES, "已登记相同知识，请查看现有材料或重试学习")
                 require(
                     old["use"] != doc["use"] or old["case"] != doc["case"],
                     "已登记相同资料",
@@ -283,10 +289,10 @@ def validate(s, doc):
             all(x["case"] == doc["case"] for x in pick(s, {"blind"})),
             "当前请登记同一个独立项目",
         )
-    if doc["use"] in GENERAL:
+    if doc["use"] in GENERAL or doc["use"] == "knowledge":
         require(
             not any(
-                old["use"] in GENERAL
+                (old["use"] in GENERAL or old["use"] == "knowledge")
                 and old["name"] == doc["name"]
                 and old["edition"] == doc["edition"]
                 for old in active

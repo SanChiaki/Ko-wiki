@@ -1,5 +1,5 @@
 // Render a page of instances from the selected run. Keys, memberships and decisions come from the host.
-import { esc as e, display, ic, opts } from './ui.js';
+import { esc as e, display, ic, opts, sourceBadge } from './ui.js';
 
 const text = v => e(display(v));
 const title = (g) => g.values.map(v => v == null ? '缺值' : display(v)).join(' · ');
@@ -7,7 +7,7 @@ const title = (g) => g.values.map(v => v == null ? '缺值' : display(v)).join('
 function sources(p) {
   const rows = p.sources.map(v => {
     const tab = p.tables[v.table];
-    return `<tr><td>${e(tab.name)}<small>${e(tab.sheet)}</small></td><td>${e(v.column)}</td>
+    return `<tr><td>${sourceBadge(tab.sourceTag)}${e(tab.name)}<small>${e(tab.sheet)}</small></td><td>${e(v.column)}</td>
       <td>${v.distinct}</td><td>${v.matched}</td><td>${v.unmatched}</td><td>${v.blank}</td></tr>`;
   }).join('');
   return `<details class="xr-sources"><summary>核对来源与关联键 · ${p.sources.length} 列${p.alternatives?.length ? ' · 有其他候选列' : ''}</summary>
@@ -23,7 +23,7 @@ function detail(p, row, interactive) {
   const positions = columns => columns.map(c => row.native?.[c] || row.rows.map(v => c+v).join('、')).join(' + ');
   return `<div class="xr-entity">
     <div class="xr-line"><h3>${text(row.key)}</h3><span>${e(p.label)}</span></div>
-    <p>${e(doc.name)} · ${e(doc.sheet)} · ${e(positions([p.column]))}</p>
+    <p>${sourceBadge(doc.sourceTag)}${e(doc.name)} · ${e(doc.sheet)} · ${e(positions([p.column]))}</p>
     <h4>本次读取</h4>
     ${p.fields.map((f,i) => `<div class="xr-field"><div>${e(f.label)}<small>${e(positions(f.columns))}</small></div>
       <b>${marked.has(f.key) ? '同一标识有冲突' : text(row.values[i])}</b></div>`).join('') || '<p>索引仅登记了主标识</p>'}
@@ -36,7 +36,7 @@ function detail(p, row, interactive) {
     <h4>关联来源</h4>
     ${Object.entries(row.links).map(([path, ids]) => {
       const [key,col] = path.split('!');
-      return `<p><b>${e(p.tables[key].name)}</b><br>${e(p.tables[key].sheet)} · ${e(col)} 列 · 第 ${ids.slice(0,30).map(e).join('、')} 行${ids.length>30?' 等 '+ids.length+' 行':''}</p>`;
+      return `<p>${sourceBadge(p.tables[key].sourceTag)}<b>${e(p.tables[key].name)}</b><br>${e(p.tables[key].sheet)} · ${e(col)} 列 · 第 ${ids.slice(0,30).map(e).join('、')} 行${ids.length>30?' 等 '+ids.length+' 行':''}</p>`;
     }).join('') || '<p>没有找到可匹配的来源行</p>'}
   </div>`;
 }
@@ -60,7 +60,7 @@ export async function mountPopulation(root, load, initial={}) {
       const selected = current?.groups.find(v => v.id === group);
       const labels = current?.dimensions || [];
       root.innerHTML = `<div class="xr-pop-top"><div><h2>${e(p.label)} · ${p.total.toLocaleString('zh-CN')} 个候选实例</h2>
-        <p>${e(master.name)}　/　${e(master.sheet)} · ${e(p.column)} 列　${p.duplicates} 个重复标识　${p.missingKeys} 行缺少标识</p></div>
+        <p>${sourceBadge(master.sourceTag)}${e(master.name)}　/　${e(master.sheet)} · ${e(p.column)} 列　${p.duplicates} 个重复标识　${p.missingKeys} 行缺少标识</p></div>
         <span>项目内去重 · 未确认实施范围</span></div>
         ${sources(p)}
         <div class="xr-summary">全项目　<b>单项关联 ${a.individual}</b>　仅所属组有关联 ${a.groupOnly}　未关联 ${a.unlinked}

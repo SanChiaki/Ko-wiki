@@ -1,4 +1,5 @@
 import { navigation } from './workspace-shell.js';
+import { addKnowledge } from './knowledge-intake.js';
 import { discoveryBanner, discoveryView } from './discoveries.js';
 // A workbench can show another artifact without navigating away from the Agent.
 // Gates, publication permissions and the scope of validation data come from the host.
@@ -7,9 +8,10 @@ import { growthContract, learning, gaps } from './build-growth.js';
 import { contract, materials } from './build-study.js';
 
 export function jobRail(s) {
-  const selected = B.library ? 'knowledge' : ({2:'graph',4:'report',5:'version'})[B.step] || 'work';
+  const selected = B.overview ? 'overview' : B.library ? 'knowledge' : ({2:'graph',4:'report',5:'version'})[B.step] || 'work';
   const dest = s.gates.steps[1].view !== 'open' ? 0 : 1;
   return navigation(selected, {
+    overview:'data-act="overview"',
     work:`data-act="step" data-arg="${dest}"`, graph:'data-act="step" data-arg="2"',
     knowledge:'data-act="library"', report:'data-act="step" data-arg="4"',
   }, `<button data-act="step" data-arg="5" aria-current="${selected==='version'?'page':'false'}" class="job-tool" title="版本管理与发布">${ic('stack',21)}<span>版本</span></button>
@@ -35,7 +37,7 @@ export function job() {
   const summary = `<details id="job-brief" class="job-section" ${B.step === 0 ? 'open' : ''}>
     <summary>${ic('target', 17)}<strong>交付目标</strong><span>${e(cut(saved, 85))}</span></summary>
     ${goal}</details>`;
-  return `${s.canConverse ? '' : `<div class="job-heading"><h1>工作台</h1>
+  return `${s.canConverse ? '' : `<div class="job-heading"><h1>工作台</h1>${addKnowledge(s)}
     ${s.gates.canRunTrial || s.attempts.length ? btn('step', '试做与记录', 'ppt', 'slim', 3) : ''}</div>`}
     ${!intake ? `<section id="job-brief">${goal}</section>` : summary + (grow ? learning() : materials())}`;
 }
@@ -50,6 +52,7 @@ export function workspaceTabs(pane, data, interview) {
     ${tab('discoveries', 'spark', '调查发现', space()?.investigations?.at(-1)?.findings.length || 0)}
     ${tab('gaps', 'chat', '知识缺口', data.waiting + (space()?.assessmentQuestions?.length || 0))}
     ${tab('team', 'history', '试做记录')}
+    ${addKnowledge(space(),'ki-add')}
   </nav>`;
 }
 

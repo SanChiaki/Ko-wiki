@@ -39,7 +39,7 @@ class ActionReading(TestCase):
         submit, hold = view["actions"].values()
         self.assertEqual(submit["checks"], ["数量大于零"])
         self.assertEqual(submit["reads"], [
-            {"object": "盘点批次", "property": "数量", "unit": "件", "result": False}
+            {"owner": "a.batch", "object": "盘点批次", "property": "数量", "unit": "件", "result": False}
         ])
         self.assertEqual(submit["edits"][0]["object"], "复核单")
         self.assertEqual(submit["edits"][0]["property"], "状态")

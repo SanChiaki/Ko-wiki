@@ -123,6 +123,8 @@ def begin(s, t, body):
 
 def reading_index(s):
     """Reverse index of actual citations, including briefings that carry no decision id."""
+    from . import knowledge
+
     source = s.get("growth") or {}
     docs = source.get("references", {})
     seen, rows = set(), []
@@ -145,6 +147,9 @@ def reading_index(s):
                           *group.get("elements", [])):
             for cite in citations:
                 record(sub, cite.get("ref"), cite.get("location", ""), cite.get("quote"))
+    for item, proof in knowledge.references(s):
+        rows.append({"document": proof["ref"], "subject": item.get("target") or item["key"],
+                     "location": proof["location"], "excerpt": proof["quote"][:400]})
     return rows
 
 
