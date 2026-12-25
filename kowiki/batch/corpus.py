@@ -11,6 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .. import learning, registry
+from .._files import publish_directory
 from ..ontology import require
 from ..sources import (
     FORMATS,
@@ -164,7 +165,7 @@ def prepare(folder, dest, goal):
         save(work / "batch.json", about)
         save(work / "batch.sha256", fingerprint(about) + "\n")
         require(not dest.exists(), "目标已经建立，操作取消")
-        work.rename(dest)
+        publish_directory(work, dest)
     return {
         "projects": len(plan),
         "documents": sum(len(x["documents"]) for x, _ in plan),
@@ -500,7 +501,7 @@ def combine(root, tag, plan_file, dest, *, candidate="joint-v1"):
         safe.extend(["", "## 留在原项目的内容"] + ["- " + k + "　" + v for k, v in plan["local"].items()])
         save(out / "review.md", "\n".join(safe) + "\n")
         require(not dst.exists(), "汇总目录已存在")
-        out.rename(dst)
+        publish_directory(out, dst)
     return {
         "cases": len(studies),
         "candidate": candidate,

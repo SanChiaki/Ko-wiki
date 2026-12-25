@@ -13,7 +13,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PYTHON = [sys.executable, "-B"]
+# The isolated (-I) checks ignore PYTHONUTF8. Their piped output is read as UTF-8.
+PYTHON = [sys.executable, "-X", "utf8", "-B"]
 AUTHORING = r"""
 import importlib.util
 from pathlib import Path

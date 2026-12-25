@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .._files import publish_directory
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
@@ -41,7 +42,7 @@ def _save(result, path):
                 definition.encode(data), encoding="utf-8"
             )
         require(not path.exists() and not path.is_symlink(), "目标已存在，停止写入")
-        dest.rename(path)
+        publish_directory(dest, path)
 
 
 def _resume(folder, bundle):

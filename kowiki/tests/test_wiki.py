@@ -34,10 +34,10 @@ def run(*argv):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        # TemporaryDirectory handles the read-only Git objects on Windows.
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.root = self.tmp / "kb"
         shutil.copytree(FIXTURE, self.root)
-        self.addCleanup(shutil.rmtree, self.tmp)
 
     def write(self, note_id, frontmatter, body="正文"):
         (self.root / "wiki" / f"{note_id}.md").write_text(f"---\n{frontmatter}\n---\n\n{body}\n", encoding="utf-8")

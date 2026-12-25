@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -12,7 +11,7 @@ from contextlib import contextmanager
 from functools import cached_property
 from pathlib import Path
 
-from ... import registry, sources
+from ... import _files, registry, sources
 from ...ontology import require
 from .. import dsh
 from ..evidence import Inputs, visible
@@ -141,10 +140,8 @@ def historical_preview(data, *, budget=300_000):
 
 
 def save(file, value):
-    file.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=file.parent, delete=False, mode="w", encoding="utf8") as f:
+    with _files.writer(file, replace=True, encoding="utf8") as f:
         json.dump(value, f, ensure_ascii=False, indent=2, allow_nan=False)
-    os.replace(f.name, file)
 
 
 def load(file):
@@ -156,11 +153,13 @@ def staging(folder):
     """A failed import must not strand a key with a half-written source manifest."""
     folder = Path(folder)
     folder.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    require(not folder.exists() or (folder.is_dir() and not any(folder.iterdir())), "请使用空目录")
+    existing = folder.exists()
+    require(not folder.is_symlink() and not getattr(folder, "is_junction", lambda: False)()
+            and (not existing or (folder.is_dir() and not any(folder.iterdir()))), "请使用空目录")
     with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
         base = Path(tmp) / "project"
         yield base
-        base.rename(folder)
+        _files.publish_directory(base, folder, existing_empty=existing)
 
 
 def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(), contract=None):
