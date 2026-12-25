@@ -316,6 +316,19 @@ class Attributes(unittest.TestCase):
 
 
 class LegacyRecovery(unittest.TestCase):
+    def test_unavailable_current_input_cannot_expose_saved_project_rows(self):
+        from kowiki.builder import instance_values
+
+        plan = {"instancePlan": PLAN, "instanceData": {"sha": "saved"}}
+        trial = {
+            "inputs": [{"id": "file", "sha": "before", "use": "trial", "name": "清单.csv"}],
+            "deliveryPlan": plan,
+        }
+        for docs in ({}, {"file": {"sha": "after"}}):
+            self.assertIsNone(
+                instance_values.read(None, {"id": "example", "docs": docs}, trial, {"objects": OBJECTS}, ())
+            )
+
     def test_matching_key_not_row_number_legacy_citations_are_input_only(self):
         from kowiki.builder import instance_values
 
@@ -337,6 +350,14 @@ class LegacyRecovery(unittest.TestCase):
             return next(f for f in d["fields"] if f["path"] == path)
 
         self.assertEqual(field(one, "asset.count")["status"], "source")
+        prior = {"object": "asset", "table": "T1", "key": "A", "sources": {"T2": "A"}}
+        grouped = instance_values._legacy((main, related), spec, definition.encode(prior), citations)
+        self.assertEqual(list(grouped["entities"]), list(index["entities"]))
+        grouped_fields = population.selection(grouped, {"entity": one})["detail"]["fields"]
+        self.assertEqual(grouped_fields, population.selection(index, {"entity": one})["detail"]["fields"])
+        self.assertEqual(field(one, "asset.assetId")["value"], "K1")
+        no_key = instance_values._legacy((main, related), spec, definition.encode(prior), citations[1:])
+        self.assertNotIn("asset.assetId", no_key["bindings"])
         self.assertNotIn("value", field(one, "asset.count"))
         broken = ("主表.csv", main[1].replace(b"K1,0", b"K1,#N/A"))
         bad = instance_values._legacy((broken, related), spec, "null", citations)

@@ -6,6 +6,8 @@ import json
 from collections import defaultdict
 from functools import lru_cache
 
+from openpyxl.utils import column_index_from_string
+
 from ..agent import attributes, definition, instances
 from ..agent.evidence import Inputs
 from ..ontology import require
@@ -22,10 +24,14 @@ def available(s, trial):
 
 def identity(field):
     """An identifier of this object, not a deduplication rule or a foreign reference."""
-    return attributes.identifier(field) and (
-        field["label"].startswith(field["object"])
-        or "唯一标识" in field["label"]
-        or field["path"].rpartition(".")[2].lower() == "id"
+    return (
+        bool(field["type"])
+        and attributes.identifier(field)
+        and (
+            field["label"].startswith(field["object"])
+            or "唯一标识" in field["label"]
+            or field["path"].rpartition(".")[2].lower() == "id"
+        )
     )
 
 
@@ -48,7 +54,7 @@ def _legacy_plan(inputs, fields, columns):
     if len(choices) > 1 and choices[0][0] == choices[1][0]:
         return None
     _, table, col = choices[0]
-    return {"object": fields[path]["owner"], "table": table, "key": col, "bindings": {path: col}}
+    return {"object": fields[path]["owner"], "table": table, "key": col}
 
 
 @lru_cache(maxsize=2)
@@ -78,11 +84,17 @@ def _legacy(attachments, raw_graph, raw_plan, citations):
         and fields[p]["owner"] == plan["object"]
         and identity(fields[p])
     }
-    documented = {
-        (inputs.profile[t]["ref"], inputs.profile[t]["columns"][c][0])
-        for path, t, c in columns
-        if path in identities
-    }
+    # Older plans recorded groups without bindings. Require exactly the same
+    # proof as for an inferred inventory before displaying a typed identifier.
+    documented = set()
+    if len(identities) == 1:
+        path = next(iter(identities))
+        plan = {**plan, "bindings": {path: key, **plan.get("bindings", {})}}
+        documented = {
+            (inputs.profile[t]["ref"], inputs.tables[t][0][column_index_from_string(c) - 1])
+            for p, t, c in columns
+            if p == path
+        }
     links = {master: key}
     extra = {
         t: [cols] if isinstance(cols, str) else list(cols) for t, cols in plan.get("sources", {}).items()
@@ -90,7 +102,11 @@ def _legacy(attachments, raw_graph, raw_plan, citations):
     for t, meta in inputs.profile.items():
         if t == master:
             continue
-        options = [c for c, info in meta["columns"].items() if (meta["ref"], info[0]) in documented]
+        options = [
+            c
+            for c in meta["columns"]
+            if (meta["ref"], inputs.tables[t][0][column_index_from_string(c) - 1]) in documented
+        ]
         if len(options) == 1 and (t not in extra or options[0] in extra[t]):
             links[t] = options[0]
             extra.setdefault(t, options)
@@ -108,13 +124,13 @@ def read(store, s, trial, graph, citations):
     plan = trial.get("deliveryPlan", {})
     grouping = plan.get("instancePlan")
     docs = trial["inputs"]
+    if len(available(s, trial)) != len(docs):
+        return None
     if plan.get("instanceData"):
         require(grouping, "该次取值缺少实例定义")
         return population.recover(store, s["id"], graph, docs, grouping, plan["instanceData"])
     fields = attributes.catalog(graph)
     if not grouping and not any(p in fields and identity(fields[p]) for p, *_ in citations):
-        return None
-    if len(available(s, trial)) != len(docs):
         return None
     try:
         files = tuple((d["name"], store.blob(s["id"], d["sha"])) for d in docs)
