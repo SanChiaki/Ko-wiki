@@ -171,8 +171,9 @@ relations:
   from_source: [book]
 ---
 请先核实来源。
-""", encoding="utf-8")
+""", encoding="utf-8", newline="\r\n")
         original = page.read_bytes()
+        self.assertIn(b"\r\n", original)
         self.assertFalse([p for p in validate(KB(kb)) if p.level == "error"])
         with contextlib.redirect_stdout(io.StringIO()):
             code = main(["ontology", "publish", str(page), "--registry", str(self.repo), "--module", "solution",

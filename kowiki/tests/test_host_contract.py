@@ -70,7 +70,8 @@ class HostContract(unittest.TestCase):
             archive.extractall(home)
         pin = json.loads(x.download_agent("agentJson"))["digest"]
         path = x.root / "归还.csv"
-        path.write_text(fixture.history.fixture.TABLE, encoding="utf-8")
+        # Match Sandbox.use() byte for byte, including line endings on Windows.
+        path.write_bytes(fixture.history.fixture.TABLE.encode("utf-8"))
         destination = x.root / "result"
         prompts = []
 

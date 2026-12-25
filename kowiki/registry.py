@@ -97,7 +97,8 @@ def publish(registry: Path, source: Path, ver: str, approved_by: str, *, module=
     """Record the review attribution. The host/repository controls who may publish."""
     require(text(approved_by), "必须记录审批人代号")
     method = source.suffix == ".md"
-    data, body = parse_document(source.read_text(encoding="utf-8"), method, module=module, applies_to=applies_to)
+    # wiki_revision identifies the original bytes, including any CRLF line endings.
+    data, body = parse_document(source.read_bytes().decode("utf-8"), method, module=module, applies_to=applies_to)
     if not method:
         return release_module(registry, data, ver, approved_by)
     target = release_path(registry, data["module"] + "." + data["id"], ver, True)
