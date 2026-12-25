@@ -25,6 +25,7 @@ import {
   current,
 } from './build-base.js';
 import { releaseRoot } from './release-context.js';
+import { sourceBadge } from './ui.js';
 import { request } from './session.js';
 import { artwork } from './drawing.js';
 import { runText, steps } from './run-details.js';
@@ -291,7 +292,7 @@ function evidence(p) {
       <summary>${e(f.label)} · ${e(f.value)} ${e(f.unit)}</summary>
       <p>${e(f.logic || f.formula || '')}</p>
       ${(f.parents || []).map((id) => `<small>上游 · ${e(p.facts[id]?.label || id)}</small>`).join('')}
-      ${(f.evidence || []).map((v) => `<small>${e(v.ref || v.file)} ${e(v.location || v.cell)}</small>`).join('')}
+      ${(f.evidence || []).map((v) => `<small>${sourceBadge(p.sourceTags?.[v.ref])}${e(v.ref || v.file)} ${e(v.location || v.cell)}</small>`).join('')}
     </details>`
       )
       .join('')}

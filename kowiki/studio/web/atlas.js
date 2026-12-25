@@ -1,5 +1,5 @@
 // A single focus for the hierarchy, the layered canvas and the detail panel.
-import { U, $, $$, act, btn, cut, esc, ic, ico, modal, navigate, pill, search } from './ui.js';
+import { U, $, $$, act, btn, cut, esc, ic, ico, inputTag, modal, navigate, pill, search, sourceBadge } from './ui.js';
 import { decisionReview } from './decision-review.js';
 import {
   arc,
@@ -222,12 +222,16 @@ function taskRefs(type, key) {
     ? `<section><h3>关联决策 <small>${refs.length}</small></h3>${(type === 'objects' ? refs.slice(0, 3) : refs).map((t) => taskButton(t)).join('')}${type === 'objects' && refs.length > 3 ? btn('dnRelated', '查看全部 ' + refs.length + ' 项关联决策', 'panel', 'slim plain') : ''}</section>`
     : '';
 }
+function sourceMarks(rows) {
+  const tags = rows.flatMap(([, f]) => (f.evidence || []).map(ev => inputTag(ev.ref)));
+  return [...new Set(tags)].map(sourceBadge).join('');
+}
 function factList(rows) {
   const multiple = new Set(rows.map(([, f]) => f.scope).filter(Boolean)).size > 1;
   return rows
     .map(
       ([k, f]) =>
-        `<button class="at-fact lp-fact" data-act="openFact" data-arg="${esc(k)}"><span>${esc(f.label)}${multiple && f.scope ? `<small> · ${esc(f.scope)}</small>` : ''}</span><b>${esc(short(factText(f), 64))}</b>${stateOfOne(f)}</button>`
+        `<button class="at-fact lp-fact" data-act="openFact" data-arg="${esc(k)}"><span>${sourceMarks([[k, f]])}${esc(f.label)}${multiple && f.scope ? `<small> · ${esc(f.scope)}</small>` : ''}</span><b>${esc(short(factText(f), 64))}</b>${stateOfOne(f)}</button>`
     )
     .join('');
 }
@@ -247,7 +251,14 @@ export function runFacts(task) {
     (t) => t.status === 'edited' && t.path.some((p) => run.direct.has(p))
   );
   const missing = run.results.filter(([k]) => !projection().references.has(k));
+  const sources = sourceMarks(run.rows);
+  const review = U.s.reading?.reviews?.[task.id];
+  const proofs = [...(review?.logic || []).flatMap(rule=>rule.sources || []),
+    ...Object.values(review?.actionSources || {}).flat()];
+  const basis = [...new Set(proofs.filter(v=>v.ref).map(v=>v.sourceTag))].map(sourceBadge).join('');
   return `<section class="lp-results"><h3>本次结果 <small>修订 r${U.s.rev}</small></h3>
+ ${sources ? `<p class="lp-sources">输入来源　${sources}</p>` : ''}
+ ${basis ? `<p class="lp-basis">定义依据　${basis}</p>` : ''}
  ${factList(run.results)}
  ${run.outputs
    .filter(([, f]) => f.kind !== 'calc' && f.logic)
@@ -314,7 +325,7 @@ function origin(id) {
   return `<section class="at-origin"><h3>来源与状态</h3><button class="at-line-link" data-act="gModules">${ic('stack', 15)}${esc(sel.candidate ? '候选 · ' + sel.candidate : sel.lock ? '版本锁 · ' + sel.lock : '项目选版')}${ic('right', 14)}</button>
  ${id ? `<p>${esc(id.split('.')[0])} · ${esc(g.modules[id.split('.')[0]] || '当前定义')}</p>` : ''}
  ${rows.length ? `<p>关联访谈 ${rows.length} 条，其中 ${rows.filter((v) => v.simulation_only).length} 条为模拟记录。</p>` : ''}
- ${refs.length ? `<small>关联资料</small><p>${refs.map((ref) => esc(s.docs[ref]?.name || ref)).join('、')}</p>` : ''}
+ ${refs.length ? `<small>关联资料</small><p>${refs.map((ref) => sourceBadge(s.docs[ref]?.sourceTag) + esc(s.docs[ref]?.name || ref)).join('、')}</p>` : ''}
  ${id ? btn('libraryObject', '查看相关知识', 'book', 'slim', id) : ''}</section>`;
 }
 

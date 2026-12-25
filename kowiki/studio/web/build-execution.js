@@ -219,7 +219,7 @@ export async function mountExecution(initial={}) {
     const select=root.querySelector('[data-trial]');
     if(select)select.onchange=()=>{key=select.value;load();};
     const locate=(v,label)=>{
-      const ref=s.docs[v.ref]?v.ref:s.growth?.references?.[v.ref];
+      const ref=v.record ? data.inputDocuments?.[v.ref] : s.docs[v.ref]?v.ref:data.documents?.[v.ref];
       return ref&&s.docs[ref] ? openLink(label,'inspect',JSON.stringify([ref,v.location])) : '';
     };
     function navigate(name,target){

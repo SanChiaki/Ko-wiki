@@ -4,6 +4,7 @@ import {
   space, canEdit, fetchData, update, select, link, line,
 } from './build-base.js';
 import { address } from './decision-review.js';
+import { sourceBadge } from './ui.js';
 import { replayCard, replayRates, scorecard } from './capability.js';
 import { auditTitle, comparisonPanel, reflectionPanel, registerAssessment } from './assessment.js';
 
@@ -66,12 +67,12 @@ function sourceDoc(r, ref) {
   const src = r.sources[ref];
   if (!doc || !src?.sha256 || doc.sha !== src.sha256) return null;
   if (src.role === 'history' && (doc.use !== 'pastOut' || doc.case !== r.case)) return null;
-  return doc;
+  return {...doc, sourceTag:r.sourceTags?.[ref] ?? doc.sourceTag};
 }
 function originals(r) {
   return Object.entries(r.sources).filter(([, src]) => src.role === 'history').map(([ref, src]) => {
     const doc = sourceDoc(r, ref);
-    return `<div class="bk-info bk-original"><span class="grow">交付物原件　<b>${e(src.name)}</b></span>
+    return `<div class="bk-info bk-original"><span class="grow">交付物原件　${sourceBadge(doc?.sourceTag)}<b>${e(src.name)}</b></span>
       ${doc ? small('file', '下载原件', 'source|' + doc.id, 'download') : '<small>本次回放的原件版本不可用</small>'}</div>`;
   }).join('');
 }
@@ -80,7 +81,7 @@ function cite(r, source) {
   const ref = source.slice(0, split), where = address(source.slice(split + 1));
   const doc = sourceDoc(r, ref);
   const label = [r.sources[ref]?.name, where].filter(Boolean).join(' · ');
-  return doc ? link('map-source', label, JSON.stringify([doc.id, where, source.slice(split + 1)]), 'file') : e(label);
+  return doc ? sourceBadge(doc.sourceTag) + link('map-source', label, JSON.stringify([doc.id, where, source.slice(split + 1)]), 'file') : e(label);
 }
 const show = (v) => v == null ? '未给出' : e(v);
 function example(r, row, i) {
@@ -138,7 +139,10 @@ export async function openReport(key) {
     item.proposal?.status === 'pending'
       ? fetchData('decisionProposalSources',{key, proposal:item.proposal.id}) : null,
   ]);
-  const inputs = Object.entries(r.inputs).map(([ref,v]) => `<div>${e(v.name)}<small>${e(Object.entries(r.evidence.tables)
+  r.sourceTags=item.sourceTags;
+  if(extra)extra.sourceTags=item.sourceTags;
+  if(comparison?.prior)comparison.prior.sourceTags=records().find(v=>v.id===item.previous)?.sourceTags;
+  const inputs = Object.entries(r.inputs).map(([ref,v]) => `<div>${sourceBadge(sourceDoc(r,ref)?.sourceTag)}${e(v.name)}<small>${e(Object.entries(r.evidence.tables)
     .filter(([, t]) => t.ref === ref).map(([id,t]) => id + ' · ' + t.sheet).join('　'))}</small></div>`).join('');
   modal('决策评测 · ' + (r.element || r.name), `<div class="bk-report">
     <div class="bk-info"><b>${e(r.case)}　·　${r.summary.cases} 个案例　·　${r.summary.scopes} 组条件</b>

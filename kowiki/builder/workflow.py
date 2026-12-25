@@ -25,6 +25,8 @@ def _own(condition, message):
 def _role(s, b, actor):
     actor.check("developer")
     op = b["op"]
+    if op == "upload":
+        require(b.get("use") != "knowledge", "请从新增知识入口授权学习")
     if op in ("grow", "reflectGrowth", "replyGrowth", "resetGrowth"):
         require(s.get("mode") == "grow", "请使用从零学习的构建任务")
     if s.get("mode") == "grow":
@@ -65,6 +67,10 @@ def _dependencies(s, b):
     """Only commutative operations may rebase. Seal, trial and sign-off always require a live revision."""
     op, key = b["op"], b.get("key")
     common = [s["status"], s["version"], s.get("connector"), s["contractRev"]]
+    if op == "addKnowledge":
+        # Another independent addition is safe. Changes to the learning context
+        # or the sealed pool must force a new authorization before inference.
+        return [*common, s["items"], docs.pick(s, docs.SEALED), s["retired"]]
     if op in ("upload", "reuse", "note"):
         return common
     if op == "retire":
@@ -143,6 +149,12 @@ def prepare(store, s, b, actor, reusable=None):
     """Run long tasks against an isolated read snapshot, outside the SQLite writer lock."""
     _role(s, b, actor)
     op = b["op"]
+    if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge"):
+        from . import knowledge
+
+        if op == "reviewKnowledge":
+            return knowledge.review(store, s, b, actor)
+        return knowledge.prepare(store, s, b, actor)
     if op == "investigate":
         from .discovery import investigate
         return investigate(store, s, b, actor)
@@ -560,7 +572,14 @@ def apply(db, s, b, actor, prepared):
         s["participants"].append(actor.name)
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
+    if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge", "tagKnowledge"):
+        from . import knowledge
+
+        return knowledge.apply(s, b, actor, prepared)
     if op == "decisionBenchmark":
+        from .overview import stamp
+
+        prepared["measurement"] = stamp(s, prepared, "history")
         s.setdefault("decisionReports", []).append(prepared)
         return "核对历史案例和客观约束 · " + prepared["name"]
     if op == "decisionReflect":
@@ -657,6 +676,7 @@ def apply(db, s, b, actor, prepared):
             return "登记独立验收资料 · " + docs.SEALED[prepared["use"]]
         return ("复用" if op == "reuse" else "登记") + docs.USES[prepared["use"]] + " · " + prepared["name"]
     if op == "retire":
+        require(s["docs"][key]["use"] != "knowledge", "增量学习材料请保留原件与复核记录")
         doc = s["docs"].pop(key)
         doc["withdrawn"] = _record(actor, why=short(b["why"], 500))
         s["retired"].append(doc)
@@ -761,6 +781,9 @@ def apply(db, s, b, actor, prepared):
         s["proof"] = _record(actor, id=runs.trial_now(s)["id"], why=short(b["why"], 800))
         return "确认试做结果"
     if op == "validate":
+        from .overview import stamp
+
+        prepared["measurement"] = stamp(s, prepared, "independent")
         s.setdefault("sealedRuns", []).append(prepared)
         s["validation"] = prepared
         s.pop("witness", None)

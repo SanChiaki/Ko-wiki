@@ -63,7 +63,7 @@ export function instance() {
       const ref = ev.ref || (ev.type === 'manual' ? 'manual' : 'system');
       let pack = proof.get(ref);
       if (!pack) {
-        pack = { ref, label: U.s.docs[ref]?.name || ev.name || '项目修订', rows: [] };
+        pack = { ref, label: U.s.docs[ref]?.name || ev.name || '项目修订', tag: U.s.docs[ref]?.sourceTag, rows: [] };
         proof.set(ref, pack);
       }
       if (!pack.rows.some((it) => it.ev.location === ev.location && it.k === k)) pack.rows.push({ ev, k });
@@ -101,7 +101,7 @@ export function instance() {
       type: 'source',
       lane: '项目依据',
       label: pack.label,
-      sub: pack.rows.length + ' 处依据',
+      sub: [pack.tag, pack.rows.length + ' 处依据'].filter(Boolean).join(' · '),
       open: 'gEvidence',
       pack,
     });
@@ -154,7 +154,7 @@ export function instance() {
 
 export function inputLinks(map) {
   return Array.from(map.proof || [], ([k, v]) =>
-    btn('gEvidence', v.label + ' · ' + v.rows.length, 'file', 'slim', 'doc:' + k)
+    btn('gEvidence', [v.tag, v.label, v.rows.length].filter(Boolean).join(' · '), 'file', 'slim', 'doc:' + k)
   ).join('');
 }
 

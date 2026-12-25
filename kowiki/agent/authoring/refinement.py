@@ -84,6 +84,12 @@ def _interpret(raw, targets, messages):
 
 def interpret_changes(data, targets, messages):
     """Map local model handles to the caller's exact authored cards and evidence."""
+    permitted = {i: m["id"] for i, m in enumerate(messages, 1) if m["role"] == "user"}
+    return attributed_changes(data, targets, permitted, "每项修改必须引用本次会话中的使用者原话")
+
+
+def attributed_changes(data, targets, permitted, missing):
+    """Only the host can map model-visible numbers back to authorized evidence."""
     rows = data["changes"]
     require(isinstance(rows, list) and len(rows) <= 8, "建议清单格式错误")
     changes = []
@@ -104,13 +110,8 @@ def interpret_changes(data, targets, messages):
         require(
             isinstance(cited, list)
             and cited
-            and all(
-                type(n) is int
-                and 1 <= n <= len(messages)
-                and messages[n - 1]["role"] == "user"
-                for n in cited
-            ),
-            "每项修改必须引用本次会话中的使用者原话",
+            and all(type(n) is int and n in permitted for n in cited),
+            missing,
         )
         title = original["title"] if original else short(row.get("title"), 100)
         require(prose(title), "请给修改提供业务标题")
@@ -130,7 +131,7 @@ def interpret_changes(data, targets, messages):
                 "body": body,
                 "why": short(row.get("why"), 600),
                 "test": short(row.get("test"), 600),
-                "evidence": [messages[n - 1]["id"] for n in dict.fromkeys(cited)],
+                "evidence": [permitted[n] for n in dict.fromkeys(cited)],
             }
         )
     return {"reply": short(data["reply"], 3000), "changes": changes}

@@ -46,13 +46,14 @@ def _scoped(report):
 
 def _replay_overview(store, s, result):
     """Keep the latest autonomous replay separate from held-out scores and controls."""
+    from .decision_loop import replay_metrics
+
     records = result.get("decisionReports", [])
-    sources = {v["id"]: v["report"] for v in s.get("decisionReports", [])}
+    sources = {v["id"]: v for v in s.get("decisionReports", [])}
 
     def metrics(entry):
-        if not entry.get("scopeMetrics"):
-            prior = runs.get_json(store, s, sources[entry["id"]])
-            entry["scopeMetrics"] = _scoped(prior)["scopeMetrics"]
+        if not entry.get("scopeMetrics") or not entry.get("baseline"):
+            entry["baseline"], entry["scopeMetrics"] = replay_metrics(store, s, sources[entry["id"]])
         return entry["scopeMetrics"]
 
     for entry in records[-4:]:
@@ -63,9 +64,13 @@ def _replay_overview(store, s, result):
         return
     metrics(latest)
     # A version change alone does not establish a comparable before/after pair.
-    previous = next((r for r in records if r["id"] == latest.get("previous")
-                     and r["baseline"] == latest["baseline"]), None)
-    result["replayOverview"] = {"id": latest["id"], "prior": metrics(previous) if previous else None}
+    previous = next((r for r in records if r["id"] == latest.get("previous")), None)
+    prior = None
+    if previous and latest["baseline"]:
+        score = metrics(previous)
+        if previous["baseline"] == latest["baseline"]:
+            prior = score
+    result["replayOverview"] = {"id": latest["id"], "prior": prior}
 
 
 def _public_cards(record):
@@ -106,6 +111,9 @@ def _public_study(study):
 
 
 def detail(db, s, actor, *, validation=False):
+    from ..agent.provenance import tag
+    from . import bridge, knowledge, overview
+
     actor.check("developer")
     can_study_with_model = study.enabled(s)
     public = {
@@ -129,7 +137,14 @@ def detail(db, s, actor, *, validation=False):
 
         public.update(assessment(s))
     public["materialOptions"] = docs.options(s)
-    public["docs"] = {k: d for k, d in s["docs"].items() if validation or d["use"] not in docs.SEALED}
+    learned = knowledge.learned(s)
+    public["docs"] = {
+        k: {**d, "sourceTag": tag(d), "learned": k in learned} if d["use"] in docs.SOURCES else d
+        for k, d in s["docs"].items() if validation or d["use"] not in docs.SEALED
+    }
+    public["supplements"] = knowledge.public(s)
+    public["canLearnMore"] = bool(s["status"] == "draft" and s["contract"] and bridge.enabled(s))
+    public["sizes"] = overview.counts(s)
     if s.get("mode") == "grow" and s.get("items") and not s.get("growth", {}).get("next"):
         public["capabilityOffers"] = capabilities.offers(s["team"])
     public["sealedCount"] = len(docs.pick(s, docs.SEALED))
@@ -274,6 +289,10 @@ def get(store, b, actor, lab):
             return result
         if op == "graph":
             return graph.view(store, db, s, actor, b)
+        if op == "overview":
+            from . import overview
+
+            return overview.read(store, db, s, actor, b)
         if op == "activity":
             return {"rev": s["rev"], "presence": repo.presence(db, s, actor, b.get("step", -1))}
         if op == "library":
@@ -331,7 +350,7 @@ def get(store, b, actor, lab):
                 "proposal": {k: v for k, v in change.items() if k != "asset"}}
     if op == "source":
         doc = s["docs"][b["key"]]
-        require(doc["use"] in docs.TRAIN or doc["use"] == "trial", "这里只能查阅授权学习和试做资料")
+        require(doc["use"] in docs.SOURCES or doc["use"] == "trial", "这里只能查阅授权学习和试做资料")
         return docs.inspect(store, s, doc, b.get("query", ""), b.get("start", 0), location=b.get("location"))
     if op == "sourceOptions":
         actor.check("developer")
@@ -577,5 +596,6 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
             "id": live["id"],
             "rev": live["rev"],
             "updated": prior["rev"] + 1 != live["rev"],
+            **({"document": prepared[0]["id"]} if op == "addKnowledge" else {}),
             "message": note,
         }

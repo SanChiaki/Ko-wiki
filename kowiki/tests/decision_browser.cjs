@@ -9,10 +9,16 @@ const server = spawn(process.env.PYTHON || 'python3', ['-u', '-c', `
 import json,sys,threading
 from kowiki.tests.test_decision_cases import DecisionHosts, TEAM
 from kowiki.tests.studio_accounts import account
+from kowiki.tests.test_knowledge import reply
+from kowiki.agent.authoring.knowledge import INSTRUCTIONS
+from kowiki.agent import dsh
+from unittest.mock import patch
 from kowiki.studio.server import Server
 x = DecisionHosts()
 try:
     x.setUp()
+    x.enterContext(patch.object(dsh, "run", lambda p, **kw:
+        reply(p, **kw) if p.startswith(INSTRUCTIONS) else x.fake(p, **kw)))
     user = account(x.store, '复核员', 'developer', [TEAM])
     http = Server(x.store)
     threading.Thread(target=http.serve_forever, daemon=True).start()
@@ -42,14 +48,19 @@ async function main() {
     await click('#job-rail [data-arg="2"]');
     await page.locator('.lp-topic').filter({hasText:'归还管理'}).waitFor();
     await click('[data-act=dnToggle]');
+    await page.locator('.dn-panel').waitFor();
     assert.match(await page.locator('.dn-panel').innerText(), /归还管理/);
+    await page.locator('#dn-query').fill('数量');
+    const loan = page.locator('.dn-object:visible').filter({hasText:'租约'}).first();
+    await loan.click();
+    assert.match(await page.locator('.dn-object[aria-pressed=true]').innerText(), /租约/);
     assert.equal(await page.locator('.dn-row[data-decision="business.chase"]').count(), 2);
     await page.locator('#dn-query').fill('待核登记');
     assert.equal(await page.locator('.dn-row:visible').count(), 1);
     await click('.dn-panel .dn-row:visible');
     await page.locator('.dr-topic').filter({hasText:'待核登记'}).waitFor();
     assert.doesNotMatch(await page.locator('.dr-answer').innerText(), /归还/);
-    await click('[data-act=dnToggle]');
+    await page.locator('.dn-panel').waitFor();
     await page.locator('#dn-query').fill('跟进');
     await click('.dn-panel .dn-row[data-element="跟进"]');
     await page.locator('.dr-topic').filter({hasText:'跟进'}).waitFor();
@@ -159,6 +170,16 @@ async function main() {
   await click('#job-rail [data-arg="4"]');
   await page.locator('.ac-replay .ac-prior').first().waitFor();
   assert.equal(await page.locator('.ac-replay .ac-prior').count(), 2);
+  await click('#job-rail [data-view=overview]');
+  await page.locator('.ov-plot').waitFor();
+  assert.equal(await page.locator('[data-point]').count(), 2);
+  assert.equal(await page.locator('.ov-current .ac-prior').count(), 2);
+  assert.match(await page.locator('.ov-current .ac-heading').innerText(), /跟进/);
+  await page.getByLabel('趋势横轴').selectOption('knowledge');
+  await page.getByLabel('趋势指标').selectOption('decisions.accuracy');
+  await click('[data-point="0"]');
+  assert.match(await page.locator('.ov-point').innerText(), /4 份/);
+  assert.match(await page.locator('.ov-foot').innerText(), /没有变化/);
   await page.goto('about:blank');
   await page.goto(root + '#work/decision-business.chase/element/' + encodeURIComponent('待核登记'));
   await page.locator('.dr-topic').filter({hasText:'待核登记'}).waitFor();
@@ -172,6 +193,36 @@ async function main() {
   await click('.dr-tools [data-act=reviewDecision]');
   await click('.dr-dialog [data-act=k-review]');
   await page.locator('dialog[open]').filter({hasText:'核对归还凭证'}).waitFor();
+  await page.keyboard.press('Escape');
+  await click('#job-rail [data-view=work]');
+  await click('[data-act=addKnowledge]');
+  await page.locator('[name=mode][value=text]').check();
+  await page.locator('[data-form=newKnowledge] [name=title]').fill('合成规范');
+  await page.locator('[data-form=newKnowledge] [name=text]').fill('签收规范规定应核实凭证和日期，空白应待核。');
+  await page.locator('[data-form=newKnowledge] [name=authorized]').check();
+  await submitForm('newKnowledge');
+  await page.locator('.ki-result[open]').waitFor();
+  assert.match(await page.locator('.ki-result').innerText(), /2 条待复核/);
+  const ki = page.locator('.ws-source').filter({hasText:'合成规范.txt'}).first();
+  assert.equal(await ki.locator('.ki-meta .source-badge').innerText(),'产品文档');
+  await ki.locator('.ki-result details summary').first().click();
+  await ki.locator('[data-act=readQuote]:visible').first().click();
+  await page.locator('dialog[open] .doc-body .quote').filter({hasText:'签收规范规定'}).waitFor();
+  assert.equal(await page.locator('dialog[open] .doc-body .quote').count(),1);
+  await page.keyboard.press('Escape');
+  await ki.locator('[data-act=tagKnowledge]').click();
+  await page.locator('[name=tag]').selectOption('历史方案');
+  await submitForm('tagKnowledge');
+  assert.equal(await ki.locator('.ki-meta .source-badge').innerText(),'历史方案');
+  await ki.locator('[data-act=reviewKnowledge]').last().click();
+  await page.locator('form[data-form=reviewKnowledge] [name=confirmed]').check();
+  await click('form[data-form=reviewKnowledge] button.primary');
+  await done();
+  await ki.getByText('已合入草稿',{exact:true}).waitFor();
+  await click('#job-rail [data-view=overview]');
+  await page.locator('.ov-plot').waitFor();
+  assert.equal(await page.locator('[data-size=knowledge]').innerText(),'5');
+  assert.match(await page.locator('.ov-point').innerText(), /4 份/);
   assert.deepEqual(errors, []);
   console.log('OK decision evidence, result focus, source, isolated replay, report, logic review');
 }

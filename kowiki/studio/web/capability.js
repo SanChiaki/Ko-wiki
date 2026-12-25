@@ -39,14 +39,14 @@ function replayRate(title, current, prior, key, hits, count, unit) {
   const tally = result => result[count] ? `${e(result[hits])} / ${e(result[count])} ${unit}` : label(result);
   return `<div class="ac-rate"><span>${title}</span><strong>${value(current)}</strong>
     <small>${tally(current)}</small>
-    ${prior ? `<small class="ac-prior">修订前　${value(prior)} · ${tally(prior)}</small>` : ''}</div>`;
+    ${prior ? `<small class="ac-prior">上次回放　${value(prior)} · ${tally(prior)}</small>` : ''}</div>`;
 }
 
-export function replayCard(item, prior, card, action) {
+export function replayCard(item, prior, card, action, scope = '') {
   const s = item.scopeMetrics;
   return `<section class="ac-panel ac-replay" aria-label="最近一次历史回放">
     <div class="ac-heading"><div><b>${e(item.element || item.name)}</b>
-      <span>当前版本 · 最近一次历史回放　${e(item.case)} · ${date(item.time)}</span></div>${action}</div>
+      <span>${e(scope || '当前版本 · 最近一次历史回放　' + item.case)} · ${date(item.time)}</span></div>${action}</div>
     <div class="ac-grid">
       <div class="ac-total"><span>Agent 能力总分</span><strong>未测</strong><small>尚无有效的独立验收</small></div>
       <div class="ac-rate"><span>事实覆盖率</span><strong>—</strong><small>回放未核对输入事实</small></div>

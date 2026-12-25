@@ -249,6 +249,23 @@ class DecisionHosts(unittest.TestCase):
         with self.store.connection() as db:
             return repository.load(db, self.meta["id"], self.person, False)
 
+    def test_element_source_confirmation_keeps_purpose_scope_and_delivery(self):
+        before = self.state()
+        current = self.get()
+        sheet = next(v for v in current["docs"].values() if v["use"] == "elements")
+        self.assertEqual(sheet["sourceTag"], "")
+        self.assertEqual(current["sizes"]["unclassified"], 1)
+        self.post("tagKnowledge", key=sheet["id"], tag="历史方案")
+        after = self.get()
+        self.assertEqual(after["sizes"]["unclassified"], 0)
+        self.assertEqual(after["sizes"]["tags"]["历史方案"], current["sizes"]["tags"]["历史方案"] + 1)
+        self.assertEqual(after["docs"][sheet["id"]]["use"], "elements")
+        self.assertEqual(after["docs"][sheet["id"]]["tagReview"]["by"], self.person.name)
+        self.assertEqual(runs.snapshot(before), runs.snapshot(self.state()))
+        self.assertEqual(bridge.source_key(before), bridge.source_key(self.state()))
+        sources = self.get("graph")["reading"]["reviews"][KEY]["elements"][0]["sources"]
+        self.assertIn("历史方案", [v.get("sourceTag") for v in sources])
+
     def test_sources_in_review_and_same_report_in_both_hosts(self):
         graph = self.get("graph")
         view = graph["reading"]["reviews"][KEY]
@@ -302,6 +319,12 @@ class DecisionHosts(unittest.TestCase):
         key = updated["decisionReports"][0]["id"]
         web = self.get("decisionReport", key=key)
         self.assertEqual(json.loads(report.read_text()), web)
+        self.assertEqual(updated["decisionReports"][0]["sourceTags"]["in1@1"], "一线输入")
+        prior = self.get("overview")
+        self.post("tagKnowledge", key=updated["growth"]["references"]["in1@1"], tag="产品文档")
+        self.assertEqual(self.get()["decisionReports"][0]["sourceTags"]["in1@1"], "一线输入")
+        self.assertEqual(self.get("overview")["series"], prior["series"])
+        self.assertEqual(self.get("decisionReport", key=key), web)
         dashboard = self.get(section="validation")
         self.assertEqual(dashboard["replayOverview"], {"id": key, "prior": None})
         self.assertIsNone(dashboard["scorecard"]["total"])
@@ -320,6 +343,35 @@ class DecisionHosts(unittest.TestCase):
         edited = self.get("graph")["reading"]["reviews"][KEY]
         self.assertEqual(edited["logic"][0]["sources"][0]["kind"], "edit")
         self.assertFalse(edited["logic"][0]["writes"])
+
+    def test_legacy_replay_recovers_baseline_only_from_its_report(self):
+        self.post("decisionBenchmark", decision=KEY, case="A", element="跟进", authorized=True)
+        expected = self.get("overview")
+        state = self.state()
+        entry = state["decisionReports"][0]
+        report = runs.get_json(self.store, state, entry["report"])
+        baseline = entry.pop("baseline")
+        score = entry.pop("scopeMetrics")
+        entry.pop("measurement")
+        report.pop("scopeMetrics", None)
+
+        def save_legacy():
+            entry["report"] = runs.put_json(self.store, state, report)
+            with self.store.connection() as db:
+                repository.save(db, state, self.person, "旧回放摘要")
+            self.meta["rev"] = state["rev"]
+
+        save_legacy()
+        self.assertEqual(self.get("overview")["series"], expected["series"])
+        old = self.get(section="validation")["decisionReports"][0]
+        self.assertEqual((old["baseline"], old["scopeMetrics"]), (baseline, score))
+        self.assertNotIn("baseline", self.state()["decisionReports"][0])
+
+        report.pop("baseline")
+        save_legacy()
+        overview = self.get("overview")
+        self.assertEqual((overview["series"], overview["missing"]), ([], 1))
+        self.assertEqual(self.get(section="validation")["decisionReports"][0]["scopeMetrics"], score)
 
     def test_protection(self):
         for decision, case, authorized in [(KEY, "A", False), ("unknown", "A", True), (KEY, "other", True)]:

@@ -187,6 +187,8 @@ class ExecutionParity(unittest.TestCase):
         self.assertEqual(trial["counts"]["targeted"],1)
         self.assertEqual(trial["targets"][trial["decisions"][0]["targets"][0]]["count"],1)
         self.assertEqual(trial["decisions"][0]["cases"],separate["decisions"][0]["cases"])
+        self.assertEqual(trial["inputDocuments"]["in1@1"], inputs[0]["id"])
+        self.assertEqual({v["sourceTag"] for v in trial["population"]["tables"].values()}, {"一线输入"})
         self.assertEqual(trial["population"]["total"],2)
         members=get("trialInstances",key=trial["trial"])["rows"]
         self.assertEqual([len(v["decisions"]) for v in members],[1,0])

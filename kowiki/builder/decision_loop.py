@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from ..agent.provenance import tag
 from ..ontology import require
-from ..quality import reassessment
+from ..quality import capability, reassessment
 from ..sources import fingerprint
 from ..workspace.agent_host import _package_for
 from ..workspace.exclusive import exclusive
@@ -51,12 +52,32 @@ def _reflect(store, s, bundle, source, report, previous=None):
             "digest": audit["digest"], "asset": runs.put_json(store, s, audit)}
 
 
+def _labels(s, *, legacy=False):
+    # Pre-label reports can only use the role recorded at intake. Relabeling
+    # the library today must not change the meaning of yesterday's assessment.
+    return {
+        ref: tag({"use": doc["use"]} if legacy else doc)
+        for ref, key in s.get("growth", {}).get("references", {}).items()
+        if (doc := s["docs"].get(key))
+    }
+
+
+def replay_metrics(store, s, record):
+    """Early summaries kept the comparison key and case results only in the original report."""
+    baseline, score = record.get("baseline"), record.get("scopeMetrics")
+    if not baseline or not score:
+        report = runs.get_json(store, s, record["report"])
+        baseline = baseline or report.get("baseline")
+        score = score or report.get("scopeMetrics") or capability.history(report["cases"])
+    return baseline, score
+
+
 def record(store, s, bundle, source, report, actor, *, previous=None):
     review = _reflect(store, s, bundle, source, report, previous)
     item = {
         "id": uid("benchmark"), "decision": report["decision"], "case": report["case"],
         "name": report["name"], "element": report["element"], "summary": report["summary"],
-        "scopeMetrics": report.get("scopeMetrics"),
+        "scopeMetrics": report.get("scopeMetrics"), "sourceTags": _labels(s),
         "definition": runs.definition(s), "baseline": report["baseline"], "source": bridge.source_key(s),
         "provenance": fingerprint(s["growth"].get("decisionSources", {}).get(report["decision"])),
         "report": runs.put_json(store, s, report), "time": now(), "by": actor.name, "reflection": review,
@@ -239,6 +260,10 @@ def commit(s, key, prepared, actor):
         )
         s["items"][ident] = card
     sources[subject] = data["proof"]
+    from .overview import stamp
+
+    for child in prepared["reports"]:
+        child["measurement"] = {**stamp(s, child, "history"), "rev": s["rev"] + 1}
     s["decisionReports"].extend(prepared["reports"])
     edit.update(status="applied", reviewedBy=actor.name, reviewedAt=now(), results=[r["id"] for r in prepared["reports"]])
     for field in ("ack", "proof", "witness", "validation"):
@@ -292,6 +317,8 @@ def public(s):
             "report", "comparison", "proposal", "reflection", "control", "supplement")}
         item["hasSupplement"] = bool(rec.get("supplement"))
         item["current"] = current(s, rec)
+        if item["current"] and "sourceTags" not in item:
+            item["sourceTags"] = _labels(s, legacy=True)
         for name in ("proposal", "reflection"):
             if name in rec:
                 item[name] = {k: v for k, v in rec[name].items() if k != "asset"}

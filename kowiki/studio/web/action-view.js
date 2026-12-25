@@ -1,6 +1,7 @@
 // One reading for both the authoring and project workspaces. An action may be
 // declared without an execution record. No default result or rule is inferred.
-import { U, esc, ic } from './ui.js';
+import { U, esc, ic, cut } from './ui.js';
+import { origins } from './decision-review.js';
 
 export function topicRoute(key = '', correct = false) {
   const links = U.s.conversation?.topicLinks;
@@ -21,14 +22,38 @@ export function feedbackLinks(key) {
 export const actionName = (key) =>
   (U.s.reading?.actions?.[key]?.title ?? U.s.graph.actions[key]?.label) || '待补充动作名称';
 
+function owners(rows) {
+  const groups = new Map();
+  for (const row of rows || []) {
+    // Older individual paths have no owner id. Never join unrelated records by label.
+    const key = row.owner || row;
+    if (!groups.has(key)) groups.set(key, { ...row, fields: [] });
+    if (row.property) groups.get(key).fields.push(row);
+  }
+  return [...groups.values()];
+}
 function paths(rows, operation = '') {
   if (!rows?.length) return '';
-  return `<ul class="act-paths">${rows.map(row =>
-    `<li><span class="act-path">${esc(row.object)}${row.property ? `.<b>${esc(row.property)}</b>` : ''}</span>
-      ${row.unit ? `<small>${esc(row.unit)}</small>` : ''}
-      ${operation ? `<small>${operation}</small>` : row.result ? '<small>决策结果</small>' :
-        !row.property ? '<small>属性待明确</small>' : ''}</li>`
-  ).join('')}</ul>`;
+  return `<div class="act-paths">${owners(rows).map(group => {
+    const badge = operation || (group.result ? '上游决策结果' : group.fields.length ? '' : '属性待明确');
+    return `<div class="act-branch" data-owner="${esc(group.owner || '')}">
+      <div class="act-owner">${ic(group.result ? 'target' : 'cube',14)}<b>${esc(group.object)}</b>
+        ${badge ? `<small>${badge}</small>` : ''}</div>
+      ${group.fields.length ? `<ul>${group.fields.map(row =>
+        `<li class="act-path" aria-label="${esc(row.object + '.' + row.property)}">
+          <span>${esc(row.property)}</span>${row.unit ? `<small>${esc(row.unit)}</small>` : ''}
+        </li>`).join('')}</ul>` : ''}</div>`;
+  }).join('')}</div>`;
+}
+
+function description(text) {
+  if (!text) return '<p class="act-gap">动作的判断条件和处置方式待补充。</p>';
+  const body = `<p class="act-what">${esc(text)}</p>`;
+  if (text.length <= 160) return body;
+  return `<details class="act-context act-long"><summary>
+    <span class="act-peek">${esc(cut(text, 90))}</span>
+    <span class="act-more">展开完整判断逻辑</span><span class="act-less">收起完整判断逻辑</span>
+  </summary>${body}</details>`;
 }
 
 function logic(view, context) {
@@ -38,8 +63,7 @@ function logic(view, context) {
   return `<section class="act-part act-rule">
     <h4>${ic('target', 15)}判断逻辑</h4>
     ${lines('适用条件', view.conditions)}${lines('校核', view.checks)}
-    ${view.description ? `<p class="act-what">${esc(view.description)}</p>` :
-      '<p class="act-gap">动作的判断条件和处置方式待补充。</p>'}
+    ${description(view.description)}
     ${view.description && view.needsWording ? '<p class="act-gap">已有触发条件，处置说明待核实。</p>' : ''}
     ${lines('例外', view.exceptions)}
     ${context?.logic?.length ? `<details class="act-context"><summary>查看所属决策的判断依据</summary>
@@ -71,10 +95,12 @@ function writeSection(view) {
 export function actionView(key, status = '', owner = '') {
   const view = U.s.reading?.actions?.[key] || {};
   const context = U.s.reading?.actionContext?.[owner];
+  const evidence = U.s.reading?.reviews?.[owner]?.actionSources?.[key];
   return `<section class="act-reading">
     <div class="act-eyebrow">${ic('bolt', 15)} 动作定义${status}</div>
     <h2>${esc(actionName(key))}</h2>
     ${logic(view, context)}
+    ${evidence?.length ? origins(evidence) : ''}
     ${readSection(view, context)}
     ${writeSection(view)}
   </section>${U.graphHost?.tools('actions', key) || feedbackLinks(key)}`;
@@ -83,11 +109,13 @@ export function actionView(key, status = '', owner = '') {
 function preview(key) {
   const view = U.s.reading?.actions?.[key];
   const text = view?.conditions?.[0] || view?.description;
-  const addresses = rows => (rows || []).map(p => p.property ? p.object + '.' + p.property : p.object);
+  const addresses = rows => owners(rows).map(p =>
+    (p.result ? '决策结果 · ' : '') + p.object +
+    (p.fields.length > 1 ? '（' + p.fields.length + ' 项）' : p.fields.length ? '（' + p.fields[0].property + '）' : ''));
   const reads = addresses(view?.reads);
   const writes = [...addresses(view?.results), ...addresses(view?.edits), ...addresses(view?.creates)];
   const line = (type, name, rows) => rows.length ?
-    `<span class="act-destination ${type}"><b>${name}</b><span>${esc(rows.join('、'))}</span></span>` : '';
+    `<span class="act-destination ${type}"><b>${name}</b><span title="${esc(rows.join('、'))}">${esc(rows.join('、'))}</span>${rows.length>1?`<b>${rows.length} 组</b>`:''}</span>` : '';
   return `<span class="act-summary">
     <strong>${esc(actionName(key))}${U.graphHost?.marker('actions', key) || ''}</strong>
     ${text && text !== actionName(key) ? `<span class="act-brief">${esc(text)}</span>` : ''}

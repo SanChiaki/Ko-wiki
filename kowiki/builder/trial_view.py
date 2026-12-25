@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from ..agent import instances
+from ..agent.provenance import bound_inputs, tag
 from ..ontology import require
 from ..quality import element_review, page_review, vision_model, visual
 from ..workspace import model, population
-from . import definitions, discovery, materials, repository, runs
+from . import definitions, discovery, knowledge, materials, repository, runs
 
 
 def _element_documents(store, s):
@@ -108,8 +109,10 @@ def read(store, s, params, actor, lab):
     result = element_review.report(
         {**graph, "decisions": agent["decisions"]}, view, documents=docs,
         run=trial.get("agentRun", {}).get("id", "") if trial else "", scope=trial["scope"] if trial else "",
-        origins=code.get("decisionSources"), sources=refs,
+        origins=knowledge.origins(record), sources=refs,
+        input_tags={d["sha"]: tag(d) for d in trial["inputs"]} if trial else {},
     )
+    documents = bound_inputs(trial["inputs"], view["facts"]) if trial else {}
     targets = {}
     if index:
         for key in {k for d in result["decisions"] for k in d["targets"]}:
@@ -122,6 +125,8 @@ def read(store, s, params, actor, lab):
             elif entity:
                 targets[key] = {"term": key, "label": str(entity["key"]), "values": [], "count": 1}
     return {**result, "trial": trial and trial["id"], "rev": record["rev"],
+            "documents": code.get("references", {}),
+            "inputDocuments": {ref: d["id"] for ref, d in documents.items()},
             "retest": discovery.retest_context(record, trial),
             "archived": bool(trial and trial != runs.trial_now(s)),
             "targets": targets, "population": instances.summary(index, limit=100) if index else None}

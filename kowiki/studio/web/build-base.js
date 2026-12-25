@@ -147,7 +147,10 @@ export async function current() {
   }
   B.change = null;
 }
-export async function refresh(step = B.step) {
+// Overview and the library share the workbench's read scope, but each keeps
+// its own destination when a colleague publishes a newer draft revision.
+const currentView = () => B.overview ? 'overview' : B.library ? 'knowledge' : B.step;
+export async function refresh(step = currentView()) {
   close();
   await current();
   await B.go(step);
@@ -158,7 +161,7 @@ export async function update(op, data = {}, after) {
   close();
   if (after) await after(reply);
   else if (op === 'confirm' && B.s.runtime && B.step !== 5) await B.go(3);
-  else await B.go(B.step, true);
+  else await B.go(currentView(), true);
   toast(reply.message + (reply.updated ? ' · 已合并其他人的不同条目' : ''));
   return reply;
 }
@@ -263,7 +266,7 @@ handlers({
     if (B.localDraft?.form === 'edit') {
       B.tab = 'changes';
       await B.go(2);
-    } else await B.go(B.step);
+    } else await B.go(currentView());
   },
   draft: () =>
     modal(

@@ -1,5 +1,5 @@
 // A read-only view shared by the authoring desk and project report.
-import { esc as e, cut, display, opts, ic } from './ui.js';
+import { esc as e, cut, display, opts, ic, sourceBadge } from './ui.js';
 
 const states = {missing:'未执行', pending:'待核', proposed:'条件结论', outside:'不适用'};
 const verdicts = {same:'未见差异', different:'发现差异', review:'需复核', missing:'缺对应页',
@@ -31,7 +31,7 @@ export function findings(p) {
 
 const source = (v,sourceButton) => {
   const location = [v.name, v.location, v.columns?.length ? '列 '+v.columns.join('、') : ''].filter(Boolean).join(' · ');
-  return `<div class="xr-source">${sourceButton?.(v,location) || e(location)}
+  return `<div class="xr-source">${v.ref ? sourceBadge(v.sourceTag) : ''}${sourceButton?.(v,location) || e(location)}
     ${v.quote ? `<p>${e(v.quote)}</p>` : ''}</div>`;
 };
 
@@ -40,7 +40,7 @@ function evidenceInput(x, hooks) {
   const columns=s?.columns || [];
   const origin=x.sources?.filter(Boolean).join('、');
   return `<div class="xr-input"><b>${e(x.label)}</b>　${value(x.value)}${x.pending?' · 待核':''}
-    <small>${e([inputs[x.kind]||'引用记录',origin].filter(Boolean).join(' · '))}</small>
+    <small>${(x.sourceTags || []).map(sourceBadge).join('')}${e([inputs[x.kind]||'引用记录',origin].filter(Boolean).join(' · '))}</small>
     ${x.decision&&hooks.decision?`<button type="button" class="xr-link" data-upstream="${e(x.decision)}" data-record="${e(x.key)}">查看上游判断</button>`:''}
     ${s?`<details><summary>${s.partial?'查看摘录（非全量）':'查看取值'}</summary>
       <div class="xr-over"><table class="xr-sample"><thead><tr>${columns.map(c=>`<th>${e(c)}</th>`).join('')}</tr></thead>
@@ -77,7 +77,8 @@ function detail(d,hooks) {
     <details class="xr-definitions"><summary>定义与学习依据 · ${d.reads.length} 个输入属性 · ${d.basis.length} 条逻辑来源</summary>
       <div class="xr-triplet"><div><h4>声明读取</h4>${d.reads.map(r=>`<details><summary>${e(r.name)}</summary>
         ${r.sources.map(v=>source(v,hooks.source)).join('')||note('无已关联的来源')}</details>`).join('')}</div>
-        <div><h4>判断意图</h4><p>${e(d.goal)}</p>${d.basis.map(v=>source(v,hooks.source)).join('')}</div>
+        <div><h4>判断意图</h4><p>${e(d.goal)}</p>${d.basis.map(v=>source(v,hooks.source)).join('')}
+          ${d.actionSources?.length ? '<h4>动作修订依据</h4>' + d.actionSources.map(v=>source(v,hooks.source)).join('') : ''}</div>
         <div><h4>声明的结果</h4>${d.elements.map(q=>`<p><b>${e(q.name)}</b><br>${e(q.fields.map(k=>d.results[k]||k).join('、')||'未绑定结果字段')}</p>`).join('')}</div>
       </div></details></div>`;
 }
@@ -85,6 +86,9 @@ function detail(d,hooks) {
 function decisionRow(d, i, hooks, open) {
   const row=d.cases[0];
   const inputs=[...new Set(d.cases.flatMap(x=>x.evidence.map(v=>v.name)).filter(Boolean))];
+  const badges = list => [...new Set(list.filter(v=>v.ref).map(v=>v.sourceTag))].map(sourceBadge).join('');
+  const origin = badges(d.cases.flatMap(x=>x.evidence));
+  const basis = badges([...d.basis, ...(d.actionSources || [])]);
   const line=(a,b='')=>`<span class="xr-clamp" title="${e(a)}">${e(a||'—')}</span>${b?`<small>${e(b)}</small>`:''}`;
   const pages=d.pages.length?('P'+d.pages.slice(0,4).join('、P')+(d.pages.length>4?' 等':'')):d.indirect.length?'仅下游引用':'无直接引用';
   return `<tr class="xr-row" data-key="${e(d.key)}" aria-expanded="${open}">
@@ -92,8 +96,8 @@ function decisionRow(d, i, hooks, open) {
       <small>${e(cut(d.elements.map(x=>x.name).join(' · '),45))}</small></td>
     <td>${chip(d.status)}${d.cases.length>1?`<small>${d.cases.length} 条判断</small>`:''}
       ${d.cases.length&&Object.keys(d.results).length?`<small>已填 ${d.reported?.length||0} / ${Object.keys(d.results).length} 字段</small>`:''}</td>
-    <td>${line(inputs.join('、'),row?row.inputs.length+' 项直接输入':'')}</td>
-    <td>${line(row?.logic,d.cases.length>1?'展示一条判断，展开可切换范围':'')}</td><td>${line(row?.outcome,row?pages:'')}</td></tr>
+    <td>${origin}${line(inputs.join('、'),row?row.inputs.length+' 项直接输入':'')}</td>
+    <td>${basis ? '<small>定义依据　' + basis + '</small>' : ''}${line(row?.logic,d.cases.length>1?'展示一条判断，展开可切换范围':'')}</td><td>${line(row?.outcome,row?pages:'')}</td></tr>
     ${open?`<tr class="xr-expand"><td colspan="5">${detail(d,hooks)}</td></tr>`:''}`;
 }
 
@@ -104,7 +108,7 @@ function elementRows(data, filter, term, selected, hooks) {
     .filter(q=>[q.group,q.name,...q.decisions.map(k=>data.decisions.find(d=>d.key===k)?.label)].join(' ').toLowerCase().includes(term));
   return `<table class="xr-elements"><thead><tr><th>要素分组</th><th>要素</th><th>直接回答的决策</th><th>本次结果</th></tr></thead><tbody>${rows.map(q=>{
     const decisions=data.decisions.filter(d=>q.decisions.includes(d.key));
-    return `<tr><td>${e(q.group)}</td><td><b>${e(q.name)}</b>${q.sources?.map(x=>`<small>${hooks.source?.(x,x.location)||e(x.location)}</small>`).join('')}</td>
+    return `<tr><td>${e(q.group)}</td><td><b>${e(q.name)}</b>${q.sources?.map(x=>`<small>${sourceBadge(x.sourceTag)}${hooks.source?.(x,x.location)||e(x.location)}</small>`).join('')}</td>
       <td>${decisions.map(d=>`<button class="xr-link" data-jump="${e(d.key)}">${e(d.label)} ${ic('arrow',13)}</button>`).join('')||marker('pending','未关联决策')}</td>
       <td>${decisions.map(d=>{
         const item=q.answers?.find(x=>x.decision===d.key);

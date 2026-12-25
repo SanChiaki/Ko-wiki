@@ -7,6 +7,7 @@ from functools import lru_cache
 
 from ..agent import definition, instances
 from ..agent.evidence import Inputs
+from ..agent.provenance import tag
 from ..ontology import require
 from ..registry import write_once
 from ..sources import fingerprint
@@ -43,7 +44,11 @@ def recover(store, pid, graph, materials, plan):
                 raise
     ref = json.loads(receipt.read_bytes())
     require(ref["basis"] == basis and len(ref["blob"]) == 64 and ref["blob"].isalnum(), "实例索引版本不符")
-    return _load(store.folder(pid) / "assets" / ref["blob"], ref["digest"])
+    index = _load(store.folder(pid) / "assets" / ref["blob"], ref["digest"])
+    # Keep the shared index immutable. File handles are allocated in attachment order.
+    tags = {f"in{i}@1": tag(d) for i, d in enumerate(materials, 1)}
+    return {**index, "tables": {k: {**v, "sourceTag": tags.get(v["ref"], "")}
+                                for k, v in index["tables"].items()}}
 
 
 def selection(index, params, facts=None):

@@ -2,6 +2,7 @@
 import { ic, esc, modal } from './ui.js';
 
 const views = [
+  ['overview', '概览', 'overview'],
   ['work', '工作台', 'layout'], ['graph', '本体', 'graph'],
   ['knowledge', '知识', 'book'], ['report', '评测', 'score'],
 ];

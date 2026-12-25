@@ -8,6 +8,7 @@ from copy import deepcopy
 
 from ..adaptive import assistant
 from ..agent.artifacts import design
+from ..agent.provenance import tag
 from ..ontology import require
 from ..quality import assessment, composition, rubric
 from ..quality.policy import review_percent
@@ -85,6 +86,7 @@ def state(store, s, actor):
         public.update(agent_host.status(s))
         public["execution"] = element_review.report(
             {**graph, "decisions": agent["decisions"]}, model.resolve(s),
+            input_tags={ref: tag(doc) for ref, doc in s["docs"].items()},
             run=s["agentRun"]["id"], scope=s["agentRun"].get("scope", ""),
         )
         from . import conversation
@@ -149,7 +151,7 @@ def state(store, s, actor):
             doc_allowed(s, actor, ref)
         except Forbidden:
             continue
-        public["docs"][ref] = doc
+        public["docs"][ref] = {**doc, "sourceTag": tag(doc)}
     public["issues"] = s.get("issues", []) if admin else []
     public["conversations"] = [interviews.view(row) for row in s["conversations"]] if admin else []
     public["interviewGuide"] = interviews.GUIDE

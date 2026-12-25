@@ -6,6 +6,8 @@ import {
   ico,
   ic,
   pill,
+  sourceBadge,
+  inputTag,
   badge,
   empty,
   display,
@@ -57,7 +59,7 @@ export function evidenceLink(e) {
         .indexOf(e)
     : -1;
   const content = `<span class="doc-icon ${has ? U.s.docs[e.ref].ext.slice(1) : ''}">${ic(e.type === 'manual' ? 'edit' : e.type === 'method' ? 'book' : 'file', 17)}</span>
- <div><b>${esc(e.name || sourceName(e.ref) || e.by || '人工输入')}</b>
+ <div>${sourceBadge(inputTag(e.ref))}<b>${esc(e.name || sourceName(e.ref) || e.by || '人工输入')}</b>
  <small>${esc([location, e.header, e.reason].filter(Boolean).join(' · '))}</small>
  ${value != null ? `<span class="ev-value">${esc(cut(display(value), 320))}</span>` : ''}
  ${e.rows ? `<span class="ev-value">选中 ${e.rows.length} 行${e.column ? ' · 列 ' + esc(e.column) : ''} · 缺失 ${e.missing?.length || 0}${traceIndex >= 0 ? ' · 查看命中行' : ''}</span>` : ''}</div>${has ? ic('next', 15) : ''}`;

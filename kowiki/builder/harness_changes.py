@@ -111,6 +111,8 @@ def merge(store, s, thread, body, actor):
             params["properties"] = row["shape"]["results"]
         if old and old["kind"] in ("decision", "action"):
             params["editAs"] = "wording"
+        if thread.get("learning"):
+            params["why"] = "专家确认新增知识的适用范围和引用依据"
         if thread.get("dora"):
             # The model's rationale can quote a private message. Only the
             # reviewed note and selected wording are shared with the team.
@@ -120,7 +122,9 @@ def merge(store, s, thread, body, actor):
             params["target"] = old.get("target", "")
         workflow._propose(s, params, actor)
         change = next(reversed(s["changes"].values()))
-        if thread.get("sourceVersion"):
+        if thread.get("learning"):
+            change["learning"] = {**thread["learning"], "suggestion": row["id"]}
+        elif thread.get("sourceVersion"):
             change["conversation"] = {
                 "source": "shared",
                 "id": row["id"],
@@ -153,7 +157,10 @@ def merge(store, s, thread, body, actor):
             _connect_decision(s, actor, row["shape"], change)
         results.append({**row, "target": change["item"], "applied": text, "change": change["id"]})
     # Confirm the published execution path can consume these cards, not just the web preview.
-    agent_host._package_for(store, runs.snapshot(s))
+    if s.get("runtime") or not thread.get("learning"):
+        agent_host._package_for(store, runs.snapshot(s))
+    else:
+        definitions.assemble(store, s, s["id"], s["name"])
     thread.update(merged=results, mergedAt=s["rev"] + 1, suggestions=[])
     for key in ("ack", "proof", "witness"):
         s.pop(key, None)
@@ -180,7 +187,7 @@ def preserve(s, prepared, actor):
         return
     history = {}
     for change in s["changes"].values():
-        if (change.get("conversation") or change.get("wordingOnly")) and change.get("status") == "merge":
+        if (change.get("conversation") or change.get("learning") or change.get("wordingOnly")) and change.get("status") == "merge":
             history.setdefault(change["item"], []).append(change)
     after = prepared["items"]
     for key, chain in history.items():

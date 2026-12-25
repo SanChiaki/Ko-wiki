@@ -421,7 +421,7 @@ async function openTrace(token) {
 function locate(arg) {
   const [ref, where] = JSON.parse(arg);
   const d = U.s.docs[ref];
-  if (d && space().docs[d.id]) return source(d.id, 0, String(where || '').slice(0, 120));
+  if (d && space().docs[d.id]) return source(d.id, 0, '', where || '');
   toast('原文件已撤下，仅保留当时的取值依据。');
 }
 
@@ -567,7 +567,7 @@ export async function mountGraph(toolbar) {
   U.graphHost = {
     user: mine(),
     citation(ref, where, location) {
-      const doc = space().docs[space().growth?.references?.[ref]];
+      const doc = space().docs[ref] || space().docs[U.s.documents?.[ref]];
       return doc ? link('map-source', doc.name + ' · ' + where, JSON.stringify([doc.id, where, location]), 'file') : '';
     },
     logicTools(id) {

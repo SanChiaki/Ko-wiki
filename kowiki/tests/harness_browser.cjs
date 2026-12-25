@@ -224,11 +224,13 @@ async function main() {
   await p.locator('.h-artwork').waitFor();
   await releaseView('report');
   await p.locator('.h-evidence').waitFor();
+  assert.ok((await p.locator('.h-evidence .source-badge').allTextContents()).includes('一线输入'));
   await releaseView('graph');
   await p.locator('#builder-graph [data-act=gMode][data-arg=project]').first().click();
   await p.locator('#builder-graph').filter({hasText:'实际依赖'}).waitFor();
   await p.locator('#builder-graph [data-act=atTask]:visible').first().click();
   await p.locator('#builder-graph').filter({hasText:'核对实物，日期待补'}).waitFor();
+  assert.ok((await p.locator('#builder-graph .lp-sources .source-badge').allTextContents()).includes('一线输入'));
   await shot('release-instance');
   await releaseView('work');
   await p.locator('.h-artwork').waitFor();

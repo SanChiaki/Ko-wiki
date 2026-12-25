@@ -1,3 +1,22 @@
+.source-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  white-space: nowrap;
+  vertical-align: middle;
+  font-size: 11px;
+  line-height: 1.6;
+  font-weight: 590;
+  letter-spacing: .015em;
+  padding: 1px 6px;
+  margin: 2px 5px 2px 0;
+  border-radius: 5px;
+  background: #fff5df;
+  color: #885009;
+}
+.source-badge[data-tag="产品文档"] { color: #2352ae; background: #eaf1ff; }
+.source-badge[data-tag="历史方案"] { color: #6542aa; background: #f1edff; }
+.source-badge[data-tag="一线输入"] { color: #086b63; background: #ddf6f0; }
 .xr, .xr-verdict, .xr-archive {
   --xr-ink:#162740; --xr-blue:#2457d6; --xr-border:#dfe6f0; --xr-muted:#586c86;
   --xr-pale:#f4f7fb; color:var(--xr-ink); line-height:1.6;

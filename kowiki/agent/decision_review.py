@@ -102,5 +102,6 @@ def detail(key, row, subjects, functions, origins, edits):
                      for i, e in enumerate(note.get("elements", []))],
         "inputs": [input_item(p) for p in inputs],
         "logic": rules,
+        **({"actionSources": proof["actions"]} if proof.get("actions") else {}),
         "outputs": outputs,
     }
