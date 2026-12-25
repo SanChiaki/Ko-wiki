@@ -10,7 +10,7 @@ from pathlib import Path
 from ...ontology import require
 from ...registry import write_once
 from .. import briefing, definition, projection, separation
-from . import interview, pipeline
+from . import intake, interview, pipeline
 from .session import Session, start
 
 
@@ -41,6 +41,43 @@ def candidate(session, *, name, agent_id, version, preview=False):
     )
 
 
+def summary(session, result):
+    """Small enough for a Harness tool turn. The full report and evidence stay in the study."""
+    files = session.manifest["files"]
+    compact = {
+        "goal": session.goal,
+        "registered": {
+            role: sum(f["role"] == role for f in files) for role in ("input", "history", "reference")
+        },
+        "held": len(session.manifest["hold"]),
+        **{
+            k: result[k]
+            for k in ("status", "activity", "done", "next", "version", "counts", "waiting", "interview")
+            if k in result
+        },
+    }
+    if result.get("status") == "registered":
+        compact["consent"] = (
+            "仅完成本地登记。若用户尚未明确同意把本批文字和图片发给 dsh，请停在这里询问。"
+            "仅提供学习请求或文件路径不代表同意发送。"
+        )
+    if "coverage" in result:
+        coverage = result["coverage"]
+        rows = coverage["files"]
+        compact["coverage"] = {
+            **{k: coverage[k] for k in ("version", "mode", "workers")},
+            "files": len(rows),
+            "withContent": sum(bool(r["blocks"]) for r in rows),
+            **{k: sum(r.get(k, 0) for r in rows) for k in ("locations", "characters", "blocks", "cautions")},
+        }
+    if "vision" in result:
+        # "pending" in the full report includes both unread AND read-but-uncertain images.
+        compact["vision"] = {
+            k: result["vision"][k] for k in ("model", "read", "zoomed", "unread", "uncertain")
+        }
+    return compact
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="python -m kowiki.agent.authoring",
@@ -50,13 +87,14 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     init = sub.add_parser("init", help="登记一组历史项目和可选通用资料")
     init.add_argument("--goal", required=True)
+    init.add_argument("--folder", type=Path, help="递归登记同一项目的历史输入、历史交付和可选通用参考目录")
     init.add_argument("--elements", action="append", type=Path, default=[], help="专家要素表，仅用于引导学习范围")
     for role in ("input", "history", "reference"):
         init.add_argument(
             "--" + role,
             action="append",
             type=Path,
-            required=role != "reference",
+            help="指定文件或按用途分开的目录，可重复",
             default=[],
         )
     init.add_argument("--hold", action="append", default=[], help="隔离原件位置及所含图像，如 out1@1/slide:2")
@@ -69,7 +107,7 @@ def main():
     learn.add_argument("--allow-images", action="store_true",
                        help="首次学习时，另行授权 dsh Flash 按需读取获准资料中的图片和局部放大图")
     learn.add_argument("--once", action="store_true")
-    sub.add_parser("status")
+    status = sub.add_parser("status")
     notes = sub.add_parser("notes", help="查看指定资料在汇总前的分块笔记和原始位置")
     notes.add_argument("--ref", required=True)
     notes.add_argument("--start", type=int, default=0)
@@ -78,6 +116,8 @@ def main():
     reply.add_argument("--field", choices=[interview.NOTE, *interview.DIMENSIONS], default=interview.NOTE)
     reply.add_argument("--by", required=True)
     reply.add_argument("--simulated", action="store_true")
+    for command in (init, learn, status, reply):
+        command.add_argument("--summary", action="store_true", help="只返回登记数量、通读及读图统计、阶段和待访谈问题")
     export = sub.add_parser("export", help="只可导出试做候选，无发布权限")
     export.add_argument("--id", required=True)
     export.add_argument("--name", required=True)
@@ -86,17 +126,21 @@ def main():
     export.add_argument("--preview", action="store_true", help="允许试评已对照、尚未完成访谈的草稿")
     a = parser.parse_args()
     if a.action == "init":
+        group = intake.resolve(
+            a.dir, a.folder, inputs=a.input, history=a.history, references=a.reference, elements=a.elements
+        )
         start(
             a.dir,
             a.goal,
-            a.input,
-            a.history,
-            references=a.reference,
+            group["input"],
+            group["history"],
+            references=group["reference"],
             hold=a.hold,
-            elements=a.elements,
+            elements=group["elements"],
             contract={"deliver": a.goal, "criteria": a.criteria, "formats": a.format},
         )
-        return {"status": "registered"}
+        if not a.summary:
+            return {"status": "registered"}
     session = Session(a.dir)
     if a.action == "notes":
         from . import reading
@@ -122,12 +166,14 @@ def main():
             by=a.by,
         )
     if a.action == "learn":
-        return pipeline.advance(session, once=a.once, allow_images=a.allow_images)
-    if not (session.path / "progress.json").is_file():
-        if (session.path / "reading-progress.json").is_file():
-            return {"status":"incomplete", "activity":session.get("reading-progress")}
-        return {"status": "registered"}
-    return pipeline.describe(session, session.get("progress")["done"])
+        result = pipeline.advance(session, once=a.once, allow_images=a.allow_images)
+    elif (session.path / "progress.json").is_file():
+        result = pipeline.describe(session, session.get("progress")["done"])
+    elif (session.path / "reading-progress.json").is_file():
+        result = {"status": "incomplete", "activity": session.get("reading-progress")}
+    else:
+        result = {"status": "registered"}
+    return summary(session, result) if a.summary else result
 
 
 if __name__ == "__main__":

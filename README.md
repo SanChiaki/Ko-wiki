@@ -8,6 +8,8 @@
 
 ## 从零构建 Agent
 
+直接用 DeepSeek Harness 时，请以本仓库为工作目录，在会话中输入 `/kowiki-learn 学习「资料」目录，目标是核实每笔借还和待核事项`。用 [kowiki-learn](kowiki/skills/kowiki-learn/SKILL.md) 登记资料，授权后由 dsh Flash 做图文通读、分块并发和访谈准备。见[文件夹约定与续学](docs/full-study.md)。
+
 [在统一工作台核对 Agent 的调查与修改建议](docs/discovery.md)。从 Agent 中心进入草稿、已发布版本或项目。打开「调查发现」可查看模型自己选取的证据，补充复核意见或进入 DORA 访谈。确认修改后，可沿用原输入和原要求复验。
 
 [在 Studio 与独立宿主运行同一版 Agent](docs/portable-agent.md)。新建的「从零学习」任务默认使用独立运行时。开发者在网页上核对本体、访谈与验收，也可导出版本固定的运行包。使用者通过工作台对话、预览、编辑、回查依据并反馈，也可由其他宿主通过 Python 或 JSONL 调用。
@@ -68,7 +70,7 @@ python3 -m examples.ontology_view --out ./ontology-view.html
 
 用自己的候选或项目锁生成页面，见[本体浏览器指南](docs/ontology-view.md)。默认只导出定义和可复用知识。含项目记录的文件须按项目资料保管。
 
-## 用自己的材料
+## 手工编写候选
 
 ```sh
 P="$(mktemp -d)"

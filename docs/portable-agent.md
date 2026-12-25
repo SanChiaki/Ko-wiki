@@ -136,6 +136,8 @@ def deliver(call_model, approved_digest, inputs, scope):
 
 ## 从源码独立学习与访谈
 
+DeepSeek Harness 用户可直接在源码仓调用 [`/kowiki-learn`](full-study.md)，授权后默认并发通读图文，按原目录续学。
+
 使用完整源码和仓库依赖。运行包用于消费既有定义，学习命令另在源码里提供。以下 CLI 登记单个历史项目，可重复传入输入、历史交付件和通用参考。多项目分组及团队审核使用开发工作台。
 
 ```sh

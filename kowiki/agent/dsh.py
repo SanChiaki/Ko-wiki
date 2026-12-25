@@ -120,6 +120,20 @@ def _env(folder):
     }
 
 
+def _nested_profile(env, settings):
+    """Keep each nested Harness turn's mutable profile, sessions and attachments in its sandbox."""
+    if not os.environ.get("DSH_SESSION_ID"):
+        return []
+    # The workspace sandbox cannot write the calling user's profile or chmod its attachment root.
+    # Let dsh's own credentials plugin use the signed-in account. Never read or copy the key file.
+    home = env.get("DSH_HOME") or str(Path.home() / ".dsh")
+    require(Path(home).is_absolute(), "dsh 配置目录须为绝对路径")
+    env["DSH_HOME"] = str(settings / "harness")
+    overlay = settings / "account.yml"
+    overlay.write_text(json.dumps([{"id": "credentials", "config": {"dshHome": home}}]), encoding="utf-8")
+    return ["--patch", str(overlay)]
+
+
 def _check(config, *, effort=None):
     # dsh config includes JS tags. Do not evaluate it, or persist any of its values.
     blocks = dict(re.findall(r"(?ms)^- id: (\S+)\s*\n(.*?)(?=^- id: |\Z)", config))
@@ -238,7 +252,7 @@ def run(prompt: str, *, timeout=180, images=()):
             plugin.write_bytes(IMAGE_PLUGIN.read_bytes())
             patch += _image_patch(plugin.as_uri())
         config_path.write_bytes(patch)
-        base = [exe, "headless", "--patch", str(config_path)]
+        base = [exe, "headless", *_nested_profile(env, Path(settings).resolve()), "--patch", str(config_path)]
         try:
             config = subprocess.run(
                 [*base, "--dump-config"],

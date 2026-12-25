@@ -41,6 +41,16 @@ assert data.manifest["preset"] == 0
 assert [f["role"] for f in data.manifest["files"]] == ["input", "history", "reference"]
 assert data.manifest["elementRefs"] == ["ref1@1"]
 assert set(data.references) == {"ref1@1"} and all(key.startswith("out1@1/") for key in data.examples)
+for name, role in [("sample.csv", "历史输入"), ("prior.txt", "历史交付"), ("focus.txt", "通用参考")]:
+    group = Path("materials", role, "子目录")
+    group.mkdir(parents=True)
+    Path(name).rename(group / name)
+sys.argv = ["agent.authoring", "--dir", "from-folder", "init", "--goal", "核对归还",
+            "--folder", "materials", "--summary"]
+receipt = main()
+assert receipt["registered"] == {"input": 1, "history": 1, "reference": 1}
+sys.argv = ["agent.authoring", "--dir", "from-folder", "status", "--summary"]
+assert main() == receipt and not Path("from-folder", "calls").exists()
 print("独立登记完成")
 """
 HEADLESS = """

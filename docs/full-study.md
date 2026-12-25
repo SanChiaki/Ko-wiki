@@ -1,5 +1,17 @@
 # 用 dsh 学习几百份混合资料
 
+## 在 DeepSeek Harness 里使用
+
+在有终端权限的会话中打开含 `.agents/skills/kowiki-learn/SKILL.md` 和 `kowiki/` 的源码仓根目录。dsh 按最近的 Git 仓库查找技能，打开外层工作区时不会递归加载子仓库的技能。使用已登录的 dsh 及安装了仓库依赖的 Python。无需启动 Studio。
+
+> /kowiki-learn 学习「资料」文件夹。目标是逐笔核对租借与归还记录，输出缺口和待核事项。我同意把这批合成资料的文字和图片发送给 dsh。
+
+同一历史项目的原始输入放 `资料/历史输入/`，对应成品放 `资料/历史交付/`，手册、规范等放可选的 `资料/通用参考/`。各目录可有子目录。单独保管验收对照。角色明确时也可直接点名输入、交付和参考路径。只有参考资料时要先补足配对。
+
+技能先登记并核对数量。尚未明确授权的批次应停在登记阶段，确认图文发送范围后继续。已授权则按默认图文流程运行，获准的非空内容全量送读，并发上限默认 4。首次只授权文字就不发送图像。模型调用会消耗额度。外层会话可读技能和执行命令，内层学习请求关闭 shell、文件和技能工具，用独立临时目录保存 dsh 运行状态，登录仍由 dsh 自己管理。
+
+学习目录默认放 `.kowiki-study/项目名`，已加入本仓的 Git 忽略列表。可以指定其他受控位置。用 `/kowiki-learn 只查看 .kowiki-study/项目名 的进度` 检查覆盖、图像疑点和访谈待办。恢复同一批次时指明原学习目录。目录不会自动同步改动过的原件。答复由人提供并记录来源，技能不代答、审批或发布。
+
 ## 在工作台使用
 
 1. 在开发工作台的「从零学习」草稿中写明交付目标。多选资料，按项目配对历史输入和交付件。把手册、规范和要素清单单独登记，核对范围与版次。独立验收材料留给评测器。
@@ -11,21 +23,21 @@
 
 ## 独立运行
 
-使用已安装 `kowiki/requirements.txt` 的源码环境和获准的 dsh Flash。独立命令登记一个历史项目，工作台可登记多个。例子中的目录应为空或尚未创建。
+使用已安装 `kowiki/requirements.txt` 的源码环境和获准的 dsh Flash。独立命令登记一个历史项目，工作台可登记多个。初始化时学习目录应为空或尚未创建，且放在资料目录之外。
 
 ```sh
 export KOWIKI_MODEL_PROVIDER=dsh
 export KOWIKI_STUDY_WORKERS=4
-python3 -m kowiki.agent.authoring --dir ./study init \
-  --goal '复核每项观测、适用条件、例外与待核事项' \
-  --input observations.csv --history report.pptx \
-  --reference manual.pdf --reference drawing.png
-python3 -m kowiki.agent.authoring --dir ./study learn --allow-dsh --allow-images
-python3 -m kowiki.agent.authoring --dir ./study status
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo init \
+  --goal '复核每项观测、适用条件、例外与待核事项' --folder ./资料 --summary
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo learn --allow-dsh --allow-images --summary
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo status --summary
 ```
 
+- `--folder` 按上述用途递归收集文件，遇到链接、隐藏项、临时稿、未归类内容或不支持的格式时停止并报出位置。系统元数据 `.DS_Store`、`Thumbs.db` 和 `desktop.ini` 除外。自定义结构可把 `--folder ./资料` 换为 `--input observations.csv --history report.pptx --reference ./手册 --reference drawing.png`，每个参数接受文件或目录。
+- `--summary` 返回登记数量、实际有内容的文件数、字符和分块数、并发上限、读图统计与待访谈项。它只缩短终端回显，不缩减学习范围。去掉该参数可看单份资料和图像的详细记录。
 - 多份同类资料重复传相应参数。`--elements` 登记专家要素表。`--hold out1@1/slide:2` 隔离第一份历史交付的第二页及其内嵌图片。隔离 Excel 单元格时，所在表上的嵌图也不送读。隔离位置只支持历史交付和参考资料。
-- 分块学习后可运行 `python3 -m kowiki.agent.authoring --dir ./study notes --ref ref1@1` 查看指定资料的原始笔记。`ref1@1` 指第一份参考资料。例外、分歧和待核项优先展示，若返回 `next` 则传 `--start` 加对应数字继续。小批一次完整读取时没有单独的分块笔记。
+- 分块学习后可运行 `python3 -m kowiki.agent.authoring --dir .kowiki-study/demo notes --ref ref1@1` 查看指定资料的原始笔记。`ref1@1` 指第一份参考资料。例外、分歧和待核项优先展示，若返回 `next` 则传 `--start` 加对应数字继续。小批一次完整读取时没有单独的分块笔记。
 - `--once` 每次推进一个阶段。`status` 可看进度和待访谈问题。按[独立学习与访谈](portable-agent.md#从源码独立学习与访谈)登记真实答复后继续。旧入口 `python3 -m kowiki.adaptive` 也接受 `learn --allow-dsh --allow-images`。
 - 入口只向 dsh 发起学习推理，读图还需要随代码提供的图片附件组件。Studio 需为当前团队设置 `KOWIKI_BUILDER_MODEL_TEAMS`。无法调用时会提示失败，不切换到本机模型。文件解析、图像裁剪、证据校验及保存由宿主完成。
 - `KOWIKI_STUDY_WORKERS` 接受 1 到 8，默认 4。设为 1 可串行运行。上限在同一个宿主进程内共享，多个服务进程或独立命令需分别规划额度。
