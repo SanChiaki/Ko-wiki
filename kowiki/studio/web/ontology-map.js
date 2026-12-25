@@ -22,7 +22,7 @@ const relation = {
   read: '读取',
   effect: '影响',
   scope: '适用范围',
-  returns: '函数返回',
+  returns: '规则输出',
   write: '动作写入',
 };
 const colors = {
@@ -111,11 +111,11 @@ export function ontologyMap(a, searchBox, tools, directory) {
    ${quick ? `<button data-act="dnToggle" class="lp-band-label" title="查找对象、属性或决策">本体目录</button>${decisions(tasks, a)}` : directory.toggle}
    ${!quick && task && !directory.panel ? `<span class="dn-context" title="${esc(task.name)}">${ic('target', 15)}${esc(task.name)}</span>` : ''}
    <div class="push"></div>${layerButton()}
-   ${running() ? '' : `<button class="ob-option" data-act="atLabels" aria-pressed="${!a.noLabels}">${ic('link', 15)}链接名称</button>`}
+   ${running() ? '' : `<button class="ob-option" data-act="atLabels" aria-pressed="${!a.noLabels}">${ic('link', 15)}关系名称</button>`}
    ${tools}
   </div>
   <div class="lp-network">
-   <svg class="at-svg" id="lp-svg" role="group" aria-label="${running() ? '项目取值与引用' : '对象及其链接'}"></svg>
+   <svg class="at-svg" id="lp-svg" role="group" aria-label="${running() ? '项目取值与引用' : '对象及其关系'}"></svg>
   </div>
  </div>`;
 }
@@ -255,7 +255,7 @@ function renderNetwork(a, svg) {
       const offset = (i - (pairs.length - 1) / 2) * Math.min(38, 104 / pairs.length);
       const route = cardPath(p, q, offset, model);
       const txt = label(l.from) + ' → ' + linkName(l) + ' → ' + label(l.to);
-      lines.push(`<g data-act="atLink" data-arg="${esc(key)}" data-type="links" data-id="${esc(key)}" role="button" tabindex="0" class="at-connector at-node" aria-label="${esc('链接 · ' + txt)}" aria-pressed="${key === a.link}">
+      lines.push(`<g data-act="atLink" data-arg="${esc(key)}" data-type="links" data-id="${esc(key)}" role="button" tabindex="0" class="at-connector at-node" aria-label="${esc('关系 · ' + txt)}" aria-pressed="${key === a.link}">
        <title>${esc(txt)}</title><path d="${route}" class="at-hit"/><path class="at-line" d="${route}" marker-end="url(#lp-link)"/></g>`);
     }
   }
@@ -301,7 +301,7 @@ function attributeHint(item) {
 }
 
 function taskHint(task) {
-  if (!task) return projection().tasks.size ? '点对象看链接 · 点决策追踪路径' : '点对象查看属性和链接';
+  if (!task) return projection().tasks.size ? '点对象看关系 · 点决策追踪路径' : '点对象查看属性和关系';
   if (!running())
     return task.name + ' · ' + task.reads.length + ' 项输入 · ' + task.actions.length + ' 个动作';
   const reads = task.reads.filter((key) => task.run.index.arcs.has(key + '→' + task.id));
@@ -358,7 +358,7 @@ function highlight(board, a, type, key) {
           label(graphData().links[key].to),
         ].join(' → ')
       : type === 'objects'
-        ? label(key) + ' · ' + focus.links.length + ' 条链接'
+        ? label(key) + ' · ' + focus.links.length + ' 条关系'
         : item
           ? attributeHint(item)
           : taskHint(selected);

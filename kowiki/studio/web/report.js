@@ -566,7 +566,7 @@ function basis() {
  ${Object.entries({ ...a.sources, output: a.fileDigest, ontology: a.ontologyDigest, basis: a.basis })
    .map(
      ([k, v]) =>
-       `<div><b>${words[k] || { output: '受测 PPTX', ontology: '本体和函数', basis: '评测口径' }[k]}</b><div class="mono">${esc(v)}</div></div>`
+       `<div><b>${words[k] || { output: '受测 PPTX', ontology: '本体和规则', basis: '评测口径' }[k]}</b><div class="mono">${esc(v)}</div></div>`
    )
    .join('')}
  <details><summary>本次项目选版</summary><pre class="prose">${esc(JSON.stringify(a.selection, null, 2))}</pre></details>

@@ -602,7 +602,7 @@ def run_probes(s, cases, *, replays=None, probe_schema=2):
                     and l.get("role") == r["role"]
                     for l in cat.links
                 )
-                actual = want if passed else "没有匹配方向和角色的链接或依赖"
+                actual = want if passed else "没有匹配方向和角色的关系或依赖"
                 covered = passed
             elif t == "field":
                 value = cat.fields.get(obj, {}).get(r["field"])
@@ -769,7 +769,7 @@ def diagnostics(s, *, probe_schema=2):
         match = cat.context(obj_id)
         if not match["links"]:
             out.append(
-                {"key": obj_id, "detail": "对象没有链接，请核对独立存在的必要性。"}
+                {"key": obj_id, "detail": "对象没有关系，请核对独立存在的必要性。"}
             )
         if obj.get("role") == "decision":
             for role, label in [("input", "输入"), ("output", "影响对象")]:
@@ -787,7 +787,7 @@ def diagnostics(s, *, probe_schema=2):
                 out.append(
                     {
                         "key": obj_id,
-                        "detail": "未关联函数定义，请确认是否需要补充取舍依据。",
+                        "detail": "未关联规则定义，请确认是否需要补充取舍依据。",
                     }
                 )
     for section in ("functions", "actions"):

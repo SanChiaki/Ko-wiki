@@ -65,7 +65,7 @@ def check_prerequisites(decisions):
         raise ValueError(
             "前置判断形成循环，无法依次给出结论。"
             + " → ".join(labels)
-            + "。请核对先后顺序。仅供参考的条件可改为背景条件，联动复核写入函数说明。"
+            + "。请核对先后顺序。仅供参考的条件可改为背景条件，联动复核写入规则说明。"
         ) from None
 
 

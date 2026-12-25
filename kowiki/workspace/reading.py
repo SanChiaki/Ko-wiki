@@ -36,7 +36,7 @@ BASIS = {
     "mapping": "映射计算",
     "hypothesis": "待验证假设",
     "open": "未决问题",
-    "function": "函数定义",
+    "function": "规则定义",
     "interview": "访谈记录",
     "pending": "待核",
     "proposal": "方案建议",
@@ -160,7 +160,7 @@ def knowledge(s, visible):
     docs = visible["docs"]
     entries = lib["entries"]
     index = lib["index"]
-    labels = {"interviews": "专家访谈", "functions": "已选函数定义", "orphan": "尚未关联原件"}
+    labels = {"interviews": "专家访谈", "functions": "已选规则定义", "orphan": "尚未关联原件"}
     sources = {k: list(v) for k, v in index.items()}
     seen = {k for ids in index.values() for k in ids}
     if any(k not in seen for k in entries):

@@ -47,7 +47,7 @@ def changes(old, new):
             for i, x in enumerate(m.get(key, []))
         }
 
-    for key, label in (("functions", "函数"), ("actions", "动作"), ("links", "关系")):
+    for key, label in (("functions", "规则"), ("actions", "动作"), ("links", "关系")):
         compare(rows(old, key), rows(new, key), label)
     if old.get("imports") != new.get("imports"):
         result.append({"title": "更新依赖模块版本", "description": ""})
@@ -77,7 +77,7 @@ def _agent_changes(before, after):
         ("goal", "交付目标"),
         ("guidance", "适用说明"),
         ("dependencies", "决策依赖"),
-        ("decisionBindings", "决策与函数、动作的绑定"),
+        ("decisionBindings", "决策与规则、动作的绑定"),
         ("decisionNotes", "要素、决策输入与判断依据"),
     ):
         if before.get(field) != after.get(field):
@@ -85,7 +85,7 @@ def _agent_changes(before, after):
     for field, label in (
         ("questions", "业务问题"),
         ("decisions", "决策"),
-        ("methods", "函数定义"),
+        ("methods", "规则定义"),
     ):
         left, right = before.get(field, {}), after.get(field, {})
         for k in sorted(left.keys() | right.keys()):

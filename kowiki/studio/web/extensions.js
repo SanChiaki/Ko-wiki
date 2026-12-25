@@ -112,7 +112,7 @@ act({
       `<div class="preview-card"><small>${esc(card.purpose)}</small>
        <pre class="preview-value">${esc(value)}</pre>
        ${tip('只读预览。未修改输入、决策或交付稿。')}
-       <p>函数版本</p><code>${esc(result.capability)}</code>
+       <p>规则版本</p><code>${esc(result.capability)}</code>
        <p>本次回执</p><code>${esc(result.receipt)}</code>
        <div class="actions end">${btn('showReceipt', '核对回执', 'history', 'slim', result.receipt)}</div></div>`,
       'small'
@@ -124,7 +124,7 @@ act({
     modal(
       '工具回执 · r' + row.rev,
       `<div class="preview-card"><b>${esc(row.actor)} · ${esc(row.time)}</b>
-    ${digest('函数', row.capability)}${digest('输入摘要', row.params_sha256)}${digest('结果摘要', row.result_sha256)}
+    ${digest('规则', row.capability)}${digest('输入摘要', row.params_sha256)}${digest('结果摘要', row.result_sha256)}
     ${tip('回执记录了本次运行所用的输入和输出摘要。项目数据仍保留在工作区。')}</div>`,
       'small'
     );

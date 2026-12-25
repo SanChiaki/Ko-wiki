@@ -1,6 +1,6 @@
 # 同一版 Agent 在工作台与独立宿主中运行
 
-开发者在图谱里修订一项动作说明，经确认、试做、独立验收和评审后，发布一个版本。网页项目与外部宿主各自选择该版本，提供本次输入。两个入口使用同一份对象、关系、决策、函数、动作和交付要求。模型可以选用不同取证方式或页面布局。核对时看版本摘要、事实依据、决策结果和成品。
+开发者在图谱里修订一项动作说明，经确认、试做、独立验收和评审后，发布一个版本。网页项目与外部宿主各自选择该版本，提供本次输入。两个入口使用同一份对象、关系、决策、规则、动作和交付要求。模型可以选用不同取证方式或页面布局。核对时看版本摘要、事实依据、决策结果和成品。
 
 ## 先选入口
 
@@ -90,7 +90,7 @@ python -m examples.jsonl_host --runtime ./unpacked --pin "$PIN" --allow-dsh \
 
 回答项目事实、判断或计算时，模型须在 `refs` 引用已登记且有效的记录。缺少引用会退回模型修正。宿主收到的 `citations` 来自这些记录，列出指标名、取值、算式代入与原始位置，工作台可从回答打开原文。只请求补充资料等未给出项目结论的回答，可用 `unreferencedReason` 说明未附依据的原因，宿主保留该说明。仍需人判断引用是否充分、未附依据的理由是否成立。
 
-**Python**　已有模型调用器时，宿主可以直接使用同一运行时。`call_model` 是宿主提供的函数，返回一条 JSON 工具请求，也可返回请求与调用回执组成的二元组。
+**Python**　已有模型调用器时，宿主可以直接使用同一运行时。`call_model` 是宿主提供的规则，返回一条 JSON 工具请求，也可返回请求与调用回执组成的二元组。
 
 ```python
 import json
@@ -165,7 +165,7 @@ python -m kowiki.agent.authoring --dir learning export \
 python -m kowiki quality run --agent agent.json --pin "$PIN" \
   --dir result --rubric acceptance.xlsx --gold reference.pptx --out comparison.json
 
-# 按独立准备的行为用例验证函数。只把必要定义及用例的输入交给模型。
+# 按独立准备的行为用例验证规则。只把必要定义及用例的输入交给模型。
 KOWIKI_MODEL_PROVIDER=dsh python -m kowiki quality exercise \
   --agent agent.json --pin "$PIN" --cases behavior.json --allow-dsh --out exercise.json
 

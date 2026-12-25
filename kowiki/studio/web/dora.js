@@ -114,7 +114,7 @@ function lifecycle(c) {
 function guide() {
   const canStart = developer() || U.info.demoUser;
   return `<section class="dora-guide"><div class="guide-copy"><span class="kicker">DORA　/　知识获取</span><h2>从一次改判，问清专家怎么做选择</h2>
- <p>选一个会改变方案的决定。从原文和当前定义起草，请专家补上判断依据、边界与例外。只有经过评审、选入项目的函数定义才会被下次出稿使用。</p>
+ <p>选一个会改变方案的决定。从原文和当前定义起草，请专家补上判断依据、边界与例外。只有经过评审、选入项目的规则定义才会被下次出稿使用。</p>
  <div class="actions">${canStart ? btn('doraNew', '发起访谈', 'add', 'primary') : ''}${btn('nav', '查看项目定义', 'graph', '', 'graph')}</div></div>
  <div class="interview-guide-grid">${seq().map((k, i) => `<article><i>${k}</i><h3>${prompt(k)[0]}</h3><p>${prompt(k)[1]}</p><small>${prompt(k)[2]}</small></article>`).join('')}</div>
  ${U.s.demo ? tip('开发者可以演练访谈与评审。模拟记录只在合成项目中生效。') : ''}</section>`;
@@ -214,21 +214,21 @@ function reviewBlock(c) {
   let tools = '';
   if (c.status === 'submitted') {
     if (developer())
-      tools = `<div class="actions">${btn('doraReview', '退回补充', 'back', '', 'return')}${btn('doraReview', '评审并发布函数定义', 'check', 'primary', 'approve')}</div>`;
+      tools = `<div class="actions">${btn('doraReview', '退回补充', 'back', '', 'return')}${btn('doraReview', '评审并发布规则定义', 'check', 'primary', 'approve')}</div>`;
   }
   if (c.status === 'approved')
     tools = U.s.selection.ontology
-      ? tip('原项目保持当前发布版。请由开发者在开发工作台的新版草稿中复核这份函数定义，重新验收后发布。')
-      : `${tip('函数定义已通过评审。采用后，项目会固定使用此版本，已有数值函数保持原样。')}${developer() ? btn('doraActivate', '采用到当前项目', 'check', 'primary', c.id) : ''}`;
+      ? tip('原项目保持当前发布版。请由开发者在开发工作台的新版草稿中复核这份规则定义，重新验收后发布。')
+      : `${tip('规则定义已通过评审。采用后，项目会固定使用此版本，已有数值规则保持原样。')}${developer() ? btn('doraActivate', '采用到当前项目', 'check', 'primary', c.id) : ''}`;
   if (c.status === 'active')
-    tools = `${tip('项目已采用 v' + c.version + '，下次生成会带入已审核的函数定义。可在对话中询问“本次采用了哪些函数定义”。', 'good')}<div class="actions">${btn('nav', '回到工作台', 'layout', '', 'work')}${btn('nav', '重新评测', 'score', '', 'report')}${sourceFunction(c.release, c.version) ? btn('graphDefinition', '查看函数定义', 'fn', '', 'fn:' + sourceFunction(c.release, c.version)[0]) : ''}</div>`;
+    tools = `${tip('项目已采用 v' + c.version + '，下次生成会带入已审核的规则定义。可在对话中询问“本次采用了哪些规则定义”。', 'good')}<div class="actions">${btn('nav', '回到工作台', 'layout', '', 'work')}${btn('nav', '重新评测', 'score', '', 'report')}${sourceFunction(c.release, c.version) ? btn('graphDefinition', '查看规则定义', 'fn', '', 'fn:' + sourceFunction(c.release, c.version)[0]) : ''}</div>`;
   return `<div class="dora-work vstack">
  ${tools}
- ${c.proposal ? `<details class="review-preview"><summary>函数定义原文 · ${esc(c.digest.slice(0, 12))}</summary><pre class="prose">${esc(c.proposal)}</pre></details>` : ''}
+ ${c.proposal ? `<details class="review-preview"><summary>规则定义原文 · ${esc(c.digest.slice(0, 12))}</summary><pre class="prose">${esc(c.proposal)}</pre></details>` : ''}
  ${seq().map((k) => answerCard(c, k)).join('')}
  ${c.accept ? `<div><b>验收条件</b><p class="prose">${esc(c.accept)}</p></div>` : ''}
  ${c.comment ? `<div><b>审核意见 · ${esc(c.reviewer)}</b><p class="prose">${esc(c.comment)}</p></div>` : ''}
- ${developer() && !U.s.demo && ['approved', 'active'].includes(c.status) ? btn('doraMethod', '下载已发布的函数定义', 'download', '', c.id) : ''}
+ ${developer() && !U.s.demo && ['approved', 'active'].includes(c.status) ? btn('doraMethod', '下载已发布的规则定义', 'download', '', c.id) : ''}
  </div>`;
 }
 function thread(c) {
@@ -256,7 +256,7 @@ function review(op) {
   const c = current(),
     pass = op === 'approve';
   modal(
-    pass ? '评审 · 发布函数定义' : '退回专家补充',
+    pass ? '评审 · 发布规则定义' : '退回专家补充',
     `<form data-form="reviewInterview" class="vform">
  <input type="hidden" name="op" value="${op}"><input type="hidden" name="digest" value="${esc(c.digest)}">
  <div class="inline">${badge(c.status)}<b>${esc(c.title)}</b></div>
@@ -330,8 +330,8 @@ act({
   doraReview: review,
   doraActivate: (id) =>
     confirmDo(
-      '采用审核通过的函数定义',
-      '本项目会固定使用 v' + current().version + ' 的函数定义。数值计算和其他项目不会改变。',
+      '采用审核通过的规则定义',
+      '本项目会固定使用 v' + current().version + ' 的规则定义。数值计算和其他项目不会改变。',
       () => ask({ op: 'activate', id }, '已加入当前项目的选版'),
       '采用此版本'
     ),

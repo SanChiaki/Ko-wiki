@@ -1,5 +1,5 @@
 # DORA 决策卡模板。复制到项目的 dora/cards/<id>.yaml 再填。做法见 kowiki/protocols/interview.md。
-# 每一条 O、链接、R、A 都有：
+# 每一条 O、关系、R、A 都有：
 #   basis    依据：doc 文档 / case 历史案例 / guess 你的猜测 / expert 专家访谈时新补的
 #   ref      出处：文档条款、案例代号（basis 为 doc 或 case 时必填）
 #   verdict  专家的结论：ok 对 / fixed 改过 / removed 不成立或不用 / added 新补。草稿阶段不填
@@ -40,8 +40,8 @@ objects:
     verdict: ""
     note: ""
 
-links:                          # 对象之间怎么连，用本体里的链接类型
-  - link: 装在                  # 链接类型的名字
+links:                          # 对象之间怎么连，用本体里的关系类型
+  - link: 装在                  # 关系类型的名字
     from: 对象名                # 写 objects 里的 name
     to: 对象名
     basis: guess

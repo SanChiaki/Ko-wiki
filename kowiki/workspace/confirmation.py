@@ -7,7 +7,7 @@ from .store import Conflict, Forbidden, now, short
 
 ITEMS = {
     "questions": "逐项核对业务问题、验收要求和对应对象",
-    "ontology": "核对对象、属性、链接、函数和动作",
+    "ontology": "核对对象、属性、关系、规则和动作",
     "decisions": "核对判断依据、适用边界、反例和交付影响",
 }
 

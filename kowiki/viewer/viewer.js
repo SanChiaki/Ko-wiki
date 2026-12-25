@@ -73,8 +73,8 @@ const scopeName = scope => scope ? `${({site:"站点",scenario:"场景",project:
 const tag = state => `<span class="state ${state}">${state==="current"?icon("done",15):""}${statusNames[state]}</span>`;
 const groups = {
   objects:["对象","cube","blue","业务中需要识别或引用的事物，包含需要追溯的决策。"],
-  links:["链接","link","teal","连接两个对象，注明方向和关系所表达的含义。"],
-  functions:["函数","fn","violet","声明可检查的约束、可复算的数量及其读取的属性。"],
+  links:["关系","link","teal","连接两个对象，注明方向和关系所表达的含义。"],
+  functions:["规则","fn","violet","声明可检查的约束、可复算的数量及其读取的属性。"],
   actions:["动作","bolt","orange","描述可以采取的处理、前提条件和交付内容。"]
 };
 const tabs = {flow:["决策流","flow"], graph:["本体图谱","graph"], library:["概念目录","library"]};
@@ -241,7 +241,7 @@ function logicCard(r) {
       steps.push(section("fn",label("functions",id),trace?.label || functions[id].statement,"functions",id,working));
     }
   }
-  if(!steps.length) steps.push(empty("未绑定判断方法或计算函数"));
+  if(!steps.length) steps.push(empty("未绑定判断方法或计算规则"));
   const unbound = isDecision(r.decision) && !ids.length && keys(functions).length;
   const reference = methodsHere.length || advice;
   return `<div class="logic-card node" id="logic">
@@ -250,7 +250,7 @@ function logicCard(r) {
        ${reference ? `<button ${run("reason")}>${icon("book",15)}查看方法${icon("right",13)}</button>`:""}
      </div>
      <div class="logic-steps">${steps.join("")}</div>
-     ${unbound?`<button class="unbound" ${run("objects",r.decision)}>${icon("info",15)}此决策点未绑定函数${icon("right",14)}</button>`:""}
+     ${unbound?`<button class="unbound" ${run("objects",r.decision)}>${icon("info",15)}此决策点未绑定规则${icon("right",14)}</button>`:""}
    </div>`;
 }
 
@@ -514,18 +514,18 @@ function renderGraph() {
   const column=(nodes,desc)=>`<div class="graph-column">${nodes.map(objectTile).join("") || `<p class="no-edge">${desc}</p>`}</div>`;
   return `<div class="page-head">
       <div class="title-block">${crumb(project,"本体定义")}<h1>本体图谱</h1>
-        <p>箭头从链接的起点指向终点。选择相邻对象，展开它的关系。</p></div>
+        <p>箭头从关系的起点指向终点。选择相邻对象，展开它的关系。</p></div>
       <div class="actions">
         <button class="btn" ${run("nodeList")}>${icon("graph",17)}选择中心对象${icon("down",14)}</button>
         ${decision?`<button class="btn primary" ${run("record",decision.id)}>${icon("flow",17)}查看决策流</button>`:""}
       </div>
     </div>
-    <section class="graph-board" aria-label="对象与直接链接">
+    <section class="graph-board" aria-label="对象与直接关系">
       <div class="graph-area" id="map">
         <svg id="map-wires" aria-hidden="true"></svg>
-        ${column(left,"暂无其他输入或入向链接")}
+        ${column(left,"暂无其他输入或入向关系")}
         ${core}
-        ${column(right,"暂无其他出向链接")}
+        ${column(right,"暂无其他出向关系")}
       </div>
       ${extra.length?`<div class="adjacent"><small>其他对象</small>${extra.map(k=>`<button ${run("focus",k)}>${icon(isDecision(k)?"diamond":"cube",15)}${esc(objName(k))}</button>`).join("")}</div>`:""}
       ${footer()}
@@ -628,21 +628,21 @@ function definitionInfo(kind,id) {
     body=para(d.description) + details + block("身份依据",para(d.identity)) +
       block("属性",fields.length ? pairs(fields):"") +
       block("继承自",defList("objects",d.parents)) +
-      block("直接链接",related(id).map(([key,l])=>defJump("links",key,objName(l.from)+" → "+objName(l.to))).join("")) +
-      block("函数",defList("functions",d.functions)) + block("动作",defList("actions",d.actions)) +
+      block("直接关系",related(id).map(([key,l])=>defJump("links",key,objName(l.from)+" → "+objName(l.to))).join("")) +
+      block("规则",defList("functions",d.functions)) + block("动作",defList("actions",d.actions)) +
       block("交付问题",items(questions).filter(([,q])=>q.object===id).map(([k,q])=>jump("question",k,q.question,"clipboard")).join("")) +
       block("适用方法",methodsFor(id).map(([k,m])=>jump("method",k,m.title||k,"book")).join("")) +
       block("查看关联",goGraph(id)+(target ? jump("record",target.id,"查看决策流","flow") : ""));
   }
   if(kind==="links") {
-    body=defJump("objects",d.from,"链接起点")+defJump("objects",d.to,"链接终点")+details +
+    body=defJump("objects",d.from,"关系起点")+defJump("objects",d.to,"关系终点")+details +
       pairs([["用途",({input:"作为判断输入",output:"影响下游结果"})[d.role] || d.role],
              ["角色",d.as_role],["约束",d.qualification],["基数",d.cardinality],["引用",d.takes]]) +
       block("读取的属性",keys(d.fields).map(k=>objField(d.to+"."+k)).join(""))+
       block("图谱",goGraph(d.from));
   }
   if(kind==="functions") {
-    heading=d.kind==="check"?"函数 · 约束核验":"函数 · 计算";
+    heading=d.kind==="check"?"规则 · 约束核验":"规则 · 计算";
     const row=current();
     const context=state.tab==="flow" && !isStructural(row) && boundFunctions(row).includes(id);
     const worked = row?.working;
@@ -685,7 +685,7 @@ function inputInfo(r,index) {
     (input.query?block("统计口径",pairs([["操作",operations[input.query.op]],["字段",input.query.field],
       ["筛选",predicates(input)],["映射",input.mapping],["适用范围",input.scope]])):"") +
     block("属性归属",input.property?objField(input.property):input.object?defJump("objects",input.object):"")+
-    block("通过链接读取",defList("links",relatedLinks))+
+    block("通过关系读取",defList("links",relatedLinks))+
     block("用于核验与计算",defList("functions",calc))+
     (r.decision?block("关联判断",defJump("objects",r.decision)):"")+
     (input.hypothetical?para("这是临时设定的条件，未更改原始记录。"):"");
@@ -704,7 +704,7 @@ function reasonInfo(r) {
       const used=list(r.methods).includes(key+"@"+m.version);
       return block(used?"本次引用的方法":"适用方法",jump("method",key,m.title||key,"book",key+" · v"+m.version)+
         `<div class="method">${safeMethod(m.body.split(/\n## /).slice(0,2).join("\n## "))}</div>`);
-    }).join("") + block("函数",defList("functions",boundFunctions(r))) +
+    }).join("") + block("规则",defList("functions",boundFunctions(r))) +
     (r.decision ? block("所属对象",defJump("objects",r.decision)):"");
   return ["判断逻辑","方法与取舍",body || para("没有提供方法或判断说明。")];
 }
@@ -779,7 +779,7 @@ function otherInfo(op,id,r) {
       "这是导出时的只读快照。记录有效性以导出时的项目状态为准。"))];
     case "help": return ["阅读说明","怎样读这张图",
       block("决策流",para("从依据读到判断，再追到结果和去向。选择任一卡片可查看来源、定义或计算口径。图上的连线表示信息如何使用。"))+
-      block("本体图谱",para("查看一个对象和直接相连的对象。箭头保留定义中的方向，例如评估对象指向它读取的资源。点选对象切换中心，选择连线文字查看链接。"))+
+      block("本体图谱",para("查看一个对象和直接相连的对象。箭头保留定义中的方向，例如评估对象指向它读取的资源。点选对象切换中心，选择连线文字查看关系。"))+
       block("概念目录",items(groups).map(([k,[name,glyph,,description]])=>jump("group",k,name,glyph,description)).join(""))+
       (data.example?block("推演与修订",para("修订对比使用两条实际保存在合成项目中的记录。条件推演是三种独立假设，只改变当前展示。")):"")];
     case "question": {

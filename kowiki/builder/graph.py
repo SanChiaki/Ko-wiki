@@ -51,7 +51,7 @@ def _item_ids(s, graph, agent):
         item = items.get(original) or items.get(added)
         require(
             item and (item["start"], item["target"]) == (edge["from"], edge["to"]),
-            "链接或依赖与当前定义不一致，请重新载入组件",
+            "关系或依赖与当前定义不一致，请重新载入组件",
         )
         result["dependencies" if key in agent["dependencies"] else "links"][key] = item["id"]
     return result

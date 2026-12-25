@@ -98,7 +98,7 @@ class Proposal:
                     name, start, end, extra.get("as_role")):
                 continue
             if any(link.get(k) != v for k, v in extra.items()):
-                self.issues.append(f"链接 {start} → {end} ({name}) 与已有定义或限定条件不同")
+                self.issues.append(f"关系 {start} → {end} ({name}) 与已有定义或限定条件不同")
             return
         self.links.append({"name": name, "from": start, "to": end, **extra})
 
@@ -181,7 +181,7 @@ class Proposal:
                 continue
             if rel["kind"] == "preference":
                 continue
-            require(fid not in self.functions, f"函数标识冲突 {fid}")
+            require(fid not in self.functions, f"规则标识冲突 {fid}")
             self.functions[fid] = {
                 "id": fid, **content, "kind": "check" if rel["kind"] == "hard" else "calculation",
                 **({"label": rel["label"]} if text(rel.get("label")) else {}),

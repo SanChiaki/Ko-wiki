@@ -37,7 +37,7 @@ def inspect(s, brief, choices, match):
             term = row["term"]
             require(
                 row["basis"] in basis and text(term) and term in basis[row["basis"]] and len(term) <= 35,
-                "每个名词都要从对应函数逻辑逐字连续摘录，不可改写或拼接。找不到就省略",
+                "每个名词都要从对应规则逻辑逐字连续摘录，不可改写或拼接。找不到就省略",
             )
             require(row["role"] in ("primary", "secondary") and text(row["reason"]), "请给出分组角色和理由")
         require(sum(row["role"] == "primary" for row in reply["axes"]) <= 5, "主分组最多五项")
@@ -45,7 +45,7 @@ def inspect(s, brief, choices, match):
     axes = s.call(
         "case-axes",
         """
-先从现有函数逻辑中摘出决定典型案例拆分的原子条件，暂时不看任何列。同时检查交付要求及 guidance 中针对重复交付单元明确列出的区分条件。优先从这类条件识别主分组，再按函数补充次级条件。关注能从本次资料观察、可以组合枚举的事实。每个条件都要能在原句中找到，保持原词。分开物理属性、分类、状态、组成和数量。函数中并列的条件各列一项，不要把多个属性压成同一个标签。不能拿主键、统计时间、版本、输出方案或资料质量当作主分组。重点是构成代表性组合的主体差异，不是项目所有校核项。
+先从现有规则逻辑中摘出决定典型案例拆分的原子条件，暂时不看任何列。同时检查交付要求及 guidance 中针对重复交付单元明确列出的区分条件。优先从这类条件识别主分组，再按规则补充次级条件。关注能从本次资料观察、可以组合枚举的事实。每个条件都要能在原句中找到，保持原词。分开物理属性、分类、状态、组成和数量。规则中并列的条件各列一项，不要把多个属性压成同一个标签。不能拿主键、统计时间、版本、输出方案或资料质量当作主分组。重点是构成代表性组合的主体差异，不是项目所有校核项。
 只选最多五个真正改变主分组的条件标 primary，其余必要条件标 secondary，总数不超过 16。没有确切依据则为空。
 输出 {"axes":[{"basis":"决策或交付要求的完整键或guidance","term":"依据中的精确连续短语，不超过35字","role":"primary或secondary","reason":"影响哪项交付，短句"}]}。""",
         {"methods" if legacy else "functions": basis},

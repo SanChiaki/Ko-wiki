@@ -48,7 +48,7 @@ function refresh() {
 }
 export function layerButton() {
   const { plain, placements } = settings();
-  return `<button class="ob-option" data-act="atLayers" aria-pressed="${!plain}" title="${plain ? '按数据角色分层' : '关闭分层，按对象间的链接排布'}">${ic('stack', 15)}分层展示${!plain && placements.size ? `<small>· 已调整</small>` : ''}</button>`;
+  return `<button class="ob-option" data-act="atLayers" aria-pressed="${!plain}" title="${plain ? '按数据角色分层' : '关闭分层，按对象间的关系排布'}">${ic('stack', 15)}分层展示${!plain && placements.size ? `<small>· 已调整</small>` : ''}</button>`;
 }
 export function placement(id) {
   const { plain, placements } = settings();

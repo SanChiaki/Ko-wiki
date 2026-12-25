@@ -201,7 +201,7 @@ function caseSelection(data, attempt) {
    <p>${e(data.rationale)}</p>
    ${
      data.audit?.criteria?.length
-       ? `<details><summary>函数逻辑与分组条件　${Number(data.audit.groupHits)} / ${Number(data.audit.groupTotal)} 组有案例</summary>
+       ? `<details><summary>规则逻辑与分组条件　${Number(data.audit.groupHits)} / ${Number(data.audit.groupTotal)} 组有案例</summary>
      <p>按 ${e(data.audit.primary.join('、') || '已识别的列')} 复核。${Number(data.audit.unclassified)} 个标识缺少主分组信息。组合按原始读数统计。下方只展示前 36 组，预览中较长的字段会被缩短。</p>
      ${data.audit.criteria.map((v) => `<p><b>${e(v.label)}</b>　${e(v.role === 'missing' ? '缺少依据' : v.table + ' · ' + v.column)}　“${e(v.quote)}”　${e(v.reason)}</p>`).join('')}
      ${data.audit.groups.map((g) => `<p>${g.picked.length ? pill('大纲已选', 'blue') : pill('未覆盖', 'amber')}　${e(g.values.join(' / '))}　${e(g.picked.join('、') || '示例 ' + g.entity)}　共 ${Number(g.count)} 个标识</p>`).join('')}</details>`
@@ -450,7 +450,7 @@ handlers({
       '确认试做结果',
       '确认并移交验收',
       {},
-      notice('请核实页面、数据来源、函数逻辑和异常情况。验收需使用留出的独立资料。')
+      notice('请核实页面、数据来源、规则逻辑和异常情况。验收需使用留出的独立资料。')
     ),
 });
 watch({
@@ -544,7 +544,7 @@ const reportButtons = () =>
     .join('') || btn('file', '验收稿', 'download', '', 'checked'));
 function validationConsent() {
   return space().mode === 'grow'
-    ? check('consent', '允许交给模型处理本次独立项目输入和函数回放的输入。参考稿、评分规则和期望结果将隔离。')
+    ? check('consent', '允许交给模型处理本次独立项目输入和规则回放的输入。参考稿、评分规则和期望结果将隔离。')
     : '';
 }
 function proofPanel(sources, signable, editable) {
@@ -589,7 +589,7 @@ function replayText(x) {
   const versions = (m.methodRefs || []).map((a) => 'v' + a.version).join('、');
   return [
     '实际 ' + (x.actual ?? '待核') + '，期望 ' + (x.expected ?? '待核'),
-    versions && '函数说明 ' + versions,
+    versions && '规则说明 ' + versions,
     m.reason,
   ]
     .filter(Boolean)

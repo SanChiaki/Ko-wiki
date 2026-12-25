@@ -88,7 +88,7 @@ class Catalog:
                     require(key not in target, f"重复的 {section} 定义 {key}")
                     target[key] = item
             for link in entries(data, "links"):
-                require(text(link.get("name")), f"{module} 缺少链接名")
+                require(text(link.get("name")), f"{module} 缺少关系名")
                 self.links.append({**link, "module": module,
                                    **{k: self._ref(module, link.get(k)) for k in ("from", "to")}})
         tuple(TopologicalSorter(dependencies).static_order())
@@ -120,12 +120,12 @@ class Catalog:
     def _validate(self):
         for link in self.links:
             for side in ("from", "to"):
-                require(link[side] in self.objects, f"链接 {link['name']} 未知对象 {link[side]}")
+                require(link[side] in self.objects, f"关系 {link['name']} 未知对象 {link[side]}")
             required = link.get("fields", {})
-            require(isinstance(required, dict), "链接 fields 应声明读取的字段与单位")
+            require(isinstance(required, dict), "关系 fields 应声明读取的字段与单位")
             available = self.fields[link["to"]]
             for name, unit in required.items():
-                require(name in available, f"链接 {link['name']} 引用未知属性 {link['to']}.{name}")
+                require(name in available, f"关系 {link['name']} 引用未知属性 {link['to']}.{name}")
                 expected = available[name].get("unit")
                 require(not unit or not expected or unit == expected, f"属性 {link['to']}.{name} 单位不符")
         for oid, obj in self.objects.items():
@@ -138,7 +138,7 @@ class Catalog:
                 owner = key.split(".")[0]
                 require(item.get("level") != "project", f"{key} 是项目约束，请保留在项目中")
                 if section == "functions":
-                    require(item.get("kind") in ("check", "calculation"), f"{key} 缺少函数类型")
+                    require(item.get("kind") in ("check", "calculation"), f"{key} 缺少规则类型")
                     if "returns" in item:
                         obj, _, prop = property_ref(owner, item["returns"]).rpartition(".")
                         require(item["kind"] == "calculation" and prop in self.fields.get(self._ref(owner, obj), {}),
@@ -153,7 +153,7 @@ class Catalog:
                     for criterion in names(item.get("criteria", []), "criteria"):
                         check = self.functions.get(self._ref(owner, criterion))
                         require(check is not None and check.get("kind") == "check",
-                                f"{key} 前提须引用校验函数 {criterion}")
+                                f"{key} 前提须引用校验规则 {criterion}")
                 fields = ("reads",) if section == "functions" else ("reads", "result_fields", "edits")
                 for field in fields:
                     for value in names(item.get(field, []), field):

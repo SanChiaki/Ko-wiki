@@ -38,7 +38,7 @@ export function exportsFor(a) {
 const reasons = {
   delivery: '交付内容或版式',
   ontology: '对象与关系',
-  function: '函数与判断逻辑',
+  function: '规则与判断逻辑',
   data: '取数与单位',
   tool: '外部工具',
   test: '验收口径',

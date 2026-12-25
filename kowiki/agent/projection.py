@@ -93,7 +93,7 @@ def reference_modules(s):
         for ref, fields in items.items():
             owner, name = ref.split(".", 1)
             record = next((r for r in modules[owner][section] if r["id"] == name), None)
-            require(record is not None, "找不到决策引用的函数或动作")
+            require(record is not None, "找不到决策引用的规则或动作")
             for field, values in fields.items():
                 if field == "returns":
                     record[field] = values
@@ -236,7 +236,7 @@ def definition_views(s):
     subjects = {**graph["objects"], **agent["decisions"]}
     for ref, page in graph.pop("methods").items():
         key = ref if ref not in functions else ref + "~logic"
-        require(key not in functions, "函数定义标识冲突，请核对版本")
+        require(key not in functions, "规则定义标识冲突，请核对版本")
         anchors = list(
             dict.fromkeys([*page.get("decisions", []), *page.get("applies_to", [])])
         )

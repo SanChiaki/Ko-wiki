@@ -11,7 +11,7 @@ export function functionDescription(key, { showOwners = true } = {}) {
   const preview = !logic && !U.graphHost && U.s.tools?.find((t) => t.capability === key + '@' + v.version);
   // A callable binding must be declared by the host. Text alone is never
   // evidence of a model call, a working formula, or an executed side effect.
-  const mode = preview ? '已登记试算工具' : logic ? '自然语言定义' : '函数定义';
+  const mode = preview ? '已登记试算工具' : logic ? '自然语言定义' : '规则定义';
   const fields = logic
     ? it.owners.flatMap((id) =>
         Object.values(subject(id)?.results || {})
@@ -40,6 +40,6 @@ export function functionDescription(key, { showOwners = true } = {}) {
     <div class="fn-logic">${esc(content.replace(/\n{3,}/g, '\n\n')).replace(/^#+ (.+)$/gm, '<b>$1</b>')}</div>
     ${v.applies_when ? `<p>适用条件　${esc(explanation(v.applies_when))}</p>` : ''}
     ${v.exceptions?.length ? `<p>例外　${esc(explanation(v.exceptions))}</p>` : ''}
-    <small>${logic ? '知识来源' : '函数标识'}　${esc(origin)}${v.version ? ' @' + esc(v.version) : ''}</small>
+    <small>${logic ? '知识来源' : '规则标识'}　${esc(origin)}${v.version ? ' @' + esc(v.version) : ''}</small>
     </section>`;
 }

@@ -24,7 +24,7 @@ STATES = {
     "outside": "不适用",
 }
 SCALAR = {"string", "number", "integer", "boolean"}
-PROMPT = """独立回放一个业务判断。给定的 input 是本次全部事实，未给字段不能当作确定值。按 materials 中的函数逻辑执行，判断冲突、前提、上游约束和单位。只求所选决策的一个属性，答案对错将由外部程序检查。不能猜测标准答案。不要在没有依据时作无条件承诺。数值不得混入字符串和单位，输出与定义同类型。返回判断状态时 value 填 null。判断未知或范围外时 value 也须为 null。引用本次输入的完整字段标识。
+PROMPT = """独立回放一个业务判断。给定的 input 是本次全部事实，未给字段不能当作确定值。按 materials 中的规则逻辑执行，判断冲突、前提、上游约束和单位。只求所选决策的一个属性，答案对错将由外部程序检查。不能猜测标准答案。不要在没有依据时作无条件承诺。数值不得混入字符串和单位，输出与定义同类型。返回判断状态时 value 填 null。判断未知或范围外时 value 也须为 null。引用本次输入的完整字段标识。
 输出 {"status":"fact或conditional或unknown或outside","value":对应类型的值或null,"reason":"用给定输入说明理由和边界","used":["完整输入键"]}。"""
 
 
@@ -170,7 +170,7 @@ def replay(store, s, p, cases):
     from ..workspace.providers import builder_allowed
 
     require(
-        dsh.configured() and builder_allowed(s["team"]), "本团队未获准调用函数逻辑回放"
+        dsh.configured() and builder_allowed(s["team"]), "本团队未获准调用规则逻辑回放"
     )
     folder = store.root / "behavior" / registry.identifier(s["id"])
     return exercises(author.project(p), cases, folder)

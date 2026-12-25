@@ -177,7 +177,7 @@ function tree(drawer = false) {
     <div class="at-section-list">${items || '<small class="at-none">暂无定义</small>'}</div></details>`;
   });
   return `<aside class="at-tree ${drawer ? 'card' : 'ob-directory'}">
- <div class="at-search">${search(drawer ? 'at-finder' : 'at-search', running() ? '查找对象或决策' : drawer ? '搜索对象、链接或决策' : '查找本体定义', a.query)}</div>
+ <div class="at-search">${search(drawer ? 'at-finder' : 'at-search', running() ? '查找对象或决策' : drawer ? '搜索对象、关系或决策' : '查找本体定义', a.query)}</div>
  <div class="at-tree-body scroll" data-scroll="at-tree-${current(a) ? 'selected' : 'overview'}">${sections.join('')}<small class="at-no-match" hidden>没有匹配的内容</small></div></aside>`;
 }
 const taskButton = (
@@ -195,12 +195,12 @@ function meta() {
   }
   const keys = [...degrees].sort((a, b) => b[1] - a[1]).slice(0, 4);
   return `<div class="at-ins-head">${kind('goal')}<h2>${esc(U.s.agent?.goal || U.s.name)}</h2>
- <p>${running() ? `修订 r${U.s.rev} · 查看有依据的结果和仍需核实的记录。` : '点选对象查看属性与链接。选择决策查看输入、动作和影响。'}</p>
+ <p>${running() ? `修订 r${U.s.rev} · 查看有依据的结果和仍需核实的记录。` : '点选对象查看属性与关系。选择决策查看输入、动作和影响。'}</p>
  ${btn('nav', '查看 Agent 定义', 'target', 'slim', 'agent')}</div>${U.graphHost?.tools('goal', '') || ''}
  ${
    !running() && keys.length
-     ? `<section class="ob-hubs"><h3>主要对象<small>按链接数量</small></h3>
- ${keys.map(([id, degree]) => `<button class="at-branch" data-act="atPick" data-arg="${esc(id)}">${icon('objects')}<span>${esc(label(id))}</span><small>${degree} 条链接</small>${ic('right', 14)}</button>`).join('')}</section>`
+     ? `<section class="ob-hubs"><h3>主要对象<small>按关系数量</small></h3>
+ ${keys.map(([id, degree]) => `<button class="at-branch" data-act="atPick" data-arg="${esc(id)}">${icon('objects')}<span>${esc(label(id))}</span><small>${degree} 条关系</small>${ic('right', 14)}</button>`).join('')}</section>`
      : ''
  }
  ${
@@ -356,7 +356,7 @@ function linkDetail(v) {
     const { rows } = evidence('links', getA().link, openTask(getA()));
     return `<div class="at-ins-head">${pill('项目记录 · r' + U.s.rev, 'green')}
       <h2>${esc(label(a))} → ${esc(label(b))}</h2></div>
-      ${rows.length ? factList(rows) : '<div class="lp-missing">本次没有这条链接的记录。</div>'}`;
+      ${rows.length ? factList(rows) : '<div class="lp-missing">本次没有这条关系的记录。</div>'}`;
   }
   const fields = Object.entries(v.fields || {});
   const endpoints = (a, b) =>
@@ -364,7 +364,7 @@ function linkDetail(v) {
   return `<div class="at-ins-head">${kind('links')}<h2>${esc(linkName(v))}</h2><small>${esc([v.module, v.name].filter(Boolean).join(' · '))}</small></div>
     ${U.graphHost?.tools('links', getA().link) || ''}
     <section><h3>定义方向</h3>${endpoints(v.from, v.to)}
-      ${v.as_role ? `<p>链接角色　${esc(v.as_role)}</p>` : ''}
+      ${v.as_role ? `<p>关系角色　${esc(v.as_role)}</p>` : ''}
       ${['qualification', 'cardinality', 'takes'].map((key, i) => (v[key] ? `<p>${['限定条件', '基数', '取值'][i]}　${esc(explanation(v[key]))}</p>` : '')).join('')}
     </section>
     ${
@@ -420,7 +420,7 @@ function inspector(a, item) {
     ${linkedResults(id)}
     ${features(id)}
     ${taskRefs('objects', id)}
-    ${links.length ? `<details open><summary>${icon('links')}链接 · ${links.length}</summary>${links.map(([k, l]) => linkItem(id, k, l)).join('')}</details>` : ''}
+    ${links.length ? `<details open><summary>${icon('links')}关系 · ${links.length}</summary>${links.map(([k, l]) => linkItem(id, k, l)).join('')}</details>` : ''}
     ${attached.length ? `<details ${task ? 'open' : ''}><summary>动作 · ${attached.length}</summary>${attached.map((k) => implButton('actions', k, task)).join('')}</details>` : ''}
     ${task ? reverseDeps(id, task) : ''}
     ${projectLink()}
@@ -464,7 +464,7 @@ function ontologyTerms() {
       'Object',
       '表示业务中的实体或事件。属性（Property）描述它的特征，选中项目实例可查看具体取值。',
     ],
-    ['links', 'Link', '描述对象之间的关联。选择一条链接可查看起点、终点和关联的含义。'],
+    ['links', 'Link', '描述对象之间的关联。选择一条关系可查看起点、终点和关联的含义。'],
     ['functions', 'Function', '定义判断、校验或计算逻辑。模型可参考自然语言定义，自动执行需要绑定实现。'],
     ['actions', 'Action', '定义允许提交的变更、提交条件和影响范围。动作是否执行，以项目中的执行记录为准。'],
   ];
@@ -481,13 +481,13 @@ function ontologyTerms() {
   modal(
     '本体术语',
     `<div class="ontology-terms">${list}
-    <footer><b>决策事项</b>　由 Agent 组织输入、函数和动作。决策依赖单独展示，不计入对象间的链接。</footer>
+    <footer><b>决策事项</b>　由 Agent 组织输入、规则和动作。决策依赖单独展示，不计入对象间的关系。</footer>
   </div>`
   );
 }
 function legend(a, item) {
   const task = openTask(a);
-  const basic = `<span>${icon('objects', 15)}${running() ? '项目取值' : '对象'}</span><span>${ic('arrow', 17)}${running() ? '实际依赖' : '链接'}</span>`;
+  const basic = `<span>${icon('objects', 15)}${running() ? '项目取值' : '对象'}</span><span>${ic('arrow', 17)}${running() ? '实际依赖' : '关系'}</span>`;
   const direct = item?.objects?.length;
   const effect =
     direct && item.tab === 'functions' ? '返回' : direct && item.tab === 'actions' ? '写入' : '影响';

@@ -197,7 +197,7 @@ def link_gaps(card: dict, knowledge, links: list[dict]) -> list[str]:
                  and lookup.get(_norm(x.get("to")), str(x.get("to"))) in _lineage(knowledge, b)
                  for x in links)
         if not ok:
-            out.append(f"链接类型“{name}”（{a} → {b}，卡片 {card.get('id')}）")
+            out.append(f"关系类型“{name}”（{a} → {b}，卡片 {card.get('id')}）")
     return out
 
 
@@ -408,7 +408,7 @@ def check(folder: Path) -> tuple[list[Problem], dict]:
             if "." in target and target.partition(".")[0] in imports:
                 continue  # the exact external class is checked against the registry before release
             if knowledge is not None and _norm(target) not in lookup:
-                problems.append(Problem("warning", "ontology-link", APPROVED, f"链接类型“{link.get('name')}”的 {end} 是“{link.get(end)}”，本体里没有这个对象类型"))
+                problems.append(Problem("warning", "ontology-link", APPROVED, f"关系类型“{link.get('name')}”的 {end} 是“{link.get(end)}”，本体里没有这个对象类型"))
     if not cards:
         problems.append(Problem("warning", "card-none", str(folder / CARDS_DIR), "没有找到决策卡"))
     for path, card in cards:
