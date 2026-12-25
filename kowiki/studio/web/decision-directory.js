@@ -89,10 +89,17 @@ export function decisionDirectory(current, objectId) {
      ${running() ? `<small class="lp-status is-${state}">${statusLabel[state]}</small>` : side ? `<small class="dn-side">${side}</small>` : ''}</button>`;
   }
   const ungrouped = !tasks.some(t => t.topic);
-  const byElement = tasks.some(t => t.elements.length);
   const panel = `<aside class="dn-panel card" id="decision-directory" aria-label="本体目录">
  <div class="dn-head"><strong>本体目录</strong><div class="push"></div>${ico('dnToggle', 'left', '收起本体目录')}</div>
  <div class="dn-search">${search('dn-query', '搜索对象、属性、要素或决策', d.query)}</div>
+ <button class="dn-section" data-dn-section="decisions" aria-controls="dn-decisions" ${tasks.length ? '' : 'hidden'}>
+   ${ic('down',13)}${ic('target',15)}决策 <span>${tasks.length}</span></button>
+ <div class="dn-decisions" id="dn-decisions">
+ ${filters.length > 1 ? `<div class="dn-filters">${filters.map(([id, name, n]) => `<button data-dn-filter="${id}" aria-pressed="${id === d.filter}">${name} ${n}</button>`).join('')}</div>` : ''}
+ <div class="dn-total"><span aria-live="polite"></span><button data-dn-fold></button></div>
+ <div class="dn-list scroll" data-scroll="dn-list" data-flat="${ungrouped}">
+ ${[...groups].map(([name, items]) => `<details data-topic="${esc(name)}" open><summary>${ic('down', 13)}<b>${esc(name)}</b><small>${items.length}</small></summary>${items.map(row).join('')}</details>`).join('')}
+ <div class="dn-empty" hidden>没有匹配的决策<button data-dn-clear>清除筛选</button></div></div></div>
  <button class="dn-section" data-dn-section="objects" aria-controls="dn-objects" ${objects.length ? '' : 'hidden'}>
    ${ic('down',13)}${ic('cube',15)}对象 <span>${objects.length}</span></button>
  <div class="dn-objects scroll" id="dn-objects" data-scroll="dn-objects">
@@ -102,15 +109,7 @@ export function decisionDirectory(current, objectId) {
       <span>${esc(label(key))}</span><small>${Object.keys(obj.properties || obj.fields || {}).length} 属性</small>
     </button>`).join('')}
     <small class="dn-obj-empty" hidden>未找到匹配的对象</small>
- </div>
- <button class="dn-section" data-dn-section="decisions" aria-controls="dn-decisions" ${tasks.length ? '' : 'hidden'}>
-   ${ic('down',13)}${ic('target',15)}${byElement ? '按要素看决策' : '决策'} <span>${tasks.length}</span></button>
- <div class="dn-decisions" id="dn-decisions">
- ${filters.length > 1 ? `<div class="dn-filters">${filters.map(([id, name, n]) => `<button data-dn-filter="${id}" aria-pressed="${id === d.filter}">${name} ${n}</button>`).join('')}</div>` : ''}
- <div class="dn-total"><span aria-live="polite"></span><button data-dn-fold></button></div>
- <div class="dn-list scroll" data-scroll="dn-list" data-flat="${ungrouped}">
- ${[...groups].map(([name, items]) => `<details data-topic="${esc(name)}" open><summary>${ic('down', 13)}<b>${esc(name)}</b><small>${items.length}</small></summary>${items.map(row).join('')}</details>`).join('')}
- <div class="dn-empty" hidden>没有匹配的决策<button data-dn-clear>清除筛选</button></div></div></div></aside>`;
+ </div></aside>`;
   return { panel, toggle: '' };
 }
 export function mountDirectory() {
