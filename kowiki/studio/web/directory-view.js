@@ -34,7 +34,7 @@ function showSource(f) {
     <thead><tr><th></th>${cells(x => x.letter,'th')}</tr></thead>
     <tbody><tr><th>1</th>${cells(x => shown(x.name))}</tr>
     <tr><th>${c.row}</th>${cells(x => shown(x.value))}</tr></tbody></table></div>
-    <div class="dt-caption">${e(c.sheet ? c.sheet + ' · ' : '')}${e(c.address)}　记录值 ${number(f.value, f.unit)}　原表值 ${e(shown(c.value))}</div>` + alert(f.issue);
+    <div class="dt-caption">${e(c.sheet ? c.sheet + ' · ' : '')}${e(c.address)}　记录值 ${number(f.value, f.unit)}　原表值 ${e(shown(c.value))}</div>` + alert(f.issue) + alert(f.subjectIssue);
 }
 
 function decision(d, root) {
@@ -69,7 +69,7 @@ function proof(link, item, nodes, facts) {
   return top + badge(2, '业务判断') + (blocks.map(d => decision(d, link)).join('') || alert('缺少判断 ' + link.decision)) +
     badge(3, '原始依据') + (facts.length ? `<div class="dt-facts">${facts.map((f,i) =>
       `<button type="button" data-source="${i}" class="dt-fact"><span><b>${e(f.field)}</b>
-        <small>${e(f.source)}　·　${e(f.id)}${f.issue ? '　需核对' : f.pending ? '　待核' : ''}</small>
+        <small>${e(f.source)}　·　${e(f.id)}${f.issue ? '　需核对' : f.pending || f.subjectIssue ? '　待核' : ''}</small>
         </span><strong>${number(f.value, f.unit)}</strong>${ic('right',15)}</button>`).join('')}</div>` :
        noData('未找到可以回读的原始依据。'));
 }

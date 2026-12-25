@@ -153,10 +153,79 @@ class DirectoryEvidence(TestCase):
     def test_numeric_formatting_and_compound_text(self):
         self.files[PPT] = example("7.00 个")
         self.assertEqual(self.read()["counts"], {"matched": 1})
-        self.files[PPT] = example("7 箱")
-        self.assertEqual(self.read()["counts"], {"review": 1})
+        for value in ("7 箱", "7"):
+            self.files[PPT] = example(value)
+            self.assertEqual(self.read()["counts"], {"review": 1})
         self.files[PPT] = example("预计 7 个，还有 17 个待盘点")
         self.assertEqual(self.read()["counts"], {"review": 1})
+
+    def test_same_value_on_another_row_does_not_confirm_the_subject(self):
+        self.files[SRC] = "编号,数量,备注\nX-17,7,\nX-18,7,X-17\n".encode()
+        self.rows[0]["source"] = SRC + "#B3"
+        view = self.read()
+        self.assertEqual(view["counts"], {"pending": 1})
+        self.assertIn("对象", view["links"][0]["message"])
+        self.assertEqual(view["nodes"]["f"]["cell"]["context"][0]["value"], "X-18")
+        self.rows[0]["source"] = SRC + "#B2"
+        self.assertEqual(self.read()["counts"], {"matched": 1})
+        for csv in ("对象,数量\n,7\n", "仓库编号,数量,盘点编号\nX-17,7,X-18\n"):
+            self.files[SRC] = csv.encode()
+            self.assertEqual(self.read()["counts"], {"pending": 1})
+
+    def test_excel_subject_column_can_be_outside_the_displayed_neighbors(self):
+        book = Workbook()
+        sheet = book.active
+        sheet.append(["备注", "数量", "甲", "乙", "丙", "编号"])
+        sheet.append(["X-17", 7, "", "", "", "X-18"])
+        sheet.append(["X-18", 7, "", "", "", "X-17"])
+        raw = BytesIO()
+        book.save(raw)
+        del self.files[SRC]
+        self.files["原表.xlsx"] = raw.getvalue()
+        self.rows[0]["source"] = "原表.xlsx#B2"
+        view = self.read()
+        self.assertEqual(view["counts"], {"pending": 1})
+        self.assertEqual(view["nodes"]["f"]["cell"]["context"][-1]["value"], "X-18")
+        self.rows[0]["source"] = "原表.xlsx#B3"
+        self.assertEqual(self.read()["counts"], {"matched": 1})
+
+    def test_result_must_match_declared_type_even_when_slide_agrees(self):
+        for value in ("7 箱", "7", True, 7.5):
+            with self.subTest(value=value):
+                self.rows[1]["outputs"]["left"] = value
+                self.files[PPT] = example("7 箱" if value == "7 箱" else f"{value} 个")
+                view = self.read()
+                self.assertEqual(view["counts"], {"review": 1})
+                self.assertIn("类型", view["links"][0]["message"])
+                self.assertEqual(view["links"][0]["expected"], value)
+                self.assertEqual(view["links"][0]["chain"], ["d", "f"])
+
+    def test_invalid_upstream_type_remains_visible(self):
+        self.rows.append(dict(self.rows[1], id="up", outputs={"left": "7 箱"}))
+        self.rows[1]["inputs"] = ["up"]
+        view = self.read()
+        self.assertEqual(view["counts"], {"review": 1})
+        self.assertIn("整数", view["links"][0]["message"])
+        self.assertEqual(view["nodes"]["up"]["outputs"]["left"], "7 箱")
+
+    def test_only_the_selected_ppt_and_transitive_inputs_may_supply_tables(self):
+        other = "资料/另一个任务.csv"
+        self.files[other] = self.files[SRC]
+        self.rows += [dict(self.rows[1], id="up"), dict(self.rows[0], id="other", source=other+"#B2"),
+                      dict(self.rows[1], id="second", inputs=["other"]),
+                      dict(self.rows[2], id="second_link", decision="second", artifact="成品/另一份.pptx")]
+        self.rows[1]["inputs"] = ["up"]
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            write_case(root, self.files, self.rows)
+            view = job_trace.directory(root, pptx=PPT)
+            self.assertEqual(view["links"][0]["chain"], ["d", "up", "f"])
+            self.assertEqual(set(view["nodes"]), {"d", "up", "f"})
+            self.assertNotIn(other, view["digests"])
+            with self.assertRaises(ValueError):
+                self.read()
+            del self.files[other]
+            self.assertEqual(view, self.read())
 
     def test_one_wrong_column_does_not_hide_other_cells(self):
         self.rows.append(dict(self.rows[0], id="other", source=SRC+"#Z2"))
@@ -195,8 +264,12 @@ class DirectoryEvidence(TestCase):
         self.assertEqual(v["counts"], {"gap": 1})
         self.assertNotIn("native", v["links"][0])
         self.rows[2]["artifact"] = "其他/交付.pptx"
+        with self.assertRaises(ValueError):
+            self.read()
+        del self.files[SRC]
         v = self.read()
         self.assertEqual(v["links"], [])
+        self.assertEqual(v["nodes"], {})
         self.assertTrue(v["warnings"])
         self.assertFalse(any(o["links"] for o in v["pages"][0]["objects"]))
 
@@ -204,9 +277,10 @@ class DirectoryEvidence(TestCase):
         self.rows.append(dict(self.rows[1], id="up"))
         self.rows[1]["inputs"] = ["up"]
         self.assertEqual(self.read()["links"][0]["chain"], ["d", "up", "f"])
-        self.rows[3]["inputs"] = ["d"]
+        self.rows[3]["inputs"] = ["d", "f"]
         self.assertIn("循环", self.read()["links"][0]["message"])
         self.rows.append(self.rows[3])
+        del self.files[SRC]  # With both copies of the upstream ID excluded, no source is reachable.
         v = self.read()
         self.assertEqual(v["counts"], {"gap": 1})
         self.assertNotIn("up", v["nodes"])

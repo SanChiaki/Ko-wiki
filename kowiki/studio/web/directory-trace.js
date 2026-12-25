@@ -10,18 +10,33 @@ const choose = `<input type="file" hidden multiple webkitdirectory data-job-pick
   <button class="btn" type="button" data-pick>${ic('upload',16)}选择作业目录</button>`;
 
 // Only build the local consent checklist. An untrusted log cannot open a path or select other file types.
-async function originals(file) {
-  const inputs = new Set();
+async function originals(file, pptx) {
+  const inputs = new Set(), records = new Map();
   if (!file) return inputs;
   if (file.size > 2 * 1024 ** 2) throw Error('观测记录请控制在 2 MiB 以内');
   const raw = await file.text();
   for (const line of raw.split(/\r?\n/)) {
     try {
       const row = JSON.parse(line);
-      if (row?.type !== 'fact' || typeof row.source !== 'string' || !row.source.includes('#')) continue;
+      if (typeof row?.id === 'string') records.set(row.id, records.has(row.id) ? null : row);
+    } catch { /* The trace reader reports malformed lines. */ }
+  }
+  const todo = [], visited = new Set();
+  for (const ref of records.values()) {
+    if (ref?.type === 'reference' && typeof ref.artifact === 'string' &&
+        ref.artifact.normalize('NFC') === pptx && records.get(ref.decision)?.type === 'decision')
+      todo.push(ref.decision);
+  }
+  while (todo.length) {
+    const id = todo.pop(), row = records.get(id);
+    if (!row || visited.has(id)) continue;
+    visited.add(id);
+    if (row.type === 'decision' && Array.isArray(row.inputs) && row.inputs.length <= 128) {
+      todo.push(...row.inputs);
+    } else if (row.type === 'fact' && typeof row.source === 'string' && row.source.includes('#')) {
       const path = row.source.slice(0, row.source.lastIndexOf('#')).normalize('NFC');
       if (/\.(csv|xlsx)$/i.test(path)) inputs.add(path);
-    } catch { /* The trace reader reports malformed lines. */ }
+    }
   }
   return inputs;
 }
@@ -76,9 +91,9 @@ export function openDirectoryTrace() {
     slot.replaceChildren();
     if (log === '?' || !pptx) return;
     try {
-      const refs = await originals(files.get(log));
+      const refs = await originals(files.get(log), pptx);
       if (!alive() || current !== turn) return;
-      const items = [...['agent.json', 'job.json'].filter(k => files.has(k)), ...refs];
+      const items = log ? [...['agent.json', 'job.json'].filter(k => files.has(k)), ...refs] : [];
       slot.innerHTML = `<b>一同核对的文件</b>${items.length ? items.map(path =>
         `<label class="dt-opt"><input type="checkbox" value="${e(path)}" ${files.has(path) ? 'checked' : 'disabled'}>
           <span>${e(path)}</span><small>${files.has(path) ? '可取消' : '未找到'}</small></label>`

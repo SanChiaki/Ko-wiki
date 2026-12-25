@@ -77,6 +77,7 @@ class SessionHTTP(Workspace):
         self.http = self.serve()
         user = account(self.db, "读者", "user", ["team-test"])
         files, rows = trial()
+        rows.append(dict(rows[0], id="unrelated", source="extra.csv#B2"))
         files[LOG] = b"\n".join(map(encoded, rows))
         body = {"pptx": PPT, "log": LOG, "files": [
             {"path": name, "data": b64encode(data).decode()} for name, data in files.items()]}
@@ -88,6 +89,7 @@ class SessionHTTP(Workspace):
         status, result, _ = self.send(route, body, **session)
         self.assertEqual(status, 200, result)
         self.assertEqual(result, job_trace.report(files, pptx=PPT, log=LOG))
+        self.assertNotIn("unrelated", result["nodes"])
         self.assertEqual(self.db.projects(), before)
         self.assertEqual(self.send(route, body, Origin="https://other.invalid", **session)[0], 403)
         self.assertEqual(self.send(route, {"dir": "/tmp"}, **session)[0], 400)

@@ -35,7 +35,15 @@ try:
     dev=account(x.store,'建模人','developer',[fx.history.TEAM])
     folder=TemporaryDirectory()
     x.addCleanup(folder.cleanup)
-    write_case(Path(folder.name), *trial())
+    files,rows=trial()
+    files["成品/另一份.pptx"]=files["成品/交付.pptx"]
+    files["资料/其他库存.csv"]=files["资料/库存.csv"]
+    rows.extend([dict(rows[1],id="up",reason="先核对原始行。"),
+                 dict(rows[0],id="other",source="资料/其他库存.csv#B2"),
+                 dict(rows[1],id="other_d",inputs=["other"]),
+                 dict(rows[2],id="other_p",decision="other_d",artifact="成品/另一份.pptx")])
+    rows[1]["inputs"]=["up"]
+    write_case(Path(folder.name),files,rows)
     (Path(folder.name)/"私有说明.txt").write_text("do not upload")
     original=fx.task
     def with_details(prompt):
@@ -122,16 +130,30 @@ async function main() {
   const userPage = p;
   await click('directoryTrace');
   await p.locator('[data-job-picker]').setInputFiles(jobDir);
+  const selectDeck = async (name, source) => {
+    await p.locator('[data-pptx]').selectOption(name);
+    await p.locator('[data-read]:enabled').waitFor();
+    assert.deepEqual(await p.locator('[data-checklist] input:checked').evaluateAll(
+      boxes => boxes.map(b => b.value).sort()), ['agent.json','job.json',source].sort());
+  };
+  await selectDeck('成品/另一份.pptx','资料/其他库存.csv');
+  await selectDeck('成品/交付.pptx','资料/库存.csv');
+  await p.locator('[data-log]').selectOption('');
+  await p.locator('[data-read]:enabled').waitFor();
+  assert.equal(await p.locator('[data-checklist] input:checked').count(),0);
+  await p.locator('[data-log]').selectOption('成品/observations.jsonl');
   const traceResponse = p.waitForResponse(r => r.url().endsWith('/api/studio/directory-trace'));
   await p.locator('[data-read]').click();
-  const traceRequest = (await traceResponse).request().postDataJSON();
+  const trace = await traceResponse;
+  const traceRequest = trace.request().postDataJSON();
+  assert.deepEqual(Object.keys((await trace.json()).nodes).sort(), ['d','f','up']);
   assert.deepEqual(traceRequest.files.map(f => f.path).sort(),
     ['agent.json','job.json','成品/observations.jsonl','成品/交付.pptx','资料/库存.csv'].sort());
   await p.locator('.dt-art button[aria-label="旁注 7 个"]').click();
   assert.match(await p.locator('.dt-proof').innerText(), /没有出件引用/);
   await p.locator('.dt-art button[aria-label="结余 7 个"]').click();
   await p.locator('[data-source]').click();
-  assert.match(await p.locator('.dt-decision').innerText(), /核对原表存量/);
+  assert.deepEqual(await p.locator('.dt-decision > p').allInnerTexts(), ['核对原表存量。','先核对原始行。']);
   assert.match(await p.locator('.dt-original').innerText(), /资料\/库存.csv#B2/);
   assert.equal(await p.locator('.dt-original tbody tr:last-child .dt-current').innerText(), '7');
   await p.locator('.dt-dialog .modal-head button').click();

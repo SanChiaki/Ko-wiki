@@ -34,6 +34,7 @@ DIRECTORY_GUIDE = f"""# 本次作业
 - "type":"reference" 包含 id、decision、field、artifact、location。decision 引用判断 id，field 是所用结果键，artifact 为成品相对路径，location 给出可复查的位置。
 
 subject 只用输入中原有的对象或范围标识。同一对象在 fact 和 decision 中的标识完全相同，不追加描述。
+原表取值应逐行核对对象标识。无法确认对象时标为待核。outputs 遵守决策定义的字段类型，数字不附加单位文字，成品按定义展示单位。
 路径均相对作业根目录。单表只写 A1 式地址，例如“表.csv#D5”和“E5”，不要附加行号或描述。多工作表注明表名。其他载体按其实际定位方式写。
 PPT 出件后，按实际文件写 reference。location 可用“第1页/本页唯一的文本框名”或“第2页/表格名/R2C3”。已有原生对象编号时可用 slide:1/shape:12。不能只凭文字或数值相同推定引用。
 未知值写 null。缺值的 fact 及含有未知结果的 decision 各自在顶层写 "state":"pending" 并解释缺口。无成品时省略 reference。

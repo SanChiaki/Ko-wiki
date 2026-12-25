@@ -13,7 +13,7 @@ from unicodedata import normalize
 
 from .. import sources
 from ..agent import definition
-from ..ontology import require, text
+from ..ontology import require, text, values_match
 from ..registry import digest
 from . import trace_ppt
 from .trace_sources import relative, same_value, split_source, verify_inputs
@@ -70,7 +70,7 @@ def _record(row, line):
     return item
 
 
-def _observations(raw):
+def _observations(raw, pptx):
     require(len(raw) <= MAX_LOG, "观测文件请控制在 2 MiB 以内")
     rows, warnings = [], []
     for n, s in enumerate(raw.decode("utf-8-sig").splitlines(), 1):
@@ -83,7 +83,18 @@ def _observations(raw):
             warnings.append(f"第 {n} 行记录无效，未用作依据")
     ids = Counter(r["id"] for r in rows)
     warnings.extend(f"编号 {k} 重复，未采用同名记录" for k, count in ids.items() if count > 1)
-    return [r for r in rows if ids[r["id"]] == 1], warnings
+    unique = {r["id"]: r for r in rows if ids[r["id"]] == 1}
+    links = [r for r in unique.values() if r.get("artifact") == pptx]
+    # Resolve before opening a single input. Other deliverables can share this log.
+    selected = {r["id"] for r in links}
+    todo = [r["decision"] for r in links if unique.get(r["decision"], {}).get("type") == "decision"]
+    while todo:
+        key = todo.pop()
+        if key in selected or key not in unique or unique[key]["type"] == "reference":
+            continue
+        selected.add(key)
+        todo.extend(unique[key].get("inputs", ()))
+    return [row for key, row in unique.items() if key in selected], warnings
 
 
 def _input_names(rows):
@@ -122,6 +133,21 @@ def _context(files, messages):
     return info, job, rules
 
 
+def _result_fields(decision, rule):
+    fields = {}
+    for key, spec in rule.get("results", {}).items():
+        if key not in decision["outputs"]:
+            continue
+        value, kind = decision["outputs"][key], spec.get("type") or "string"
+        unit = spec.get("unit") or ""
+        field = fields[key] = {"label": spec.get("label", key), "unit": unit}
+        if value is not None and not values_match(value, kind):
+            expected = {"integer": "整数", "number": "数值", "string": "文字", "boolean": "布尔值"}.get(kind, kind)
+            field["issue"] = f"判断结果类型不符，{field['label']}应为{expected}" + (f"（{unit}）" if unit else "")
+            field["unit"] = ""  # Do not append the definition's unit to an invalid recorded value.
+    return fields
+
+
 def _nodes(rows, files, rules):
     nodes = {row["id"]: row for row in rows if row["type"] != "reference"}
     verify_inputs([r for r in nodes.values() if r["type"] == "fact"], files)
@@ -131,8 +157,7 @@ def _nodes(rows, files, rules):
         rule = rules.get(d["ontology"])
         if rule:
             d["rule"] = {k: rule.get(k, "") for k in ("label", "goal")}
-            d["fields"] = {key: {"label": val.get("label", key), "unit": val.get("unit", "")}
-                           for key, val in rule.get("results", {}).items() if key in d["outputs"]}
+            d["fields"] = _result_fields(d, rule)
         problems = []
         if not rule:
             problems.append("未能核对决策定义")
@@ -194,12 +219,16 @@ def _compare(link, target, nodes):
         return "gap", "未能核对决策定义"
     if not field:
         return "gap", "决策定义中没有对应的结果字段"
+    if field.get("issue"):
+        return "review", field["issue"]
     raw = target["text"].strip()
     if v is None:
         if raw and raw not in ("待核", "待确认", "未知", "—"):
             return "conflict", "判断缺值，成品却有具体内容"
         if not d["pending"]:
             return "gap", "未标明判断待核"
+    elif unit and not raw.endswith(unit):
+        return "review", f"成品单位缺失或与定义不符，应为{unit}"
     elif type(v) in (int, float):
         value = raw.removesuffix(unit).rstrip() if unit else raw
         if re.fullmatch(r"[-+]?\d+(?:\.\d+)?", value):
@@ -212,6 +241,14 @@ def _compare(link, target, nodes):
     for ident in ids:
         if issue := nodes[ident].get("issue"):
             return "gap", issue
+    for ident in ids:
+        node = nodes[ident]
+        if ident != d["id"]:
+            for upstream in node.get("fields", {}).values():
+                if upstream.get("issue"):
+                    return "review", upstream["issue"]
+        if issue := node.get("subjectIssue"):
+            return "pending", issue
     if any(nodes[ident]["pending"] for ident in ids) or v is None:
         return "pending", "判断或依据待核"
     return "matched", "记录与原值相符"
@@ -247,12 +284,12 @@ def report(files, *, pptx, log=""):
     require(not log or (log.lower().endswith(".jsonl") and log in files), "请指定一份观测记录")
     require(len(files) <= 44 and sum(map(len, files.values())) <= sources.LIMIT, "本次选择的文件合计不能超过 24 MiB")
     raw = files.get(log, b"")
-    rows, warnings = _observations(raw)
+    rows, warnings = _observations(raw, pptx)
     require(set(files) <= {pptx, log, *MATERIALS, *_input_names(rows)}, "只接收选定成品、作业说明、定义、记录及引用的原表")
     deck = trace_ppt.read(files[pptx])
     agent, job, rules = _context(files, warnings)
     nodes = _nodes(rows, files, rules)
-    links = [r for r in rows if r["type"] == "reference" and r["artifact"] == pptx]
+    links = [r for r in rows if r["type"] == "reference"]
     if not links:
         warnings.append("没有指向这份 PPT 的引用，无法从成品反推业务判断")
     _connect(deck, links, nodes)
@@ -297,6 +334,6 @@ def directory(root: Path, *, pptx: str, log: str | None = None):
         require(log.lower().endswith(".jsonl"), "观测文件须为 JSONL")
         load(log)
         require(log in files, "找不到指定的观测记录")
-        for name in _input_names(_observations(files[log])[0]):
+        for name in _input_names(_observations(files[log], relative(pptx))[0]):
             load(name)
     return report(files, pptx=pptx, log=log)

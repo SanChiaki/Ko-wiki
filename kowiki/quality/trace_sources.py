@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 from unicodedata import normalize
 
 from .. import sources
+from ..agent import attributes
 from ..ontology import require, text
 
 
@@ -49,13 +50,24 @@ def _cell(row, col):
     return row[col - 1] if col <= len(row) else None
 
 
+def _subject_column(header):
+    """Use a single identifier heading, otherwise the directory convention of a leading key."""
+    keys = [i for i, name in enumerate(header, 1) if text(name)
+            and attributes.identifier({"path": name.strip(), "label": name.strip()})]
+    if keys:
+        return keys[0] if len(keys) == 1 else None
+    return 1 if header and text(header[0]) else None
+
+
 def _read(sheet, rows, targets, limit):
     header = []
+    key = None
     for i, row in enumerate(rows, 1):
         limit[0] -= len(row)
         require(limit[0] >= 0, "本次读取的表格过大")
         if i == 1:
             header = row
+            key = _subject_column(header)
         if i not in targets:
             continue
         for fact, address, j in targets.pop(i):
@@ -64,8 +76,14 @@ def _read(sheet, rows, targets, limit):
                 continue
             raw = _cell(row, j)
             name = _cell(header, j)
-            # A small neighborhood is enough to verify the object, header and row.
-            indices = sorted({1, *range(max(1, j-2), min(max(len(header), len(row)), j+2)+1)})
+            # Show the actual identifier even if far from the cited column. Never search notes for a match.
+            indices = sorted({key or 1, *range(max(1, j-2), min(max(len(header), len(row)), j+2)+1)})
+            identity = _cell(row, key) if key else None
+            if (not key or key == j or i == 1 or identity in (None, "") or isinstance(identity, bool)
+                    or (sheet and str(identity).startswith("="))):
+                fact["subjectIssue"] = "原表没有可独立核对的对象标识，待核"
+            elif str(identity) != fact["subject"]:
+                fact["subjectIssue"] = f"原表 {sources.column(key)}{i} 的对象与记录不符，待核"
             fact["cell"] = {
                 "sheet": sheet, "address": address, "row": i, "column": sources.column(j),
                 "value": raw, "header": name,
@@ -146,4 +164,5 @@ def verify_inputs(facts, files):
         except Exception:
             for _, _, fact, _, _ in group:
                 fact.pop("cell", None)
+                fact.pop("subjectIssue", None)
                 fact["issue"] = "无法按给定位置读取原表，请核对文件、范围和格式"
