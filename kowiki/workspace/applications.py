@@ -32,7 +32,7 @@ class UI:
     """All executable assets are static, reviewed host bytes. No project URLs or scripts."""
 
     assistant: str = "项目助手"
-    prompts: tuple = ("解释本页", "列出待核项", "本次采用了哪些函数定义？")
+    prompts: tuple = ("解释本页", "列出待核项", "本次采用了哪些规则定义？")
     heading: str = ""
     metrics: tuple = ()  # (fact key, caption) pairs
     diagrams: tuple = (("site", "示意图", "box"), ("wiring", "接线图", "wire"))

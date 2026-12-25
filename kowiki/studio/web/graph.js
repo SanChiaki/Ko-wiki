@@ -409,7 +409,7 @@ function scene(m) {
         ? '可以选择其他有事实的对象，或在工作台补充数据。'
         : m.observed
           ? '切回「决策逻辑」查看定义，或选择一项有记录的决策。'
-          : '选择其他对象或模块，或在本体全景中查看对象的全部链接。',
+          : '选择其他对象或模块，或在本体全景中查看对象的全部关系。',
       project ? 'file' : 'flow'
     );
   }
@@ -554,12 +554,12 @@ function edgeDetail(ix) {
     a = nameOf(e.a),
     b = nameOf(e.b);
   modal(
-    '链接与决策依赖',
+    '关系与决策依赖',
     `<h2>${esc(a)} → ${esc(b)}</h2>${e.links
       .map(
         (
           l
-        ) => `<div class="def-info"><b>${esc(linkName(l))}</b><p>${esc(l.name)} · ${l.role === 'input' ? '输入依赖，图中按信息流方向展示' : l.role === 'output' ? '输出依赖' : '对象链接'}</p><small>定义方向　${esc(nameOf(l.from) + ' → ' + nameOf(l.to))}</small>
+        ) => `<div class="def-info"><b>${esc(linkName(l))}</b><p>${esc(l.name)} · ${l.role === 'input' ? '输入依赖，图中按信息流方向展示' : l.role === 'output' ? '输出依赖' : '对象关系'}</p><small>定义方向　${esc(nameOf(l.from) + ' → ' + nameOf(l.to))}</small>
  ${
    U.graphHost?.tools(
      'links',
@@ -646,7 +646,7 @@ export function graph() {
         : '';
   let heading = U.graphHost
     ? U.graphHost.toolbar(modes)
-    : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 个对象　' + Object.keys(g.links).length + ' 条链接　' + Object.keys(g.actions).length + ' 个动作　' + projection().tasks.size + ' 项决策'}</p></div>
+    : `<div class="titlebar"><div><h1>${U.gMode === 'flow' ? '决策流' : project ? '项目实例' : '本体图谱'}</h1><p>${intro || (U.s.selection.ontology ? 'Agent v' + esc(U.s.selection.version) + '　·　' : '') + Object.keys(g.objects).length + ' 个对象　' + Object.keys(g.links).length + ' 条关系　' + Object.keys(g.actions).length + ' 个动作　' + projection().tasks.size + ' 项决策'}</p></div>
  <div class="actions">${modes} ${project ? pill('当前修订 r' + U.s.rev, 'green') : ''}${btn('gModules', '项目选版', 'stack')}</div></div>`;
   if (project && (U.s.hasPopulation || U.s.deliveryPlan?.instancePlan)) {
     const active = U.populationGraph !== (U.s.trialId || U.s.id);

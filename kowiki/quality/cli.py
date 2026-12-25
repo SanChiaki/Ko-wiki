@@ -19,7 +19,7 @@ from . import assessment, element_review, hosts, policy, rubric, validation, vis
 
 def arguments():
     p = argparse.ArgumentParser(
-        prog="kowiki quality", description="离线复核已冻结的运行记录、项目或函数"
+        prog="kowiki quality", description="离线复核已冻结的运行记录、项目或规则"
     )
     modes = p.add_subparsers(dest="action", required=True)
     images = modes.add_parser("attach-images", help="为本地 Agent 或项目已保存的 PPTX 登记逐页图片")
@@ -89,7 +89,7 @@ def arguments():
                 "--allow-dsh",
                 action="store_true",
                 required=True,
-                help="授权本机 dsh Flash 读取函数定义和用例的输入",
+                help="授权本机 dsh Flash 读取规则定义和用例的输入",
             )
     return p
 
@@ -173,7 +173,7 @@ def exercise(bundle, args, folder):
     raw = read_file(args.cases)
     cases = rubric.parse_probes(raw)
     require(
-        all(c["kind"] == "behavior" for c in cases), "独立函数回放只接受 behavior 用例"
+        all(c["kind"] == "behavior" for c in cases), "独立规则回放只接受 behavior 用例"
     )
     results = validation.exercises(bundle["graph"], cases, folder)
     rows = []

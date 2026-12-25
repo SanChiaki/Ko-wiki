@@ -7,7 +7,7 @@ export const questions = () => (U.s.agent || graphData()).questions || {};
 export const object = (k) => graphData().objects[k];
 export const judgements = () => U.s.agent?.decisions || {};
 export const subject = (k) => object(k) || judgements()[k];
-export const functionType = (v) => ({ logic: '判断', check: '校验', calculation: '计算' })[v.kind] || '函数';
+export const functionType = (v) => ({ logic: '判断', check: '校验', calculation: '计算' })[v.kind] || '规则';
 
 // Text has an immutable source/version. A citation never resolves by label or
 // by a same-named native function, nor through a different released revision.

@@ -5,7 +5,7 @@
 | 问题 | 在哪里表达 |
 | --- | --- |
 | 什么叫电源线规格 | 共享模块 `infrastructure.CableSpecification` |
-| 方案阶段如何使用它 | `solution.CableResourceSummary` 汇总某个范围的资源，链接到共享规格 |
+| 方案阶段如何使用它 | `solution.CableResourceSummary` 汇总某个范围的资源，关联到共享规格 |
 | 哪个判断需要复核 | `solution.CableReuseAssessment` 是普通 Object，`role: decision` 标明业务用途 |
 | 判断如何影响交付 | Link 从评估指向工程量估算，再指向方案交付件 |
 | 怎样理解未知、禁用、例外和权衡 | 有出处的 Markdown Method，`applies_to` 指向完整对象名 |
@@ -62,7 +62,7 @@ python3 -m kowiki dora merge --dir "$D"
 
 卡片里的 `object_type` 是局部名称。关系条目应显式给稳定 `id`，`requires` 引用该标识。无标识的旧卡按内容生成标识，改写前要给它固定名称。同文不同条件的规则分别保留。被引用的条件不唯一、未定义或只有项目效力时，工具会阻止直接发布提案。不能为了通过检查删去真实的前提。
 
-检查草稿中的案例、属性来源、动作和函数的 `source` 或 `sources`，避免夹带隐私或把局部限制提升到共享模块。模拟访谈禁止冒充真实确认。`review_required` 是审查提示和发布检查项。处理完歧义并得到批准后，再整理可发布的副本。原件保留。全局 Wiki 仍按自身的域、摘要、出处、校验规则维护，项目命令不自动写入个人知识库。
+检查草稿中的案例、属性来源、动作和规则的 `source` 或 `sources`，避免夹带隐私或把局部限制提升到共享模块。模拟访谈禁止冒充真实确认。`review_required` 是审查提示和发布检查项。处理完歧义并得到批准后，再整理可发布的副本。原件保留。全局 Wiki 仍按自身的域、摘要、出处、校验规则维护，项目命令不自动写入个人知识库。
 
 ### 由人审核后发布，按项目显式选用
 
@@ -95,7 +95,7 @@ applies_to: [solution.CableReuseAssessment]
 
 已有全局 Wiki 的 `type: method` 页面可以在通过 Wiki 校验后直接作为发布源，无须改动原页。给 `ontology publish 页面.md` 额外传 `--module solution --applies-to solution.CableReuseAssessment`，生成带原文摘要与 `from_source` 出处的独立快照。仅显式指定的页面会被读取，不跟随全局 Wiki 自动更新。
 
-`context` 通过 `role: output` 的 Link 和动作的 `outputs` 反查决策，返回定义、相关对象、动作、函数和适用的已锁定方法。没有返回候选时，先核实输出名和关系。它不会把未知解释成零，也不会从单个样本推断企业政策。
+`context` 通过 `role: output` 的 Link 和动作的 `outputs` 反查决策，返回定义、相关对象、动作、规则和适用的已锁定方法。没有返回候选时，先核实输出名和关系。它不会把未知解释成零，也不会从单个样本推断企业政策。
 
 ### 声明动作的读写范围
 
@@ -128,13 +128,13 @@ python3 -m kowiki decision show --dir "$D" --registry "$R" --project DEMO --id e
 - 结论字段放在 `result` 内。`rationale`、`assumptions`、`uncertainties`、`methods` 和 `reviewed_by` 等是项目记录信息。`methods` 列出实际引用的 `模块.页面@版本`。只有草稿可以直接由 CLI 追加。
 - 宿主用 `kowiki.decisions.append` 追加 `confirmed` 或 `revoked`，传入已验证的当前操作者和 `Host`。先前生效的结论在新草稿提出时仍然保留。新版本确认或撤销以后，依赖原版本的结果会标记为需要复核。用 `decision impact --project DEMO --id approved-1` 查直接和间接引用，也可按来源检索。按来源检索给出受影响候选，工具不会自行改动历史。
 - `decision export` 只选指定项目、锁、作用域和交付目标对应的有效记录。`effective` 反映本地文件的结构与依赖状态。正式写入必须重新核实外部事实和审批。发布目录、锁及已确认记录需由可信存储保护，摘要用于发现内容漂移。
-- `kowiki.runtime.Host` 按 `模块.函数或动作@模块版本` 绑定受信实现。`authorize` 判断当前操作者能否对这条记录执行该操作。`verify` 核对来源的真实性、时效、适用范围、项目限制和批准依据。调用动作前重新读取记录，核对前提，所有 `criteria` 必须由登记函数返回布尔真。业务系统负责事务、幂等和权限审计。示例只返回模拟回执。
+- `kowiki.runtime.Host` 按 `模块.规则或动作@模块版本` 绑定受信实现。`authorize` 判断当前操作者能否对这条记录执行该操作。`verify` 核对来源的真实性、时效、适用范围、项目限制和批准依据。调用动作前重新读取记录，核对前提，所有 `criteria` 必须由登记规则输出布尔真。业务系统负责事务、幂等和权限审计。示例只返回模拟回执。
 
 ### 计算接口
 
 关系中的 `properties` 指向输入对象的字段。`result_inputs` 声明需要读本次取舍中哪些属性。`returns` 指向结果属性。电源线示例的核实量是可用上限，新增量计算读取的是本次选用量。需求为 6 根，核实能用 4 根，计入 3 根时还需 3 根，计入 4 根时还需 2 根。核实量本身无法决定选择。
 
-宿主按 `reads` 对照实际参数及类型，参数名默认取属性末段。同名参数须用声明中的完整字段路径。提供 `returns` 时还验证返回属性类型。校验函数接收整条记录并返回布尔值。业务单位换算、取值范围与审批仍由可信实现核验。
+宿主按 `reads` 对照实际参数及类型，参数名默认取属性末段。同名参数须用声明中的完整字段路径。提供 `returns` 时还验证返回属性类型。校验规则接收整条记录并返回布尔值。业务单位换算、取值范围与审批仍由可信实现核验。
 
 ### 引入第二个业务
 

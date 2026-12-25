@@ -20,8 +20,8 @@ from . import study
 CAUSES = {
     "data": "取数与单位",
     "ontology": "对象与关系",
-    "method": "函数逻辑",
-    "function": "函数实现",
+    "method": "规则逻辑",
+    "function": "规则实现",
     "tool": "工具与接口",
     "delivery": "交付页与措辞",
     "test": "验收口径",

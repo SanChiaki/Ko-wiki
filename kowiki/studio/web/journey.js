@@ -135,7 +135,7 @@ export function reviewCard() {
     <h2>${ic('check', 18)}本体确认 ${badge(review.status)}</h2>
     <p>${
       review.status === 'outdated'
-        ? '本体或函数定义已更新，请重新核对。'
+        ? '本体或规则定义已更新，请重新核对。'
         : '核对业务问题、结构与决策依据。确认只作用于当前项目。'
     }</p>
     <div class="pushrow"><small>${review.count} 条核对记录</small>
@@ -158,7 +158,7 @@ function reviewDialog() {
     '本体确认',
     `<div class="definition-content">
     <div class="pushrow">${badge(data.status)}<small>当前版本摘要 ${esc(data.digest.slice(0, 12))}</small></div>
-    ${tip('意见绑定当前业务问题、本体和函数定义。确认不会发布版本或改变交付结果。')}
+    ${tip('意见绑定当前业务问题、本体和规则定义。确认不会发布版本或改变交付结果。')}
     ${
       review
         ? `<form class="vform" data-form="definitionReview">

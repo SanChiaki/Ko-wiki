@@ -35,7 +35,7 @@ export function objectCard(k, p, task, pressed, icons) {
   const current = scopes.size > 1 ? scopes.size + ' 个范围 · ' + values.length + ' 项记录' : caption[0];
   const hint = running()
     ? current || (task?.objects.includes(k) ? '本次未见依赖' : '未记录取值')
-    : usage || props.slice(0, 2).join(' · ') || o.description || (p.degree || 0) + ' 条链接';
+    : usage || props.slice(0, 2).join(' · ') || o.description || (p.degree || 0) + ' 条关系';
   const summary = [name, ...(running() ? caption : props), usage, running() && statusLabel[state]]
     .filter(Boolean)
     .join(' · ');

@@ -205,7 +205,7 @@ async function main() {
   assert.ok((await page.locator('.act-read .act-path span').first().boundingBox()).x >
     (await page.locator('.act-read .act-owner b').boundingBox()).x);
   assert.match(wording, /仅交付结果[\s\S]*复核建议/);
-  assert.doesNotMatch(wording, /函数|绝对差额|inventory\.|计算逻辑/);
+  assert.doesNotMatch(wording, /函数|规则|绝对差额|inventory\.|计算逻辑/);
   assert.equal(await page.locator('.fn-spec, .at-inspector [data-arg^="functions:"]').count(), 0);
   await page.locator('.ob-up').click();
   assert.equal(await actions.count(), 1);
@@ -233,7 +233,7 @@ async function main() {
   assert.equal(await actions.count(), 1);
   await click('gMode', 'flow');
   await page.locator('.g-node.sel').waitFor();
-  assert.doesNotMatch(await page.locator('.io-flow').innerText(), /建议复盘|函数/);
+  assert.doesNotMatch(await page.locator('.io-flow').innerText(), /建议复盘|函数|规则/);
   assert.equal(await page.locator('.io-flow .decision-more').evaluate((el) => el.open), false);
   await page.locator('.io-flow .decision-more summary').click();
   assert.deepEqual(await page.locator('.io-title b').allTextContents(), ['输入', '输出与影响']);

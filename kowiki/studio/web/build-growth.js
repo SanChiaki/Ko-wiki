@@ -74,7 +74,7 @@ export function growthContract() {
            `<details><summary>补充使用范围和验收要求</summary>${input('users', '使用者', c.users, '业务评审人', 'maxlength="800"')}${area('criteria', '验收要求', c.criteria, '关键结论可追溯，缺失和冲突显式保留', 2, 'maxlength="800"')}${area('boundary', '使用边界', c.boundary, '仅生成待复核的交付稿', 2, 'maxlength="800"')}</details>`,
          '保存交付目标'
        )
-     : `<h3>${e(c.deliver || '等待填写')}</h3><p>${e(c.criteria || '')}</p><small>${e(c.boundary || '')}</small>${canEdit() && s.growth ? form('adaptiveSettings', outputFields(s.outputPolicy, s.growth.deliveryExamples) + '<small>更改表达要求后保留已学的本体与函数，需要重新试做。</small>', '保存交付要求') : `<p>${e(formatNames(s.outputPolicy))}　${e(s.outputPolicy?.expression || '')}</p>${(s.outputPolicy?.units||[]).map(u=>`<p>${e(u.name)}　${e(u.purpose)}</p>`).join('')}`}`
+     : `<h3>${e(c.deliver || '等待填写')}</h3><p>${e(c.criteria || '')}</p><small>${e(c.boundary || '')}</small>${canEdit() && s.growth ? form('adaptiveSettings', outputFields(s.outputPolicy, s.growth.deliveryExamples) + '<small>更改表达要求后保留已学的本体与规则，需要重新试做。</small>', '保存交付要求') : `<p>${e(formatNames(s.outputPolicy))}　${e(s.outputPolicy?.expression || '')}</p>${(s.outputPolicy?.units||[]).map(u=>`<p>${e(u.name)}　${e(u.purpose)}</p>`).join('')}`}`
  }</section>`;
 }
 
@@ -185,7 +185,7 @@ function history(s, g) {
       ? `<details><summary>${label}<span>${rows.length}</span></summary>${rows.join('')}</details>`
       : '';
   return `<section class="card pad growth-changes"><h2>从试做到候选</h2>
- ${counts.length ? `<table><thead><tr><th>候选</th><th>对象</th><th>关系</th><th>决策</th><th>函数</th><th>动作</th></tr></thead><tbody>${counts.map(([v, x]) => `<tr><td>${versions[v]}</td>${['objects', 'relations', 'decisions', 'functions', 'actions'].map((k) => `<td>${k === 'functions' ? (x.functions || 0) + (x.methods || 0) : x[k]}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
+ ${counts.length ? `<table><thead><tr><th>候选</th><th>对象</th><th>关系</th><th>决策</th><th>规则</th><th>动作</th></tr></thead><tbody>${counts.map(([v, x]) => `<tr><td>${versions[v]}</td>${['objects', 'relations', 'decisions', 'functions', 'actions'].map((k) => `<td>${k === 'functions' ? (x.functions || 0) + (x.methods || 0) : x[k]}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
  ${more(
    '试做复盘',
    g.followUp?.gaps?.map((r) => row(r.miss, r.cause, r.check))

@@ -129,7 +129,7 @@ function factPath(k) {
  <div class="outcome"><span>得到</span><strong>${esc(cut(fval(v), 500))}</strong>${btn('openFact', '反查影响', 'arrow', 'link slim', k)}</div>
  ${
    v.judgment?.functions?.length
-     ? `<small>本次判断引用的函数</small><div class="actions">${v.judgment.functions
+     ? `<small>本次判断引用的规则</small><div class="actions">${v.judgment.functions
          .map((id) => {
            const def = graphData().functions[id];
            return def
@@ -141,7 +141,7 @@ function factPath(k) {
  }
  ${
    v.methods?.length
-     ? `<small>适用的函数说明</small><div class="actions">${v.methods
+     ? `<small>适用的规则说明</small><div class="actions">${v.methods
          .map((m) => {
            const ref = sourceFunction(m.id, m.version);
            const text = cut(m.title, 25) + ' · v' + m.version;

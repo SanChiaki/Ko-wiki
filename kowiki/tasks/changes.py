@@ -317,7 +317,7 @@ def review(s, b, actor):
             "premises": reason,
             "cells": [],
             "checks": [],
-            "warnings": ["复核仅针对当前项目文字。不能据此更新已发布的函数定义。"],
+            "warnings": ["复核仅针对当前项目文字。不能据此更新已发布的规则定义。"],
         },
         "evidence": plan["basis"],
         "origin": "review",

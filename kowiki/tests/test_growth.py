@@ -203,7 +203,7 @@ class Fake:
                 "dimensions": [{"table": "T1", "column": "B", "label": "借出"}],
                 "examples": 1,
             }
-        if "先从现有函数逻辑中摘出" in p:
+        if "先从现有规则逻辑中摘出" in p:
             return {
                 "axes": [
                     {"basis": "business.chase", "term": "核对日期", "role": "primary", "reason": "先确定期限"}
@@ -391,7 +391,7 @@ class Growth(unittest.TestCase):
         store = Store(self.root / "studio")
         for change, expected in (
             ({"snapshot": "wrong"}, "资料快照"),
-            ({"methodRefs": [{"key": "other", "version": "2"}]}, "当前函数"),
+            ({"methodRefs": [{"key": "other", "version": "2"}]}, "当前规则"),
             ({"approved": True}, "审核状态"),
         ):
             with self.assertRaisesRegex(ValueError, expected):

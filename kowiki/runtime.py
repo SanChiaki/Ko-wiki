@@ -38,7 +38,7 @@ class Host:
         return ReadOnlyTools(self, catalog, allowed=allowed, load=load, current=current, record=record)
 
     def calculate(self, catalog, name, facts):
-        require(name in catalog.functions, f"当前版本没有函数 {name}")
+        require(name in catalog.functions, f"当前版本没有规则 {name}")
         spec = catalog.functions[name]
         implementation = self._binding(self.functions, catalog, name)
         if spec["kind"] == "check":

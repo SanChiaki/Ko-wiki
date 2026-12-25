@@ -148,10 +148,12 @@ class TestProject(Workspace):
         entries = [findings["entries"][k] for k in findings["index"]["functions"]]
         self.assertEqual({v["function"] for v in entries}, {name, logic})
         self.assertEqual({v["basis"] for v in entries}, {"function"})
-        text, _ = assistant.local(s, "项目中有哪些函数", None)
+        text, _ = assistant.local(s, "项目中有哪些规则", None)
+        self.assertEqual(text, assistant.local(s, "项目中有哪些函数", None)[0])
         self.assertIn("判断 · 绝对差额 v1.3.2", text)
         self.assertIn("计算 · 绝对差额 v1.0.0", text)
-        text, _ = assistant.local(s, "本次实际用了哪些函数", None)
+        text, _ = assistant.local(s, "本次实际用了哪些规则", None)
+        self.assertEqual(text, assistant.local(s, "本次实际用了哪些函数", None)[0])
         self.assertNotIn("v1.3.2", text)
         for ref in [name + "@1.3.2", [{"key": name, "version": "1.3.2"}]]:
             self.assertEqual(

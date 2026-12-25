@@ -291,7 +291,7 @@ function changes(key) {
  ${label('补充证据（可选）', `<select name="ref">${opts([['', '无补充证据'], ...docs.map(([k, v]) => [k, v.name + ' · ' + k])])}</select>`)}
  ${label('原文位置', '<input name="location" placeholder="工作表!B7 或 line:1" maxlength="220">')}</div>
  ${label('新的前提或约束', '<textarea name="change" rows="2" maxlength="900" placeholder="说明发生了什么变化，哪些事实仍然成立。" required></textarea>')}
- ${auth('授权模型读取本次选定的判断、依据和相关文稿，生成逐项建议。已发布的函数定义保持原版本。')}
+ ${auth('授权模型读取本次选定的判断、依据和相关文稿，生成逐项建议。已发布的规则定义保持原版本。')}
  <div class="actions end">${submit('分析变更影响')}</div></form>`
       : !s.model
         ? noModel()

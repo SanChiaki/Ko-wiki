@@ -235,7 +235,7 @@ def update(store, s, body, actor):
         if row.get("simulation_only"):
             row["status"] = "rehearsed"
             return "保存访谈演练，仅供项目试用"
-        return "提交函数定义提案"
+        return "提交规则定义提案"
     require(not row.get("simulation_only"), "演练结果不允许正式评审、发布或采用")
     if op in ("approve", "return"):
         require(row["status"] == "submitted", "仅待审提案允许评审")
@@ -255,14 +255,14 @@ def update(store, s, body, actor):
         md = row["proposal"]
         meta, content = registry.parse_document(md, True)
         key = meta["module"] + "." + meta["id"]
-        require(row["object"] in meta["applies_to"], "函数定义与对象不符")
+        require(row["object"] in meta["applies_to"], "规则定义与对象不符")
         obj = {**meta, "body": content, "version": version, "approved_by": actor.name}
         _, again = _proposal(row)
         # A submitted draft may still carry the previous heading. Verify the
         # exact old rendering, including the answers, without rewriting its hash.
         if again != md:
             _, again = _proposal(row, legacy=True)
-        require(again == md, "访谈与待评函数定义不一致")
+        require(again == md, "访谈与待评规则定义不一致")
         # Registry is isolated per workspace project. Demonstration approvals never reach a real registry.
         with TemporaryDirectory() as td:
             path = Path(td) / "method.md"
@@ -291,13 +291,13 @@ def update(store, s, body, actor):
         return "审核通过 · 等待项目选版"
     require(
         not s["selection"].get("ontology"),
-        "请将新函数定义提交到 Agent 新版复核。已发布版本不能在项目内改写。",
+        "请将新规则定义提交到 Agent 新版复核。已发布版本不能在项目内改写。",
     )
-    require(op == "activate" and row["status"] == "approved", "只可采用已审核、尚未生效的函数定义")
+    require(op == "activate" and row["status"] == "approved", "只可采用已审核、尚未生效的规则定义")
     require(row["base"] == fingerprint(model.reference_modules(s)), "适用定义已变，请重新评审")
     rel = next(r for r in s["releases"] if r["id"] == row["id"])
     key, m = rel["key"], rel["method"]
-    require(fingerprint(m) == rel["sha"], "函数版本校验失败")
+    require(fingerprint(m) == rel["sha"], "规则版本校验失败")
     if not s["demo"]:
         file = registry.release_path(store.folder(s["id"]) / "registry", key, m["version"], True)
         meta, content = registry.parse_document(file.read_text(encoding="utf-8"), True)
@@ -329,7 +329,7 @@ def update(store, s, body, actor):
                 ]
             )
         ),
-        "logic": "项目明确采用审核后的函数定义。自然语言说明不会变更已登记的计算实现。",
+        "logic": "项目明确采用审核后的规则定义。自然语言说明不会变更已登记的计算实现。",
         "evidence": [
             {
                 "type": "method",
@@ -344,4 +344,4 @@ def update(store, s, body, actor):
     row["status"] = "active"
     row["activated"] = now()
     row["log"].append({"step": op, "actor": actor.name, "time": row["activated"]})
-    return "项目采用函数定义 " + key + "@" + m["version"]
+    return "项目采用规则定义 " + key + "@" + m["version"]

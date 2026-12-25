@@ -448,7 +448,7 @@ class Ledger:
                 ]
                 title = decision["label"]
                 available = {f["id"]: f for f in decision.get("functions", [])}
-                cited = references(task.get("functions", []), available, label="函数")
+                cited = references(task.get("functions", []), available, label="规则")
                 covers = references(
                     task.get("covers", []),
                     self.graph.get("requirements", {}),

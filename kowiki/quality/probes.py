@@ -120,7 +120,7 @@ def probe_template(p):
     sheet.append(["回放", "无关留空，刻意缺失填空值，期望未知填待核"])
     if answers:
         sheet.append(
-            ["函数回放", "判断状态填写有依据、有条件、待补证或不适用。只填写当前决策可读取的业务输入。"]
+            ["规则回放", "判断状态填写有依据、有条件、待补证或不适用。只填写当前决策可读取的业务输入。"]
         )
     graph, agent = model.definition_views(p)
     for tag, values in (

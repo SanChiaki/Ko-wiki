@@ -34,7 +34,7 @@ const category = {
   hypothesis: '待验证假设',
   open: '未决问题',
   fact: '输入事实',
-  function: '函数定义',
+  function: '规则定义',
   record: '决定记录',
   interview: '访谈记录',
   mapping: '映射统计',
@@ -52,7 +52,7 @@ const typeLabel = (t) =>
   );
 const lib = () => U.s.knowledge;
 const title = (k) =>
-  ({ functions: '已选函数定义', interviews: '专家访谈', all: '全部资料', orphan: '未绑定原件' })[k] ||
+  ({ functions: '已选规则定义', interviews: '专家访谈', all: '全部资料', orphan: '未绑定原件' })[k] ||
   sourceName(k);
 const allRefs = () =>
   Object.keys(lib().index).sort(
@@ -99,7 +99,7 @@ function docList() {
   const refs = allRefs(),
     groups = [
       ['原始文档', refs.filter((k) => U.s.docs[k])],
-      ['函数与记录', refs.filter((k) => !U.s.docs[k])],
+      ['规则与记录', refs.filter((k) => !U.s.docs[k])],
     ];
   if (items('orphan').length) groups[1][1].push('orphan');
   return `${docCard('all')}${groups.map(([t, refs]) => (refs.length ? `<div class="lib-cat">${t}</div>${refs.map(docCard).join('')}` : '')).join('')}`;
@@ -124,7 +124,7 @@ function entryList() {
 }
 function article() {
   const e = lib().entries[U.entry];
-  if (!e) return empty('选择一条记录', '可以从原始文档、函数定义或访谈开始。', 'book');
+  if (!e) return empty('选择一条记录', '可以从原始文档、规则定义或访谈开始。', 'book');
   const evid = e.evidence || [],
     counter = e.counterevidence || [],
     o = e.object,
@@ -137,7 +137,7 @@ function article() {
  <h2>${esc(e.title)}</h2>
  ${e.question && e.question !== e.title ? `<p class="question">${esc((U.s.agent || U.s.graph).questions[e.question]?.question || e.question)}</p>` : ''}
  ${o && subject(o) ? btn('openObject', objName(o), 'graph', 'link slim', o) : ''}
- <section><h4>${isFunction ? '采用的函数定义' : interview ? '访谈摘要' : fact ? '项目记录' : '从材料中学到的内容'}</h4>
+ <section><h4>${isFunction ? '采用的规则定义' : interview ? '访谈摘要' : fact ? '项目记录' : '从材料中学到的内容'}</h4>
  <div class="prose ${isFunction ? 'method-note' : ''}">${esc(display(e.answer))
    .trim()
    .replace(/^#+ (.+)$/gm, '<b>$1</b>')}</div></section>
@@ -162,14 +162,14 @@ function article() {
 }
 export function knowledge() {
   if (!lib())
-    return `${titlebar('知识总览', '当前身份可查看项目采用的本体和函数。', btn('nav', '去本体图谱', 'graph', '', 'graph'))}
- <div class="scroll vstack" style="padding:0 var(--pad) var(--pad)"><div>${tip('历史原件与学习记录仅开发者可查看。下方只展示项目已选用的函数定义。')}</div>${
+    return `${titlebar('知识总览', '当前身份可查看项目采用的本体和规则。', btn('nav', '去本体图谱', 'graph', '', 'graph'))}
+ <div class="scroll vstack" style="padding:0 var(--pad) var(--pad)"><div>${tip('历史原件与学习记录仅开发者可查看。下方只展示项目已选用的规则定义。')}</div>${
    Object.entries(U.s.graph.functions)
      .map(
        ([k, m]) =>
          `<article class="card boxed"><div class="pushrow"><h3>${esc(m.label || k)}</h3>${pill(functionType(m))}${m.version ? pill('v' + m.version) : ''}</div><hr><div class="prose">${esc(m.statement)}</div></article>`
      )
-     .join('') || empty('当前项目没有已采用的函数定义')
+     .join('') || empty('当前项目没有已采用的规则定义')
  }</div>`;
   if (![...allRefs(), 'orphan', 'all'].includes(U.doc)) U.doc = allRefs()[0] || 'all';
   const n = allRefs().filter((k) => U.s.docs[k]).length;
@@ -237,7 +237,7 @@ function noteSource(arg) {
  )}
  ${label('关联对象', `<select name="object">${opts([['', '暂不关联'], ...objects.map(([k, v]) => [k, v.label || k])])}</select>`)}</div>
  ${label('边界、反例或待核条件', '<textarea name="limits" maxlength="500" rows="2"></textarea>')}
- <small>只写入本项目学习记录。要让智能体采用新的函数定义，请先完成访谈和人工评审。</small>${submit('保存项目记录')}</form>`
+ <small>只写入本项目学习记录。要让智能体采用新的规则定义，请先完成访谈和人工评审。</small>${submit('保存项目记录')}</form>`
   );
 }
 const clear = () => {

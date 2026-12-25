@@ -568,7 +568,7 @@ def download(store, s, actor, params):
         row = interviews.find(s, params["id"])
         require(
             not s["demo"] and not row.get("simulation_only") and row["status"] in ("approved", "active"),
-            "仅可导出真实审核通过的函数定义",
+            "仅可导出真实审核通过的规则定义",
         )
         from .. import registry
 

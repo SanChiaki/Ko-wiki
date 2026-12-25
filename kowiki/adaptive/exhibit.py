@@ -89,7 +89,7 @@ def explain(s, p, identity, match, assignment, *, findings=None):
 只输出 {"title":"主要特征，最多30字","summary":"结论和边界","scope":"标识和适用范围","rows":[{"label":"项目，尽量6字","result":"具体动作及数量，尽量18字","why":"依据或备选，尽量22字","decision":"完整决策id或空串","state":"fact或proposal或pending","sources":[{"table":"表号","row":原始行号}]}],"before":[{"start":"端点","via":"介质与数量","end":"端点","rows":[本表行序号从1开始]}],"after":[同结构],"limits":["需补证的事项和其他条件分支，不超过四项"]}。每侧至多五条连接，每条各字段不超过18字，按需选择，勿堆砌。"""
         + (
             """
-另有上一轮用同一输入逐项执行函数的 decisionReview。请自行查验其前提，纠正冲突。优先展现每一项会改变交付的分支。例如同时存在“已核实”和“假设全合格”的口径时，明确写出分项实际数和假设下的具体值。检查所有细项算术，以及表格和连接中同一对象数量是否一致。不要重复全局统计和版本说明。标题最多30字，摘要不超过76字，范围不超过60字。"""
+另有上一轮用同一输入逐项执行规则的 decisionReview。请自行查验其前提，纠正冲突。优先展现每一项会改变交付的分支。例如同时存在“已核实”和“假设全合格”的口径时，明确写出分项实际数和假设下的具体值。检查所有细项算术，以及表格和连接中同一对象数量是否一致。不要重复全局统计和版本说明。标题最多30字，摘要不超过76字，范围不超过60字。"""
             if findings is not None
             else ""
         ),
@@ -126,7 +126,7 @@ def attach(store, p, s, identity, match, data, *, book=None, standalone=False):
                 and r["approved"] is False
                 for k, r in book.items()
             ),
-            "判断与当前函数、依赖或审核状态不一致",
+            "判断与当前规则、依赖或审核状态不一致",
         )
         for row in data["rows"]:
             row.pop("judgment", None)

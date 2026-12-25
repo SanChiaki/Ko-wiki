@@ -247,7 +247,7 @@ class NativeDelivery(unittest.TestCase):
             {"op": "edit", "page": "part1-1", "item": "r1c1", "props": {"text": "已归还 1 件"}},
             "编辑人",
         )
-        cols = ["编号", "数量", "说明", "链接"]
+        cols = ["编号", "数量", "说明", "关系"]
         rows = [[f"A{i}", 0 if i == 0 else None, "=2+3", "https://example.invalid/"] for i in range(130)]
         reg = {
             "id": "stock",

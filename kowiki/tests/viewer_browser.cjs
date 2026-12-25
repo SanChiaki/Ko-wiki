@@ -90,7 +90,7 @@ async function check(browser, path) {
   await click("#picker .jump:visible");
   assert.match(await read(".focus-title"), /电源线利旧评估/);
   await click(".edge >> nth=0");
-  assert.match(await read("#drawer"), /链接起点/);
+  assert.match(await read("#drawer"), /关系起点/);
   await close();
   await view("library");
   for (const [group, count] of [["objects",7],["links",5],["functions",2],["actions",2]]) {

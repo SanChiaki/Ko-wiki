@@ -116,7 +116,7 @@ def refine(s):
         revised = deepcopy(result)
         names = {r["id"] for r in revised["base"]["objects"]}
         ds = {r["id"]: r for r in revised["decisions"]}
-        require({p["id"] for p in answer["patches"]} == keys, "逐项更新本次访谈涉及的判断，保留其余函数定义")
+        require({p["id"] for p in answer["patches"]} == keys, "逐项更新本次访谈涉及的判断，保留其余规则定义")
         for item in answer["patches"]:
             decision = ds[item["id"]]
             require(text(item["method"]) and text(item["change"]), "缺少新判断逻辑或变更理由")
@@ -143,9 +143,9 @@ def refine(s):
         "distill",
         """
 仅将本次 DORA 带来的可复用判断整理为待审修订。针对各个决策解释修改理由，呈现条件和例外，保留不确定性。模拟回答的内容不得升格为已验证的事实或企业规范。
-新函数逻辑应自足，足以在新场景中解释不同输入为什么得到不同结果。不要泄露项目答案、站名、编号、引用位置、一次性数字及型号、客户限制。保留上游与下游联动。
+新规则逻辑应自足，足以在新场景中解释不同输入为什么得到不同结果。不要泄露项目答案、站名、编号、引用位置、一次性数字及型号、客户限制。保留上游与下游联动。
 depends 只追加本判断成立前必须已有结论的上游决策。与原依赖合并后不能形成循环。反馈、背景信息与结果变化后的复核写进 method。
-只输出 {"patches":[{"id":"受访决策id","method":"完整替换的新函数逻辑，约200字","change":"本次修正与保留的分歧","inputs":["需要追加的对象id"],"outputs":["追加的受影响对象id"],"depends":["新增上游决策id"]}],
+只输出 {"patches":[{"id":"受访决策id","method":"完整替换的新规则逻辑，约200字","change":"本次修正与保留的分歧","inputs":["需要追加的对象id"],"outputs":["追加的受影响对象id"],"depends":["新增上游决策id"]}],
 "addFields":[{"object":"已有对象id","key":"新属性英文标识","spec":["中文名","string或boolean或number或integer","单位或空串"]}],"unresolved":["仍需核实的具体事项"]}。无需追加则留空数组。
 """,
         {"original": result, "interviews": plan, "answers": records},

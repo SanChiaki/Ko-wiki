@@ -442,16 +442,16 @@ function fields(kind, r = {}) {
       select('value', '登记的计算方式', r.options, r.value) +
       notice('选项会改变实际计算。复核合入后必须重新试做。')
     );
-  const t = kind === 'question' ? '业务问题' : kind === 'function' ? '函数名称' : '名称';
+  const t = kind === 'question' ? '业务问题' : kind === 'function' ? '规则名称' : '名称';
   const l =
     {
       question: '验收条件',
       decision: '判断依据与例外',
       guidance: '适用边界和例外',
-      relation: '链接说明',
+      relation: '关系说明',
       dependency: '依赖说明',
       action: '动作目的及影响',
-      function: '函数逻辑、适用条件与例外',
+      function: '规则逻辑、适用条件与例外',
     }[kind] || '业务含义';
   const isObj = ['object', 'decision'].includes(kind);
   const target =
@@ -477,7 +477,7 @@ function fields(kind, r = {}) {
     (kind === 'function' && !r.id
       ? select(
           'functionKind',
-          '函数用途',
+          '规则用途',
           [
             ['logic', '判断'],
             ['check', '校验'],
@@ -493,7 +493,7 @@ function fields(kind, r = {}) {
           'role',
           '用途',
           [
-            ['', kind === 'relation' ? '一般链接' : '关联决策'],
+            ['', kind === 'relation' ? '一般关系' : '关联决策'],
             ['input', '从关联对象读取输入'],
             ['output', '影响关联对象'],
             ['context', '背景条件'],
@@ -836,7 +836,7 @@ handlers({
       '结束未提交的访谈',
       '确认结束',
       { key },
-      notice('答复将归档，不会生成本版函数定义。', 'amber')
+      notice('答复将归档，不会生成本版规则定义。', 'amber')
     ),
   'preview-reviews': () => modal('复核修改', reviewRows()),
   'k-review': review,

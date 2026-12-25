@@ -3,7 +3,7 @@ import { e, btn, ic, opts, date, fetchData, space, notice } from './build-base.j
 import { replayCard, scorecard } from './capability.js';
 import { sourceBadge } from './ui.js';
 
-const dimensions = [['decisions','决策'],['objects','对象'],['relations','关系'],['functions','函数'],['actions','动作']];
+const dimensions = [['decisions','决策'],['objects','对象'],['relations','关系'],['functions','规则'],['actions','动作']];
 const axes = [['round','评测轮次'], ['knowledge','知识数'], ['ontology','本体定义数'],
   ...dimensions.map(([k,t])=>[k,t+'数'])];
 const metrics = {
@@ -152,7 +152,7 @@ export async function mountOverview(s) {
         rows.length===1?'仅有一次评测，暂不能判断变化。':'',
         axis==='round'?'按实际评测顺序展示。':new Set(rows.map(p=>p.sizes[axis])).size===1?
           '这组评测的'+names[axis]+'没有变化。':'同一数量可有多次评测，不能由此判断因果。',
-        axis==='ontology'?'本体定义数为对象、关系、函数和动作之和。':'',
+        axis==='ontology'?'本体定义数为对象、关系、规则和动作之和。':'',
         missing?'有 '+missing+' 次未测，保留空值。':'',
         '点击图中的点或修订号，查看当次数据。'
       ].join('');

@@ -72,7 +72,7 @@ class Capability:
         binding = self.tool.binding
         name = binding.partition("@")[0]
         cat = self.catalog
-        require(name in cat.functions and Host.binding_ref(cat, name) == binding, "工具版本与函数不符")
+        require(name in cat.functions and Host.binding_ref(cat, name) == binding, "工具版本与规则不符")
         f = cat.functions[name]
         require(
             f.get("kind") == "calculation"

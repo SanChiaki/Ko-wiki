@@ -75,8 +75,8 @@ cd "$R/source"
 
 1. 按原项目而非页码划分学习、校准和独立留出。每个训练目录分别准备 `input/`、可选 `reference/` 和 `history/`。评测原件、标准答案单独保管。用 `batch check-split` 协助查重，另查派生副本和同源项目。
 2. 先执行 `batch prepare`。只在允许的内网环境配置模型，按项目运行 `learn`，再 `freeze` 固定候选。`index`、`propose`、`combine` 用于跨项目归纳。批量命令中只有 `learn` 和 `propose` 请求推理端点。各子命令参数见 `"$PY" -I -B "$R/batch.py" 子命令 --help`。
-3. 开发者用 `studio import --candidate` 加载候选，按业务问题核对原文、对象、链接、函数、动作和决策影响，在 Agent 定义记录本体核对意见。发现冲突时回到候选修订。DORA 围绕具体证据补充专家说明和反例。
-4. 开发者复核并用独立案例回放。访谈提炼的函数定义经复核发布后，由项目单独选用。确认记录只对本次定义有效。完整业务候选通过独立发布流程进入注册表，按项目锁定版本后用 `studio import --lock` 试用。步骤见 `source/docs/workflow.md`、`source/docs/ontology-decisions.md`。
+3. 开发者用 `studio import --candidate` 加载候选，按业务问题核对原文、对象、关系、规则、动作和决策影响，在 Agent 定义记录本体核对意见。发现冲突时回到候选修订。DORA 围绕具体证据补充专家说明和反例。
+4. 开发者复核并用独立案例回放。访谈提炼的规则定义经复核发布后，由项目单独选用。确认记录只对本次定义有效。完整业务候选通过独立发布流程进入注册表，按项目锁定版本后用 `studio import --lock` 试用。步骤见 `source/docs/workflow.md`、`source/docs/ontology-decisions.md`。
 5. 用户绑定新项目输入，试算、编辑和导出。开发者单独保管要素表、参照交付件和反例，分别验收工作稿和本体。缺少独立原件时记录未完成。模型建议、合成演练和专家核对记录不能替代业务审批。
 
 ## 4　升级与恢复

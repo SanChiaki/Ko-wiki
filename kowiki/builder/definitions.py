@@ -322,7 +322,7 @@ def proposed(s, b, old=None):
             require(
                 b["start"] in targets
                 and b["role"] in ("", "input", "output", "context", (old or {}).get("role", "")),
-                "请核对链接或依赖的方向与用途",
+                "请核对关系或依赖的方向与用途",
             )
             touches_decision = any(
                 r["kind"] == "decision" and r["key"] in (b["start"], target) for r in s["items"].values()
@@ -330,7 +330,7 @@ def proposed(s, b, old=None):
             if b.get("kind") == "dependency":
                 require(touches_decision, "决策依赖至少需要关联一项决策")
             if b.get("objectLink") == "yes":
-                require(not touches_decision, "链接的两端必须是对象")
+                require(not touches_decision, "关系的两端必须是对象")
             card.update(start=b["start"], role=b["role"])
         if not old and kind == "action":
             card["outputs"] = [short(b["output"], 150)]
