@@ -61,7 +61,8 @@ def portable(bundle):
                 "运行包只能包含仓库内的受控源码",
             )
             content[file.relative_to(root.parent).as_posix()] = file.read_bytes()
-    content["kowiki/agent/dsh-flash.yml"] = (root / "agent/dsh-flash.yml").read_bytes()
+    for name in ("dsh-flash.yml", "dsh-images.mjs"):
+        content["kowiki/agent/" + name] = (root / "agent" / name).read_bytes()
     command = " ".join(args)
     guide = f"""# 独立 Agent
 

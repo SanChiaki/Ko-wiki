@@ -247,7 +247,7 @@ def _report_version(s, expected):
     require(current and (expected is None or expected == current["id"]), "验收报告已更新，请刷新后核对")
 
 
-def get(store, b, actor, lab):
+def get(store, b, actor, lab, *, render_local=False):
     repo.initialize(store)
     op = b.get("op", "list")
     with store.connection() as db:
@@ -300,7 +300,7 @@ def get(store, b, actor, lab):
     if op in ("trialOverview", "trialInstances", "trialPages"):
         from . import trial_view
 
-        return trial_view.read(store, s, b, actor, lab)
+        return trial_view.read(store, s, b, actor, lab, render_local=render_local)
     if op == "knowledgeInventory":
         from .trial_view import knowledge_inventory
         return knowledge_inventory(store, s, b)
@@ -470,15 +470,16 @@ def download(store, b, actor, lab):
 def write(store, b, actor, lab, reauthorize, *, render_local=False):
     repo.initialize(store)
     op = b["op"]
-    if op == "trialVision":
+    if op in ("trialVision", "trialRender"):
         from . import trial_view
 
         actor.check("developer")
-        require(b.get("confirm") is True, "请确认执行本地视觉评测")
+        require(b.get("confirm") is True, "请确认执行页面渲染或视觉评测")
         with store.connection() as db:
             s = repo.load(db, b["id"], actor, lab)
         require(b.get("rev") == s["rev"] and b.get("key"), "请重新选择试做稿")
-        result = trial_view.pages(store, s, b, actor, lab, run=True, render_local=render_local)
+        result = trial_view.pages(store, s, b, actor, lab, run=op == "trialVision",
+                                  render=op == "trialRender", render_local=render_local)
         if reauthorize() != actor:
             raise Forbidden("身份已改变，请重新打开")
         return result

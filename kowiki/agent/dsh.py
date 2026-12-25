@@ -1,7 +1,7 @@
-"""Fresh dsh Flash processes for isolated text turns and host-mediated tool requests.
+"""Fresh dsh Flash processes for isolated turns and host-mediated tool requests.
 
-Only the explicitly selected text enters stdin. Neither the command line nor the
-workspace contains a project path. The adapter does not store harness event logs.
+Text enters stdin. Optional page images enter through a per-turn attachment
+plugin, outside the empty working directory. Never expose any project paths.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from ..ontology import require
 from ..registry import digest
 
 PATCH = Path(__file__).with_name("dsh-flash.yml")
+IMAGE_PLUGIN = Path(__file__).with_name("dsh-images.mjs")
 MODEL = "deepseek-flash"
 PROVIDER = "deepseek-official"
 EFFORTS = ("off", "low", "high")
@@ -98,6 +99,8 @@ def _env(folder):
         "LC_CTYPE",
         "PATH",
         "TMPDIR",
+        "TEMP",
+        "TMP",
         "SHELL",
         "DSH_HOME",
         "DEEPSEEK_API_KEY",
@@ -154,7 +157,8 @@ def _check(config, *, effort=None):
     )
 
 
-def _events(raw):
+def _events(raw, *, images=()):
+    attached = False
     usage = {}
     final = None
     for line in raw.splitlines():
@@ -170,6 +174,9 @@ def _events(raw):
             for key, count in counts.items():
                 if type(count) is int:
                     usage[key] = usage.get(key, 0) + count
+        elif typ == "kowiki-images" and images:
+            require(event.get("hashes") == list(images) and final is None, "dsh 收到的页面图片与请求不符")
+            attached = True
         elif typ == "final":
             require(final is None, "dsh 出现多份最终答复，未采用本次结果")
             final = event
@@ -179,17 +186,31 @@ def _events(raw):
         final and (final.get("reason") or {}).get("kind") == "completed",
         "dsh 未正常生成内容",
     )
+    require(not images or attached, "dsh 未确认图片输入，未采用本次答复。请检查 Harness 版本和附件支持。")
     answer = final.get("text")
     require(isinstance(answer, str) and answer.strip(), "dsh 返回了空结果")
     return answer, usage
 
 
-def run(prompt: str, *, timeout=180):
+def _image_patch(uri):
+    return ("\n- id: session-title-llm\n  disabled: true\n"
+            "- insert:\n    - id: kowiki-page-images\n      name: " + uri + "\n").encode()
+
+
+def image_config():
+    """Stable across temporary directories, distinct from text-only turns."""
+    return digest(patch_bytes() + _image_patch(IMAGE_PLUGIN.name) + IMAGE_PLUGIN.read_bytes())
+
+
+def run(prompt: str, *, timeout=180, images=()):
     """Run a stateless task. Expose only the answer and non-sensitive provenance."""
     exe = shutil.which("dsh")
     require(exe and PATCH.is_file(), "找不到本机 dsh 或 Flash 配置")
     payload = prompt.encode()
     require(0 < len(payload) <= 1_200_000, "dsh 输入为空或超过上限")
+    require(len(images) <= 2 and all(isinstance(im, bytes) and im.startswith(b"\x89PNG\r\n\x1a\n")
+            and len(im) <= 8_000_000 for im in images), "请提供一至两张受控的页面 PNG")
+    hashes = [digest(im) for im in images]
     start = time.monotonic()
     effort = _EFFORT.get()
     patch = patch_bytes(effort)
@@ -199,6 +220,10 @@ def run(prompt: str, *, timeout=180):
     ):
         env = _env(folder)
         config_path = Path(settings) / PATCH.name
+        if images:
+            plugin = Path(settings).resolve() / IMAGE_PLUGIN.name
+            plugin.write_bytes(IMAGE_PLUGIN.read_bytes())
+            patch += _image_patch(plugin.as_uri())
         config_path.write_bytes(patch)
         base = [exe, "headless", "--patch", str(config_path)]
         try:
@@ -211,7 +236,11 @@ def run(prompt: str, *, timeout=180):
                 timeout=18,
                 check=True,
             )
-            _check(config.stdout.decode(), effort=effort)
+            composed = config.stdout.decode()
+            _check(composed, effort=effort)
+            if images:
+                require(re.search(rf"""(?m)^- id: kowiki-page-images\s*\n  name: ['"]?{re.escape(plugin.as_uri())}['"]?\s*$""",
+                                  composed), "dsh 未加载页面附件支持，未发送图片。请检查 Harness 版本。")
             version = (
                 subprocess.run(
                     [exe, "--version"],
@@ -234,6 +263,8 @@ def run(prompt: str, *, timeout=180):
                 "--json",
                 "-",
             ]
+            for i, image in enumerate(images):
+                (Path(settings) / f"{i}.png").write_bytes(image)
             ready = time.monotonic()
             with subprocess.Popen(
                 args,
@@ -266,7 +297,7 @@ def run(prompt: str, *, timeout=180):
         finished = time.monotonic()
         require(not any(Path(folder).iterdir()), "dsh 在工作目录创建了文件，结果已丢弃")
         require(config_path.read_bytes() == patch, "dsh 配置在运行时被修改，结果已丢弃")
-        answer, usage = _events(data)
+        answer, usage = _events(data, images=hashes)
     return answer, {
         "driver": "dsh",
         "version": version[:64],
@@ -276,6 +307,7 @@ def run(prompt: str, *, timeout=180):
         "input_sha256": digest(payload),
         "output_sha256": digest(answer.encode()),
         "patch_sha256": digest(patch),
+        **({"image_sha256": hashes, "image_config": image_config()} if images else {}),
         **(
             {"reasoning_effort": effort, "effort_policy": EFFORT_POLICY}
             if effort

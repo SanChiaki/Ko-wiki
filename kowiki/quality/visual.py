@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from shutil import which
@@ -29,8 +30,10 @@ from ..agent.artifacts.visual import (
 )
 from ..ontology import require
 from ..registry import digest, write_once
+from ..sources import inspect_package
 from ..workspace import deck
 from ..workspace.store import encode
+from . import windows_render
 
 __all__ = [
     "_ink",
@@ -68,8 +71,15 @@ def read(store, pid, sha):
     return data
 
 
+def _renderers():
+    for label, program in windows_render.engines():
+        yield label, partial(windows_render.export, program=program)
+    if which("soffice") and which("pdftoppm"):
+        yield "LibreOffice · Poppler", _libreoffice
+
+
 def available():
-    return bool(which("soffice") and which("pdftoppm"))
+    return bool(next(_renderers(), None))
 
 
 def _png(im):
@@ -113,57 +123,45 @@ def attach(store, pid, raw, folder, *, engine="提供的页面图"):
     return info
 
 
-def _local(store, pid, raw):
-    require(
-        available(),
-        "本机缺少 LibreOffice 或 pdftoppm。可显式导入同一份 PPT 的逐页图片。",
+def _libreoffice(root):
+    subprocess.run(
+        [
+            which("soffice"),
+            "-env:UserInstallation=" + (root / "profile").as_uri(),
+            "--headless", "--norestore", "--convert-to",
+            'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}',
+            "--outdir", str(root), str(root / "draft.pptx"),
+        ],
+        check=True, timeout=90, capture_output=True,
     )
-    sha = digest(raw)
-    with _RENDER, TemporaryDirectory(prefix="kowiki-render-") as tmp:
-        prior = read(store, pid, sha)
+    require((root / "draft.pdf").is_file(), "无法生成 PDF，请检查本机字体和渲染器")
+    subprocess.run(
+        [which("pdftoppm"), "-scale-to", "1280", "-png", str(root / "draft.pdf"), str(root / "page")],
+        check=True, timeout=120, capture_output=True,
+    )
+
+
+def _local(store, pid, raw):
+    with _RENDER:
+        prior = read(store, pid, digest(raw))
         if prior:
             return prior
-        root = Path(tmp).resolve()
-        src = root / "draft.pptx"
-        src.write_bytes(raw)
-        try:
-            subprocess.run(
-                [
-                    which("soffice"),
-                    "-env:UserInstallation=" + (root / "profile").as_uri(),
-                    "--headless",
-                    "--norestore",
-                    "--convert-to",
-                    'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}',
-                    "--outdir",
-                    str(root),
-                    str(src),
-                ],
-                check=True,
-                timeout=90,
-                capture_output=True,
-            )
-            require(
-                (root / "draft.pdf").is_file(), "无法生成 PDF，请检查本机字体和渲染器"
-            )
-            subprocess.run(
-                [
-                    which("pdftoppm"),
-                    "-scale-to",
-                    "1280",
-                    "-png",
-                    str(root / "draft.pdf"),
-                    str(root / "page"),
-                ],
-                check=True,
-                timeout=120,
-                capture_output=True,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise ValueError(
-                "本机渲染失败。请检查字体、页数和本地工具，或使用预先导出的页面图。"
-            ) from exc
-        return attach(store, pid, raw, root, engine="LibreOffice · Poppler")
+        inspect_package(raw, ".pptx")
+        fidelity.extract(raw)
+        failed = []
+        for label, render in _renderers():
+            # A failed export must never supply missing pages to another renderer.
+            with TemporaryDirectory(prefix="kowiki-render-") as tmp:
+                root = Path(tmp).resolve()
+                (root / "draft.pptx").write_bytes(raw)
+                try:
+                    render(root)
+                    return attach(store, pid, raw, root, engine=label)
+                except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                    failed.append(label + (" 超时" if isinstance(exc, subprocess.TimeoutExpired) else " 失败"))
+        require(failed, "未找到渲染器。Windows 可用桌面版 PowerPoint 或 WPS 演示（需注册 COM），"
+                "也可安装 LibreOffice 和 pdftoppm，或导入逐页图片。")
+        raise ValueError("、".join(failed) + "。请检查桌面会话、应用授权和字体，或导入逐页图片。")
 
 
 def render_generated(store, s):

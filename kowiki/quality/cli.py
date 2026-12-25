@@ -14,7 +14,16 @@ from ..registry import digest, write_once
 from ..sources import fingerprint, same
 from ..workspace import files, projects_cli
 from ..workspace.store import Store
-from . import assessment, element_review, hosts, policy, rubric, validation, visual
+from . import (
+    assessment,
+    element_review,
+    hosts,
+    policy,
+    rubric,
+    validation,
+    vision_model,
+    visual,
+)
 
 
 def arguments():
@@ -80,7 +89,8 @@ def arguments():
             sub.add_argument("--submission", type=Path)
             sub.set_defaults(studio="evaluate")
         elif action == "run":
-            sub.add_argument("--multimodal", action="store_true", help="调用已配置的本机视觉模型逐页核查实际画面")
+            sub.add_argument("--multimodal", action="store_true", help="使用已配置的视觉模型逐页核查实际画面")
+            sub.add_argument("--allow-dsh", action="store_true", help="允许将评测页图交给 dsh Flash 判读")
             sub.add_argument("--gold-images", type=Path, help="参考稿逐页 PNG 或 JPEG")
             sub.add_argument("--actual-images", type=Path, help="成品逐页 PNG 或 JPEG")
         else:
@@ -143,6 +153,8 @@ def compare(bundle, args, store):
             args.gold_images,
         )
         visual.attach(store, s["id"], raw, args.actual_images)
+    if getattr(args, "multimodal", False):
+        vision_model.authorize(vision_model.status(True), getattr(args, "allow_dsh", False))
     delivery, _, _ = assessment.delivery_score(
         store, s, data, raw, trusted=True, alignment=args.alignment,
         multimodal=getattr(args, "multimodal", False)

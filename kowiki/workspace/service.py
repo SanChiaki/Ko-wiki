@@ -10,7 +10,7 @@ from ..adaptive import assistant
 from ..agent.artifacts import design
 from ..agent.provenance import tag
 from ..ontology import require
-from ..quality import assessment, composition, rubric
+from ..quality import assessment, composition, rubric, vision_model
 from ..quality.policy import review_percent
 from ..sources import column
 from ..tasks import catalog as capability_catalog
@@ -123,6 +123,7 @@ def state(store, s, actor):
         reports=[],
         checks={},
         model=can_use_model,
+        vision=vision_model.status(can_use_model) if admin else None,
         modelName=assistant.model_name() if can_use_model else None,
         preferDshChat=can_use_model and (bool(s.get("agentRun")) or providers.prefer_dsh()),
     )
@@ -397,6 +398,8 @@ def assess(store, s, body, actor):
         raise Conflict("版本已更新，请重新读取")
     if "adjudicate" in body:
         return _adjudicate(store, s, body["adjudicate"], actor)
+    if body.get("multimodal") is True:
+        vision_model.authorize(vision_model.status(providers.available(s)), body.get("allowDsh"))
     report = assessment.score(
         store,
         s,

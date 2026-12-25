@@ -6,7 +6,7 @@ from ..agent import instances
 from ..agent.provenance import bound_inputs, tag
 from ..ontology import require
 from ..quality import element_review, page_review, vision_model, visual
-from ..workspace import model, population
+from ..workspace import model, population, providers
 from . import definitions, discovery, knowledge, materials, repository, runs
 
 
@@ -61,22 +61,23 @@ def page_file(store, s, params, actor, lab):
     return f"{side}-{n}.png", store.blob(s["id"], info["pages"][n-1])
 
 
-def pages(store, s, params, actor, lab, *, run=False, render_local=False):
+def pages(store, s, params, actor, lab, *, run=False, render=False, render_local=False):
     record, trial = _edition(store, s, params, actor, lab)
     require(trial, "请先选择试做稿")
     doc, options = _original(record, trial, params)
     pid = s["id"]
     original = store.blob(pid, doc["sha"]) if doc else None
     candidate = store.blob(pid, trial["deck"])
+    vision = vision_model.status(providers.builder_allowed(record["team"]))
     if run:
-        require(vision_model.settings(), "未配置本机多模态模型")
+        vision_model.authorize(vision, params.get("allowDsh"))
         require(doc or not options, "请先选定同项目参考稿")
         require(not doc or visual.read(store, pid, doc["sha"]), "请先离线登记参考稿的逐页图片")
-        if not visual.read(store, pid, trial["deck"]):
-            require(render_local and trial.get("agentRun"), "请先登记生成稿的逐页图片或启用本机渲染")
-            # Render only a verified original Agent output, never an uploaded reference.
-            runs.trial_receipt(store, record, trial)
-            visual.render_trial(store, pid, candidate, trial["agentReview"])
+    if (run or render) and not visual.read(store, pid, trial["deck"]):
+        require(render_local and trial.get("agentRun"), "请先登记生成稿的逐页图片或启用 --render-local")
+        # Render only a verified original Agent output, never an uploaded reference.
+        runs.trial_receipt(store, record, trial)
+        visual.render_trial(store, pid, candidate, trial["agentReview"])
     inspect = ()
     if params.get("referencePage") or params.get("actualPage"):
         inspect = (int(params.get("referencePage", 0)), int(params.get("actualPage", 0)))
@@ -85,14 +86,25 @@ def pages(store, s, params, actor, lab, *, run=False, render_local=False):
         for side in ("actual", "gold"):
             if row[side]:
                 row[side].pop("shapes", None)
+    missing = ""
+    ready = bool(result["rendering"]["actual"])
+    if not ready:
+        if not trial.get("agentRun"):
+            missing = "该稿缺少 Agent 回执，请离线登记试做稿逐页图片。"
+        elif not render_local:
+            missing = "请用 --render-local 启动服务，或离线登记试做稿逐页图片。"
+        elif not visual.available():
+            missing = "未找到渲染器。请检查桌面版 PowerPoint、WPS 演示或 LibreOffice 与 pdftoppm，或离线导入图片。"
     return {**result, "options": options, "original": doc and doc["id"],
+            "vision": vision, "canRender": not ready and not missing, "renderReason": missing,
             "trial": trial["id"], "referenceReady": bool(doc and result["rendering"]["gold"]),
-            "enabled": bool(vision_model.settings()), "regression": bool(doc)}
+            "enabled": vision["enabled"] and not missing and (not options or bool(result["rendering"]["gold"])),
+            "regression": bool(doc)}
 
 
-def read(store, s, params, actor, lab):
+def read(store, s, params, actor, lab, *, render_local=False):
     if params["op"] == "trialPages":
-        return pages(store, s, params, actor, lab)
+        return pages(store, s, params, actor, lab, render_local=render_local)
     record, trial = _edition(store, s, params, actor, lab)
     p = definitions.assemble(store, record, record["id"], record["name"])
     graph, agent = model.definition_views(p)
