@@ -19,6 +19,7 @@ from . import attributes, briefing, canvas, definition, instances, review
 from .artifacts.scene import short
 from .definition import Files, encode
 from .prompt_view import (
+    OBSERVATION,
     RESULT_SCOPE,
     DefinitionView,
     draft_content,
@@ -44,7 +45,7 @@ INSTRUCTIONS = """
 取证、起草、修改和完稿都要对照末尾 requestReview 的原始要求。先确定交付对象、每项范围、数量、排除项和必要依据，按同一口径取证。先查原始记录，等工具返回再归纳。缺证、歧义或冲突请充分核对，不能为省回合猜测或删去必要依据。
 区分核查依据和读者应看到的内容。样例须可回查，具体缺口及影响要有同一范围的证据。要求局部内容时，不拿总体统计、占比或跨范围比较代替局部事实。明确排除的内容不进入正文、图表、注脚、改稿或交付消息，即使有数据支持。声明遵守要求也不能代替实际遵守。
 定义 indexed 为真时已保留决策目标与规则说明。需详细结构时在 record 中附 "focus":["对象或决策完整id"]，会同时展开字段、动作、前置依赖和输入输出；也可单独 {"tool":"inspect","focus":["完整id"]}。focus:[] 收回。宿主启用可调推理预算时，多项约束需要综合可在 record 或 inspect 顶层加 "nextEffort":"low"，复杂取舍、冲突可请求 "high"。
-判断中有尚未核实的条件、暂估或未知值时，用 state:"pending" 明示。尽量分开记录已核定的量和仍需核查的判断，明确哪一部分受影响。
+判断中有尚未核实的条件、暂估或未知值时，用 state:"pending" 明示。已核定的量和仍需核查的判断分开登记。待核判断仍要在 refs 中列出已知且实际使用的取数或核算记录 id，只在 why 提到编号无法追溯。未取得的依据不要虚构引用。
 {"tool":"record","items":[...]} 每批 1 至 64 条。将能一起处理的检索、核算、归纳和判断放在同一批，后面的决策 refs 可引用本批前项，无需另开一轮。整批成功才保存。每条必须有唯一 id（小写字母开头，后续英文字母数字下划线），label 和可选 unit。不同类型分别示例如下。
 <source-tools>
 {"id":"n","label":"核算","formula":"max(0, a-b)*c","unit":"件"} 每个算式至少引用一个已有单一数值记录 id，禁止纯常量、点号或数组索引。可用数值常数、四则、min/max/sum/ceil/floor。所有推导数值用此工具。
@@ -90,7 +91,7 @@ def _instructions(ledger):
                 break
     if ledger.capabilities:
         parts.append(SKILLS)
-    return INSTRUCTIONS.replace("<source-tools>", "\n".join(parts))
+    return INSTRUCTIONS.replace("<source-tools>", "\n".join(parts)) + "\n" + OBSERVATION
 
 
 def _single_call(text):

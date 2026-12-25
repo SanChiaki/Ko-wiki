@@ -80,6 +80,7 @@ def investigate(store, s, b, actor, *, trial=None):
         briefing.isolated(session.source, bundle["guards"])
         audit = discovery.investigate(
             session, bundle, scene, run_id=trial["agentRun"]["id"], exhibits=records, layouts=source.layouts,
+            scope=trial["agentRun"]["scope"], request=trial.get("request", ""),
             checks=[{"name": "交付检查", "detail": trial["agentReview"]["counts"]},
                     {"name": "稿件完成状态", "detail": {"incomplete": trial["agentRun"]["incomplete"]}}])
     return {"id": uid("investigation"), "trial": trial["id"], "base": trial["rev"],

@@ -5,6 +5,17 @@ from __future__ import annotations
 from ..ontology import require
 from .definition import encode
 
+# The workbench sends instructions directly. Directory hosts can read the same
+# guidance in AGENTS.md. Storage and tool formats stay with the current host.
+OBSERVATION = """让关键结论能从成品追溯到本次判断和原始依据。事实注明对象、范围、取值、单位和原文位置。
+判断引用实际使用的事实和已有决策标识，写清适用条件、结论和影响。只给可复核的业务理由。
+把结论关联到实际交付位置。缺证或尚未出件时明确待核，不能猜测来源、填零或补造引用。
+改稿时区分原判断、实际改动和已知原因。预览、应用到本稿、现场核实分别说明。没有后续消息时结果未知。"""
+
+EXPERIENCE = """先分清人明确说了什么、实际做了什么、后续效果有何依据。一次成功、重复改稿和无人反馈都不能单独证明通用规则。
+有可复用条件时保留适用范围、例外及可复验的例子。未说明的动机和未观察到的效果保留未知。
+候选建议去掉项目标识和个案数值，不扩大分享范围，不自行写入或发布。"""
+
 # Apply the same scope guidance when producing an actual deliverable and when replaying one decision.
 RESULT_SCOPE = """先说明结果针对单个实例、可重复的典型配置还是整组汇总。以题目和定义的业务对象为准，不能用查询的汇总粒度替代结果粒度。
 当题目描述一种场景时，命中多条记录可以用来核对这种场景的典型实例。只有明确要求整组结果时才将多实例的总和作为答案。"""

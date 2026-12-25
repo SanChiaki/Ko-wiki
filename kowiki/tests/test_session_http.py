@@ -68,3 +68,29 @@ class SessionHTTP(Workspace):
         status, _, jar = self.send(target, user, Host="workspace.example.invalid", Origin=self.http.origin)
         self.assertEqual(status, 200)
         self.assertTrue(jar["ko_studio"]["secure"])
+
+    def test_directory_trace_is_authenticated_ephemeral_and_identical_to_offline(self):
+        from base64 import b64encode
+        from kowiki.quality import job_trace
+        from kowiki.tests.test_job_trace import trial, encoded, PPT, LOG
+
+        self.http = self.serve()
+        user = account(self.db, "读者", "user", ["team-test"])
+        files, rows = trial()
+        files[LOG] = b"\n".join(map(encoded, rows))
+        body = {"pptx": PPT, "log": LOG, "files": [
+            {"path": name, "data": b64encode(data).decode()} for name, data in files.items()]}
+        route = "studio/directory-trace"
+        self.assertEqual(self.send(route, body)[0], 401)
+        _, _, jar = self.send("studio/login", user)
+        session = {"Cookie": "ko_studio=" + jar["ko_studio"].value}
+        before = self.db.projects()
+        status, result, _ = self.send(route, body, **session)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result, job_trace.report(files, pptx=PPT, log=LOG))
+        self.assertEqual(self.db.projects(), before)
+        self.assertEqual(self.send(route, body, Origin="https://other.invalid", **session)[0], 403)
+        self.assertEqual(self.send(route, {"dir": "/tmp"}, **session)[0], 400)
+        self.assertEqual(self.send(route, **session)[0], 400)
+        body["files"].append({"path": "extra.csv", "data": "YWJj"})
+        self.assertEqual(self.send(route, body, **session)[0], 400)

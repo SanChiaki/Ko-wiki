@@ -20,6 +20,9 @@ from kowiki.studio import server
 from kowiki.tests import agent_fixture as fx
 from kowiki.tests.studio_accounts import account
 from kowiki.tests.test_harness import receipt, suggest
+from kowiki.tests.test_job_trace import trial, write_case
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from kowiki.agent.authoring import refinement
 from kowiki.agent import dsh
 x=fx.Sandbox()
@@ -30,6 +33,10 @@ try:
         fx.publish(x)
         x.edit("fork",version="1.1.0")
     dev=account(x.store,'建模人','developer',[fx.history.TEAM])
+    folder=TemporaryDirectory()
+    x.addCleanup(folder.cleanup)
+    write_case(Path(folder.name), *trial())
+    (Path(folder.name)/"私有说明.txt").write_text("do not upload")
     original=fx.task
     def with_details(prompt):
         reply=original(prompt)
@@ -49,7 +56,7 @@ try:
     with patch.object(dsh,"run",model):
         http=server.Server(x.store)
         threading.Thread(target=http.serve_forever,daemon=True).start()
-        print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id']]))
+        print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id'],folder.name]))
         sys.stdin.readline()
         http.shutdown()
         http.server_close()
@@ -93,7 +100,7 @@ async function fit() {
   );
 }
 async function main() {
-  const [port, dev, user, table, id] = JSON.parse(
+  const [port, dev, user, table, id, jobDir] = JSON.parse(
     (await once(createInterface({ input: server.stdout }), 'line'))[0]
   );
   const base = 'http://127.0.0.1:' + port;
@@ -113,6 +120,22 @@ async function main() {
   };
   p = await login(user, 1366);
   const userPage = p;
+  await click('directoryTrace');
+  await p.locator('[data-job-picker]').setInputFiles(jobDir);
+  const traceResponse = p.waitForResponse(r => r.url().endsWith('/api/studio/directory-trace'));
+  await p.locator('[data-read]').click();
+  const traceRequest = (await traceResponse).request().postDataJSON();
+  assert.deepEqual(traceRequest.files.map(f => f.path).sort(),
+    ['agent.json','job.json','成品/observations.jsonl','成品/交付.pptx','资料/库存.csv'].sort());
+  await p.locator('.dt-art button[aria-label="旁注 7 个"]').click();
+  assert.match(await p.locator('.dt-proof').innerText(), /没有出件引用/);
+  await p.locator('.dt-art button[aria-label="结余 7 个"]').click();
+  await p.locator('[data-source]').click();
+  assert.match(await p.locator('.dt-decision').innerText(), /核对原表存量/);
+  assert.match(await p.locator('.dt-original').innerText(), /资料\/库存.csv#B2/);
+  assert.equal(await p.locator('.dt-original tbody tr:last-child .dt-current').innerText(), '7');
+  await p.locator('.dt-dialog .modal-head button').click();
+  await p.locator('.dt-host').waitFor({state:'detached'});
   assert.equal(await p.locator('[data-chat-entry][href*="#chat/draft"]').count(), 0);
   await p.getByText('与 Agent 对话', { exact: true }).click();
   await p.locator('.h-workspace').waitFor();
