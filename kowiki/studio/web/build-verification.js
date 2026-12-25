@@ -89,7 +89,8 @@ function trialInput() {
     return `<div class="trial-input">${title('生成完整试做稿', fallback ? '使用一个项目的历史输入，原交付件和访谈原文不会交给出稿模型。' : '可混合使用 PPT、表格和文档。仅依据本次输入和候选定义。', canEdit() ? btn('upload', '选择其他输入', 'upload', '', 'trial') : '')}
   ${docList([s.trialSources.use], canEdit() && !fallback)}
   ${s.simulationOnly ? notice('含模拟答复，仅可试做，发布已关闭。', 'amber') : ''}
-  ${ready() ? form('trial', choice + input('scope', '交付范围', latest()?.scope || '当前输入覆盖的全部范围', '交付范围或场景') + requestField(latest()?.request) + additionalFormats(s.outputPolicy?.formats, latest()?.requestedFormats) + check('consent', '允许 dsh Flash 读取本次输入和候选定义。'), latest() ? '重新生成并复验' : '生成试做稿') : ''}</div>`;
+  ${ready() ? form('trial', choice + input('scope', '交付范围', latest()?.scope || '当前输入覆盖的全部范围', '交付范围或场景') + requestField(latest()?.request) + additionalFormats(s.outputPolicy?.formats, latest()?.requestedFormats) + check('consent', '允许 dsh Flash 读取本次输入和候选定义。') +
+    (s.runtime ? '<label class="tick"><input name="investigate" type="checkbox" checked><span>成稿后由 Agent 自主调查。可查同案历史原件、通用资料及本次输入，不读取独立验收答案。另计模型调用。</span></label>' : ''), latest() ? '重新生成并复验' : '生成试做稿') : ''}</div>`;
   return `<div class="trial-input">${title('用一套输入试做', '按工作表名称匹配。需要 ' + summary + '。', canEdit() ? btn('upload', '添加输入表', 'upload', '', 'trial') : '')}
  ${docList(['trial'], canEdit())}
  <details><summary>查看需要的列和单位</summary>${s.intake.map((r) => line('form', r.sheets.join('、'), [...new Set([r.scope, ...r.fields])].filter(Boolean).join('、'))).join('')}</details>
@@ -327,6 +328,7 @@ function fix(id) {
   const facts = B.trial?.data.facts || {};
   const involved = new Set((i.path || []).map((k) => facts[k]?.object).filter(Boolean));
   if (i.decision) involved.add(i.decision);
+  for(const key of i.decisions||[])involved.add(key);
   const target = cards.find((r) => r.kind === 'decision' && involved.has(r.key));
   const focus = target || cards.find((r) => r.kind === 'object' && involved.has(r.key));
   const related = cards.filter((r) => r.kind === 'option' || involved.has(r.key) || involved.has(r.target));
@@ -339,7 +341,9 @@ function fix(id) {
         '带着这条问题检查本版定义，关联修改和访谈。',
         primary('issue-map', '到图谱排查', id + '|' + (focus?.key || ''), 'graph')
       ) +
-      (target
+      (i.origin==='project' && (!target || i.decisions?.length>1) && space().canConverse && i.status!=='closed'
+        ? form('hInterview', hidden('feedback',i.id) + '<p>允许 Flash 依据这段反馈和当前草稿发起访谈，原项目资料不进入访谈。</p>', '从反馈发起 DORA 访谈')
+        : target
         ? line(
             'interview',
             '判断依据还不明确',

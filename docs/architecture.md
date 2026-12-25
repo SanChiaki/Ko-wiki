@@ -9,6 +9,7 @@
 | 要做的事 | 实现位置 | 网页可以做什么 |
 |---|---|---|
 | 从授权历史、通用资料、交付差异学习，决定需要追问什么 | [agent/authoring](../kowiki/agent/authoring/) | 选择材料、展示差异、提交原答和来源 |
+| 发现问题、自主取证、提出修改和访谈首问 | [独立调查](../kowiki/agent/authoring/discovery.py)与[宿主约定](discovery.md) | 展示模型原始发现、取证过程、复核留言及同条件复验。网页不得注入待查答案、推断根因或代替专家批准 |
 | 团队建模、变更评审、试做、独立验证、签认、锁版 | [builder](../kowiki/builder/) | 查看当前状态、阻塞原因、他人提议，发起明确操作 |
 | 选择证据、计算、判断、调用工具、绘制、改稿、核对原生文件 | [agent](../kowiki/agent/)，宿主通过 [JSONL](../examples/jsonl_host.py) 或 Python 接入 | 原样提交用户请求和授权输入，展示记录、预览、确认或放弃 |
 | 专有计算、绘图工具、业务模板、外部写入 | 企业应用仓和注册的能力，[SDK](../kowiki/sdk.py) 与 [tasks](../kowiki/tasks/) | 选择参数、展示预览、风险、审批和回执 |
@@ -88,6 +89,10 @@ python3 -B -m unittest discover -s kowiki/tests
 ### 独立复核和演练
 
 完整命令见[独立运行与验收](portable-agent.md)。`python3 -m kowiki quality run` 仅凭冻结的便携输出、独立材料与版本摘要即可复核实际 PPT。`quality exercise` 回放指定决策，`quality project` 读取受控的本地项目并给出双轨结果，`quality hosts` 核对实际双入口的运行条件、模型回执和两份成品。报告是否成功生成与交付是否通过分开记录。
+
+同一版对象定义可供多个项目使用。[实例索引](../kowiki/agent/instances.py)中，Agent 选择项目主表、主键、关联列和独立的分组视角。工作区按输入摘要和计划保存索引，按需分页。对象定义、某个项目的成员、组内共享判断分别保留。单项和组号只能引用本次索引，缺少范围的结论不分配到成员。更换输入或定义需要重新核查。
+
+[要素评测](../kowiki/quality/element_review.py)从全部决策定义出发，关联要素表、运行记录、结果字段和成品页。可从成品引用反查具体判断。[页面评测](../kowiki/quality/page_review.py)在形成交付物之后读取实际图像。整页、局部和原生结构的证据独立保留。参考比对不改变配对得分，模型意见不能自动签认。开发者试做和项目验收共用判读器，权限和使用的参考稿按入口分别校验。部署步骤见[多模态判读](studio-assessment.md#多模态判读)。
 
 [对话试用](builder.md#用同一入口对话和改进-agent)只保留个人会话与工作稿。开发者可试用候选，也可邀请指定用户使用固定的试用快照。会话不产生发布版、项目权限或验收记录。独立的 [refinement.propose](../kowiki/agent/authoring/refinement.py) 整理反馈，工作区保存记录并核对权限、版本与确认。浏览器只负责交互和展示。发布版的工作稿可由使用者明确保存为项目。
 

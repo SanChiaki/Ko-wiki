@@ -42,15 +42,35 @@ def _tokens(s):
     return re.findall(r"\d+(?:\.\d+)?", s)
 
 
+def _tabular(items):
+    """Native cells or a repeated two-dimensional grid of editable, aligned text boxes."""
+    if any(v["kind"] == "table" and len(v.get("cells", [])) >= 12 for v in items):
+        return "原生表格"
+    # Some exported references contain one text box per line of a cell. Reject
+    # simple bullet lists, duplicate overlays and the usual row of two or three cards.
+    slots = {(round(x, 2), round(y, 2)) for v in items if v["text"].strip()
+             for x, y, w, h in [v["box"]] if 0 < w < .34 and 0 < h < .12}
+    columns = Counter(x for x, _ in slots)
+    rows = Counter(y for x, y in slots if columns[x] >= 5)
+    if sum(n >= 3 for n in rows.values()) >= 4:
+        return "多行多列的对齐文字"
+    return None
+
+
 def local_checks(reference, actual):
-    """Only compare like-for-like slots on nearly co-registered layouts."""
+    """Check gross omissions across layouts, compare slots only on co-registered slides."""
     if not reference or not actual:
         return []
     a, b = reference["items"], actual["items"]
+    notes = []
+    matrix = _tabular(a)
+    if matrix and not _tabular(b) and not any(t["kind"] == "table" for t in b):
+        notes.append({"kind": "tabular", "reason": (
+            f"原件含{matrix}，试做页未检出相应可编辑行列。请核对清单是否缺失、改为图片或移到其他页。"
+        )})
     shared = sum((Counter(map(_position, a)) & Counter(map(_position, b))).values())
     if not min(len(a), len(b)) or shared < .85 * min(len(a), len(b)):
-        return []
-    notes = []
+        return notes
     slots = {}
     for side, items in enumerate((a, b)):
         for e in items:
@@ -157,29 +177,36 @@ def judge(reader, reference, actual):
     return {"verdict": "unpaired", "observation": reader([candidate], _SINGLE, 200)[:440]}
 
 
-def _location(store, pid, row):
+def _location(store, pid, row, model=None):
     inputs = [(row.get(k) or {}).get("image") for k in ("gold", "actual")]
-    return store.folder(pid) / "page-readings" / (fingerprint([SCHEMA, inputs]) + ".json")
+    folder = store.folder(pid) / "page-readings"
+    first = folder / (fingerprint([SCHEMA, inputs]) + ".json")
+    # The first receipt remains readable on an offline host with no model configured.
+    # Never let a newly selected model silently reuse another reader's conclusion.
+    if model and first.exists() and json.loads(first.read_bytes()).get("model") != model:
+        return folder / (fingerprint([SCHEMA, inputs, model]) + ".json")
+    return first
 
 
-def _read(store, pid, row):
+def _read(store, pid, row, model=None):
     if not (row["actual"] or {}).get("image") or (row["gold"] and not row["gold"].get("image")):
         return None
-    path = _location(store, pid, row)
+    path = _location(store, pid, row, model)
     if not path.exists():
         return None
     data = json.loads(path.read_bytes())
-    require(data["schema"] == SCHEMA and [data[k] for k in ("gold", "actual")] ==
+    require((not model or data.get("model") == model) and data["schema"] == SCHEMA
+            and [data[k] for k in ("gold", "actual")] ==
             [(row[k] or {}).get("image") for k in ("gold", "actual")], "模型结果与页面版本不符")
     return data
 
 
-def assess(store, pid, rows, left, right):
+def assess(store, pid, rows, left, right, *, model=None):
     """Enrich a structural score with independent signals. Does not start a model."""
     for row in rows:
         a, b = row["gold"], row["actual"]
         row["localChecks"] = local_checks(left[a["number"]-1], right[b["number"]-1]) if a and b else []
-        review = row["multimodal"] = _read(store, pid, row)
+        review = row["multimodal"] = _read(store, pid, row, model)
         verdict = (review or {}).get("verdict")
         row["semantic"] = ("missing" if not b else "extra" if not a else
                            "different" if row["localChecks"] or verdict == "different" else
@@ -191,19 +218,21 @@ def execute(store, pid, rows, *, observer=None, factory=vision_model.reader, mod
     """Explicit opt-in. Freeze every completed reading against both rendered image hashes."""
     identity = model or vision_model.identity()
     require(identity, "尚未配置多模态模型，页面语义未测")
-    pending = [r for r in rows if r["actual"] and not _read(store, pid, r)]
+    pending = [r for r in rows if r["actual"] and not _read(store, pid, r, identity)]
     require(all(r["actual"].get("image") and (not r["gold"] or r["gold"].get("image")) for r in pending),
             "请先登记原稿和当前稿的渲染图，未执行模型评测")
     if not pending:
         return
     with factory() as reader:
         for row in pending:
+            if _read(store, pid, row, identity):
+                continue
             a, b = [(row[k] or {}).get("image") for k in ("gold", "actual")]
             ra, rb = (store.blob(pid, k) if k else None for k in (a, b))
             require(digest(rb) == b and (not a or digest(ra) == a), "渲染图与版本不符")
             review = judge(reader, ra, rb)
             record = {**review, "schema": SCHEMA, "model": identity, "gold": a, "actual": b}
-            write_once(_location(store, pid, row), json.dumps(record, ensure_ascii=False))
+            write_once(_location(store, pid, row, identity), json.dumps(record, ensure_ascii=False))
             if observer:
                 observer(row, record)
 
@@ -269,15 +298,16 @@ def review_pairs(store, pid, rows, before, after, *, run=False, observer=None, i
         requested = [r.get("alternative",r) for r in rows if r.get("gold") and
                      r["gold"]["number"] == inspect[0]] if inspect else rows + alternatives
         execute(store, pid, requested, observer=observer, **opts)
-    counts = assess(store, pid, rows, before, after)
-    assess(store, pid, alternatives, before, after)
+    model = opts.get("model") or vision_model.identity()
+    counts = assess(store, pid, rows, before, after, model=model)
+    assess(store, pid, alternatives, before, after, model=model)
     for r in alternatives:
         # A similar-looking alternative did not pass the correspondence threshold.
         if r["semantic"] == "same":
             r["semantic"] = "review"
     pairs = [r for r in rows if r["actual"] and r["gold"]]
     return {"semantic": counts,
-            "modelPages": sum(bool(r["multimodal"]) for r in rows),
+            "modelPages": len({r["actual"]["number"] for r in rows + alternatives if r["multimodal"]}),
             "comparisons": sum(bool(r["multimodal"]) for r in pairs + alternatives),
             "matched": len(pairs),
             "matchedScore": round(sum(r["score"] for r in pairs)/len(pairs), 2) if pairs else None}

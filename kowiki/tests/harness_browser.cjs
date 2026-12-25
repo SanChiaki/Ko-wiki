@@ -118,6 +118,20 @@ async function main() {
   await p.locator('.h-workspace').waitFor();
   await fit();
   await shot('01-released');
+  const releaseView = view=>p.locator('#job-rail [data-view="'+view+'"]').click();
+  assert.deepEqual(await p.locator('#job-rail [data-view] span').allTextContents(), ['工作台','本体','知识','评测']);
+  await click('releaseContext');
+  await p.locator('.ws-choice[aria-current=true]').filter({hasText:'发布版对话 · v1.0.0'}).waitFor();
+  await click('close');
+  await releaseView('graph');
+  await p.locator('#builder-graph [data-act=atTask]:visible').first().waitFor();
+  await click('atTask');
+  assert.equal(await p.locator('#builder-graph [data-act=k-edit]').count(),0);
+  await p.locator('#builder-graph [data-act=hDoraStart]:visible').first().waitFor();
+  await shot('release-graph');
+  await releaseView('knowledge');
+  await p.locator('.ws-library').filter({hasText:'业务目标'}).waitFor();
+  await releaseView('work');
   await p
     .locator('#h-attachments')
     .setInputFiles({ name: '归还.csv', mimeType: 'text/csv', buffer: Buffer.from(table) });
@@ -208,9 +222,23 @@ async function main() {
   const url = p.url();
   await p.reload();
   await p.locator('.h-artwork').waitFor();
+  await releaseView('report');
+  await p.locator('.h-evidence').waitFor();
+  await releaseView('graph');
+  await p.locator('#builder-graph [data-act=gMode][data-arg=project]').first().click();
+  await p.locator('#builder-graph').filter({hasText:'实际依赖'}).waitFor();
+  await p.locator('#builder-graph [data-act=atTask]:visible').first().click();
+  await p.locator('#builder-graph').filter({hasText:'核对实物，日期待补'}).waitFor();
+  await shot('release-instance');
+  await releaseView('work');
+  await p.locator('.h-artwork').waitFor();
   await click('hSave');
+  assert(await p.locator('#project-investigate').isChecked());
   await click('hProject');
   await p.locator('.chat-side').waitFor();
+  await click('observeShow');
+  await p.locator('dialog .disc-finding').filter({hasText:'签收范围'}).waitFor();
+  await click('close');
   await field('text').fill('以后应列出日期何时补齐。');
   await submit('speak');
   await click('hrProject');

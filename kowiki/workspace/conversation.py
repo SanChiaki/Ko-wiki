@@ -6,7 +6,7 @@ import json
 
 from ..builder import harness_changes, repository
 from ..ontology import require
-from . import center, providers
+from . import center, investigations, providers
 from .store import Conflict, Forbidden, encode
 
 
@@ -69,6 +69,9 @@ def view(db, p, actor):
         "shared": harness_changes.statuses(db, thread),
         "canSummarize": bool(thread["messages"]) and providers.available(p),
         "topicLinks": links,
+        "observation": investigations.visible(p, thread),
+        "canInvestigate": providers.available(p),
+        "observationError": thread.get("observationError", ""),
     }
 
 
@@ -103,7 +106,13 @@ def update(store, p, actor, b, reauthorize):
     )
     repository.initialize(store)
     action = b.get("action")
-    require(action in ("summarize", "share", "dismiss"), "请选择有效的反馈操作")
+    require(action in ("summarize", "share", "dismiss", "investigate"), "请选择有效的反馈操作")
+    if action == "investigate":
+        require(b.get("authorized") is True, "请确认允许对当前项目进行调查")
+        with store.connection() as db:
+            thread = _read(db, p, actor)
+        require(thread["serial"] == b.get("serial"), "请重新打开当前项目")
+        investigations.inspect(store, p, actor, thread)
     if action == "summarize":
         require(b.get("authorized") is True, "请允许模型整理自己的对话")
         thread = prepare(store, p, actor)
@@ -112,7 +121,7 @@ def update(store, p, actor, b, reauthorize):
             raise Forbidden("身份已变更")
         live = store._load(db, p["id"])
         require(live["rev"] == p["rev"], "项目已更新，请刷新")
-        if action != "summarize":
+        if action not in ("summarize", "investigate"):
             thread = _read(db, live, actor)
         require(thread["serial"] == b.get("serial"), "反馈已更新，请重新核对")
         if action == "share":

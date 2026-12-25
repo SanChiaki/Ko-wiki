@@ -396,6 +396,31 @@ class Conversations(unittest.TestCase):
             )
         self.assertEqual(len(self.get()["threads"]), 1)
 
+    def test_release_workspace_only_shows_own_pinned_context(self):
+        params = {"op": "conversationContext", "version": "1.0.0"}
+        with self.assertRaises(ValueError):
+            self.get(op="conversationContext")
+        self.x.approve_definition()
+        self.x.seal_fixture("1.0.0")
+        initial = self.get(self.user, **params)
+        self.assertEqual(initial["kind"], "definition")
+        self.assertFalse(initial["docs"] or initial["facts"])
+        self.assertNotIn("items", initial)
+        self.assertNotIn("growth", initial)
+        t = self.do(self.user, version="1.0.0", inputs=SAMPLE)
+        key = {**params, **self.key(t)}
+        with self.assertRaises(Forbidden):
+            self.get(self.dev, **key)
+        with self.assertRaises(ValueError):
+            self.get(self.user, **{**key, "serial": t["serial"] - 1})
+        current = self.get(self.user, **key)
+        self.assertEqual(current["kind"], "trial")
+        for kind in ("modules", "objects", "links", "functions", "actions"):
+            self.assertEqual(current["graph"][kind], initial["graph"][kind])
+        self.assertEqual(current["agent"]["decisions"], initial["agent"]["decisions"])
+        self.assertTrue(current["facts"] and current["pages"])
+        self.assertFalse(self.get(self.user, **params)["facts"])
+
     def test_release_feedback_explicit_sharing_no_private_content_or_silent_upgrade(
         self,
     ):

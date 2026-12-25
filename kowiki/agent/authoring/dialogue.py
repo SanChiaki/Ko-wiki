@@ -72,7 +72,7 @@ def context(cards, key):
     return {"targets": targets, "links": links}
 
 
-def _reply(raw, targets, turns, review):
+def _reply(raw, targets, turns, review, *, objects=None):
     try:
         data = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip()))
     except (ValueError, RecursionError):
@@ -96,10 +96,13 @@ def _reply(raw, targets, turns, review):
     finding = short(data["finding"], 2000)
     require(prose(finding), "请用业务语言整理纪要，不要列算式或内部字段")
     rows = data["changes"]
-    require(isinstance(rows, list) and all(
-        isinstance(r, dict) and str(r.get("target")) in targets for r in rows
-    ), "只能修改本次访谈中的决策或动作")
-    parsed = refinement.interpret_changes({"reply": finding, "changes": rows}, targets, turns)
+    require(isinstance(rows, list) and all(isinstance(r, dict) for r in rows), "请给出修改列表")
+    if objects is not None:
+        from .discovery import interpret_changes
+        parsed = interpret_changes(rows, targets, objects, finding, turns)
+    else:
+        require(all(str(r.get("target")) in targets for r in rows), "只能修改本次访谈中的决策或动作")
+        parsed = refinement.interpret_changes({"reply": finding, "changes": rows}, targets, turns)
     remaining = [short(p, 400) for p in pending]
     require(len(finding) + sum(4 + len(p) for p in remaining) <= 4000, "请将纪要和待核事项合计精简到四千字以内")
     return {**parsed, "finding": finding, "pending": remaining}
@@ -127,10 +130,16 @@ def turn(goal, topic, messages, *, agenda=None, review=False, ignored=(), invoke
 核对处理条件、所用证据、例外和结果含义，只问会改变结论的边界。答清即可整理。
 这次只确认纪要，changes 必须为空数组。确认后再单独审阅涉及的属性、依赖和逻辑。
 """ if assessment else ""
-    prompt = PROMPT + mode + "\n" + encode(context_data)
+    objects = topic.get("objects") if agenda and agenda.get("investigation") else None
+    instruction = PROMPT
+    if objects is not None:
+        from .discovery import OPEN_TOPIC
+        instruction = instruction.replace("不可新增目标，", "") + OPEN_TOPIC
+        context_data["objects"] = {k: o["title"] for k, o in objects.items()}
+    prompt = instruction + mode + "\n" + encode(context_data)
 
     def parse(raw):
-        answer = _reply(raw, targets, messages, review)
+        answer = _reply(raw, targets, messages, review, objects=objects)
         require(not assessment or not answer["changes"], "本轮只整理纪要，changes 应留空")
         return answer
 

@@ -12,8 +12,11 @@ const errors = '<p role="alert" class="auth-error" hidden></p>';
 export function destination(param) {
   const value = new URLSearchParams(location.search).get(param);
   const id = /^[a-z0-9][a-z0-9-]*$/.test(value || '') ? value : '';
-  const search = id ? '?' + param + '=' + id : '';
+  let search = id ? '?' + param + '=' + id : '';
   const hash = /^#[a-zA-Z0-9./_%-]+$/.test(location.hash) ? location.hash : '';
+  const trial = new URLSearchParams(location.search).get('trial');
+  if (id && param === 'agent' && /^#work\/review(\/|$)/.test(hash) && /^trial-[a-f0-9]{10}$/.test(trial || ''))
+    search += '&trial=' + trial;
   if (location.search !== search || location.hash !== hash)
     history.replaceState(null, '', location.pathname + search + hash);
   return id;

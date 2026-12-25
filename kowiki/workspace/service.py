@@ -264,7 +264,7 @@ def _transition(store, s, body, actor, db, chat):
         return assistant.accept(s, body, actor, store=store)
     if kind == "agentFeedback":
         from ..builder import feedback
-        return feedback.submit(db,s,body)
+        return feedback.submit(db, s, body, actor)
     if kind == "agentCheck":
         from . import agent_host
         require(s.get("agentRun") and chat, "未运行 Agent 成品核对")

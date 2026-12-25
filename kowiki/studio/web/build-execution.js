@@ -1,8 +1,9 @@
 import { B, e, btn, ic, opts, space, file, fetchData, send, toast, run, canEdit } from './build-base.js';
+import { discoveryBanner } from './discoveries.js';
 import { request } from './session.js';
 import { toGraph } from './build-graph.js';
 import { source } from './build-study.js';
-import { mountDecisions, findings, semantic } from './execution.js';
+import { mountDecisions, findings, semantic, chip } from './execution.js';
 import { mountPopulation } from './population.js';
 
 const button=(k,label,i,pressed)=>`<button type="button" data-xr-tab="${k}" aria-pressed="${!!pressed}">${ic(i,16)}${e(label)}</button>`;
@@ -120,7 +121,7 @@ async function pages(root, s, report, navigate, page, side='actual') {
       }
       if(v.clearOther)swap(0);
       if(v.large){const img=el.querySelector('img');if(img?.src)enlarge(img);}
-      if(v.showKey)navigate('decisions',v.showKey);
+      if(v.showKey)navigate('decisions',{key:v.showKey,number:target});
       if(v.download)run(()=>file(v.download,v.download==='source'?original:report.trial));
       if(v.vision!=null)load(true);
     };
@@ -132,9 +133,56 @@ export function executionShell() {
   return `<section id="trial-observer" class="xr card" aria-label="本次试做评测"><p class="xr-empty">正在读取要素和决策记录…</p></section>`;
 }
 
+function retestDecisions(row, a, b){
+  const side=(report,key,caption)=>{
+    const d=report.decisions.find(r=>r.key===key);
+    return `<section><div class="xr-line"><b>${caption}</b>
+      ${d?chip(d.status):'<small>当时没有这项决策</small>'}</div>
+      ${(d?.cases||[]).map((item,i)=>`<details ${i===0?'open':''}>
+        <summary>${e(item.scope||'判断记录 '+(i+1))}</summary>
+        <p><small>处理逻辑</small>${e(item.logic||'未记录')}</p>
+        <p><small>输出</small>${e(item.outcome||'未记录')}</p>
+        <p><small>影响</small>${e(item.effect||'未记录')}</p>
+        </details>`).join('')}</section>`;
+  };
+  return `<details class="disc-delta"><summary>核对修改与执行 · ${e(row.edits.map(v=>v.label).join('、'))}</summary>
+    <p>${e(row.title)}　${btn('exploreShow','原调查','flow','slim plain',row.investigation)}</p>
+    ${row.edits.map(r=>`<h4>${e(r.label)}${r.simulated?' · 模拟访谈':''}</h4>
+      <div class="disc-sides"><section><b>原说明</b><p>${e(r.before||'无原说明')}</p></section>
+        <section><b>确认后</b><p>${e(r.after||'查看当前定义')}</p></section></div>`).join('')}
+    ${row.decisions.map(key=>`<h4>${e([...b.decisions,...a.decisions].find(d=>d.key===key)?.label||'相关判断')}</h4>
+      <div class="disc-sides">${side(a,key,'原稿执行')}${side(b,key,'复验执行')}</div>`).join('')}
+    <small>请核对引用、适用条件和结论。模型的两次回答都需要依据。</small></details>`;
+}
+
+function comparison(old, current, a, b){
+  const change=(x,y)=>`${e(x)} → ${e(y)}`;
+  const cells = [
+    ['关联要素', x=>x.catalog.mapped+' / '+x.catalog.total,
+      '有结果的要素', a.catalog.withValues??'—',b.catalog.withValues??'—'],
+    ['有执行记录的决策', x=>x.counts.recorded+' / '+x.counts.total,
+      '待核决策',a.counts.pending||0,b.counts.pending||0],
+    ['有结构化结果的决策', x=>x.counts.withValues+' / '+x.counts.total,
+      '条件结论',a.counts.proposed||0,b.counts.proposed||0],
+    ['成品引用的决策', x=>x.counts.displayed+' / '+x.counts.total,
+      '工作稿页数',old.pages,current.pages],
+  ];
+  return `<details class="disc-compare" open><summary>按原输入复验 · r${e(old.rev)} → r${e(current.rev)}</summary>
+    <div class="disc-metrics">${cells.map(([label,read,detail,x,y])=>`<div><small>${label}</small>
+      <b>${change(read(a),read(b))}</b><small>${detail}　${change(x,y)}</small></div>`).join('')}</div>
+    <small>两次使用同组输入和原要求。请展开下方记录核对修改是否生效，条件结论仍需复核。</small>
+    <button class="xr-link" type="button" data-before>查看原评测</button>
+    ${(b.retest||[]).map(row=>retestDecisions(row,a,b)).join('')}</details>`;
+}
+
 export async function mountExecution(initial={}) {
   const root=document.querySelector('#trial-observer'),s=space();
   if(!root||!s)return;
+  if (initial.missing) {
+    root.innerHTML='<p class="xr-warn">所选试做记录在这个 Agent 中不可用。<button type="button" data-latest>查看当前评测</button></p>';
+    root.querySelector('[data-latest]').onclick=()=>mountExecution();
+    return;
+  }
   const trials=[...s.attempts].reverse().filter(v=>v.agentRun);
   let key=initial.key||s.gates.trial||trials[0]?.id||'';
   let revision=0;
@@ -149,6 +197,15 @@ export async function mountExecution(initial={}) {
     }
     if(!root.isConnected||rev!==revision)return;
     const selected=trials.find(v=>v.id===data.trial);
+    const old=trials.find(t=>t.id===selected?.retestOf);
+    let pair='';
+    if(old){
+      try{
+        const previous=await fetchData('trialOverview',{rev:s.rev,key:old.id});
+        pair=comparison(old,selected,previous,data);
+      }catch(err){pair=`<p class="xr-warn">暂不能对照原评测　${e(err.message)}</p>`;}
+      if(!root.isConnected||rev!==revision)return;
+    }
     const tabs=[['decisions','要素评测','score'],...(data.population?[['population','项目实例','cube']]:[]),
       ...(selected?[['pages','页面评测','ppt']]:[])];
     root.innerHTML=`<div class="xr-head xr-line">
@@ -156,7 +213,9 @@ export async function mountExecution(initial={}) {
       ${trials.length?`<select aria-label="选择试做记录" data-trial>${opts(trials.map(x=>[x.id,'r'+x.rev+' · '+x.scope+' · '+x.pages+' 页']),key)}</select>`:'<small>尚无本版试做记录</small>'}
       ${data.archived?'<span class="xr-tag xr-pending">历史版本</span>':''}
       ${selected?.agentRun?.incomplete?'<span class="xr-tag xr-pending">未完稿</span>':''}
-    </div><div data-panel></div>`;
+    </div>${data.trial?discoveryBanner(s,data.trial):""}${pair}<div data-panel></div>`;
+    const before=root.querySelector('[data-before]');
+    if(before)before.onclick=()=>{key=old.id;load();};
     const select=root.querySelector('[data-trial]');
     if(select)select.onchange=()=>{key=select.value;load();};
     const locate=(v,label)=>{
@@ -173,7 +232,7 @@ export async function mountExecution(initial={}) {
       else if(name==='population')mountPopulation(area,params=>fetchData('trialInstances',{rev:s.rev,key,...params}),
         {...(typeof target==='object'?target:{}),showDecision:true});
       else mountDecisions(area,data,{
-        decision:true,
+        decision:true,record:target?.record,number:target?.number,
         target:k=>{
           const t=data.targets?.[k];
           if(!t)return '';
@@ -184,13 +243,13 @@ export async function mountExecution(initial={}) {
         tools:d=>`<div class="xr-chips">${openLink('查看决策流','graph-key',d.key)}
           ${canEdit()&&!data.archived?btn('benchmarkAsk','发起独立回放','play','slim',JSON.stringify([d.key,''])):''}</div>`,
         source:locate,
-      },typeof target==='string'?target:'');
+      },typeof target==='string'?target:target?.key||'');
     }
     root.onclick=ev=>{
       const v=ev.target.closest('button')?.dataset;
       if(v?.xrTab)navigate(v.xrTab);
       if(v?.targetKey)navigate('population',data.targets[v.targetKey]);
-      if(v?.upstream)navigate('decisions',v.upstream);
+      if(v?.upstream)navigate('decisions',{key:v.upstream,record:v.record});
       if(v?.graphKey)run(()=>toGraph(v.graphKey,'flow',data.trial||''));
       if(v?.inspect)run(()=>{const [ref,where]=JSON.parse(v.inspect);return source(ref,0,'',where);});
     };

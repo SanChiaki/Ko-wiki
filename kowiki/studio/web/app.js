@@ -1,3 +1,5 @@
+import { navigation, scopeButton, switchContext } from './workspace-shell.js';
+import { request as studioRequest } from './session.js';
 import {
   U,
   $,
@@ -57,22 +59,20 @@ function shell() {
   const s = U.s;
   const link = ([k, [n, i]]) => k === 'dora' && topicRoute()
     ? `<a class="rail-link" data-dora-launch href="${esc(topicRoute())}" target="_blank" rel="noopener" title="在新窗口访谈这版 Agent">${ic(i, 21)}<span>访谈</span></a>` :
-    `<a class="rail-link" href="#${k}" aria-current="${U.view === k ? 'page' : 'false'}" title="${esc(n)}">${ic(i, 21)}<span>${k === 'agent' ? 'Agent<em> 定义</em>' : esc(n)}</span></a>`;
-  return `<header class="mast"><a class="brand" href="#work">${logo}<span>Studio</span></a>
- <i class="slash"></i><button class="proj" data-act="projects"><span>${esc(s.name)}</span>${s.selection.ontology?`<small class="vc-version-chip">Agent v${esc(s.selection.version)}</small>`:''}${ic('down', 15)}</button>
+    `<a class="rail-link" href="#${k}" aria-current="${U.view === k ? 'page' : 'false'}" title="${esc(n)}">${ic(i, 21)}<span>${esc(n)}</span></a>`;
+  const actions=Object.fromEntries(['work','graph','knowledge','report'].filter(hasView).map(k=>[k,`href="#${k}"`]));
+  const tools = (s.agentRun ? ['agent'] : ['agent', 'trace', 'dora']).filter(hasView).map(k =>
+    link([k, [{agent:'版本',trace:'血缘',dora:'访谈'}[k],routes[k][1]]])).join('');
+  return `<header class="mast"><a class="brand" href="${U.info.builder?'/builder.html':'#work'}">${logo}<span>Studio</span></a>
+ <i class="slash"></i>${scopeButton('projects', s.name, s.selection.ontology ? 'v'+s.selection.version+' · 已锁定' : 'r'+s.rev, s.selection.agentName || '当前项目')}
  ${s.selection.trialRev ? pill('试做 r' + s.selection.trialRev + ' · 未发布', 'warm') : s.demo ? pill('合成示例', 'warm') : ''}
  <div class="push"></div>
- ${U.info.builder ? `<a href="/builder.html" class="revision" title="进入 Agent 中心">${ic('cube', 16)}${U.info.role==='user'?'使用 Agent':'开发 Agent'}</a>` : ''}
+ ${U.info.builder ? `<a href="/builder.html" class="revision" title="进入 Agent 中心">${ic('cube', 16)}Agent 中心</a>` : ''}
  <button class="revision" data-act="history" title="查看修订历史">${ic('time', 16)}<span>修订 </span>r${s.rev}</button>
  <div class="mast-actions">${ico('journey', 'guide', '使用指南')}${btn('docs', '资料', 'project', 'plain')}${btn('exports', '导出', 'download', 'primary')}</div>
  <button class="profile" data-act="account" title="${esc(s.user)} · ${roleNames[s.role]}" aria-label="账号与身份">${esc(roleNames[s.role].slice(0, 1))}</button>
  </header>
- <div class="layout"><nav aria-label="工作区" class="rail">${Object.entries(routes)
-   .filter(([key]) => key !== 'tour' && hasView(key))
-   .map(link)
-   .join(
-     ''
-   )}<div class="push"></div>${routes.tour ? link(['tour', routes.tour]) : ''}</nav><main id="main" class="v-${U.view}"></main></div>`;
+ <div class="layout"><nav aria-label="工作区" class="rail">${navigation(U.view,actions,tools,routes.tour ? link(['tour', routes.tour]) : '')}</nav><main id="main" class="v-${U.view}"></main></div>`;
 }
 function render() {
   if (!U.s) return;
@@ -284,12 +284,18 @@ act({
     await boot();
     toast('已读取最新修订');
   },
-  projects: () =>
-    modal(
+  projects: async () => {
+    if (U.info.builder) {
+      const index = await studioRequest('/api/studio/builder?op=list');
+      return switchContext({projects:U.info.projects,index,agent:U.s.selection.agent,current:U.pid,
+        extra: U.info.canCreate ? btn('create','新建项目','add','primary') : ''});
+    }
+    return modal(
       '项目',
       `<div class="action-list">${U.info.projects.map((p) => `<button data-act="choose" data-arg="${esc(p.project)}">${ic('project', 20)}<div><b>${esc(p.name)}</b><small>${esc(p.agentName ? p.agentName+' · v'+p.agentVersion : (U.info.applications.find(([k]) => k === p.kind)?.[1] || '通用交付')+' · 独立项目')} · ${p.demo ? '合成示例' : '项目空间'}</small></div>${p.project === U.pid ? ic('check') : ic('right')}</button>`).join('')}</div><div class="actions end">${U.info.canCreate ? btn('create', '新建项目', 'add', 'primary') : ''}${btn('account', '账号与身份', 'user')}</div>`,
       'small'
-    ),
+    );
+  },
   choose: async (pid) => {
     U.pid = pid;
     await boot(true);

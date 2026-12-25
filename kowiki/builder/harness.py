@@ -368,6 +368,24 @@ def _public(store, db, t, s, snapshot, enabled):
     return result
 
 
+def _release_context(store, s, t):
+    """Same read-only projection as a project. Never load a draft, study, expert identities or held data."""
+    from ..agent.reading import reading
+    from . import definitions
+
+    draft = t and t.get("project")
+    p = draft or definitions.assemble(store, s, s["id"], s["name"])
+    graph, agent = model.definition_views(p)
+    facts = model.resolve(p) if draft else {"facts": {}, "pages": [], "trace": {}}
+    return {
+        "id": s["id"], "version": s["version"], "name": s["name"],
+        "graph": graph, "agent": agent, "reading": reading(graph, agent),
+        "guidance": p.get("guidance", []), "factStates": model.fact_states(facts["facts"]),
+        "kind": "trial" if draft else "definition", "rev": p.get("rev", 0),
+        "docs": {}, "ref": "", **facts,
+    }
+
+
 def read(store, db, body, actor, lab):
     s, version, snapshot = _scope(store, db, body, actor, lab)
     if body["op"] == "conversationProgress":
@@ -377,6 +395,11 @@ def read(store, db, body, actor, lab):
     enabled = available(s, released=bool(version))
     key = body.get("thread")
     t = _load(store, db, s, version, actor, key) if key else None
+    if body["op"] == "conversationContext":
+        require(enabled and version and s.get("ontologyLock") and not s.get("previewRev"),
+                "只有当前获准使用的发布版能查看这份定义")
+        require(not t or t["serial"] == int(body.get("serial", -1)), "工作稿已经变化，请刷新对话")
+        return _release_context(store, s, t)
     trial = t.get("trialOf") if t else None
     if body.get("trialOf"):
         require(not t and enabled, "请另开一次试做")
@@ -511,6 +534,9 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
         require(not version and b.get("confirmed") is True, "请确认将本稿、要求和依据交给开发团队")
         gates.exercise(s)
         attempt = runs.record_first_draft(store, s, old, actor)
+        if b.get("investigate") is True:
+            from .discovery import automatic
+            attempt["_investigation"] = automatic(store, s, attempt, actor)
     if action == "repeat":
         require(old.get("project"), "还没有可复用的输入")
         t = _thread(s, version, snapshot, actor, old["name"])
@@ -527,7 +553,7 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
         interview_chat.begin(s, t, b)
         if b.get("correction"):
             t["messages"].append(_new_turn(actor, "user", short(b["correction"], 2400)))
-        if not t["dora"].get("benchmark"):
+        if not t["messages"] or b.get("correction"):
             interview_chat.advance(s, t, review=bool(b.get("correction")))
     elif t.get("dora") and action in ("send", "summarize", "retryInterview"):
         if action == "send":
@@ -576,6 +602,13 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
         harness_changes.dismiss(t, b.get("key"))
     if trial:
         t["trialOf"] = trial
+    private = None
+    if action == "save" and b.get("investigate") is True:
+        from ..workspace import conversation, investigations
+
+        require(version and s.get("ontologyLock") and not s.get("previewRev") and t.get("project")
+                and b.get("confirmed") is True, "仅可调查已确认保存的发布版工作稿")
+        private = investigations.on_creation(store, t["project"], actor)
     with store.connection(write=True) as db:
         if reauthorize() != actor:
             raise Forbidden("当前身份已变更")
@@ -590,6 +623,9 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
         if action == "recordTrial":
             require(not pin and live["status"] == "draft", "仅草稿可登记团队试做")
             t["recorded"] = attempt["id"]
+            audit = attempt.pop("_investigation", None)
+            if audit:
+                live.setdefault("investigations", []).append(audit)
             live["attempts"].append(attempt)
             live.pop("proof", None)
             repo.save(db, live, actor, "登记已有工作稿为团队试做 · " + str(attempt["pages"]) + " 页")
@@ -616,6 +652,8 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
             p = deepcopy(t["project"])
             p["messages"] = deepcopy(t["messages"])
             repo.attach_project(db, p, actor)
+            if private is not None:
+                conversation.save(db, p, actor, private)
             t["saved"] = p["id"]
         _save(store, db, t)
     return {

@@ -13,8 +13,9 @@ from PIL import Image, ImageDraw
 from kowiki.agent import canvas, definition, dsh, instances
 from kowiki.agent.evidence import Inputs
 from kowiki.agent.runtime import Run, parse
+from kowiki.agent.tools import Ledger
 from kowiki.builder import service
-from kowiki.quality import element_review, page_review
+from kowiki.quality import cli as quality_cli, element_review, page_review
 from kowiki.registry import digest
 from kowiki.tests import agent_fixture as fixture
 from kowiki.workspace import population
@@ -27,6 +28,55 @@ PLAN = {"object": "business.loan", "table": "T1", "key": "A",
 
 
 class Populations(unittest.TestCase):
+    def test_group_page_and_overlapping_judgment(self):
+        raw = "id,n,m\n" + "".join(f"R{i},{i},1\n" for i in range(105))
+        data = Inputs(definition.Files([("a.csv", raw.encode())], []))
+        graph = {"objects": {"business.loan": {"label": "合同"}}}
+        plan = {**PLAN, "views": [*PLAN["views"], {"label": "只按数量", "by": ["out"]}]}
+        index = instances.build(data, graph, plan)
+        row = list(index["entities"].values())[-1]
+        group = row["groups"][1]
+        facts = {"a": {"label":"查验", "scope":"样本", "judgment":{"decision":"d", "status":"unknown",
+                          "targets": row["groups"], "outcome": "需确认"}}}
+        record = population.selection(index, {"group": group}, facts)
+        self.assertEqual(record["association"],{"individual":0,"groupOnly":1,"linked":1,"unlinked":104})
+        self.assertEqual(population.selection(index, {"association":"linked"}, facts)["total"],1)
+        self.assertEqual(population.selection(index, {"association":"unlinked"}, facts)["total"],104)
+        self.assertEqual(population.selection(index, {"group":group,"association":"unlinked"},facts)["total"],0)
+        view = record["population"]["views"][1]
+        self.assertEqual((view["start"], len(view["groups"])), (100,5))
+        self.assertIn(group, [v["id"] for v in view["groups"]])
+        checks = record["rows"][0]["decisions"]
+        self.assertEqual(len(checks), 1)
+        self.assertEqual((checks[0]["scope"], checks[0]["via"]), ("样本",row["groups"]))
+        self.assertTrue(checks[0]["pending"])
+        self.assertEqual(population.selection(index, {"view":"1","groupStart":"100"})["population"]["views"][1],view)
+        for args in ({"group":group, "view":0}, {"view":2}, {"groupStart":-1}, {"association":"other"}):
+            with self.assertRaises(ValueError):
+                population.selection(index, args)
+        facts["a"]["judgment"]["targets"]=[row["id"],*row["groups"]]
+        direct=population.selection(index, {"association":"linked"},facts)
+        self.assertEqual(direct["association"],{"individual":1,"groupOnly":0,"linked":1,"unlinked":104})
+        self.assertEqual(len(direct["rows"][0]["decisions"]),1)
+
+    def test_typed_reply_does_not_need_a_duplicate_summary(self):
+        files = definition.Files([("a.csv", b"key,count\nR,0\nS,2\n")], [])
+        fields = {"quantity":{"label":"数量","type":"integer"},"ready":{"label":"已到","type":"boolean"}}
+        graph = {"decisions":{"d":{"label":"核实交付","results":fields}}}
+        ledger = Ledger(files,graph,"实例")
+        ledger.record([{"id":"input","cell":"T1!B2"},{"id":"rows","sql":"SELECT A,B FROM T1"}])
+        self.assertFalse(ledger.facts["rows"]["sample"]["partial"])
+        self.assertEqual(len(ledger.facts["rows"]["sample"]["rows"]),2)
+        base = {"id":"result","decision":"d","why":"依据交付清单","refs":["input"]}
+        for result in ({"ready":None},{"quantity":"0"},{"unknown":2}):
+            with self.assertRaises(ValueError):
+                ledger.record([{**base,"results":result}])
+        self.assertNotIn("result", ledger.facts)
+        ledger.record([{**base,"results":{"quantity":0,"ready":False}}])
+        self.assertEqual(ledger.facts["result"]["value"],"数量 0，已到 false")
+        ledger.record([{**base,"id":"later","results":{"quantity":0,"ready":None}}])
+        self.assertTrue(ledger.facts["later"]["pending"])
+
     def test_nulls_duplicates_joins_and_project_scope(self):
         raw = "合同,出,入\nC1,3,2\nC1,3,2\nC2,2,\nC3,1,0\nC3,5,0\n,3,5\n".encode()
         files = definition.Files([("a.csv", raw), ("b.csv", b"a,b\nX,C1\nX,C1\nC2,C2\n")], [])
@@ -40,6 +90,9 @@ class Populations(unittest.TestCase):
         row = instances.page(idx, limit=1)["rows"][0]
         self.assertEqual(row["links"], {"T2!B":[2,3]})
         self.assertEqual(row["values"], ["3",5])
+        self.assertEqual(instances.find_groups(idx, ["3",5])["groups"][0]["id"],row["groups"][0])
+        self.assertEqual(instances.find_groups(idx, ["unknown"])["groups"],[])
+        self.assertEqual(instances.find_groups(idx, [], offset=1,limit=1)["total"],3)
         self.assertEqual(instances.page(idx,group=row["groups"][0])["total"], 1)
         self.assertEqual(instances.page(idx, offset=2)["rows"][0]["disputed"], ["out","sum"])
         for opts in ({"offset":-2},{"limit":101},{"group":"other"}):
@@ -73,6 +126,8 @@ class Populations(unittest.TestCase):
         report=element_review.report(graph,view,documents=[(doc,data)])
         cat=report["catalog"]
         self.assertEqual((cat["total"],cat["mapped"],len(cat["additional"])),(3,1,1))
+        self.assertEqual(cat["withValues"],1)
+        self.assertEqual(report["counts"]["withValues"],1)
         self.assertEqual(report["counts"]["missing"],1)
         self.assertEqual(report["counts"]["pending"],1)
         row=report["decisions"][0]
@@ -130,6 +185,7 @@ class ExecutionParity(unittest.TestCase):
         separate=element_review.report(spec["graph"],canvas.resolve(local["project"]))
         self.assertEqual(trial["counts"],separate["counts"])
         self.assertEqual(trial["counts"]["targeted"],1)
+        self.assertEqual(trial["targets"][trial["decisions"][0]["targets"][0]]["count"],1)
         self.assertEqual(trial["decisions"][0]["cases"],separate["decisions"][0]["cases"])
         self.assertEqual(trial["population"]["total"],2)
         members=get("trialInstances",key=trial["trial"])["rows"]
@@ -154,6 +210,90 @@ class ExecutionParity(unittest.TestCase):
 
 
 class Meaning(unittest.TestCase):
+    def test_attach_rendered_images_only_to_matching_owner_and_deck(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory))
+            pptx = Path(directory)/"frozen.pptx"
+            from pptx import Presentation
+            p = Presentation()
+            p.slides.add_slide(p.slide_layouts[6])
+            p.save(pptx)
+            store.put("team1", pptx.read_bytes())
+            pics = Path(directory)/"pics"
+            pics.mkdir()
+            args = quality_cli.arguments().parse_args([
+                "attach-images","--dir",directory,"--id","team1","--pptx",str(pptx),"--images",str(pics)])
+            with self.assertRaises(ValueError):
+                quality_cli.execute(args)
+            Image.new("RGB",(160,90),"white").save(pics/"page-1.png")
+            self.assertEqual(quality_cli.execute(args)["pages"],1)
+            args.id = "team2"
+            with self.assertRaises(ValueError):
+                quality_cli.execute(args)
+            self.assertFalse(store.folder(args.id).exists())
+
+    def test_unmatched_review_keeps_hash_and_does_not_promote_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store=Store(Path(directory))
+            def picture(color):
+                b=BytesIO()
+                Image.new("RGB",(90,50),color).save(b,format="PNG")
+                return store.put("a",b.getvalue())
+            gold=picture("white")
+            actual=picture("blue")
+            def pairs():
+                return [{"gold":{"number":1,"image":gold},"actual":None,"score":0},
+                        {"gold":None,"actual":{"number":1,"image":actual},"score":0}]
+            seen=[]
+            @contextmanager
+            def fake():
+                def ask(images, task, *args):
+                    seen.append(len(images))
+                    if len(images)==2:
+                        return json.dumps({"reference":"标题", "actual":"标题", "verdict":"一致","reason":"读数相同"})
+                    return "单页意见"
+                yield ask
+            opts={"factory":fake,"model":{"model":"test-model"}}
+            doc=[{"title":"库存对照","items":[]}]
+            for _ in range(2):
+                rows=pairs()
+                report=page_review.review_pairs(store,"a",rows,doc,doc,run=True,**opts)
+                self.assertEqual(report["matched"],0)
+                self.assertIsNone(report["matchedScore"])
+                self.assertEqual(report["semantic"],{"missing":1,"extra":1})
+                self.assertIsNone(rows[0]["actual"])
+                self.assertEqual(rows[0]["alternative"]["semantic"],"review")
+                self.assertEqual(rows[1]["multimodal"]["actual"],actual)
+                self.assertEqual(rows[1]["multimodal"]["observation"],"单页意见")
+            self.assertEqual(seen,[1,2])
+            rows=pairs()
+            page_review.review_pairs(store,"a",rows,doc,doc,inspect=(1,1))
+            self.assertTrue(rows[0]["alternative"]["manual"])
+            with self.assertRaises(ValueError):
+                page_review.review_pairs(store,"a",pairs(),doc,doc,inspect=(1,2))
+            other = {"model": "new-reader"}
+            report=page_review.review_pairs(store,"a",pairs(),doc,doc,model=other)
+            self.assertEqual(report["comparisons"],0)
+            rows=pairs()
+            single=page_review.review_pairs(store,"a",rows,doc,doc,model=other,factory=fake,run=True,inspect=(1,1))
+            self.assertEqual((single["modelPages"], single["comparisons"]), (1,1))
+            self.assertIsNone(rows[1]["multimodal"])
+            self.assertEqual(rows[0]["alternative"]["multimodal"]["model"],other)
+            self.assertEqual(seen,[1,2,2])
+            rows=pairs()
+            page_review.review_pairs(store,"a",rows,doc,doc,**opts)
+            self.assertEqual(rows[0]["alternative"]["multimodal"]["model"],opts["model"])
+
+    def test_grid_disappearing_across_different_layouts(self):
+        matrix = {"items": [{"kind":"text","text":f"{i} {j}", "box":[.05+i*.12,.1+j*.08,.09,.04]}
+                            for i in range(4) for j in range(7)]}
+        slide = {"items":[{"kind":"text","text":"摘要","box":[.08,.1,.5,.2]}]}
+        alternate = {"items":[{"kind":"table","text":"另排表格","cells":[{}]*20,"box":[.1,.3,.75,.6]}]}
+        self.assertEqual(page_review.local_checks(matrix,slide)[0]["kind"],"tabular")
+        self.assertFalse(page_review.local_checks(matrix,alternate))
+        self.assertFalse(page_review.local_checks({"items":matrix["items"][:7]},slide))
+        self.assertEqual(page_review.local_checks(alternate,slide)[0]["kind"],"tabular")
+
     def test_swaps_and_missing_drawing_have_independent_findings(self):
         def slide(labels, graphics=6):
             return {"items":[{"kind":"text","text":s,"box":[i*.3,0,.2,.1]} for i,s in enumerate(labels)]

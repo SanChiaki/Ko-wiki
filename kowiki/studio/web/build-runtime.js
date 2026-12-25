@@ -63,7 +63,7 @@ function inbox(s) {
     <div class="pushrow"><h3>使用反馈 · ${rows.length}</h3>
       ${s.status === 'published' && rows.length ? btn('fork', '创建下一版', 'add') : ''}</div>
     <p>${rows.length ? '收取后进入试做稿的问题清单。请在草稿中复现、修订并复核，已发布版本保持不变。' : '暂无待收取的反馈。用户可从工作台的交付评测里提交问题。'}</p>
-    ${rows.map((f) => line('chat', 'v' + f.version + ' · ' + (reasons[f.category] || '使用反馈') + (f.page ? ' · 第 ' + f.page + ' 页' : '') + ' · ' + date(f.submitted), f.message, canEdit() ? small('takeFeedback', '纳入草稿', f.id, 'add') : '')).join('')}
+    ${rows.map((f) => line('chat', 'v' + f.version + ' · ' + (reasons[f.category] || '使用反馈') + (f.page ? ' · 第 ' + f.page + ' 页' : '') + ' · ' + date(f.submitted) + ' · ' + (f.decisions?.map(k=>s.items['decision-'+k]?.title||k).join('、') || '未关联决策'), f.message, canEdit() ? small('takeFeedback', '纳入草稿', f.id, 'add') : '')).join('')}
   </div>`;
 }
 

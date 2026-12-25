@@ -14,12 +14,14 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_feedback(
   id TEXT PRIMARY KEY, agent TEXT, team TEXT, lab INTEGER, version TEXT, project TEXT, rev INTEGER,
   submitted TEXT, message TEXT, decision TEXT, page INTEGER, category TEXT, issue TEXT, closed TEXT);
+CREATE TABLE IF NOT EXISTS feedback_decisions(
+  feedback TEXT, ordinal INTEGER, decision TEXT NOT NULL, PRIMARY KEY(feedback,ordinal));
 CREATE INDEX IF NOT EXISTS feedback_team ON agent_feedback(agent,team,lab,submitted);
 CREATE INDEX IF NOT EXISTS feedback_project ON agent_feedback(project,submitted);
 """
 
 
-def submit(db, project, b):
+def submit(db, project, b, actor=None):
     from .runs import CAUSES
 
     pin = project["selection"]
@@ -39,11 +41,17 @@ def submit(db, project, b):
             if view["facts"][k].get("kind") == "decision"
         )
     )
+    if b.get("observation") is not None:
+        from ..workspace import investigations
+
+        require(actor and not token and not trial, "请从当前项目的调查记录提交")
+        decisions = investigations.decisions(db, project, actor, b["observation"])
+    key = uid("feedback")
     why = short(b.get("why"), 900)
     db.execute(
         "INSERT INTO agent_feedback VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)",
         (
-            uid("feedback"),
+            key,
             pin["agent"],
             pin["team"],
             project["demo"],
@@ -52,17 +60,25 @@ def submit(db, project, b):
             project["rev"] - 1,
             now(),
             why,
-            decisions[0] if decisions else None,
+            decisions[0] if len(decisions) == 1 else None,
             (trace or {}).get("page"),
             b["cause"],
         ),
     )
+    db.executemany("INSERT INTO feedback_decisions VALUES(?,?,?)",
+                   [(key, i, value) for i, value in enumerate(decisions)])
     return "提交问题给 Agent 开发团队"
+
+
+def _entry(db, row):
+    keys = [r[0] for r in db.execute("SELECT decision FROM feedback_decisions WHERE feedback=? ORDER BY ordinal",
+                                     (row["id"],))]
+    return {**dict(row), "decisions": keys or ([row["decision"]] if row["decision"] else [])}
 
 
 def inbox(db, s):
     return [
-        dict(r)
+        _entry(db, r)
         for r in db.execute(
             """
        SELECT id,version,submitted,message,decision,page,category FROM agent_feedback
@@ -75,7 +91,7 @@ def inbox(db, s):
 
 def history(db, p):
     return [
-        dict(r)
+        _entry(db, r)
         for r in db.execute(
             """
        SELECT id,version,submitted,message,decision,page,category,rev,
@@ -115,6 +131,7 @@ def take(db, s, actor, key):
         "why": row["message"],
         "cause": row["category"],
         "decision": row["decision"],
+        "decisions": row["decisions"],
         "definition": definition(s),
     }
     s.pop("proof", None)

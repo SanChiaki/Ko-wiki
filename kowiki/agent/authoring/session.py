@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from functools import cached_property
 from pathlib import Path
 
-from ... import learning, registry, sources
+from ... import registry, sources
 from ...ontology import require
 from .. import dsh
 from ..evidence import Inputs, visible
@@ -165,6 +165,8 @@ def staging(folder):
 
 def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(), contract=None):
     """Inputs, history and references are explicit ordered lists of local paths."""
+    from ... import learning
+
     require(inputs and history, "请提供历史输入与交付件")
     files = []
     references, elements = list(references), list(elements)
@@ -196,6 +198,35 @@ def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(),
             },
         )
     return manifest
+
+
+def inputs_only(path, goal, inputs, *, invoke=None):
+    """Create a different Ko-wiki project so neither references nor history are reachable."""
+    path = Path(path)
+    if not (path / "intake.json").exists():
+        with staging(path) as dest:
+            # Read-only delivery sessions have no editable ontology or training workspace.
+            require(isinstance(goal, str) and goal.strip(), "需要交付目标")
+            registry.write_once(dest / "project.yaml", registry.dump({"project": "delivery", "goal": goal}))
+            src = sources.Sources(dest)
+            files = []
+            for n, (name, raw) in enumerate(inputs, 1):
+                ext = Path(name).suffix.lower()
+                require(ext in sources.FORMATS, "请选择支持的项目资料格式")
+                sources.inspect_package(raw, ext)
+                files.append({**src._register(lambda raw=raw: raw, ext, f"in{n}@1", "input"), "name": name})
+            save(dest / "intake.json", {"goal": goal, "files": files, "hold": [], "preset": 0})
+    session = Session(path, invoke=invoke)
+    require(
+        session.goal == goal
+        and len(session.manifest["files"]) == len(inputs)
+        and all(
+            f["role"] == "input" and name == f["name"] and session.source.blob(f["ref"])[1] == raw
+            for f, (name, raw) in zip(session.manifest["files"], inputs, strict=True)
+        ),
+        "请使用新的独立出稿目录，不可混入历史资料或替换输入",
+    )
+    return session
 
 
 def _decoded(answer):
@@ -433,6 +464,8 @@ def validated_sources(s, rows):
 
 
 def discover(s):
+    from ... import learning
+
     history = s.examples
     require(history, "没有可学习的历史交付内容")
 

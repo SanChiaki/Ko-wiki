@@ -138,7 +138,7 @@ async function main() {
     assert.equal(await page.locator('.at-inspector [data-arg^="functions:"]:visible').count(), 0);
   };
   const scope = (arg) => page.locator('.g-tools [data-act=gScope][data-arg="' + arg + '"]').click();
-  await page.locator('button.proj').filter({ hasText: '盘点复核' }).waitFor();
+  await page.locator('button.ws-context').filter({ hasText: '盘点复核' }).waitFor();
   await nav('agent');
   assert.equal(await page.locator('.agent-question').count(), 1);
   assert.equal(await page.locator('a[href="#center"], [data-arg="center"]').count(), 0);
@@ -295,7 +295,7 @@ async function main() {
   await page.locator('input[name="name"]').fill('库存项目');
   await page.locator('select[name=type]').selectOption('generic');
   await save(() => submit('create'), 'create');
-  await page.locator('button.proj').filter({ hasText: '库存项目' }).waitFor();
+  await page.locator('button.ws-context').filter({ hasText: '库存项目' }).waitFor();
   await click('docs');
   await page.locator('#modal [data-act=upload]').click();
   await page
@@ -365,7 +365,7 @@ db.create(s)
   await page.reload();
   await click('projects');
   await click('choose', 'mapped');
-  await page.locator('button.proj').filter({ hasText: '映射验证' }).waitFor();
+  await page.locator('button.ws-context').filter({ hasText: '映射验证' }).waitFor();
   await nav('agent');
   assert.match(await page.locator('.agent-goal').innerText(), /核对批次/);
   assert.equal(await page.locator('.agent-question').count(), 3);

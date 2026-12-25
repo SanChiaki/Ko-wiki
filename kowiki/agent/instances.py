@@ -28,7 +28,7 @@ fields 取主表中区分场景的现状、目标及核验字段。单列用 col
 
 USAGE = """
 job.population 已有索引时直接使用其中编号。若未列出需要的组，使用 {"tool":"inspect","groups":["真实维度值"]}，也可传空数组和 offset 分页。inspect 加 group 可查组内标识。
-组号只标范围，组内数量和资格仍要取证。对具体实例或分组作判断时，record 中的 decision 项请填 targets:["G…"] 或 ["E…"]（用索引返回的真实编号），范围写 scope，项目级判断省略 targets。
+组号只标范围，组内数量和资格仍要取证。对具体实例或分组作判断时，record 中的 decision 项请填 targets:["G…"] 或 ["E…"]（用索引返回的真实编号），范围写 scope，项目级判断省略 targets。只判断一个成员时用其 E 编号；所属组可写入依据，不能把成员个案绑定给整组。
 用 results 对象登记能明确的决策结果，以已定义的结果字段名作键。严格核对 resultTypes 或 results 中的 type。
 number / integer 只填数值，boolean 只填 true/false，未知填 null。描述、范围、单位写在 value 和 why 中。
 请分批提交决策，每批建议 1 至 4 项。按分组做出的具体判断要在 targets 中指定对应编号。
@@ -201,14 +201,27 @@ def build(inputs, graph, plan):
             "entities": ids, "groups": groups, "plan": plan, "alternatives": alternatives}
 
 
-def summary(index, limit=12):
+def summary(index, limit=12, *, view_number=None, group_start=0, selected=""):
+    """The Agent sees the top groups. Desktop clients can page through a single view."""
+    require(type(group_start) is int and group_start >= 0, "分组起始位置无效")
+    if view_number is not None:
+        require(type(view_number) is int and 0 <= view_number < len(index["views"]), "请检查分组口径")
+    if selected:
+        require(selected in index["groups"] and index["groups"][selected]["view"] == view_number,
+                "请核对分组与口径")
     groups = list(index["groups"].values())
     examples = []
     labels = {d["key"]: d["label"] for d in index["fields"]}
     for i, view in enumerate(index["views"]):
         rows = [g for g in groups if g["view"] == i]
-        shown = sorted(rows, key=lambda g: (not g["complete"], -len(g["members"])))[:limit]
+        rows.sort(key=lambda g: (not g["complete"], -len(g["members"])))
+        start = group_start if view_number == i else 0
+        if selected and view_number == i:
+            position = next(n for n, g in enumerate(rows) if g["id"] == selected)
+            start = position // limit * limit
+        shown = rows[start:start + limit]
         examples.append({"label": view["label"], "dimensions": [labels[k] for k in view["by"]],
+                         **({"start": start} if view_number is not None else {}),
                          "total": len(rows), "unclassified": sum(len(g["members"]) for g in rows if not g["complete"]),
                          "groups": [{"id": g["id"], "values": g["values"], "count": len(g["members"]),
                                      "complete": g["complete"]} for g in shown]})
@@ -234,15 +247,15 @@ def find_groups(index, values, *, offset=0, limit=20):
     ]}
 
 
-def page(index, *, group="", query="", offset=0, limit=25):
+def page(index, *, group="", query="", offset=0, limit=25, allowed=None):
     require(type(offset) is int and 0 <= offset and type(limit) is int and 1 <= limit <= 100,
             "请核对分页范围")
     require(isinstance(query, str) and len(query) <= 140, "检索条件过长")
     entities = index["entities"]
     require(not group or group in index["groups"], "该分组不在本次索引")
     selected = index["groups"][group]["members"] if group else entities
-    rows = [entities[k] for k in selected if not query or query.casefold() in str(entities[k]["key"]).casefold()
-            or k == query]
+    rows = [entities[k] for k in selected if (allowed is None or k in allowed)
+            and (not query or query.casefold() in str(entities[k]["key"]).casefold() or k == query)]
     return {"total": len(rows), "offset": offset, "rows": rows[offset:offset + limit]}
 
 

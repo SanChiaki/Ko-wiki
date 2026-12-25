@@ -301,6 +301,7 @@ function versionInfo() {
   );
 }
 function showQuestions() {
+  if(U.graphHost?.release)return U.graphHost.navigate('agent');
   const s = U.s;
   modal(
     'Agent 定义',
@@ -409,6 +410,7 @@ function traceObject(id) {
 async function openTrace(token) {
   const t = U.s.trace[token];
   if (!t || U.s.kind !== 'trial') return;
+  if(U.graphHost?.release)return U.graphHost.navigate('work',t.page);
   B.selected = U.s.ref.split('|')[0];
   B.trialEdition = U.s.variant || '';
   B.page = t.page - 1;
@@ -705,3 +707,33 @@ document.addEventListener('change', (ev) => {
     U.changes[ev.target.id]?.(ev.target.value, ev.target);
 });
 document.addEventListener('keydown', graphKey);
+
+// Reuse the graph gestures without installing authoring permissions in a release conversation.
+export function mountReleaseGraph(view, data, go) {
+  resetGraph();
+  U.s = view;
+  U.view = 'graph';
+  U.render = draw;
+  const topics = new Map(data.topics.flatMap(d=>[d,...d.actions]).map(d=>[d.id,d]));
+  U.graphHost = {
+    release: true, noRun: view.kind !== 'trial', historical: false,
+    user: mine(), hasCases: ()=>view.kind==='trial',
+    marker: ()=>'', casePicker: ()=>'', logicTools: ()=>'', benchmark: ()=>'', citation: ()=>'',
+    toolbar: modes=>`<div class="ws-map-bar">${modes}<small>v${e(data.version)} · 已锁定</small></div>`,
+    emptyCase: ()=>'<div class="xr-empty">本次对话还没有工作稿。生成后可以查看对象取值和判断依据。</div>',
+    tools(kind,key) {
+      const id = (kind==='actions'?'action-':'decision-') + key;
+      return topics.has(id)?btn('hDoraStart','发起访谈','interview','slim',id):'';
+    },
+    mode(mode,id,question,scope) {
+      close();
+      enterGraphView(mode,scope);
+      U.gSelected=id;
+      U.questionId=question;
+      U.gFocus=mode==='flow' && Boolean(question||isDecision(id));
+      draw();
+    },
+    navigate: (dest, page) => dest==='graph'?draw():go(dest==='agent'?'version':'work',page),
+  };
+  draw();
+}

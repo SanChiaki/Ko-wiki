@@ -1,3 +1,5 @@
+import { projectChoices, scopeButton, switchContext } from './workspace-shell.js';
+import { knowledgeLibrary, mountInventory } from './discoveries.js';
 import { accessButton, chatEntry, mountDesk, openChat, parkChat } from './harness.js';
 import { agentLabel, exportsFor, runtimeButton } from './build-runtime.js';
 import { projectFields, projectOptions } from './adaptive.js';
@@ -56,14 +58,13 @@ const avatar = (name, index = 0) =>
   `<span title="${e(name)}" class="avatar v${index % 4}">${e(name.slice(-1))}</span>`;
 function logoHead(label = 'Agent 中心') {
   const s = B.s;
-  const revision = s?.history[0];
+
   return `<header class="${s ? 'build-head' : ''}">
   ${logo}<span class="slash" aria-hidden="true"></span>
   ${
     s
       ? `<button class="crumb" data-act="home">Agent 中心</button><span class="slash" aria-hidden="true"></span>
-    <div class="build-name"><b class="crumb name" title="${e(s.name)}">${e(s.name)}</b>
-      <small class="stamp" title="${e(revision.actor + ' 更新于 ' + date(revision.time))}">v${e(s.version)} · r${s.rev}${B.index.lab ? ' · 合成演练' : ''}</small></div>
+    ${scopeButton('workContext',s.name,`v${s.version} · r${s.rev}`,B.index.lab || s.simulationOnly ? '模拟草稿' : s.status==='draft'?'团队草稿':caption(s))}
     <div class="push"></div>
     <div class="quick-tools">
       ${s.canConverse ? accessButton(s) : ''}
@@ -128,9 +129,10 @@ function showHome() {
   $('#root').innerHTML =
     logoHead() +
     `<main class="center">
- <div class="welcome"><div><div class="eyebrow">${use ? '使用 AGENT' : '开发 AGENT'}</div><h1>${use ? (previews.length ? '选择要使用的 Agent' : '选择已发布的版本') : 'Agent 开发工作台'}</h1>
+ <div class="welcome"><div><div class="eyebrow">KO-WIKI STUDIO</div><h1>${use && !previews.length ? '选择已发布的版本' : 'Agent 中心'}</h1>
  <p>${use ? '可以直接对话、提供新输入、生成工作稿，再把可复用的修改建议提交给专家。' : '从交付目标出发，整理知识、验证结果、发布版本。你也可以和其他开发者协作。'}</p></div>
  <div class="actions">${B.hasProjects ? '<a class="btn" href="/">已有项目</a>' : ''}${create}${ico('home', 'refresh', '刷新')}</div></div>
+ ${B.projects?.length ? '<div class="section-title"><h2>我的项目</h2></div><div class="ws-projects">'+projectChoices(B.projects)+'</div>' : ''}
  ${unavailable ? notice(unavailable, 'amber') : ''}
  ${s.lab ? notice('本机演练与正式版本分开保存。要体验多人协作，请分别在不同浏览器或浏览器个人资料中选择身份。', 'blue', 'info') : ''}
  ${!use && (agents.length || create) ? `<div class="section-title"><h2>开发中的 Agent <span class="count">${agents.length}</span></h2></div><section class="card-grid">${agents.map(card).join('') || `<div class="card start-card">${iconTile('stack')}<h2>从空白定义开始</h2><p>在工作台写下交付目标，放入历史样例或专家资料。</p>${link('create', '新建 Agent', '', 'arrow')}</div>`}</section>` : ''}
@@ -145,6 +147,9 @@ function showHome() {
 function resetDesk() {
   B.harness = B.parked = B.nextConversation = null;
   B.workPane = 'draft';
+  B.exploration = '';
+  B.openInvestigations = false;
+  B.reviewFocus = null;
 }
 function leaveWorkspace() {
   resetDesk();
@@ -176,13 +181,19 @@ async function open(id, n) {
   const focus = location.hash.startsWith('#work/') ? decodeURIComponent(location.hash.slice(6)) : '';
   const report = B.s.decisionReports?.find(v => v.current && 'benchmark/' + v.id === focus);
   if (report) n = 4;
+  if (focus === 'knowledge') n = 'knowledge';
+  if (focus === 'discoveries' || focus.startsWith('discoveries/')) {
+    n = 1;
+    B.openInvestigations = true;
+    B.exploration = focus.slice('discoveries/'.length);
+  }
   const routeMatch = /^review(?:\/(pages|population|decisions)(?:\/(.+))?)?$/.exec(focus);
   if (routeMatch) {
     n = 4;
     const [, tab, value] = routeMatch;
     const requested = new URLSearchParams(location.search).get('trial');
     const key = B.s.attempts.find(x => x.id===requested && x.agentRun)?.id;
-    B.reviewFocus = {tab, key, target: tab==='pages' ? {side:'gold',page:Number(value)} : value};
+    B.reviewFocus = {tab, key, missing: !!requested&&!key, target: tab==='pages' ? {side:'gold',page:Number(value)} : value};
   }
   const [target, element] = focus.split('/element/');
   if (target && Object.hasOwn(B.s.items, target)) {
@@ -221,7 +232,8 @@ function chat(target) {
 async function boot() {
   const info = await accountInfo();
   if (!info) return;
-  B.hasProjects = !!info.projects?.length;
+  B.projects = info.projects || [];
+  B.hasProjects = !!B.projects.length;
   if (info.demoUser) {
     location.replace('/');
     return;
@@ -343,6 +355,8 @@ async function go(step, keep = false) {
   close();
   let s = space();
   if (!s) return;
+  B.library = step === 'knowledge';
+  if (B.library) step = 1;
   step = Number.isInteger(step) && step >= 0 && step <= 5 ? step : s.gates.step;
   const validation = step === 4;
   if (validation !== s.validationView && (s.sealedCount || s.decisionReports?.length)) {
@@ -356,23 +370,24 @@ async function go(step, keep = false) {
   if (step === 3) B.workPane = 'team';
   else if (step < 2 && (!s.canConverse || step === 0)) B.workPane = 'learn';
   else if (step === 1 && !keep) B.workPane = 'draft';
+  if (B.openInvestigations) { B.workPane = 'discoveries'; B.openInvestigations = false; }
   B.step = step;
   const r = g.steps[step];
-  const url = '/?agent=' + encodeURIComponent(s.id) + '#work';
+  const url = '/?agent=' + encodeURIComponent(s.id) + '#work' + (B.library ? '/knowledge' : '');
   if (location.pathname + location.search + location.hash !== url) history.replaceState(null, '', url);
-  document.title = `${s.name} · 开发工作台 · Ko-wiki`;
+  document.title = `${s.name} · 工作台 · Ko-wiki`;
   const redirect = !['open', 'preview'].includes(r.view);
   if (r.view === 'preview') B.tab = 'map';
   const pane = step === 2 && !redirect && s.connector;
   const isGraph = pane && B.tab === 'map';
-  const desk = s.canConverse && !redirect && [0,1,3].includes(step);
+  const desk = !B.library && s.canConverse && !redirect && [0,1,3].includes(step);
   if (!desk) parkChat();
   suspendGraph();
   const blocked = `<div class="card pad">${notice(g.steps[g.step].missing[0] || '请核对发布条件。', 'amber', 'lock')}
     <div class="actions">${primary('step', g.steps[g.step].title, g.step)}</div></div>`;
   const review = validation && s.runtime && Object.values(s.items).some(it=>it.kind==='decision');
   const assessment = validation ? assessmentOverview() + benchmarkPanel() : '';
-  const existing = desk ? '<div id="desk-host"></div>' : redirect
+  const existing = B.library ? knowledgeLibrary(s) : desk ? '<div id="desk-host"></div>' : redirect
     ? assessment + blocked + (r.view === 'archived' ? archivedReport() : '')
     : (pane || step < 2 ? '' : `<div class="top-title"><h1>${validation ? '评测' : e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}</div>`) +
       assessment + (validation ? draftChecks() : '') + surfaces[step]();
@@ -396,7 +411,8 @@ async function go(step, keep = false) {
     await mountExecution(focus || {});
   }
   if (isGraph) await mountKnowledge();
-  else if (!redirect) await hydrate();
+  else if (B.library) await mountInventory(s);
+  else if (!redirect && !B.library) await hydrate();
   window.scrollTo(0, scroll);
 }
 B.go = go;
@@ -499,6 +515,8 @@ function newProject(key, sameRelease = false, trial = null) {
           '',
           r.mode === 'grow' ? '填写项目或批次名称' : '逐字匹配本项目'
         ) +
+        (!trial && r.mode==='grow' && r.canConverse
+          ? '<label class="tick"><input type="checkbox" name="investigate" checked><span>生成后允许 Flash 自主调查本次输入和工作稿。结果仅自己可见，另计模型调用。</span></label>' : '') +
         (r.mode === 'grow' ? projectFields(r.requiredFormats) : `<label class="field"><span>选择全部输入表</span><input type="file" required multiple name="files" accept=".xlsx,.csv"></label>
   <small>按工作表名称识别，请提供一套完整输入，合计不超过 24 MB。<br>${e(expected)}</small>
   <details><summary>核对列名与单位</summary>${r.intake.map((t) => line('form', t.sheets.join('、'), [...new Set([t.scope, ...t.fields])].filter(Boolean).join('、'))).join('')}</details>`),
@@ -529,6 +547,8 @@ handlers({
   open,
   edition,
   brief: openBrief,
+  workContext: () => switchContext({projects:B.projects,index:B.index,agent:B.s.id}),
+  library: () => go('knowledge'),
   workPane: (pane) => B.showDesk(pane),
   draftEvidence: () => {
     if (B.parked) B.parked.tab = 'evidence';
@@ -606,7 +626,7 @@ forms({
       throw Error('本次输入合计超过 24 MB，请按项目范围拆分。');
     for (const x of f.elements.files.files) inputs.push({ name: x.name, data: await file64(x) });
     const start = data.trialRev ? { op: 'useTrial', rev: Number(data.trialRev) } : { op: 'use', version };
-    const result = await send({ ...start, id, name, scope, inputs, ...options });
+    const result = await send({ ...start, id, name, scope, inputs, investigate:!!data.investigate, ...options });
     localStorage.koProject = result.project;
     location.assign('/#work');
   },

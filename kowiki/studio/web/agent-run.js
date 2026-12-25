@@ -135,6 +135,10 @@ export function report() {
         (s.role === 'developer' ? btn('referenceScore', '独立对照', 'score') : ''),
     ) +
     `<section class="report-body scroll ar-board" data-scroll="agent-review"><div class="report-limit">
+      ${s.conversation?.observation ? `<div class="disc-banner">${ic('spark')}
+        <div><b>调查发现 · ${s.conversation.observation.findings.length} 项${s.conversation.observation.current?'':' · 旧稿'}</b>
+        <small>${e(cut(s.conversation.observation.summary,150))}</small></div>${btn('observeShow','查看发现','right','slim')}</div>` :
+        s.conversation?.canInvestigate&&s.reviewCurrent ? btn('observeStart','让 Agent 自主调查本稿','spark','slim') : ''}
       ${!s.reviewCurrent ? tip('当前稿已经改变。下面是上次结果，重新检查后才能定位当前页面。', 'warn') : ''}
       <div class="ar-head card">
         <div><small>${s.reviewCurrent ? '当前工作稿' : '上次检查'}</small><h2>${e(s.reviewLabel)}</h2><p>${e(r.scope)}</p></div>
@@ -209,13 +213,17 @@ async function preview(turn) {
   );
 }
 
-function feedback(token) {
+function feedback(token, index) {
+  const a = U.s.conversation?.observation;
+  const finding = a?.findings[index];
   const tr = U.s.trace[token];
   modal(
     '向 Agent 开发团队反馈',
     `<form class="vform" data-form="agentFeedback">
     <input type="hidden" name="token" value="${e(tr?.id || '')}">
     ${tip('反馈关联 Agent v' + U.s.selection.version + '、当前修订' + (tr ? '和第 ' + tr.page + ' 页的判断。' : '。') + '只发送你填写的说明及定位信息，不附带项目文件和原始数值。')}
+    ${finding?`<input type="hidden" name="index" value="${esc(index)}"><input type="hidden" name="digest" value="${esc(a.digest)}">
+      <p>仅供你参考　${e(finding.title)}。提交时将关联 ${finding.decisions.length} 项决策，不传调查原文和证据。</p>`:''}
     ${label('问题方向', `<select name="cause">${opts(categories)}</select>`)}
     ${label('实际问题与预期结果', '<textarea name="why" maxlength="900" rows="5" placeholder="说明在什么条件下应该得到什么结果，请先去掉客户和项目敏感信息。" required></textarea>')}
     <label><input type="checkbox" name="share" required> 确认可向该团队共享以上说明</label>
@@ -257,7 +265,8 @@ act({
     U.render();
   },
   agentCheck: () => op({ kind: 'agentCheck' }, '已重新读取当前成品并检查'),
-  reportIssue: feedback,
+  reportIssue: (token)=>feedback(token),
+  observeShare: (i)=>feedback('',i),
   elementProof: () => U.handlers.openTrace($('#ar-target').value),
   elementReport: () => feedback($('#ar-target').value),
   reviewFile: () => download('agentReview', { rev: U.s.rev }),
@@ -265,7 +274,8 @@ act({
 form({
   agentFeedback: (f) =>
     op(
-      { kind: 'agentFeedback', token: f.token, cause: f.cause, why: f.why, share: !!f.share },
+      { kind: 'agentFeedback', token: f.token, cause: f.cause, why: f.why, share: !!f.share,
+        ...(f.digest?{observation:{digest:f.digest,index:Number(f.index)}}:{}) },
       '反馈已提交，当前 Agent 定义不变',
     ),
 });

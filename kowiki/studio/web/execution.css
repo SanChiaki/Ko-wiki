@@ -26,6 +26,8 @@
 .xr table.xr-sample{width:max-content;min-width:100%;table-layout:auto}
 .xr .xr-sample th,.xr .xr-sample td{min-width:56px;max-width:146px;padding:6px;font-size:12px}
 .xr .xr-scope-link{margin:6px 14px 4px 0;max-width:100%;text-align:left;white-space:normal}
+.xr .xr-switch{display:block;max-width:100%;color:var(--xr-muted);margin:12px 0}
+.xr .xr-switch select{width:100%;display:block;text-overflow:ellipsis;margin-top:5px}
 .xr .xr-controls [hidden]{display:none}
 .xr .xr-search{display:flex;gap:6px}
 .xr .xr-pager button:disabled{opacity:.48;cursor:default}

@@ -143,6 +143,9 @@ def prepare(store, s, b, actor, reusable=None):
     """Run long tasks against an isolated read snapshot, outside the SQLite writer lock."""
     _role(s, b, actor)
     op = b["op"]
+    if op == "investigate":
+        from .discovery import investigate
+        return investigate(store, s, b, actor)
     if op == "decisionBenchmark":
         from .bridge import benchmark
 
@@ -238,7 +241,16 @@ def prepare(store, s, b, actor, reusable=None):
         if s.get("mode") == "grow":
             require(b.get("consent") is True, "请允许 dsh Flash 分析试做输入和候选定义")
         gates.exercise(s)
-        return runs.trial(store, s, b, actor)
+        if b.get("retestInvestigation"):
+            from .discovery import rerun
+            require(b.get("consent") is True, "请确认复验范围")
+            attempt = rerun(store, s, b["retestInvestigation"], actor)
+        else:
+            attempt = runs.trial(store, s, b, actor)
+        if b.get("investigate") is True and b.get("consent") is True and attempt.get("agentRun"):
+            from .discovery import automatic
+            attempt["_investigation"] = automatic(store, s, attempt, actor)
+        return attempt
     if op == "issue":
         return runs.incident(store, s, b, actor)
     if op == "validate":
@@ -709,7 +721,13 @@ def apply(db, s, b, actor, prepared):
         s["intake"] = prepared
         s["ack"] = _record(actor, hash=runs.authoring(s), why=short(b["why"], 900))
         return "确认当前业务定义"
+    if op == "investigate":
+        s.setdefault("investigations", []).append(prepared)
+        return f"自主调查完成 · {len(prepared['findings'])} 项发现"
     if op == "trial":
+        audit = prepared.pop("_investigation", None)
+        if audit:
+            s.setdefault("investigations", []).append(audit)
         s["attempts"].append(prepared)
         s.pop("proof", None)
         return "生成试做稿 · " + str(prepared["pages"]) + " 页"
@@ -793,6 +811,16 @@ def apply(db, s, b, actor, prepared):
             s["tasks"].pop(key, None)
         return "分配任务给 " + name if name else "取消任务分配"
     if op == "note":
-        s["notes"].append(_record(actor, why=short(b["why"], 900), step=max(0, min(int(b["step"]), 5))))
+        note = _record(actor, why=short(b["why"], 900), step=max(0, min(int(b["step"]), 5)))
+        if b.get("investigation"):
+            from .discovery import find
+
+            report = find(s, b["investigation"])
+            index = b.get("finding")
+            require(report["digest"] == b.get("digest") and type(index) is int
+                    and 0 <= index < len(report["findings"]), "请核对要复核的调查发现")
+            note.update(investigation=report["id"], digest=report["digest"], finding=index,
+                        step=1, simulated=bool(s["lab"] or s.get("simulationOnly")))
+        s["notes"].append(note)
         return "补充协作说明"
     raise ValueError("未登记的构建操作")
