@@ -50,21 +50,21 @@ async function main() {
     await form(p).locator('button[type=submit]').click();
     assert.equal((await failed).status(), 401);
     await form(p).locator('[role=alert]').waitFor();
-    assert.equal(await p.locator('button.proj').count(), 0);
+    assert.equal(await p.locator('button.ws-context').count(), 0);
   };
 
   const work = await open(context, '/?project=beta#work');
   await reject(work, { ...user, password: developer.password });
   await signIn(work, user);
-  await work.locator('button.proj').filter({ hasText: '业务工作稿' }).waitFor();
+  await work.locator('button.ws-context').filter({ hasText: '业务工作稿' }).waitFor();
   await action(work, 'account');
   await action(work, 'switchAccount');
   await signIn(work, developer);
-  await work.locator('button.proj').filter({ hasText: '开发工作稿' }).waitFor();
+  await work.locator('button.ws-context').filter({ hasText: '开发工作稿' }).waitFor();
   assert.doesNotMatch(await work.locator('body').innerText(), /业务工作稿/);
   const second = await open(other, '/');
   await signIn(second, developer);
-  await second.locator('button.proj').waitFor();
+  await second.locator('button.ws-context').waitFor();
   const builder = await open(context, '/builder.html');
   await action(builder, 'login');
   await action(builder, 'password');
@@ -82,15 +82,15 @@ async function main() {
   await second.reload();
   await reject(second, developer);
   await signIn(second, updated);
-  await second.locator('button.proj').waitFor();
-  await work.locator('button.proj').waitFor();
+  await second.locator('button.ws-context').waitFor();
+  await work.locator('button.ws-context').waitFor();
   await action(builder, 'login');
   await action(builder, 'logout');
   await Promise.all([form(work).waitFor(), form(builder).waitFor()]);
-  assert.equal(await work.locator('button.proj').count(), 0);
+  assert.equal(await work.locator('button.ws-context').count(), 0);
   assert.equal(await builder.locator('.welcome').count(), 0);
   await second.reload();
-  await second.locator('button.proj').waitFor();
+  await second.locator('button.ws-context').waitFor();
   assert.deepEqual(errors, []);
   console.log('PASS · account switch, wrong password, change password, session revocation and tab sign-out');
 }

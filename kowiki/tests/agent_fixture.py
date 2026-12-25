@@ -113,6 +113,17 @@ def task(prompt):
 
 class Host(history.Demo):
     def __call__(self, prompt, *, timeout):
+        from kowiki.agent.authoring.discovery import BRIEF
+
+        if BRIEF in prompt:
+            payload = {"summary": "需要核对凭证", "findings": [{
+                "title": "需要复核签收范围", "why": "稿内未明确说明采用何种凭证", "impact": "影响归还判读",
+                "decisions": [], "kind": "ask", "next": "请确认凭证要求", "test": "缺失时应待核",
+                "refs": ["P1"], "question": "认可哪些签收凭证？"
+            }]}
+            raw = json.dumps(payload, ensure_ascii=False)
+            return raw, {"driver": "fixture", "model": "synthetic",
+                         "input_sha256": registry.digest(prompt.encode()), "output_sha256": registry.digest(raw.encode())}
         if prompt.startswith("你正在主持一次 DORA"):
             data = json.loads(prompt.splitlines()[-1])
             answers = [m for m in data["conversation"] if m["role"] == "user"]
@@ -161,11 +172,12 @@ class Sandbox(history.LearningRuntime):
     def approve_definition(self):
         self.edit("confirm", checked=True, why="仅用于合成流程验证")
 
-    def use(self, version="1.0.0"):
+    def use(self, version="1.0.0", *, investigate=False):
         actor = self.store.session_actor(self.user_session)
         return self.post(
             {
                 "op": "use",
+                "investigate": investigate,
                 "id": self.meta["id"],
                 "version": version,
                 "name": "合成使用项目",

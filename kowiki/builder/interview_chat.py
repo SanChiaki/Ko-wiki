@@ -77,6 +77,14 @@ def basis(s, focus, issue="", benchmark=""):
 
 
 def begin(s, t, body):
+    if body.get("feedback"):
+        from . import discovery
+        require(not any(body.get(k) for k in ("benchmark", "issue", "investigation", "correction")),
+                "请只选一条已收取的反馈")
+        return discovery.discuss_feedback(s, t, body["feedback"])
+    if body.get("investigation"):
+        from . import discovery
+        return discovery.begin(s, t, body)
     key = short(body.get("focus"), 320)
     cards = s["items"]
     parent = dialogue.decision_for(cards, key)
@@ -139,6 +147,13 @@ def begin(s, t, body):
 
 def current(s, t):
     d = t["dora"]
+    if d.get("feedback"):
+        from . import discovery
+        return t["basis"] == discovery.feedback_basis(s, d["feedback"])
+    if d.get("investigation"):
+        from . import discovery
+        entry = next((r for r in s.get("investigations", []) if r["id"] == d["investigation"]), None)
+        return bool(entry and discovery.current(s, entry) and entry["digest"] == d["audit"] == t["basis"])
     if d.get("benchmark"):
         from .decision_loop import current as same_revision
 
@@ -170,7 +185,7 @@ def advance(s, t, *, review=False):
             # Preserve exact preconditions privately, show only semantic wording in every review.
             t["suggestions"].append({
                 **row, "id": uid("suggestion"), "displayBefore": row["before"],
-                "before": s["items"][row["target"]]["body"],
+                "before": s["items"][row["target"]]["body"] if row["target"] else "",
             })
     t["lastReceipt"] = result["receipt"]
     t["messages"].append({
@@ -207,6 +222,11 @@ def confirm(s, t, body, actor):
     if d.get("benchmark"):
         record.update(benchmark=d["benchmark"], audit=d["audit"], findingIndex=d["findingIndex"], case=d.get("case", ""),
                       question=d["question"])
+    if d.get("investigation"):
+        record.update(investigation=d["investigation"], audit=d["audit"], findingIndex=d["findingIndex"],
+                      decisions=d["decisions"], question=d.get("question") or d["title"])
+    if d.get("feedback"):
+        record.update(feedback=d["feedback"], decisions=d["decisions"])
     s.setdefault("interviewNotes", []).append(record)
     if resolved:
         g = s["growth"]
@@ -217,7 +237,8 @@ def confirm(s, t, body, actor):
         g["waiting"] = [r for r in g["waiting"] if r[0] != k]
     if d["simulated"]:
         s["simulationOnly"] = True
-    t["basis"] = basis(s, d["focus"], d.get("issue"), d.get("benchmark"))
+    if not d.get("investigation") and not d.get("feedback"):
+        t["basis"] = basis(s, d["focus"], d.get("issue"), d.get("benchmark"))
 
 
 def public(t):

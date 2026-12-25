@@ -1,24 +1,19 @@
+import { navigation } from './workspace-shell.js';
+import { discoveryBanner, discoveryView } from './discoveries.js';
 // A workbench can show another artifact without navigating away from the Agent.
 // Gates, publication permissions and the scope of validation data come from the host.
 import { B, $, e, ic, cut, link, notice, space, btn, date } from './build-base.js';
 import { growthContract, learning, gaps } from './build-growth.js';
 import { contract, materials } from './build-study.js';
 
-const tools = [
-  [1, '工作台', 'layout'], [2, '本体', 'graph'],
-  [4, '评测', 'score'], [5, '发布', 'upload'],
-];
-
 export function jobRail(s) {
-  const active = [0, 3].includes(B.step) ? 1 : B.step;
-  return tools.map(([n, label, icon]) => {
-    const dest = n === 1 && s.gates.steps[1].view !== 'open' ? 0 : n;
-    return `<button data-act="step" data-arg="${dest}" aria-current="${active === n ? 'page' : 'false'}"
-      title="${label}" class="job-tool">${ic(icon, 21)}<span>${label}</span>
-      </button>`;
-  }).join('') + `<div class="job-spacer"></div>
-    <button data-act="gates" class="job-tool" title="发布条件与协作待办">${ic('check', 20)}<span>待办</span></button>
-    ${B.hasProjects ? `<a class="job-tool" href="/" title="打开已有项目">${ic('project', 20)}<span>项目</span></a>` : ''}`;
+  const selected = B.library ? 'knowledge' : ({2:'graph',4:'report',5:'version'})[B.step] || 'work';
+  const dest = s.gates.steps[1].view !== 'open' ? 0 : 1;
+  return navigation(selected, {
+    work:`data-act="step" data-arg="${dest}"`, graph:'data-act="step" data-arg="2"',
+    knowledge:'data-act="library"', report:'data-act="step" data-arg="4"',
+  }, `<button data-act="step" data-arg="5" aria-current="${selected==='version'?'page':'false'}" class="job-tool" title="版本管理与发布">${ic('stack',21)}<span>版本</span></button>
+    <button data-act="gates" class="job-tool" title="发布条件与协作待办">${ic('check',20)}<span>待办</span></button>`);
 }
 
 export function checklistLink(s, row, index) {
@@ -52,6 +47,7 @@ export function workspaceTabs(pane, data, interview) {
   return `<nav class="desk-tabs" aria-label="工作台内容">
     ${tab('draft', interview ? 'interview' : 'ppt', interview ? '当前访谈' : '工作稿')}
     ${tab('learn', 'book', '学习资料')}
+    ${tab('discoveries', 'spark', '调查发现', space()?.investigations?.at(-1)?.findings.length || 0)}
     ${tab('gaps', 'chat', '知识缺口', data.waiting + (space()?.assessmentQuestions?.length || 0))}
     ${tab('team', 'history', '试做记录')}
   </nav>`;
@@ -89,6 +85,7 @@ export function deskStart(d) {
     <div class="desk-kicker">${ic('spark',16)} 当前草稿 · r${s.rev}</div>
     <h2>用一组输入试做</h2>
     <p>选择输入，在左侧说明交付要求。生成的工作稿先保存在你的对话中。</p>
+    ${discoveryBanner(s)}
     <div class="desk-files">
       ${d.cases.map((row, n) => `<button type="button" data-act="hSelect" data-arg="${n}">
         <i>${ic('history', 19)}</i><span><small>历史输入 · ${row.files.length} 份</small>
@@ -107,6 +104,7 @@ export function deskStart(d) {
 }
 
 export function deskPanel(pane, team) {
+  if (pane === 'discoveries') return discoveryView(space());
   if (pane === 'gaps') return gaps();
   if (pane === 'learn') return job();
   if (pane === 'team') return `<div class="desk-team">

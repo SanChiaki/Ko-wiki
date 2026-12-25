@@ -146,6 +146,7 @@ class Store(accounts.Accounts):
             rows = db.execute("""SELECT v.project, v.rev, json_extract(v.data,'$.name') AS name,
                 json_extract(v.data,'$.demo') AS demo, json_extract(v.data,'$.kind') AS kind,
                 json_extract(v.data,'$.selection.agentName') AS agentName,
+                json_extract(v.data,'$.selection.agent') AS agentId,
                 json_extract(v.data,'$.selection.version') AS agentVersion,
                 json_extract(v.data,'$.application') AS app, json_extract(v.data,'$.selection.template') AS template
                 FROM versions v JOIN (SELECT project,max(rev) r FROM versions GROUP BY project) x

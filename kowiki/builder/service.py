@@ -116,6 +116,11 @@ def detail(db, s, actor, *, validation=False):
     }
     # A developer can also validate. Only the explicit validation view needs
     # the held-out file metadata, never the learning or trial views.
+    from . import discovery
+    public["investigations"] = discovery.public(s)
+    public["readingIndex"] = discovery.reading_index(s)
+    public["canInvestigate"] = bool(s.get("runtime") and gates.runnable(s) and runs.trial_now(s)
+                                     and runs.trial_now(s).get("agentRun") and study.enabled(s))
     public["validationView"] = validation
     if s.get("growth"):
         public["growth"] = {k: v for k, v in s["growth"].items() if k != "decisionSources"}
@@ -231,7 +236,7 @@ def get(store, b, actor, lab):
     repo.initialize(store)
     op = b.get("op", "list")
     with store.connection() as db:
-        if op in ("conversation", "conversationPreview", "conversationProgress"):
+        if op in ("conversation", "conversationPreview", "conversationProgress", "conversationContext"):
             return harness.read(store, db, b, actor, lab)
         if op == "list":
             actor.check(*repo.ROLES)
@@ -277,6 +282,12 @@ def get(store, b, actor, lab):
         from . import trial_view
 
         return trial_view.read(store, s, b, actor, lab)
+    if op == "knowledgeInventory":
+        from .trial_view import knowledge_inventory
+        return knowledge_inventory(store, s, b)
+    if op == "investigation":
+        from .discovery import report
+        return report(store, s, b["key"])
     if op == "decisionReport":
         record = next((v for v in s.get("decisionReports", []) if v["id"] == b.get("key")), None)
         require(record and _current_benchmark(s, record), "该决策或资料版本已变更，请重新回放")
@@ -490,6 +501,11 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
             payload = _trial(db, b, actor, lab) if trial else repo.edition(db, actor, lab, b["id"], b["version"])
         create_project = runs.trial_project if trial else runs.release_project
         p = create_project(store, payload, b, actor)
+        private = None
+        if b.get("investigate") is True and not trial:
+            from ..workspace import conversation, investigations
+
+            private = investigations.on_creation(store, p, actor)
         with store.connection(write=True) as db:
             if reauthorize() != actor:
                 raise Forbidden("当前授权已变更，请刷新后重试")
@@ -497,6 +513,8 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
                 require(assistant.trial_allowed(payload["team"]) and _trial(db, b, actor, lab) == payload,
                         "试用授权或草稿已变化，请重新核对")
             repo.attach_project(db, p, actor)
+            if private is not None:
+                conversation.save(db, p, actor, private)
         return {"project": p["id"]}
     actor.check("developer")
     require(type(b.get("rev")) is int and b["rev"] > 0, "操作需要绑定当前版本")

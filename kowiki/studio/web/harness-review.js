@@ -56,6 +56,9 @@ export function reviewWords(r, editable = true) {
   const before = r.displayBefore ?? r.before;
   return `<div class="hr-words">
     <div class="hr-caption">${pill(labels[r.kind] || '说明', 'blue')}<strong>${e(r.title)}</strong></div>
+    ${r.shape ? `<p>读取　${r.shape.inputs.map(o=>e(o.title)).join('、')}<br>
+       写入结果　${r.shape.results.map(p=>e(p.label)+(p.unit?'（'+e(p.unit)+'）':'')).join('、')}<br>
+       影响对象　${r.shape.outputs.map(o=>e(o.title)).join('、')||'仅记录判断结果'}</p>` : ''}
     ${before ? `<div class="hr-before"><b>当前说明</b><p>${e(before)}</p></div>` : ''}
     ${
       editable

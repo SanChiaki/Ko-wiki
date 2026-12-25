@@ -6,7 +6,7 @@ const verdicts = {same:'未见差异', different:'发现差异', review:'需复�
   extra:'新增页', unpaired:'未配对', unmeasured:'视觉未测'};
 const value = v => e(display(v));
 export const marker = (v, label) => `<span class="xr-tag xr-${e(v)}">${e(label)}</span>`;
-const chip = k => marker(k,states[k] || k);
+export const chip = k => marker(k,states[k] || k);
 const inputs = {input:'原始值',mapping:'资料查询',formula:'核算',calculation:'核算',decision:'上游判断',proposal:'归纳'};
 const note = v => `<p class="xr-note">${e(v)}</p>`;
 const refs = (numbers, enabled) => numbers.map(n=> enabled?
@@ -22,7 +22,8 @@ export function findings(p) {
     ${v.reason?note(v.reason):''}</div>`;
   return `<div class="xr-verdict"><div class="xr-line"><h3>页面语义</h3>${semantic(p)}
     <small>${e(m?.model?.model || '')}</small></div>
-    ${checks}${m?.detail ? reading(m.detail,'局部独立读取') : ''}
+    ${checks}${checks&&m?.whole?.verdict==='same'?note('整页模型未识别上述结构差异，请直接核对原件和试做稿。'):''}
+    ${m?.detail ? reading(m.detail,'局部独立读取') : ''}
     ${m?.whole ? reading(m.whole,'整页判读') : m?.observation ? note(m.observation)
       : note(!p.actual?'缺少对应成品，不能做双图判读。':!p.gold?'没有配对原件。':'没有完成多模态判读。')}
     </div>`;
@@ -40,7 +41,7 @@ function evidenceInput(x, hooks) {
   const origin=x.sources?.filter(Boolean).join('、');
   return `<div class="xr-input"><b>${e(x.label)}</b>　${value(x.value)}${x.pending?' · 待核':''}
     <small>${e([inputs[x.kind]||'引用记录',origin].filter(Boolean).join(' · '))}</small>
-    ${x.decision&&hooks.decision?`<button type="button" class="xr-link" data-upstream="${e(x.decision)}">查看上游判断</button>`:''}
+    ${x.decision&&hooks.decision?`<button type="button" class="xr-link" data-upstream="${e(x.decision)}" data-record="${e(x.key)}">查看上游判断</button>`:''}
     ${s?`<details><summary>${s.partial?'查看摘录（非全量）':'查看取值'}</summary>
       <div class="xr-over"><table class="xr-sample"><thead><tr>${columns.map(c=>`<th>${e(c)}</th>`).join('')}</tr></thead>
       <tbody>${s.rows.map(r=>`<tr>${r.map(c=>`<td>${value(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`:''}</div>`;
@@ -65,10 +66,14 @@ function example(d, row, hooks) {
 }
 
 function detail(d,hooks) {
+  const i=Math.max(0,d.cases.findIndex(x=>x.key===hooks.record||x.pages.includes(hooks.number)));
+  const label=(c,n)=>`${n+1}. ${c.pages.length?'直接引用 P'+c.pages.join('、P'):'无直接引用'} · ${c.scope||''} · ${cut(c.outcome||'',55)}`;
   return `<div class="xr-detail">
     <div class="xr-line"><b>${e(d.label)}</b>${hooks.tools?.(d) || ''}</div>
     <div class="xr-chips">${d.elements.map(q=>marker(q.listed?'scope':'neutral',q.group+' · '+q.name)).join('')}</div>
-    ${d.cases.map(x=>example(d,x,hooks)).join('') || note('本次没有该决策的执行记录。以下为版本定义，仅供核对。')}
+    ${d.cases.length>1?`<label class="xr-switch">共 ${d.cases.length} 条判断，按适用范围和实际引用页查看
+       <select aria-label="选择判断记录" data-case-switch>${opts(d.cases.map((c,n)=>[String(n),label(c,n)]),String(i))}</select></label>`:''}
+    <div data-case-panel>${d.cases.length?example(d,d.cases[i],hooks):note('本次没有该决策的执行记录。以下为版本定义，仅供核对。')}</div>
     <details class="xr-definitions"><summary>定义与学习依据 · ${d.reads.length} 个输入属性 · ${d.basis.length} 条逻辑来源</summary>
       <div class="xr-triplet"><div><h4>声明读取</h4>${d.reads.map(r=>`<details><summary>${e(r.name)}</summary>
         ${r.sources.map(v=>source(v,hooks.source)).join('')||note('无已关联的来源')}</details>`).join('')}</div>
@@ -88,7 +93,7 @@ function decisionRow(d, i, hooks, open) {
     <td>${chip(d.status)}${d.cases.length>1?`<small>${d.cases.length} 条判断</small>`:''}
       ${d.cases.length&&Object.keys(d.results).length?`<small>已填 ${d.reported?.length||0} / ${Object.keys(d.results).length} 字段</small>`:''}</td>
     <td>${line(inputs.join('、'),row?row.inputs.length+' 项直接输入':'')}</td>
-    <td>${line(row?.logic)}</td><td>${line(row?.outcome,row?pages:'')}</td></tr>
+    <td>${line(row?.logic,d.cases.length>1?'展示一条判断，展开可切换范围':'')}</td><td>${line(row?.outcome,row?pages:'')}</td></tr>
     ${open?`<tr class="xr-expand"><td colspan="5">${detail(d,hooks)}</td></tr>`:''}`;
 }
 
@@ -103,7 +108,7 @@ function elementRows(data, filter, term, selected, hooks) {
       <td>${decisions.map(d=>`<button class="xr-link" data-jump="${e(d.key)}">${e(d.label)} ${ic('arrow',13)}</button>`).join('')||marker('pending','未关联决策')}</td>
       <td>${decisions.map(d=>{
         const item=q.answers?.find(x=>x.decision===d.key);
-        return `<div>${chip(d.status)} ${item?.values.length ? item.values.map(x=>`<p>${e(d.results[x.field]||x.field)}　${value(x.value)}</p>`).join('')
+        return `<div>${chip(d.status)} ${item?.values.length ? item.values.map(x=>`<p>${d.cases.length>1?`<button class="xr-link" data-jump="${e(d.key)}" data-record="${e(x.case)}">${e(d.cases.find(c=>c.key===x.case)?.scope||'查看判断')}</button><br>`:''}${e(d.results[x.field]||x.field)}　${value(x.value)}</p>`).join('')
            : d.cases.length ? '没有对应的结果值' : ''}</div>`;
       }).join('')||'待确认取值方式'}</td></tr>`;
   }).join('')}</tbody></table>${rows.length?'':note('当前筛选没有记录')}`;
@@ -135,12 +140,20 @@ export function mountDecisions(root,data,hooks={},initial='') {
       elementRows(data,view,term,selected,hooks);
   }
   mode.onchange=filter.onchange=draw;
+  list.onchange=ev=>{
+    if(!ev.target.matches('[data-case-switch]'))return;
+    const d=data.decisions.find(v=>v.key===selected);
+    if(d)list.querySelector('[data-case-panel]').innerHTML=example(d,d.cases[+ev.target.value],hooks);
+  };
   field.oninput=()=>{term=field.value.trim().toLowerCase();draw();};
   list.onclick=ev=>{
     const btn=ev.target.closest('[data-xr-page],[data-jump],tr[data-key]');
     if(!btn)return;
     if(btn.dataset.xrPage)return hooks.page?.(+btn.dataset.xrPage);
-    if(btn.dataset.jump){mode.value='all';term=field.value=filter.value='';selected=btn.dataset.jump;}
+    if(btn.dataset.jump){
+      hooks={...hooks,record:btn.dataset.record,number:undefined};
+      mode.value='all';term=field.value=filter.value='';selected=btn.dataset.jump;
+    }
     else selected=selected===btn.dataset.key?'':btn.dataset.key;
     draw();
     list.querySelector('[aria-expanded=true]')?.scrollIntoView({block:'nearest'});

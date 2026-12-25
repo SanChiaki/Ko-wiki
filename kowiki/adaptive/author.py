@@ -3,43 +3,15 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from .. import learning, registry, sources
 from ..agent.authoring.induction import methods
-from ..agent.authoring.session import QUERY, Session, check_queries, save, staging
+from ..agent.authoring.session import QUERY, check_queries, inputs_only as inputs_only
 from ..agent.authoring.trial import compact_results, query_batch
 from ..agent.projection import project
 from ..ontology import require, text
 from ..workspace import model
 from . import briefing, planning
-
-
-def inputs_only(path, goal, inputs, *, invoke=None):
-    """Create a different Ko-wiki project so neither references nor history are reachable."""
-    path = Path(path)
-    if not (path / "intake.json").exists():
-        with staging(path) as dest:
-            learning.init(dest, "delivery", goal)
-            src = sources.Sources(dest)
-            files = []
-            for n, (name, raw) in enumerate(inputs, 1):
-                ext = Path(name).suffix.lower()
-                require(ext in sources.FORMATS, "请选择支持的项目资料格式")
-                sources.inspect_package(raw, ext)
-                files.append({**src._register(lambda raw=raw: raw, ext, f"in{n}@1", "input"), "name": name})
-            save(dest / "intake.json", {"goal": goal, "files": files, "hold": [], "preset": 0})
-    session = Session(path, invoke=invoke)
-    require(
-        session.goal == goal
-        and len(session.manifest["files"]) == len(inputs)
-        and all(
-            f["role"] == "input" and name == f["name"] and session.source.blob(f["ref"])[1] == raw
-            for f, (name, raw) in zip(session.manifest["files"], inputs, strict=True)
-        ),
-        "请使用新的独立出稿目录，不可混入历史资料或替换输入",
-    )
-    return session
 
 
 def replay(source, version, *, case=None, files=None, preferences=None, run_id=None, completed=False):

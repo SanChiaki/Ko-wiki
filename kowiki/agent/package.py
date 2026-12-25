@@ -13,7 +13,8 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ common ontology registry sources source_grids source_documents",
-    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence instances citations canvas review dsh",
+    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence instances citations canvas review dsh reading",
+    "agent/authoring": "__init__ discovery session trial references dialogue refinement",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word",
 }
 _REQUIREMENTS = "PyYAML>=6.0\nopenpyxl>=3.1\npython-pptx>=1.0\nPillow>=10.0\nlxml>=4.9\nXlsxWriter>=3.0\n"
@@ -36,6 +37,7 @@ def portable(bundle):
     ]
     if trial:
         args.append("--trial")
+    investigate = [*args[:3], "investigate", *args[4:]]
     manifest = {
         "format": "ko-portable/1",
         "agent": "agent.json",
@@ -44,6 +46,7 @@ def portable(bundle):
         "protocol": PROTOCOL,
         "stdio": args + ["--stdio"],
         "dsh": args + ["--allow-dsh"],
+        "investigate": {"stdio": [*investigate, "--stdio"], "dsh": [*investigate, "--allow-dsh"]},
         "files": {},
     }
     content = {
@@ -72,6 +75,14 @@ def portable(bundle):
 ```
 
 每份输入单独添加 --input。参考样式用 --style，不能作为事实。输出目录须为新路径。
+在原交付完成后，可用同一份输入和已生成的工作稿另行调查。先确认允许模型读取这些内容。
+
+```sh
+{" ".join(investigate)} --dir "本次输出" --input "项目输入.xlsx" --out "本次调查" --allow-dsh
+```
+
+investigation.json 记录问题、依据、建议、访谈首问和查证过程。原输入、请求和答复随调查目录留存，请在授权范围内保管。
+若使用外部宿主，按 manifest.json 的 investigate.stdio 参数传入相同的目录和输入。模型不能审批或修改版本。
 用宿主自己的模型时，读取 manifest.json 中的 stdio 参数并追加相同的范围、输入和输出选项。
 每轮从标准输出读一行 JSON，用其中 prompt 调用模型，将回复的一条 JSON 工具请求写入标准输入。
 重复直至出现 done。工具进程不主动联网。宿主负责模型、授权、审计、保管输出与人工确认。

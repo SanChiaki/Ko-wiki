@@ -22,6 +22,11 @@ def arguments():
         prog="kowiki quality", description="离线复核已冻结的运行记录、项目或函数"
     )
     modes = p.add_subparsers(dest="action", required=True)
+    images = modes.add_parser("attach-images", help="为本地 Agent 或项目已保存的 PPTX 登记逐页图片")
+    images.add_argument("--dir", required=True, type=Path, help="本机工作区")
+    images.add_argument("--id", required=True, help="Agent 或项目标识")
+    images.add_argument("--pptx", required=True, type=Path, help="该工作区中已登记的原始文件")
+    images.add_argument("--images", required=True, type=Path, help="与文件对应的连续编号 PNG 或 JPEG")
     for action, title in (
         ("run", "用独立要素表和参考稿对照便携运行的 PPT"),
         ("hosts", "核对独立运行和网页下载的模型回执、输入与 PPT"),
@@ -194,6 +199,15 @@ def exercise(bundle, args, folder):
 
 
 def execute(args):
+    if args.action == "attach-images":
+        require((args.dir / "studio.sqlite").is_file(), "未找到本地工作区")
+        store = Store(args.dir)
+        raw = read_file(args.pptx)
+        sha = digest(raw)
+        require(args.pptx.suffix.lower() == ".pptx" and (store.folder(args.id)/"assets"/sha).is_file(),
+                "该 Agent 或项目中没有完全相同的 PPTX")
+        saved = visual.attach(store, args.id, store.blob(args.id, sha), args.images)
+        return {"document": sha, "pages": len(saved["pages"]), "engine": saved["engine"]}
     require(not args.out.exists() and not args.out.is_symlink(), "报告路径已存在")
     if args.action == "project":
         require((args.dir / "studio.sqlite").is_file(), "未找到本地工作区")

@@ -49,20 +49,44 @@ def recover(store, pid, graph, materials, plan):
 def selection(index, params, facts=None):
     """Never send a complete project to the renderer or infer a per-instance decision from its title."""
     require(index, "本次交付没有可查阅的实例分组")
-    result = instances.page(index, group=params.get("group", ""), query=params.get("query", ""),
-                            offset=int(params.get("offset", 0)), limit=int(params.get("limit", 25)))
+    group = params.get("group", "")
     by_target = {}
     for k, fact in (facts or {}).items():
         judgment = fact.get("judgment", {})
         for target in judgment.get("targets", []):
             by_target.setdefault(target, []).append({
                 "key": k, "decision": judgment["decision"], "title": judgment.get("title", fact["label"]),
-                "outcome": judgment.get("outcome", fact.get("value")), "pending": fact.get("pending", False),
+                "scope": fact.get("scope", judgment.get("entity", "")),
+                "outcome": judgment.get("outcome", fact.get("value")),
+                "pending": fact.get("pending", False) or judgment.get("status") == "unknown",
                 "outside": judgment.get("applicability") == "outside", "target": target,
             })
-    result["rows"] = [dict(row, decisions=[item for ref in [row["id"], *row["groups"]]
-                                          for item in by_target.get(ref, [])]) for row in result["rows"]]
-    return {**result, "population": instances.summary(index, limit=100)}
+    mode = params.get("association", "")
+    require(mode in ("", "linked", "unlinked"), "请选择有效的判断关联范围")
+    single = index["entities"].keys() & by_target.keys()
+    linked = single.copy()
+    for k in index["groups"].keys() & by_target.keys():
+        linked.update(index["groups"][k]["members"])
+    allowed = linked if mode == "linked" else index["entities"].keys() - linked if mode else None
+    result = instances.page(index, group=group, query=params.get("query", ""), allowed=allowed,
+                            offset=int(params.get("offset", 0)), limit=int(params.get("limit", 25)))
+    result["association"] = {"individual": len(single), "groupOnly": len(linked) - len(single),
+                             "unlinked": len(index["entities"]) - len(linked), "linked": len(linked)}
+
+    def relevant(row):
+        # A judgment can reference both this entity and several overlapping groups.
+        # Preserve every route to it, yet show the same judgment only once.
+        seen = {}
+        for ref in [row["id"], *row["groups"]]:
+            for item in by_target.get(ref, []):
+                seen.setdefault(item["key"], dict(item, via=[]))["via"].append(ref)
+        return dict(row, decisions=list(seen.values()))
+
+    result["rows"] = [relevant(row) for row in result["rows"]]
+    default_view = index["groups"][group]["view"] if group else 0
+    view = int(params.get("view", default_view)) if index["views"] else None
+    return {**result, "population": instances.summary(index, limit=100, view_number=view,
+            group_start=int(params.get("groupStart", 0)), selected=group)}
 
 
 def project(store, s, params):

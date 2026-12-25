@@ -350,6 +350,22 @@ class PortableAgent(unittest.TestCase):
             pin,
         ]
         self.assertEqual(launch(check).returncode, 0)
+        investigate = base + manifest["investigate"]["stdio"][3:] + [
+            "--dir", "draft", "--input", "in.csv", "--out", "audit"
+        ]
+        prompt = definition.encode({"read": ["P1"], "queries": [], "why": "核实原文"})
+        answer = definition.encode({"summary": "还需核实签收时间", "findings": []})
+        audited = launch(investigate, prompt + "\n" + answer + "\n")
+        self.assertEqual(audited.returncode, 0, audited.stderr)
+        steps = [json.loads(v) for v in audited.stdout.splitlines()]
+        self.assertEqual(len(steps), 3)
+        self.assertIn("核实原文", steps[1]["prompt"])
+        report = json.loads((folder / "audit/investigation.json").read_text())
+        self.assertEqual(report["digest"], steps[-1]["digest"])
+        self.assertEqual(report["run"], json.loads((folder / "draft/run.json").read_text())["id"])
+        self.assertEqual(report["agent"], pin)
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(launch(investigate, answer + "\n").returncode, 2)
         host = run_agent(
             folder,
             pin=pin,
@@ -591,9 +607,10 @@ class PortableAgent(unittest.TestCase):
 
         entry = inbox()[0]
         self.assertEqual(entry["decision"], "business.chase")
+        self.assertEqual(entry["decisions"], ["business.chase"])
         self.assertEqual(
             set(entry),
-            {"id", "version", "submitted", "message", "decision", "page", "category"},
+            {"id", "version", "submitted", "message", "decision", "decisions", "page", "category"},
         )
         x.edit("takeFeedback", key=entry["id"])
         self.assertFalse(inbox())

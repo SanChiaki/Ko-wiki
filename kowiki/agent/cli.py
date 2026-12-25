@@ -73,14 +73,26 @@ def _step(step):
     )
 
 
+def _read_host(prompt):
+    print(definition.encode({"done": False, "prompt": prompt}), flush=True)
+    line = sys.stdin.buffer.readline(800002)
+    require(
+        line and len(line) <= 800001 and line.endswith(b"\n"),
+        "宿主已断开或工具请求过长",
+    )
+    return line
+
+
+def _host_investigation(prompt, *, timeout):
+    # The host controls its model and timeout. Receipts attest the exact JSONL payload.
+    raw = _read_host(prompt).rstrip(b"\r\n")
+    return raw.decode(), {"driver": "stdio", "input_sha256": digest(prompt.encode()),
+                          "output_sha256": digest(raw)}
+
+
 def _stdio(run):
     while not run.result:
-        print(definition.encode({"done": False, "prompt": run.prompt()}), flush=True)
-        line = sys.stdin.buffer.readline(800002)
-        require(
-            line and len(line) <= 800001 and line.endswith(b"\n"),
-            "宿主已断开或工具请求过长",
-        )
+        line = _read_host(run.prompt())
         run.accept(
             line.decode(),
             {"driver": "stdio", "output_sha256": digest(line.rstrip(b"\r\n"))},
@@ -94,14 +106,22 @@ def parser():
     for cmd, desc in (
         ("run", "执行项目或对话"),
         ("verify", "重读实际交付文件"),
+        ("investigate", "用原始输入和已提交工作稿自主调查，输出建议"),
         ("inspect", "检查版本与摘要"),
     ):
         q = sub.add_parser(cmd, help=desc)
         q.add_argument("--agent", type=Path, required=True)
         q.add_argument("--pin", required=cmd != "inspect", help="宿主认可的定义摘要")
         q.add_argument("--trial", action="store_true", help="显式允许开发者试做")
-        if cmd == "verify":
+        if cmd in ("verify", "investigate"):
             q.add_argument("--dir", required=True, type=Path)
+        if cmd in ("run", "investigate"):
+            group = q.add_mutually_exclusive_group(required=True)
+            group.add_argument("--allow-dsh", action="store_true", help="授权使用本机 dsh Flash")
+            group.add_argument("--stdio", action="store_true", help="宿主自行调用模型，每行一个 JSON 对象")
+        if cmd == "investigate":
+            q.add_argument("--input", required=True, type=Path, action="append", help="原始输入，顺序与生成时一致")
+            q.add_argument("--out", type=Path, required=True)
         if cmd != "run":
             continue
         q.add_argument(
@@ -127,13 +147,6 @@ def parser():
         )
         q.add_argument("--from-run", type=Path)
         q.add_argument("--ask", help="围绕前一版工作稿提问或提交改稿要求")
-        group = q.add_mutually_exclusive_group(required=True)
-        group.add_argument(
-            "--allow-dsh", action="store_true", help="授权使用本机 dsh Flash"
-        )
-        group.add_argument(
-            "--stdio", action="store_true", help="宿主自行调用模型，每行一个 JSON 对象"
-        )
     return p
 
 
@@ -155,6 +168,30 @@ def read_result(folder, bundle):
     return state, previous, saved, files, report, changed
 
 
+def _investigate(args, bundle):
+    from . import canvas
+    from .authoring import discovery, session
+
+    require(not args.out.exists() and not args.out.is_symlink(), "请使用新的调查目录")
+    require((args.allow_dsh != args.stdio) and len(args.input) <= 40 and
+            sum(p.stat().st_size for p in args.input) <= 160 * 1024 * 1024, "核对输入范围及模型授权")
+    state, run, _, _, report, changed = read_result(args.dir, bundle)
+    require(not changed, "交付文件已变化，请使用实际提交的原件")
+    inputs = [(p.name, p.read_bytes()) for p in args.input]
+    require(definition.Files(inputs, bundle["guards"]).docs == state["docs"], "调查必须使用同次出稿的输入与顺序")
+    with session.staging(args.out) as dest:
+        source = session.inputs_only(dest, bundle["goal"], inputs,
+                                     invoke=_host_investigation if args.stdio else None)
+        audit = discovery.investigate(
+            source, bundle, canvas.resolve(state), run_id=run["id"],
+            checks=[{"name": "回读检查", "detail": report["counts"]},
+                    {"name": "稿件完成状态", "detail": {"incomplete": run["incomplete"]}}],
+        )
+        session.save(dest / "investigation.json", audit)
+    return {"done": True, "run": run["id"], "digest": audit["digest"],
+            "findings": len(audit["findings"]), "summary": audit["summary"]}
+
+
 def execute(args):
     bundle = _json(args.agent, 4_000_000)
     definition.verify(
@@ -165,6 +202,8 @@ def execute(args):
             k: bundle[k]
             for k in ("id", "name", "version", "format", "digest", "status", "ontology")
         }
+    if args.action == "investigate":
+        return _investigate(args, bundle)
     if args.action == "verify":
         _, previous, saved, _, report, changed = read_result(args.dir, bundle)
         return {

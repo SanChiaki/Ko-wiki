@@ -6,7 +6,18 @@ from ..agent import instances
 from ..ontology import require
 from ..quality import element_review, page_review, vision_model, visual
 from ..workspace import model, population
-from . import definitions, materials, repository, runs
+from . import definitions, discovery, materials, repository, runs
+
+
+def _element_documents(store, s):
+    return [(doc, materials.read(store, s, doc)) for doc in materials.pick(s, {"elements"})]
+
+
+def knowledge_inventory(store, s, params):
+    """Report explicit associations in the current definitions, even before a first run."""
+    require(str(s["rev"]) == str(params.get("rev")), "定义已更新，请刷新知识视图")
+    decisions = {v["key"]: v for v in s["items"].values() if v["kind"] == "decision"}
+    return element_review.inventory(decisions, _element_documents(store, s))
 
 
 def _edition(store, s, params, actor, lab):
@@ -92,7 +103,7 @@ def read(store, s, params, actor, lab):
         return population.selection(index, params, runs.get_json(store, s, trial["rendered"])["facts"])
     code = record.get("growth", {})
     refs = {k: record["docs"][v]["name"] for k, v in code.get("references", {}).items() if v in record["docs"]}
-    docs = [(doc, materials.read(store, record, doc)) for doc in materials.pick(record, {"elements"})]
+    docs = _element_documents(store, record)
     view = runs.get_json(store, s, trial["rendered"]) if trial else {}
     result = element_review.report(
         {**graph, "decisions": agent["decisions"]}, view, documents=docs,
@@ -111,5 +122,6 @@ def read(store, s, params, actor, lab):
             elif entity:
                 targets[key] = {"term": key, "label": str(entity["key"]), "values": [], "count": 1}
     return {**result, "trial": trial and trial["id"], "rev": record["rev"],
+            "retest": discovery.retest_context(record, trial),
             "archived": bool(trial and trial != runs.trial_now(s)),
             "targets": targets, "population": instances.summary(index, limit=100) if index else None}

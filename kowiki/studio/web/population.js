@@ -27,10 +27,12 @@ function detail(p, row, interactive) {
     <h4>本次读取</h4>
     ${p.fields.map((f,i) => `<div class="xr-field"><div>${e(f.label)}<small>${e(positions(f.columns))}</small></div>
       <b>${marked.has(f.key) ? '同一标识有冲突' : text(row.values[i])}</b></div>`).join('') || '<p>索引仅登记了主标识</p>'}
-    <h4>明确关联的判断</h4>
-    ${row.decisions.map(d => `<div class="xr-rule"><strong>${e(d.title)}</strong> · ${d.target === row.id ? '单项' : '分组'} · ${d.outside ? '不适用' : d.pending ? '待核' : '条件结论'}
+    <h4>关联的判断</h4>
+    ${row.decisions.some(d=>d.target!==row.id)?'<p>组内可见的判断须核对适用范围，不能直接当作该实例的结论。</p>':''}
+    ${row.decisions.map(d => `<div class="xr-rule"><strong>${e(d.title)}</strong> · ${d.target === row.id ? '单项' : '来自 '+d.via.length+' 个组'} · ${d.outside ? '不适用' : d.pending ? '待核' : '条件结论'}
+      ${d.scope?`<p>记录范围　${e(d.scope)}</p>`:''}
       <p>${text(d.outcome)}</p>
-      ${interactive?`<button type="button" data-upstream="${e(d.decision)}" class="xr-link">查看输入、判断与成品</button>`:''}</div>`).join('') || '<p>本次没有明确指向该实例或所属组的判断。项目结论不会自动分摊。</p>'}
+      ${interactive?`<button type="button" data-upstream="${e(d.decision)}" data-record="${e(d.key)}" class="xr-link">查看输入、判断与成品</button>`:''}</div>`).join('') || '<p>本次没有明确指向该实例或所属组的判断。项目结论不会自动分摊。</p>'}
     <h4>关联来源</h4>
     ${Object.entries(row.links).map(([path, ids]) => {
       const [key,col] = path.split('!');
@@ -41,28 +43,39 @@ function detail(p, row, interactive) {
 
 export async function mountPopulation(root, load, initial={}) {
   let view = initial.view || 0, group = initial.group || '', term = initial.term || '', offset = 0, ticket = 0;
+  let groupStart = 0, association = '';
   const limit = 20;
   async function refresh() {
     const id = ++ticket;
     root.setAttribute('aria-busy','true');
     try {
-      const result = await load({ group, query:term, offset, limit });
+      const result = await load({ group, view, groupStart, association, query:term, offset, limit });
       if (!root.isConnected || id !== ticket) return;
       const {population:p, rows, total} = result;
+      const a = result.association;
       const master = p.tables[p.table];
       const current = p.views[view];
+      groupStart = current?.start || 0;
+      const end = groupStart + (current?.groups.length || 0);
       const selected = current?.groups.find(v => v.id === group);
       const labels = current?.dimensions || [];
       root.innerHTML = `<div class="xr-pop-top"><div><h2>${e(p.label)} · ${p.total.toLocaleString('zh-CN')} 个候选实例</h2>
         <p>${e(master.name)}　/　${e(master.sheet)} · ${e(p.column)} 列　${p.duplicates} 个重复标识　${p.missingKeys} 行缺少标识</p></div>
         <span>项目内去重 · 未确认实施范围</span></div>
         ${sources(p)}
+        <div class="xr-summary">全项目　<b>单项关联 ${a.individual}</b>　仅所属组有关联 ${a.groupOnly}　未关联 ${a.unlinked}
+          <span>　按实例去重。关联包含待核与不适用，不能作为通过率。</span></div>
         <div class="xr-line xr-controls">
         ${p.views.length?`<select aria-label="分组口径" data-scope>${opts(p.views.map((v,i) => [String(i),v.label+' · '+v.total+' 组']),String(view))}</select>
         <select data-group aria-label="选择实例组">${opts([['','全部实例'],...current.groups.map(g=>[g.id,title(g)+'　'+g.count+' 项'])],group)}</select>`:''}
+        <select data-association aria-label="按判断关联情况筛选">${opts([['','全部关联状态'],['linked','有判断关联'],['unlinked','无判断关联']],association)}</select>
         <form class="xr-search"><input aria-label="检索实例" maxlength="140" placeholder="输入实例标识" value="${e(term)}"><button>${ic('search',15)} 查找</button></form>
         <span>${total} 项</span></div>
-        ${current?`<p class="xr-pop-desc">按 ${e(labels.join(' × '))} 分组 · ${current.unclassified} 项缺少分组条件${current.total>current.groups.length?' · 当前列出数量较多的 '+current.groups.length+' 组':''}${selected?' · '+e(title(selected)):''}</p>`:''}
+        ${current?`<p class="xr-pop-desc">按 ${e(labels.join(' × '))} 分组 · ${current.unclassified} 项缺少分组条件${selected?' · '+e(title(selected)):''}</p>`:''}
+        ${current?.total>current?.groups.length ? `<div class="xr-line xr-pager">
+          <button type="button" data-prev-groups ${groupStart?'':'disabled'}>上一批分组</button>
+          可选分组 ${groupStart+1}–${end} / ${current.total}
+          <button type="button" data-next-groups ${end>=current.total?'disabled':''}>下一批分组</button></div>`:''}
         <div class="xr-split">
          <div><div class="xr-over"><table aria-label="实例列表"><thead><tr><th>${e(p.label)}标识</th>${p.fields.slice(0,3).map(v=>`<th>${e(v.label)}</th>`).join('')}<th>判断</th></tr></thead><tbody>
          ${rows.map((v,i)=>`<tr data-entity="${i}" aria-selected="${i===0}"><td><button type="button" class="xr-link">${text(v.key)}</button><small>第 ${v.rows.slice(0,5).join('、')} 行</small></td>${v.values.slice(0,3).map(x=>`<td>${text(x)}</td>`).join('')}<td>${v.decisions.length || '—'}</td></tr>`).join('')}
@@ -71,8 +84,14 @@ export async function mountPopulation(root, load, initial={}) {
          </div><aside>${rows.length ? detail(p,rows[0],initial.showDecision) : ''}</aside>
         </div>`;
       const field = s => root.querySelector(s);
+      field('[data-association]').onchange=ev=>{association=ev.target.value; offset=0; refresh();};
       if (current) {
-        field('[data-scope]').onchange = ev => { view = +ev.target.value; group = ''; offset=0; refresh(); };
+        const more = start => { groupStart=start; group=''; offset=0; refresh(); };
+        field('[data-scope]').onchange = ev => { view = +ev.target.value; more(0); };
+        if(field('[data-prev-groups]')){
+          field('[data-prev-groups]').onclick=()=>more(Math.max(0,groupStart-100));
+          field('[data-next-groups]').onclick=()=>more(end);
+        }
         field('[data-group]').onchange = ev => { group=ev.target.value; offset=0; refresh(); };
       }
       field('form').onsubmit = ev => { ev.preventDefault(); ev.stopPropagation(); term=field('input').value.trim(); offset=0; refresh(); };

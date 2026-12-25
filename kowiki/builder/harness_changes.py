@@ -105,6 +105,10 @@ def merge(store, s, thread, body, actor):
             if thread.get("sourceVersion")
             else "开发试用中确认的可复用反馈",
         }
+        if row.get("shape"):
+            require(not old and row["kind"] == "decision" and thread.get("dora", {}).get("agenda", {}).get("investigation")
+                    and thread["dora"]["confirmed"], "请先确认自主调查中的新判断")
+            params["properties"] = row["shape"]["results"]
         if old and old["kind"] in ("decision", "action"):
             params["editAs"] = "wording"
         if thread.get("dora"):
@@ -142,13 +146,32 @@ def merge(store, s, thread, body, actor):
             {"key": change["id"], "why": "专家已逐项核对修改文字", "outcome": "merge"},
             actor,
         )
-        results.append({**row, "applied": text, "change": change["id"]})
+        if thread.get("dora", {}).get("investigation"):
+            change["conversation"].update(investigation=thread["dora"]["investigation"],
+                                          audit=thread["dora"]["audit"], findingIndex=thread["dora"]["findingIndex"])
+        if row.get("shape"):
+            _connect_decision(s, actor, row["shape"], change)
+        results.append({**row, "target": change["item"], "applied": text, "change": change["id"]})
     # Confirm the published execution path can consume these cards, not just the web preview.
     agent_host._package_for(store, runs.snapshot(s))
     thread.update(merged=results, mergedAt=s["rev"] + 1, suggestions=[])
     for key in ("ack", "proof", "witness"):
         s.pop(key, None)
     return ("从访谈合入草稿 · " if thread.get("dora") else "从试用对话合入草稿 · ") + str(len(results)) + " 项"
+
+
+def _connect_decision(s, actor, shape, proposal):
+    """Links are generated only from reviewed server-side targets in this atomic merge."""
+    for direction, role, verb in (("inputs", "input", "读取"), ("outputs", "output", "影响")):
+        for obj in shape[direction]:
+            require(any(r["key"] == obj["key"] and r["kind"] == "object" and r["title"] == obj["title"]
+                        for r in s["items"].values()), "关联对象已改变，请重新核对")
+            workflow._propose(s, {"op": "change", "kind": "relation", "title": proposal["after"]["title"][:44] + " · " + verb + obj["title"][:44],
+                                  "body": "", "role": role, "start": proposal["after"]["key"],
+                                  "target": obj["key"], "why": proposal["why"]}, actor)
+            link = next(reversed(s["changes"].values()))
+            link["conversation"] = deepcopy(proposal["conversation"])
+            workflow._review(s, {"key": link["id"], "why": "已逐项确认读取与影响的对象", "outcome": "merge"}, actor)
 
 
 def preserve(s, prepared, actor):

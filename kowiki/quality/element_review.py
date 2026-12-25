@@ -140,7 +140,7 @@ def report(graph, view, *, documents=(), origins=None, sources=None, run="", sco
                 groups[ref].append(_example(key, facts, by_page, links, sources))
     rows = []
     for key, d in decisions.items():
-        cases = groups[key]
+        cases = sorted(groups[key], key=lambda c: (not c["pages"], not c["indirect"]))
         status = ("missing" if not cases else "outside" if all(v["status"] == "outside" for v in cases)
                   else "pending" if any(v["status"] == "pending" for v in cases) else "proposed")
         pages = sorted({p for v in cases for p in v["pages"]})

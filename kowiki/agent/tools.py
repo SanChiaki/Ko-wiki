@@ -394,9 +394,25 @@ class Ledger:
                 state in ("proposal", "pending", "outside"),
                 "判断状态只能为 proposal、pending 或 outside",
             )
-            value = short(
-                task["value"] if mode == "decision" else task["statement"], 1800
-            )
+            if mode == "decision" and "value" not in task:
+                # A structured answer can stand on its own. Render the exact
+                # values without converting an unknown into a business conclusion.
+                definition = self.graph["decisions"].get(task["decision"])
+                require(definition, "请引用当前定义的决策 id")
+                values = instances.result_fields(definition, task["decision"], task.get("results", {}))
+                require(any(v is not None for v in values.values()),
+                        "请用 value 说明判断或缺口，或用 results 提交有依据的结果字段")
+                entries = []
+                for name, result in values.items():
+                    label_text = definition["results"][name].get("label") or name
+                    text = "待核" if result is None else encode(result) if type(result) is bool else str(result)
+                    entries.append(f"{label_text} {text}")
+                require(len("，".join(entries)) <= 1800, "结果较长，请补充简明的 value 作为结论")
+                value = short("，".join(entries), 1800)
+                if None in values.values() and state == "proposal":
+                    state = "pending"
+            else:
+                value = short(task["value"] if mode == "decision" else task["statement"], 1800)
             require(
                 refs or state in ("pending", "outside"),
                 "没有证据时必须标明待核及影响。refs 要指向成功保存或同批前面的记录 id。"

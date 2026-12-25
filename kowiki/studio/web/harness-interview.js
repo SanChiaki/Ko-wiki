@@ -67,6 +67,7 @@ export function interviewHistory(id) {
 export function composeInterview(t, input, data) {
   const d = t.dora;
   const last = data.threads.find(row => row.trialOf === t.id);
+  const retest = d.investigation && B.s?.attempts?.findLast(row=>row.retestInvestigation===d.investigation);
   if (t.problem) return `<div class="h-locked"><p role="alert">${e(t.problem)}</p>
     ${t.canWrite ? btn('hDoraRetry','重试本轮','refresh','slim primary') : ''}</div>`;
   if (!t.canWrite || d.confirmed) return `<div class="h-locked">
@@ -74,9 +75,11 @@ export function composeInterview(t, input, data) {
       d.confirmed ? '纪要已确认。' + (t.suggestions.length ? '请在右侧核对修改建议。' : '本次对话已保存。') :
       '该决策或访谈计划已更新。原话已保留，请按新版本继续。'}</p>
     <div class="di-next">
-      ${t.mergedAt && data.canMerge ? btn('hTrial', '用当前草稿试做', 'play', 'slim primary', t.id) : ''}
+      ${t.mergedAt && data.canMerge && d.investigation
+        ? retest ? btn('exploreReport','查看复验','score','slim primary',retest.id) : btn('exploreRetest','按原输入复验','refresh','slim primary',d.investigation)
+        : t.mergedAt && data.canMerge ? btn('hTrial', '用当前草稿试做', 'play', 'slim primary', t.id) : ''}
       ${last ? btn('hHistoryGo','查看上次试做','file','slim', last.id) : ''}
-      ${data.canStart ? btn('hDoraAgain','另开访谈','add','slim', d.focus) : ''}
+      ${data.canStart && !d.investigation && !d.feedback ? btn('hDoraAgain','另开访谈','add','slim', d.focus) : ''}
     </div></div>`;
   return `<form data-form="hTalk" class="h-compose">
     <div class="h-textbox"><textarea aria-label="回答 Agent" name="text" rows="3" maxlength="2400" required
@@ -89,19 +92,21 @@ export function composeInterview(t, input, data) {
 }
 
 function topic(d) {
-  const lead = d.items[0];
+  const lead = d.investigation || d.feedback ? {title:d.title, body:d.agenda.case} : d.items[0];
+  const relatedItems = d.investigation || d.feedback ? d.items : d.items.slice(1);
   const location = text => e(readableSource(text, d.references));
   const label = d => d.role === 'input' ? '依据' : d.role === 'output' ? '影响' : '关联';
   const related = [...new Set(d.links.map(v => label(v)))];
   return `<div class="di-topic">
-    <div class="di-eyebrow">${ic('target',16)}本次决策</div>
+    <div class="di-eyebrow">${ic('target',16)}${d.investigation||d.feedback?(d.feedback?'使用反馈 · ':'自主调查 · ')+(d.decisions.length?d.decisions.length+' 项相关决策':'尚无对应决策'):'本次决策'}</div>
     <h2>${e(lead.title)}</h2>
     ${lead.body ? '<p>' + e(lead.body) + '</p>' : ''}
+    ${d.investigation ? `<div class="di-issue"><b>可能的影响</b><p>${e(d.agenda.impact)}</p>${btn('exploreEvidence','查看原始依据','flow','slim',d.investigation+'/'+d.findingIndex)}</div>` : ''}
     ${d.planned || d.benchmark ? `<div class="di-issue"><b>${d.benchmark ? '评测发现 · ' + e(d.agenda.focus) : '待澄清的分歧'}</b>
       <p>${location(d.agenda.case)}</p><small>${location(d.agenda.impact)}</small></div>` : ''}
     ${d.agenda.problem ? '<p>' + e(d.agenda.problem.label) + ' ' + e(d.agenda.problem.why) + '</p>' : ''}
-    ${d.items.length > 1 ? '<h3>相关动作</h3>' : ''}
-    ${d.items.slice(1).map(item => `<section class="di-action${item.focus ? ' current' : ''}">
+    ${relatedItems.length ? '<h3>相关定义</h3>' : ''}
+    ${relatedItems.map(item => `<section class="di-action${item.focus ? ' current' : ''}">
       <b>${ic('bolt',15)}${e(item.title)}${item.focus ? pill('正在讨论','blue') : ''}</b>
       <p>${e(item.body || '这项动作缺少业务说明，可在对话中补充。')}</p>
       ${item.outputs.length ? '<small>影响　' + item.outputs.map(e).join('、') + '</small>' : ''}

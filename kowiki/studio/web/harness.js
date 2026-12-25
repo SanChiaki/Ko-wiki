@@ -24,6 +24,7 @@ import {
   select,
   current,
 } from './build-base.js';
+import { releaseRoot } from './release-context.js';
 import { request } from './session.js';
 import { artwork } from './drawing.js';
 import { runText, steps } from './run-details.js';
@@ -403,16 +404,20 @@ function render() {
   const review = t && !interview && (t.problem || t.suggestions.length || t.shared.length || t.merged.length);
   const from = interview || d.trialOf;
   const path = route(d.id, d.version, t?.id || (d.trialOf ? 'try/' + d.trialOf.id : ''));
-  history.replaceState(null, '', path);
-  const top = h.desk ? '' : `<div class="h-title"><div><h1>${interview ? 'DORA 访谈 · ' + e(interview.title) : e(d.name)}</h1>${pill(label, d.version && !d.previewRev ? 'green' : 'amber')}${badge}</div>
+  const selected = B.exploration ? '/' + encodeURIComponent(B.exploration) : '';
+  history.replaceState(null, '', h.desk?.pane==='discoveries' ? '/?agent='+encodeURIComponent(d.id)+'#work/discoveries'+selected : path);
+  const released = !h.desk && d.version && !d.previewRev && d.canStart;
+  const top = h.desk || released ? '' : `<div class="h-title"><div><h1>${interview ? 'DORA 访谈 · ' + e(interview.title) : e(d.name)}</h1>${pill(label, d.version && !d.previewRev ? 'green' : 'amber')}${badge}</div>
     <div class="actions">${btn('home', 'Agent 中心', 'cube', 'slim')}</div></div>`;
-  const context = h.desk && from ? `<div class="desk-context"><b>${e(from.title)}</b>
+  const context = released && interview ? `<div class="desk-context"><b>${e(interview.title)}</b>${btn('releaseView','查看本体','graph','slim','graph')}</div>`
+    : h.desk && from ? `<div class="desk-context"><b>${e(from.title)}</b>
       ${interview && !interview.confirmed ? btn('hPauseDora', h.lastWork?.id ? '返回工作稿' : '先试做', 'ppt', 'slim') : ''}
-      <button type="button" class="btn slim" data-back-graph data-act="growthMap" data-arg="${e(from.focus)}">${ic('graph',15)}返回图谱</button></div>`
+      ${interview?.investigation ? btn('exploreShow','查看原发现','spark','slim',interview.investigation) :
+        `<button type="button" class="btn slim" data-back-graph data-act="growthMap" data-arg="${e(from.focus)}">${ic('graph',15)}返回图谱</button>`}</div>`
     : h.desk && h.pausedTalk ? `<div class="desk-context"><b>${e(h.pausedTalk.title)}</b>
       ${btn('hDoraRead', '继续访谈', 'interview', 'slim', h.pausedTalk.id)}</div>` : '';
-  const root = h.desk ? $('#desk-host') : $('#root');
-  root.innerHTML = h.header +
+  const root = h.desk ? $('#desk-host') : released ? releaseRoot(h,render,evidence) : $('#root');
+  root.innerHTML = (released ? '' : h.header) +
     `<div class="h-workspace${interview ? ' h-interview' : ''}">${top}
     <div class="h-layout"><aside class="h-chat">
       <div class="h-chatbar"><b>${ic(interview ? 'interview':'chat')}${interview ? 'DORA 访谈' : '与 Agent 对话'}</b>${btn('hHistory', '历史', 'history', 'link slim')}${btn('hNew', '新对话', 'add', 'slim')}</div>
@@ -452,7 +457,7 @@ function canvasOnly() {
 async function submit(action, extra = {}, tab) {
   const h = state();
   progress(
-    ['send', 'repeat','retryInterview'].includes(action)
+    extra.investigate ? '正在保存工作稿并调查本次交付，请保留窗口…' : ['send', 'repeat','retryInterview'].includes(action)
       ? thread()?.dora ? 'dsh Flash 正在结合本轮回答和当前决策继续访谈…' : 'dsh Flash 正在处理本次输入和对话…'
       : action === 'summarize'
         ? '正在整理对话中可复用的修改…'
@@ -471,7 +476,7 @@ async function submit(action, extra = {}, tab) {
       throw Error('未收到完整响应。生成可能仍在继续，请恢复连接后先查看原对话或历史工作稿，避免重复提交。');
     throw err;
   });
-  const result = await (['send', 'summarize', 'repeat','retryInterview'].includes(action)
+  const result = await (extra.investigate || ['send', 'summarize', 'repeat','retryInterview'].includes(action)
     ? withChatWait(pending, readProgress) : pending);
   if (result.saved) return location.assign('/?project=' + encodeURIComponent(result.saved) + '#work');
   close();
@@ -582,9 +587,10 @@ handlers({
        <p>以下出稿要求将随成品、依据和检查结果一起提供给开发团队。</p>
        <blockquote>${e(t.trialOffer.request)}</blockquote>
        <p>直接沿用本次生成的文件。此稿将成为最新团队记录，需重新签认。其他对话和修改建议保持私有。</p>
+       <label class="tick"><input id="record-investigate" type="checkbox" checked><span>登记后允许 Flash 自主调查本稿、本次输入、同案原件和通用学习资料。仅调查记录共享给团队，另计模型调用。</span></label>
        ${primary('hRecordTrial', '确认登记', '', 'check')}`, 'small-dialog');
   },
-  hRecordTrial: () => submit('recordTrial', { confirmed: true }),
+  hRecordTrial: () => submit('recordTrial', { confirmed: true, investigate: !!$('#record-investigate')?.checked }),
   hTrial: id => newSession('', id),
   hNew: () => newSession(),
   hPick: () => $('#h-attachments')?.click(),
@@ -665,22 +671,27 @@ handlers({
   hSave: () =>
     modal(
       '将当前稿保存为项目',
-      `<p>以本次锁定的发布版创建项目，保留原输入、已应用的修改和对话。未分享的建议留在个人会话中。</p>${primary('hProject', '保存并打开项目')}`,
+      `<p>以本次锁定的发布版创建项目，保留原输入、已应用的修改和对话。未分享的建议留在个人会话中。</p>
+        <label class="tick"><input type="checkbox" id="project-investigate" checked>
+        <span>允许 Flash 自主调查本次输入和工作稿。调查仅自己可见，另计模型调用。</span></label>
+        ${primary('hProject', '保存并打开项目')}`,
       'small-dialog'
     ),
-  hProject: () => submit('save', { confirmed: true }),
+  hProject: () => submit('save', { confirmed: true, investigate: !!$('#project-investigate')?.checked }),
   hrDismiss: (key) => submit('dismiss', { key }, 'review'),
   hrRefresh: () => submit('summarize', { authorized: true }, 'review'),
 });
 forms({
   hInterview: async (data) => {
-    if (!data.focus) throw Error('请先选择决策或动作。');
+    if (!data.focus && !data.investigation && !data.feedback) throw Error('请先选择决策或动作。');
     const d = state()?.data || B.s;
-    progress(data.benchmark ? '正在打开评测提出的问题…' :
+    progress(data.investigation || data.feedback ? 'Flash 正在根据本次发现准备访谈…' :
+      data.benchmark ? '正在打开评测提出的问题…' :
       data.correction ? '正在核对你提出的修改…' : 'dsh Flash 正在阅读决策和动作，准备第一个问题…');
     const result = await withChatWait(send({
       op: 'conversation', action: 'interview', id: d.id, rev: d.rev, version: state() ? d.version : '',
-      authorized: true, focus: data.focus, issue: data.issue, correction: data.correction,
+      authorized: true, focus: data.focus, issue: data.issue, feedback:data.feedback, correction: data.correction,
+      ...(data.investigation ? {investigation:data.investigation, finding:Number(data.finding)} : {}),
       ...(data.benchmark ? {benchmark:data.benchmark, finding:Number(data.finding)} : {}),
     }));
     close();
