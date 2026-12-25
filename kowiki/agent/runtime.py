@@ -15,10 +15,11 @@ from types import SimpleNamespace
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import briefing, canvas, definition, instances, review
+from . import attributes, briefing, canvas, definition, instances, review
 from .artifacts.scene import short
 from .definition import Files, encode
 from .prompt_view import (
+    OBSERVATION,
     RESULT_SCOPE,
     DefinitionView,
     draft_content,
@@ -44,7 +45,7 @@ INSTRUCTIONS = """
 取证、起草、修改和完稿都要对照末尾 requestReview 的原始要求。先确定交付对象、每项范围、数量、排除项和必要依据，按同一口径取证。先查原始记录，等工具返回再归纳。缺证、歧义或冲突请充分核对，不能为省回合猜测或删去必要依据。
 区分核查依据和读者应看到的内容。样例须可回查，具体缺口及影响要有同一范围的证据。要求局部内容时，不拿总体统计、占比或跨范围比较代替局部事实。明确排除的内容不进入正文、图表、注脚、改稿或交付消息，即使有数据支持。声明遵守要求也不能代替实际遵守。
 定义 indexed 为真时已保留决策目标与规则说明。需详细结构时在 record 中附 "focus":["对象或决策完整id"]，会同时展开字段、动作、前置依赖和输入输出；也可单独 {"tool":"inspect","focus":["完整id"]}。focus:[] 收回。宿主启用可调推理预算时，多项约束需要综合可在 record 或 inspect 顶层加 "nextEffort":"low"，复杂取舍、冲突可请求 "high"。
-判断中有尚未核实的条件、暂估或未知值时，用 state:"pending" 明示。尽量分开记录已核定的量和仍需核查的判断，明确哪一部分受影响。
+判断中有尚未核实的条件、暂估或未知值时，用 state:"pending" 明示。已核定的量和仍需核查的判断分开登记。待核判断仍要在 refs 中列出已知且实际使用的取数或核算记录 id，只在 why 提到编号无法追溯。未取得的依据不要虚构引用。
 {"tool":"record","items":[...]} 每批 1 至 64 条。将能一起处理的检索、核算、归纳和判断放在同一批，后面的决策 refs 可引用本批前项，无需另开一轮。整批成功才保存。每条必须有唯一 id（小写字母开头，后续英文字母数字下划线），label 和可选 unit。不同类型分别示例如下。
 <source-tools>
 {"id":"n","label":"核算","formula":"max(0, a-b)*c","unit":"件"} 每个算式至少引用一个已有单一数值记录 id，禁止纯常量、点号或数组索引。可用数值常数、四则、min/max/sum/ceil/floor。所有推导数值用此工具。
@@ -71,7 +72,7 @@ def _instructions(ledger):
     if ledger.inputs.tables and ledger.graph.get("objects"):
         parts.append(
             '取值明确对应本体属性时，在单元格、单值查询、计算或工具结果上填写 field（对象完整id.属性键）和实际 scope。'
-            '如 {"id":"qty","label":"数量","cell":"T1!B2","field":"业务对象完整id.qty","scope":"实际对象标识"}。'
+            '如 {"id":"qty","label":"数量","cell":"T1!B2","field":"业务对象完整id.qty","scope":"实际对象标识","targets":["已查到的E编号"]}。无实例索引时省略 targets。'
             '先核对定义、类型和单位。不得将表头、多行结果、整组统计或判断结论当成某个成员的属性。无法确定时省略 field。'
         )
     if ledger.inputs.documents:
@@ -90,7 +91,7 @@ def _instructions(ledger):
                 break
     if ledger.capabilities:
         parts.append(SKILLS)
-    return INSTRUCTIONS.replace("<source-tools>", "\n".join(parts))
+    return INSTRUCTIONS.replace("<source-tools>", "\n".join(parts)) + "\n" + OBSERVATION
 
 
 def _single_call(text):
@@ -210,10 +211,25 @@ class Run:
             capabilities=capabilities,
         )
         self.instructions = _instructions(self.ledger)
+        self.instance_required = False
+        self.instance_receipt = None
+        suggestion = None
         if prior.get("instancePlan"):
-            self.ledger.instances = instances.build(
-                self.ledger.inputs, self.graph, prior["instancePlan"]
-            )
+            index = instances.build(self.ledger.inputs, self.graph, prior["instancePlan"])
+            self.ledger.instances = attributes.capture(self.ledger.inputs, self.graph, index, self.files.docs.values())
+            if prior.get("instanceData"):
+                self.instance_required = True
+                require(attributes.receipt(self.ledger.instances) == prior["instanceData"],
+                        "实例取值与原工作稿不符，已中止改稿")
+        elif not self.current:
+            plan, self.instance_required = attributes.default_plan(self.ledger.inputs, self.graph)
+            if plan:
+                proposed, complete = attributes.automatic(self.ledger.inputs, self.graph, plan)
+                if complete:
+                    self.ledger.instances = attributes.collect(self.ledger.inputs, self.graph, proposed,
+                                                                self.files.docs.values(), required=True)
+                else:
+                    suggestion = proposed
         if self.ledger.inputs.tables and self.graph["objects"]:
             if not self.current:
                 self.instructions += instances.GUIDE
@@ -261,6 +277,13 @@ class Run:
             "availableSkills": list(self.ledger.capabilities),
             "inputs": self.ledger.inputs.overview(),
         }
+        if suggestion:
+            self.job["suggestedInstancePlan"] = suggestion
+        if self.instance_required:
+            self.job["instanceRequirement"] = "批量输入须先核对实例主键与各属性来源列。缺少索引时无法出稿。"
+            self.job["instanceFields"] = {
+                path: [f["label"], f["type"], f["unit"]] for path, f in attributes.catalog(self.graph).items()
+            }
         if history:
             self.job["history"] = list(history)[-6:]
         if self.chat:
@@ -300,6 +323,8 @@ class Run:
                     row["decision"] = r["judgment"]["decision"]
                 elif r.get("field") and r.get("object"):
                     row["field"] = r["object"] + "." + r["field"]
+                if r.get("instance"):
+                    row["instance"] = r["instance"]
                 result[k] = row
                 continue
             result[k] = {
@@ -310,6 +335,7 @@ class Run:
                 "decision": r.get("judgment", {}).get("decision"),
                 **({"field": r["object"] + "." + r["field"]} if r.get("field") and r.get("object") else {}),
                 **({"targets": r["judgment"]["targets"]} if r.get("judgment", {}).get("targets") else {}),
+                **({"instance": r["instance"]} if r.get("instance") else {}),
                 **({"sample": True} if r.get("sample") else {}),
                 **({"formula": r["formula"]} if r.get("formula") else {}),
             }
@@ -324,6 +350,15 @@ class Run:
             group = msg.get("group", "")
             sample = instances.page(self.ledger.instances, group=group,
                                     query=msg.get("instance", ""), offset=msg.get("offset", 0), limit=10)
+            if msg.get("properties"):
+                require(len(sample["rows"]) == 1 and sample["total"] == 1, "请用完整的 E 编号指定单个实例")
+                detail = attributes.detail(self.ledger.instances, sample["rows"][0]["id"], self.ledger.facts)
+                paths = msg["properties"]
+                require(isinstance(paths, list) and 1 <= len(paths) <= 12 and all(
+                    k in self.ledger.instances["catalog"] for k in paths), "请指定 1 至 12 个已定义的属性完整路径")
+                fields = [v for v in detail["fields"] if v["path"] in paths]
+                require(len(encode(fields)) <= 24000, "相关来源行较多，请用 SQL 分批核对")
+                return {"id": detail["id"], "key": detail["key"], "properties": fields}
             return {"total": sample["total"], "rows": [
                 {k: row[k] for k in ("id", "key", "rows", "values", "disputed")}
                 for row in sample["rows"]
@@ -349,6 +384,7 @@ class Run:
                         "scope",
                         "object",
                         "field",
+                        "instance",
                         "sample",
                         "judgment",
                     )
@@ -377,6 +413,8 @@ class Run:
         }
 
     def _preview(self, msg):
+        require(not self.instance_required or self.ledger.instances,
+                "请在出稿前调用 instances，明确批量对象、主表、标识列和属性 bindings，不能只保存汇总。")
         existing = self.project or self.current
         if msg["tool"] == "edit":
             require(existing, "暂无可供局部修改的稿件")
@@ -410,6 +448,9 @@ class Run:
         )
         if self.ledger.instances:
             plan["instancePlan"] = self.ledger.instances["plan"]
+            if self.instance_receipt is None:
+                self.instance_receipt = attributes.receipt(self.ledger.instances)
+            plan["instanceData"] = self.instance_receipt
         project = {
             **self.base,
             "records": deepcopy(self.ledger.facts),
@@ -444,16 +485,25 @@ class Run:
         if tool == "instances":
             require(len(encode(msg["plan"]).encode()) <= 40_000, "请精简实例定义")
             require(not self.current and not self.project and not any(
-                r.get("judgment", {}).get("targets") for r in self.ledger.facts.values()
+                r.get("instance") or r.get("judgment", {}).get("targets") for r in self.ledger.facts.values()
             ), "实例已随稿件或决策固定，重新试做才能更换索引")
-            index = instances.build(self.ledger.inputs, self.graph, msg["plan"])
+            index = attributes.collect(self.ledger.inputs, self.graph, msg["plan"], self.files.docs.values(),
+                                       required=self.instance_required)
             result = instances.summary(index)
             if index["alternatives"]:
                 result["hint"] = "存在匹配更多标识的其他列。结合表头核对口径，必要时在落稿前一次补齐，不自动改用匹配较多的列。"
+            self.job.pop("suggestedInstancePlan", None)
             self.job["population"] = instances.summary(index)
             self.ledger.instances = index
+            self.instance_receipt = None
             return result
         if tool == "record":
+            if self.instance_required or self.ledger.instances:
+                for task in msg["items"]:
+                    if "decision" in task or "field" in task:
+                        require(self.ledger.instances, "先调用 instances 核对标识、属性和来源，再登记逐项取值或判断")
+                        require("targets" in task,
+                                "请明确 targets。逐项或分组判断使用 E 或 G 编号，仅项目级判断或取值可明确填写空数组")
             return self.ledger.record(msg["items"])
         if tool == "inspect":
             return self._inspect(msg)
@@ -567,12 +617,16 @@ class Run:
         if self.ledger.instances:
             judgments = [v["judgment"] for v in self.ledger.facts.values() if v.get("judgment")]
             context["instanceReview"] = {
-                "locked": bool(self.current or self.project or any(j.get("targets") for j in judgments)),
+                "locked": bool(self.current or self.project or any(j.get("targets") for j in judgments)
+                               or any(f.get("instance") for f in self.ledger.facts.values())),
+                "boundProperties": list(self.ledger.instances["bindings"]),
+                "unboundProperties": [p for p in self.ledger.instances["catalog"]
+                                      if p not in self.ledger.instances["bindings"]],
                 "decisionsWithTargets": len({v["decision"] for v in judgments if v.get("targets")}),
                 "recordsWithoutTargets": sum(not v.get("targets") for v in judgments),
                 "decisionsWithResults": len({v["decision"] for v in judgments
                                               if any(x is not None for x in v.get("results", {}).values())}),
-                "note": "请核对未关联的判断。逐项或分组判断用 inspect 查编号，登记 targets 与 results。项目判断不得均摊。"
+                "note": "未映射属性保留缺口。核对未关联的判断，逐项或分组判断用 inspect 查编号，登记 targets 与 results。项目判断不得均摊。"
             }
         if self.current and self.ledger.instances and not self.project:
             context["resume"] = "实例已锁定，使用已有编号继续编辑。要增加新页，用 draft 并传 append:true。"
@@ -761,6 +815,7 @@ class Run:
         return {
             "run": deepcopy(run),
             "project": self.project,
+            **({"instanceData": self.ledger.instances} if self.project and self.ledger.instances else {}),
             "review": self.checked,
             "files": self.outputs,
             "view": self.view,

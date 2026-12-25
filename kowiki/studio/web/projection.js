@@ -1,6 +1,7 @@
 // A read-only join across the Agent contract, the selected catalog and one project revision.
 // A decision card has a question id. Its anchor may be an ordinary object or a decision record.
 import { U, display } from './ui.js';
+import { instanceChoice } from './instance-values.js';
 import {
   arc,
   dependenciesOf,
@@ -45,9 +46,13 @@ export const factText = (f) =>
 // Cross-references are display context, never input to stateOf, caseFacts or link evidence.
 export function objectContext(key) {
   const info = U.s.objectEvidence?.[key] || {};
+  const member = U.gMode==='project' ? instanceChoice().detail : null;
+  const related = rowsFor(info.related || [], U.s.facts).filter(([,f])=>{
+    const targets=f.judgment.targets;
+    return !member || !targets?.length || targets.includes(member.id) || member.groups.some(g=>targets.includes(g));
+  });
   return {
-    examples: info.examples || [],
-    related: rowsFor(info.related || [], U.s.facts),
+    member, related,
     reads: rowsFor(info.reads || [], U.s.facts),
     indexed: info.indexed,
   };

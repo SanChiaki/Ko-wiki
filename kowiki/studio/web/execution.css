@@ -137,3 +137,35 @@
 .xr-dialog img{width:100%;max-height:86vh;object-fit:contain;display:block}
 .xr-dialog::backdrop{background:#0a1933ae}
 .xr-dialog button {float:right;cursor:pointer;border:0;background:#f0f5fb;padding:8px 14px;border-radius:6px}
+
+/* Project evidence is scoped to the selected instance. */
+.xr.xr-pop-card .xr-split { grid-template-columns: minmax(0, 1.3fr) minmax(365px, 1fr) }
+.xr .xr-controls [data-compare] { max-width: min(30%, 340px); text-overflow: ellipsis }
+.iv-view { margin: 14px 0 20px; font-size: 13px }
+.iv-view .xr-tabs { width: fit-content; max-width: 100%; flex-wrap: wrap }
+.iv-view .xr-tabs button { font-size: 13px; padding-inline: 10px }
+.iv-view .iv-filter { margin: 10px 0; width: 100%; box-sizing: border-box }
+.iv-view .iv-owner { border-bottom: 1px solid var(--xr-border); padding: 8px 0 }
+.iv-view .iv-owner > summary small { margin: 2px 0 4px 16px }
+.iv-field, .iv-input { padding: 8px 0; border-top: 1px solid #e5edf4; overflow-wrap: anywhere; line-height: 1.5 }
+.iv-field > div:first-child, .iv-input { display: flex; justify-content: space-between; align-items: baseline; gap: 10px }
+.iv-field > div:first-child b { font-size: 12px; color: #586c86; font-weight: 500; max-width: 60% }
+.iv-field[data-status="value"] > div:first-child b, .iv-input strong { color: #066b59; font-size: 13px; font-weight: 600; white-space: pre-wrap }
+.iv-field:is([data-status="conflict"], [data-status="error"], [data-status="invalid"]) > div:first-child b { color: #a34816 }
+.iv-field .iv-input { border: none; padding: 5px 0 0 }
+.iv-content .iv-selected { border-left: 3px solid #29756a; background: #edf8f6; padding: 8px 10px }
+.iv-input span { color: #586c86; font-size: 12px; max-width: 58% }
+.iv-input strong { text-align: right; max-width: 62% }
+.iv-input .iv-source { display: block; color: #2457c8; border: 0; padding: 0; text-align: left; background: transparent; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; white-space: normal }
+.iv-input .iv-source:hover { text-decoration: underline }
+.iv-field details summary, .at-inspector .iv-field details summary { font-weight: 400; font-size: 12px; color: #2457c8 }
+.at-inspector .iv-field details { margin-top: 3px; padding: 0; border: 0 }
+#instance-picker { gap: 8px }
+#instance-picker select { margin: 0; max-width: 260px }
+#instance-picker input { width: 155px }
+#instance-picker small { margin: 0 }
+@media(max-width:850px) {
+  .xr.xr-pop-card .xr-split { grid-template-columns: minmax(0,1fr) }
+  .xr.xr-pop-card .xr-split aside { position: static; max-height: none; border: 0; border-top: 1px solid var(--xr-border) }
+  .xr .xr-controls [data-compare] { max-width: 100% }
+}

@@ -1,4 +1,4 @@
-import { esc, ic, display } from './ui.js';
+import { esc, ic } from './ui.js';
 import { object, label, graphData, linkName } from './definitions.js';
 import { evidence, factText, objectContext, running, statusLabel } from './projection.js';
 
@@ -33,13 +33,18 @@ export function objectCard(k, p, task, pressed, icons) {
   const caption = values.map(([, f]) => f.label + ' ' + reading(f));
   const scopes = new Set(values.map(([, v]) => JSON.stringify(v.scope)).filter(Boolean));
   const current = scopes.size > 1 ? scopes.size + ' 个范围 · ' + values.length + ' 项记录' : caption[0];
-  const {examples, related, indexed} = objectContext(k);
-  const context = examples.length ? '原表示例 · ' + display(examples[0].value) :
+  const {member, related, indexed} = objectContext(k);
+  const attributes=member?.fields.filter(f=>f.owner===k) || [];
+  const count=attributes.filter(f=>f.status==='value').length;
+  const sources=attributes.filter(f=>f.status==='source').length;
+  const context = attributes.length ? (count && sources ? count+' 项有值 · '+sources+' 项输入' :
+    count ? '已取值 '+count+' / '+attributes.length : sources ? sources+' 项有输入' : '未登记取值') :
     related.length ? '关联判断 ' + related.length + ' 条' : indexed ? '查看实例清单' : '';
   const hint = running()
-    ? current || context || (task?.objects.includes(k) ? '本次未见依赖' : '未记录取值')
+    ? (attributes.length ? context : current) || context || (task?.objects.includes(k) ? '本次未见依赖' : '未记录取值')
     : usage || props.slice(0, 2).join(' · ') || o.description || (p.degree || 0) + ' 条关系';
-  const summary = [name, ...(running() ? caption : props), usage, running() && (current || !context ? statusLabel[state] : context)]
+  const summary = [name, ...(running() ? (attributes.length ? [member.key] : caption) : props), usage,
+    running() && (attributes.length ? context : current || !context ? statusLabel[state] : context)]
     .filter(Boolean)
     .join(' · ');
   // Keep the full object name legible before spending space on an icon
@@ -57,7 +62,7 @@ export function objectCard(k, p, task, pressed, icons) {
   const limit = (w - start - 8) / 12;
   // On a compact instance card preserve the value and unit. The full field
   // name remains available in the tooltip and the accessible label.
-  const value = running() && values.length && scopes.size <= 1 ? reading(values[0][1]) : '';
+  const value = running() && !attributes.length && values.length && scopes.size <= 1 ? reading(values[0][1]) : '';
   const subtitle = value && fit(hint, limit) !== hint ? value : hint;
   const tone = running() && ['manual', 'missing', 'conflict'].includes(state);
   return `<g class="at-node lp-object ob-card band-${p.band}" data-type="objects" data-id="${esc(k)}" data-act="atPick" data-arg="${esc(k)}" role="button" tabindex="0" transform="translate(${p.x} ${p.y})" aria-pressed="${pressed}" aria-label="${esc('对象 · ' + summary)}">

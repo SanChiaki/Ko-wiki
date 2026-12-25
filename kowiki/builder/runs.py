@@ -236,7 +236,9 @@ def trial_receipt(store, s, attempt, *, archive=False):
     if archive:
         require(attempt.get("originalScene"), "该次试做未保留原工作稿，可下载原始回执")
         scene = get_json(store, s, attempt["originalScene"])
-        return result_zip(receipt, scene, files)
+        ref = scene["deliveryPlan"].get("instanceData")
+        index = get_json(store, s, ref["sha"]) if ref else None
+        return result_zip(receipt, scene, files, instance_data=index)
     return encode(receipt).encode()
 
 
@@ -305,6 +307,9 @@ def trial(store, s, b, actor):
 def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen, *, reused_files=None):
     """Record the actual output. An existing first draft must never cause another model call."""
     data = model.resolve(p)
+    if receipt := p.get("deliveryPlan", {}).get("instanceData"):
+        require(store.put(s["id"], store.blob(p["id"], receipt["sha"])) == receipt["sha"],
+                "试做实例取值与工作稿不符")
     if frozen:
         require(data["facts"] == p["records"], "试做血缘改变了 Agent 的事实记录")
         frozen["functionLabels"] = {

@@ -50,6 +50,7 @@ def inspect(store, p, actor, thread):
         briefing.isolated(session.source, spec["guards"])
         report = discovery.investigate(
             session, spec, model.resolve(p), run_id=p["agentRun"]["id"],
+            scope=p["agentRun"]["scope"], request=p.get("deliveryPlan", {}).get("instruction", ""),
             checks=[{"name": "当前交付检查", "detail": p["agentReview"]["counts"]},
                     {"name": "成稿状态", "detail": {"incomplete": p["agentRun"]["incomplete"]}}],
         )

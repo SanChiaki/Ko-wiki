@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from kowiki.agent import dsh
 from kowiki.agent.authoring import dialogue, interview
+from kowiki.agent.prompt_view import EXPERIENCE
 from kowiki.builder import harness_changes, repository, runs, service
 from kowiki.registry import digest
 from kowiki.tests import agent_fixture as fixture
@@ -93,6 +94,7 @@ class Interview(unittest.TestCase):
             a = self.talk(t=t, text="按实际归还时间")
             self.assertIn("按实际归还时间", a["messages"][-1]["text"])
             self.assertEqual(2, len(asked))
+            self.assertIn(EXPERIENCE, asked[0])
             agenda = json.loads(asked[0].splitlines()[-1])["agenda"]
             self.assertNotIn("questions", agenda)
             out = dialogue.turn(

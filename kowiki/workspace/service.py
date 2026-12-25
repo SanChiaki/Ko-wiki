@@ -148,9 +148,13 @@ def state(store, s, actor):
         public["canRepeatRelease"] = bool(sel.get("releaseHash") and sel.get("team") in actor.projects)
     public["factStates"] = model.fact_states(public["facts"])
     if s.get("agentRun"):
+        plan = s.get("deliveryPlan", {})
         public["objectEvidence"] = object_evidence(
-            graph["objects"], agent["decisions"], public["facts"], s.get("deliveryPlan", {}).get("instancePlan")
+            graph["objects"], agent["decisions"], public["facts"], plan.get("instancePlan")
         )
+        if grouping := plan.get("instancePlan"):
+            public["instanceInfo"] = {"label": graph["objects"][grouping["object"]]["label"],
+                                      "historical": not plan.get("instanceData")}
     public["controls"] = scenarios.controls(s, public["facts"])
     for ref, doc in s["docs"].items():
         try:

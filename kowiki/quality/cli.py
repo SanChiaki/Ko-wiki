@@ -31,6 +31,10 @@ def arguments():
         prog="kowiki quality", description="离线复核已冻结的运行记录、项目或规则"
     )
     modes = p.add_subparsers(dest="action", required=True)
+    trace = modes.add_parser("trace-directory", help="只读核对作业目录中的 PPT、判断与原表")
+    trace.add_argument("--dir", required=True, type=Path, help="作业根目录")
+    trace.add_argument("--pptx", required=True, help="相对作业目录的 PPTX 路径")
+    trace.add_argument("--observations", help="选用一份 JSONL，默认使用 PPT 同目录的 observations.jsonl")
     images = modes.add_parser("attach-images", help="为本地 Agent 或项目已保存的 PPTX 登记逐页图片")
     images.add_argument("--dir", required=True, type=Path, help="本机工作区")
     images.add_argument("--id", required=True, help="Agent 或项目标识")
@@ -211,6 +215,10 @@ def exercise(bundle, args, folder):
 
 
 def execute(args):
+    if args.action == "trace-directory":
+        from .job_trace import directory
+
+        return directory(args.dir, pptx=args.pptx, log=args.observations)
     if args.action == "attach-images":
         require((args.dir / "studio.sqlite").is_file(), "未找到本地工作区")
         store = Store(args.dir)

@@ -19,7 +19,7 @@ from kowiki.agent import definition, dsh, review
 from kowiki.agent.artifacts import render_check
 from kowiki.agent.authoring import __main__ as author
 from kowiki.agent.authoring.induction import _decision_evidence, catalog
-from kowiki.agent.prompt_view import RESULT_SCOPE
+from kowiki.agent.prompt_view import EXPERIENCE, OBSERVATION, RESULT_SCOPE
 from kowiki.agent.runtime import Run
 from kowiki.builder import service as builder
 from kowiki.registry import digest
@@ -290,6 +290,13 @@ class PortableAgent(unittest.TestCase):
             )
             z.extractall(folder)
         manifest = json.loads((folder / "manifest.json").read_text())
+        guide = (folder / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("AGENTS.md", manifest["files"])
+        self.assertIn("slide:1/shape:12", guide)
+        self.assertIn(OBSERVATION, guide)
+        self.assertIn(EXPERIENCE, guide)
+        for term in ("observations.jsonl", "fact", "decision", "reference"):
+            self.assertIn(term, guide)
         for key, value in manifest["files"].items():
             self.assertEqual(digest((folder / key).read_bytes()), value)
         self.assertEqual(json.loads((folder / "agent.json").read_text()), s)
@@ -309,6 +316,8 @@ class PortableAgent(unittest.TestCase):
             + ["--scope", "R1", "--input", "in.csv", "--out", "draft"]
         )
         run = Run(s, [("in.csv", INPUTS[0][1])], "R1", pin=pin, allow_trial=True)
+        self.assertIn(OBSERVATION, run.prompt())
+        self.assertNotIn("observations.jsonl", run.prompt())
         requests = []
         while not run.result:
             task = fixture.task(run.prompt())

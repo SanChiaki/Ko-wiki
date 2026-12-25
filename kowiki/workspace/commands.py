@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from dataclasses import dataclass
 
@@ -57,6 +58,23 @@ def directory(listing, actor, *, demo=False, render_local=False):
         "canVision": actor.role == "developer" and bool(vision_model.settings()),
         "canCreate": "*" in actor.projects and actor.role == "developer",
     }
+
+
+def directory_trace(body):
+    """Use the caller's selected bytes only. No project, blob store or filesystem path."""
+    from ..quality import job_trace
+    from ..quality.trace_sources import relative
+
+    require(set(body) == {"files", "pptx", "log"} and isinstance(body["log"], str),
+            "请只提交本次选择的作业文件")
+    rows = body["files"]
+    require(isinstance(rows, list) and 1 <= len(rows) <= 44, "请选择一份成品和所需依据")
+    selected = {}
+    for row in rows:
+        name = relative(row["path"])
+        require(name not in selected and isinstance(row["data"], str), "资料路径重复或内容无效")
+        selected[name] = base64.b64decode(row["data"], validate=True)
+    return job_trace.report(selected, pptx=body["pptx"], log=body["log"])
 
 
 def create(store, actor, body):

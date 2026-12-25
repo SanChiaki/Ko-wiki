@@ -13,7 +13,7 @@ from .._files import publish_directory
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import definition, review
+from . import attributes, definition, review
 from .runtime import Run
 
 
@@ -35,6 +35,11 @@ def _save(result, path):
                 evaluation=result["review"],
                 lineage=result["view"],
             )
+            receipt = result["project"]["deliveryPlan"].get("instanceData")
+            if receipt:
+                index = result.get("instanceData")
+                require(index and attributes.receipt(index) == receipt, "缺少对应本次运行的实例取值")
+                docs["instance-values"] = index
             for fmt, raw in result["files"].items():
                 (dest / ("delivery." + fmt)).write_bytes(raw)
         for name, data in docs.items():
@@ -63,6 +68,12 @@ def _resume(folder, bundle):
         and previous["inputDigest"] == fingerprint(state["docs"]),
         "原工作稿、评测或输入登记已变化",
     )
+    plan = state["deliveryPlan"]
+    if plan.get("instanceData"):
+        path = folder / "instance-values.json"
+        require(path.is_file() and path.stat().st_size <= 64*1024**2
+                and digest(path.read_bytes()) == plan["instanceData"]["sha"], "实例取值文件缺失或已变化")
+        attributes.check(_json(path), plan["instancePlan"], state["docs"].values())
     return state, previous, evaluated
 
 
@@ -185,6 +196,7 @@ def _investigate(args, bundle):
                                      invoke=_host_investigation if args.stdio else None)
         audit = discovery.investigate(
             source, bundle, canvas.resolve(state), run_id=run["id"],
+            scope=run["scope"], request=state["deliveryPlan"].get("instruction", ""),
             checks=[{"name": "回读检查", "detail": report["counts"]},
                     {"name": "稿件完成状态", "detail": {"incomplete": run["incomplete"]}}],
         )

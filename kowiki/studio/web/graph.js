@@ -22,6 +22,7 @@ import {
 } from './ui.js';
 import { showProjectVersion } from './version-workspace.js';
 import { mountPopulation } from './population.js';
+import { instanceChoice, mountPicker } from './instance-values.js';
 import { availableCases, caseFacts, instance, projectTools, inputLinks } from './instances.js';
 import { atlas, afterAtlas, showAtlas, syncInstance } from './atlas.js';
 import { observed, observedDetails, observedTools } from './observed.js';
@@ -653,7 +654,8 @@ export function graph() {
     const options = `<div class="xr-head xr-line"><div class="xr-tabs">
       <button type="button" data-pop="list" aria-pressed="${active}">实例清单</button>
       <button type="button" data-pop="graph" aria-pressed="${!active}">证据图谱</button></div>
-      ${active ? U.graphHost?.casePicker() || '' : ''}</div>`;
+      ${active ? U.graphHost?.casePicker() || '' :
+        U.s.instanceInfo || U.s.deliveryPlan?.instanceData ? '<div id="instance-picker" class="xr-line"></div>' : ''}</div>`;
     if (active) {
       U.gMap = null;
       return `${heading}<section class="xr xr-pop-card card">${options}<div id="instance-index"></div></section>`;
@@ -795,11 +797,12 @@ export function afterGraph() {
     U.populationGraph = b.dataset.pop === 'graph' ? (U.s.trialId || U.s.id) : null;
     U.render();
   });
+  const load=U.graphHost?.population || (params=>call('instances?'+query({rev:U.s.rev,...params})));
   if ($('#instance-index')) {
-    mountPopulation($('#instance-index'), U.graphHost?.population ||
-      (params=>call('instances?'+query({rev:U.s.rev,...params}))));
+    mountPopulation($('#instance-index'), load, {choice:instanceChoice()});
     return;
   }
+  if ($('#instance-picker')) mountPicker($('#instance-picker'),load,instanceChoice());
   mountDirectory();
   setupSearch();
   if (!U.gMap) return afterAtlas();
@@ -894,7 +897,7 @@ act({
       const { related } = objectContext(U.gSelected);
       const decisions = [...new Set(related.map(([, f]) => f.judgment.decision))];
       if (decisions.length) return modal('选择要追溯的决策',
-        `<p>${esc(nameOf(U.gSelected))} 没有单独登记的属性值。以下决策涉及这个对象，可按决策查看实际依据与稿件引用。</p>
+        `<p>以下决策涉及${esc(nameOf(U.gSelected))}，可按决策查看实际依据与稿件引用。</p>
         <div class="actions">${decisions.map(id => btn('gEvidenceDecision', nameOf(id), 'flow', 'slim', id)).join('')}</div>`);
     }
     U.gEvidenceMap = !U.gEvidenceMap;
