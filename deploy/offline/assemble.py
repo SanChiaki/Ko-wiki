@@ -97,7 +97,7 @@ def stage(runtime):
             ):
                 raise ValueError(f"源码目录包含待复核的二进制交付件 {library}/{name}")
     shutil.copytree(TREE / "examples", source / "examples")
-    # Expand the repository's skill links to ordinary files on platforms without symlinks.
+    # Populate both clients from the canonical skills without requiring symlinks.
     for client in (".agents", ".claude"):
         shutil.copytree(source / "kowiki/skills", source / client / "skills")
     for name in ("README.md", "run.py", "batch.py"):

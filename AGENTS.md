@@ -1,7 +1,7 @@
 # Ko-wiki 仓库说明
 
 <!-- ko-wiki:start -->
-在使用 Ko-wiki 学习历史资料、制作交付件、回放或访谈前，先读 [项目使用规则](kowiki/AGENTS.md)。技能入口位于 `kowiki/skills/`，已链接到 `.agents/skills/` 与 `.claude/skills/`。项目目标、资料、候选与版本锁都属于具体项目。
+在使用 Ko-wiki 学习历史资料、制作交付件、回放或访谈前，先读 [项目使用规则](kowiki/AGENTS.md)。技能以 `kowiki/skills/` 为准，修改时同步到 `.agents/skills/` 与 `.claude/skills/`。两个客户端使用普通文件，便于 Windows 在禁用符号链接时读取。项目目标、资料、候选与版本锁都属于具体项目。
 
 只有用户要求维护或查询 Markdown 知识库时，才使用 [Wiki 应用说明](kowiki/wiki/AGENTS.md) 和 `python3 -m kowiki wiki`。项目工具不要求创建全局知识库。
 <!-- ko-wiki:end -->
