@@ -77,7 +77,12 @@ def walk(root, *, outside=(), check_role=True):
 
 
 def _identity(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    # Windows Python 3.12 can give stat() the creation time and fstat() the
+    # change time in st_ctime_ns. Use the explicit creation time on both.
+    stamp = info.st_ctime_ns
+    if os.name == "nt":
+        stamp = getattr(info, "st_birthtime_ns", stamp)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, stamp
 
 
 @dataclass(frozen=True)

@@ -126,6 +126,31 @@ class ProjectInputs(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "链接"):
                 definition.Files(self.inputs, ())
 
+    def test_windows_path_and_handle_can_report_different_ctimes(self):
+        shared = dict(st_dev=1, st_ino=2, st_size=3, st_mtime_ns=4, st_birthtime_ns=5)
+        by_path = SimpleNamespace(**shared, st_ctime_ns=5)
+        by_handle = SimpleNamespace(**shared, st_ctime_ns=6)
+        with patch.object(source_catalog, "os", SimpleNamespace(name="nt")):
+            self.assertEqual(source_catalog._identity(by_path), source_catalog._identity(by_handle))
+        with patch.object(source_catalog, "os", SimpleNamespace(name="posix")):
+            self.assertNotEqual(source_catalog._identity(by_path), source_catalog._identity(by_handle))
+
+    def test_same_size_same_mtime_replacement_cannot_pass_as_original(self):
+        source, other = self.inputs / "one.txt", self.inputs / "two.txt"
+        source.write_bytes(b"abc")
+        other.write_bytes(b"xyz")
+        os.utime(other, ns=(source.stat().st_atime_ns, source.stat().st_mtime_ns))
+        item = source_catalog.Attachment.from_path(source.name, source)
+        self.assertEqual(item.read(), b"abc")
+        original_open = os.open
+        # Simulate a different file being opened after the initial path check.
+        with patch.object(os, "open", side_effect=lambda path, flags: original_open(other, flags)):
+            with self.assertRaisesRegex(ValueError, "输入已变化"), item.stream():
+                self.fail("不应把已替换的文件交给读取方")
+        os.replace(other, source)
+        with self.assertRaisesRegex(ValueError, "输入已变化"):
+            item.verify()
+
     def test_no_count_or_total_size_rejection_and_no_eager_parsing(self):
         # Multiple references to the same content do not multiply test memory use.
         raw = b"\x00" * (25 * 1024**2)
