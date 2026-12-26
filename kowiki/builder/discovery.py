@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ..agent.authoring.session import inputs_only
-from ..agent import briefing
 from ..agent.authoring import discovery
 from ..ontology import require
 from ..sources import fingerprint
@@ -76,8 +75,8 @@ def investigate(store, s, b, actor, *, trial=None):
     records = exhibits(source, case)
     folder = source.path / "discovery" / fingerprint([bundle["digest"], trial["id"], trial["rendered"]])
     with exclusive(("discovery", str(folder))):
-        session = inputs_only(folder, bundle["goal"], runs._inputs(store, s, files), invoke=source.invoke)
-        briefing.isolated(session.source, bundle["guards"])
+        session = inputs_only(folder, bundle["goal"], runs._inputs(store, s, files), invoke=source.invoke,
+                              guards=bundle["guards"], selected=trial["deliveryPlan"].get("inputSelection"))
         audit = discovery.investigate(
             session, bundle, scene, run_id=trial["agentRun"]["id"], exhibits=records, layouts=source.layouts,
             scope=trial["agentRun"]["scope"], request=trial.get("request", ""),

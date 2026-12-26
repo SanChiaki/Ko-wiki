@@ -164,26 +164,27 @@ def staging(folder):
 
 
 def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(), contract=None):
-    """Inputs, history and references are explicit ordered lists of local paths."""
+    """Each explicit role accepts files or directories in selection order."""
     from ... import learning
+    from . import intake
 
     require(inputs and history, "请提供历史输入与交付件")
     files = []
-    references, elements = list(references), list(elements)
+    references = list(intake.expand(references, folder))
+    elements = list(intake.expand(elements, folder))
     for prefix, group, role in (
         ("in", inputs, "input"),
         ("out", history, "history"),
         ("ref", references + elements, "reference"),
     ):
-        for i, path in enumerate(group, 1):
-            path = Path(path)
-            sources.inspect_package(path.read_bytes(), path.suffix.lower())
-            files.append((path, f"{prefix}{i}@1", role))
+        for i, item in enumerate(intake.expand(group, folder), 1):
+            files.append((item, f"{prefix}{i}@1", role))
+    require({"input", "history"} <= {role for _, _, role in files}, "历史输入和交付件各需至少一份文件")
     with staging(folder) as dest:
         learning.init(dest, "build", goal)
         src = sources.Sources(dest)
-        manifest = [{**src.add(path, key, role), "name": path.name} for path, key, role in files]
-        remaining = set(hold) - visible(src).keys()
+        manifest = [{**src.add(item.path, key, role, catalogue=True), **item.names} for item, key, role in files]
+        remaining = set(hold) - visible(src).keys() if hold else set()
         if remaining:
             from . import figures
 
@@ -210,9 +211,13 @@ def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(),
     return manifest
 
 
-def inputs_only(path, goal, inputs, *, invoke=None):
+def inputs_only(path, goal, inputs, *, invoke=None, guards=None, selected=None):
     """Create a different Ko-wiki project so neither references nor history are reachable."""
+    from ...source_catalog import attachments
+
     path = Path(path)
+    inputs = list(attachments(inputs, outside=(path,)))
+    require(inputs, "请提供本次输入资料")
     if not (path / "intake.json").exists():
         with staging(path) as dest:
             # Read-only delivery sessions have no editable ontology or training workspace.
@@ -220,22 +225,29 @@ def inputs_only(path, goal, inputs, *, invoke=None):
             registry.write_once(dest / "project.yaml", registry.dump({"project": "delivery", "goal": goal}))
             src = sources.Sources(dest)
             files = []
-            for n, (name, raw) in enumerate(inputs, 1):
-                ext = Path(name).suffix.lower()
-                require(ext in sources.FORMATS, "请选择支持的项目资料格式")
-                sources.inspect_package(raw, ext)
-                files.append({**src._register(lambda raw=raw: raw, ext, f"in{n}@1", "input"), "name": name})
+            for n, item in enumerate(inputs, 1):
+                files.append({**src.add_attachment(item, f"in{n}@1", "input"), "name": item.name})
             save(dest / "intake.json", {"goal": goal, "files": files, "hold": [], "preset": 0})
-    session = Session(path, invoke=invoke)
+    session = Session(path, invoke=invoke, selected=() if guards is not None else selected)
     require(
         session.goal == goal
         and len(session.manifest["files"]) == len(inputs)
         and all(
-            f["role"] == "input" and name == f["name"] and session.source.blob(f["ref"])[1] == raw
-            for f, (name, raw) in zip(session.manifest["files"], inputs, strict=True)
+            f["role"] == "input" and item.name == f["name"]
+            and session.source.attachment(f["ref"], item.name).sha == item.sha
+            for f, item in zip(session.manifest["files"], inputs, strict=True)
         ),
         "请使用新的独立出稿目录，不可混入历史资料或替换输入",
     )
+    if guards is not None:
+        from ..definition import Files
+        from ..exploration import Explorer
+
+        catalog = Files(inputs, guards)
+        if selected is None:
+            selected = [] if catalog.lazy else catalog.refs()
+        session.inputs = Inputs(catalog, selected=selected)
+        session.explorer = Explorer(session.inputs, goal)
     return session
 
 
@@ -244,7 +256,7 @@ def _decoded(answer):
 
 
 class Session:
-    def __init__(self, folder, *, invoke=None):
+    def __init__(self, folder, *, invoke=None, selected=None):
         self.path = Path(folder)
         self.source = sources.Sources(self.path)
         self.manifest = load(self.path / "intake.json")
@@ -272,7 +284,9 @@ class Session:
         self.field_hints = {}
         self.visual = None
         self.reading = None
-        self.inputs = None if self.manifest.get("collection") else Inputs(self.source, self.manifest.get("groups"))
+        self.inputs = None if self.manifest.get("collection") else Inputs(
+            self.source, self.manifest.get("groups"), selected=selected
+        )
 
     @cached_property
     def history(self):

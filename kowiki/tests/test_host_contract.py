@@ -169,6 +169,64 @@ class HostContract(unittest.TestCase):
             ["模型请求", "决策与事实"],
         )
 
+    def test_directory_and_selected_evidence_survive_export_and_project_reload(self):
+        import base64
+        from kowiki.agent import cli
+        from kowiki.source_catalog import attachments
+
+        x = self.x
+        before = x.load()
+        root = x.root / "当期输入"
+        selected = root / "材料"
+        selected.mkdir(parents=True)
+        for n in range(48):
+            (selected / f"{n:02}.cfg").write_bytes(b"PRIVATE_UNOPENED_FILE")
+        doc = selected / "归还.tsv"
+        doc.write_bytes(fixture.history.fixture.TABLE.replace(",", "\t").encode())
+        home = x.root / "runtime"
+        with ZipFile(BytesIO(x.download_agent("agentZip"))) as archive:
+            archive.extractall(home)
+        spec = json.loads(x.download_agent("agentJson"))
+        pin = spec["digest"]
+        dest = x.root / "delivered"
+        prompts = []
+
+        def respond(prompt):
+            self.assertNotIn("PRIVATE_UNOPENED_FILE", prompt)
+            self.assertNotIn(str(root), prompt)
+            prompts.append(prompt)
+            return fixture.task(prompt)
+
+        result = run_agent(home, pin=pin, scope="R1", inputs=root, out=dest, call_model=respond)
+        self.assertTrue(result["ok"])
+        scene, run, _, _, _, changed = cli.read_result(dest, spec)
+        self.assertFalse(changed)
+        self.assertEqual(run["inputCoverage"]["opened"], ["in49@1"])
+        self.assertEqual(run["inputCoverage"]["unexamined"], 48)
+        self.assertEqual(scene["deliveryPlan"]["inputSelection"], ["in49@1"])
+        self.assertNotIn("knowledge", {p.name for p in dest.iterdir()})
+        self.assertFalse(any((dest / k).exists() for k in ("intake.json", "sources", "wiki")))
+        start = len(x.runner.prompts)
+        actor = x.store.session_actor(x.user_session)
+        pid = x.post({"op": "use", "id": x.meta["id"], "version": "1.0.0", "scope": "R1",
+                      "name": "合成项目", "inputs": [
+                          {"name": item.name, "data": base64.b64encode(item.read()).decode()}
+                          for item in attachments(root)]}, actor)["project"]
+        project = x.store.get(pid)
+        self.assertEqual(prompts, x.runner.prompts[start:])
+        self.assertEqual(project["agentRun"]["inputDigest"], run["inputDigest"])
+        self.assertEqual(project["agentRun"]["inputCoverage"], run["inputCoverage"])
+        self.assertEqual(project["records"], scene["records"])
+        self.assertEqual(project["pages"], scene["pages"])
+        self.assertEqual(before, x.load())
+        self.assertEqual(x.store.blob(pid, project["docs"]["in1@1"]["sha"]), b"PRIVATE_UNOPENED_FILE")
+        result = run_agent(home, pin=pin, scope="R1", inputs=root, out=x.root / "answer",
+                           previous=dest, ask="请说明依据", call_model=respond)
+        self.assertTrue(result["ok"])
+        self.assertEqual(json.loads((x.root / "answer" / "run.json").read_text("utf-8"))["inputCoverage"]["opened"],
+                         ["in49@1"])
+        self.assertEqual(x.download_agent("agentJson"), (home / "agent.json").read_bytes())
+
     def test_object_field_and_target_survive_both_hosts(self):
         original = fixture.task
 

@@ -8,6 +8,7 @@ import json
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from pathlib import Path
 from unicodedata import normalize
 
@@ -15,6 +16,7 @@ from .. import sources
 from ..agent import definition
 from ..ontology import require, text, values_match
 from ..registry import digest
+from ..source_catalog import Attachment
 from . import trace_ppt
 from .trace_sources import relative, same_value, split_source, verify_inputs
 
@@ -105,7 +107,6 @@ def _input_names(rows):
                 paths.add(split_source(row["source"])[0])
             except ValueError:
                 pass  # The specific gap is shown against this fact on read-back.
-    require(len(paths) <= 40, "单次作业最多核对 40 份原表")
     return sorted(paths)
 
 
@@ -277,12 +278,34 @@ def _connect(deck, links, nodes):
         link.update(status=state, message=message)
 
 
+class _Selected(Mapping):
+    """The trace reader visits only the referenced workbook, one at a time."""
+
+    def __init__(self, files):
+        self.items_by_name = files
+
+    def __iter__(self):
+        return iter(self.items_by_name)
+
+    def __len__(self):
+        return len(self.items_by_name)
+
+    def __contains__(self, key):
+        return key in self.items_by_name
+
+    def __getitem__(self, key):
+        item = self.items_by_name[key]
+        return item.read() if isinstance(item, Attachment) else item
+
+
 def report(files, *, pptx, log=""):
     """Only selected file bytes, never a server directory or a callable tool."""
     pptx, log = relative(pptx), relative(log) if log else ""
     require(pptx.lower().endswith(".pptx") and pptx in files, "请指定一份作业目录中的 PPTX 成品")
     require(not log or (log.lower().endswith(".jsonl") and log in files), "请指定一份观测记录")
-    require(len(files) <= 44 and sum(map(len, files.values())) <= sources.LIMIT, "本次选择的文件合计不能超过 24 MiB")
+    if log and isinstance(files[log], Attachment):
+        require(files[log].size <= MAX_LOG, "观测文件请控制在 2 MiB 以内")
+    files = _Selected(files)
     raw = files.get(log, b"")
     rows, warnings = _observations(raw, pptx)
     require(set(files) <= {pptx, log, *MATERIALS, *_input_names(rows)}, "只接收选定成品、作业说明、定义、记录及引用的原表")
@@ -295,7 +318,8 @@ def report(files, *, pptx, log=""):
     _connect(deck, links, nodes)
     return {"artifact": pptx, "log": log, "job": job, "agent": agent, "nodes": nodes, "links": links,
             "warnings": warnings, "counts": dict(Counter(r["status"] for r in links)), **deck,
-            "digests": {k: digest(v) for k, v in files.items()}}
+            "digests": {k: v.sha if isinstance(v, Attachment) else digest(v)
+                        for k, v in files.items_by_name.items()}}
 
 
 def directory(root: Path, *, pptx: str, log: str | None = None):
@@ -315,11 +339,7 @@ def directory(root: Path, *, pptx: str, log: str | None = None):
         if not path.exists():
             return
         require(path.is_file() and path.resolve().is_relative_to(root), "文件必须在作业目录内")
-        remaining = sources.LIMIT - sum(map(len, files.values()))
-        require(path.stat().st_size <= remaining, "作业文件合计不能超过 24 MiB")
-        with path.open("rb") as stream:
-            files[name] = stream.read(remaining + 1)
-        require(len(files[name]) <= remaining, "读取的资料过大")
+        files[name] = Attachment.from_path(name, path)
 
     require(pptx.lower().endswith(".pptx"), "成品须为 PPTX")
     load(pptx)
@@ -334,6 +354,7 @@ def directory(root: Path, *, pptx: str, log: str | None = None):
         require(log.lower().endswith(".jsonl"), "观测文件须为 JSONL")
         load(log)
         require(log in files, "找不到指定的观测记录")
-        for name in _input_names(_observations(files[log], relative(pptx))[0]):
+        require(files[log].size <= MAX_LOG, "观测文件请控制在 2 MiB 以内")
+        for name in _input_names(_observations(files[log].read(), relative(pptx))[0]):
             load(name)
     return report(files, pptx=pptx, log=log)

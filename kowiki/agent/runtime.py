@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import attributes, briefing, canvas, definition, instances, review
+from . import attributes, briefing, canvas, definition, exploration, instances, review
 from .artifacts.scene import short
 from .definition import Files, encode
 from .prompt_view import (
@@ -68,16 +68,19 @@ draft/edit 回读的 preview.repairTargets 直接给出待修元素，unlinkedDe
 
 
 def _instructions(ledger):
-    parts = [TABLES] if ledger.inputs.tables else []
-    if ledger.inputs.tables and ledger.graph.get("objects"):
+    parts = [exploration.GUIDE]
+    if ledger.inputs.tables or ledger.files.lazy:
+        parts.append(TABLES)
+    if (ledger.inputs.tables or ledger.files.lazy) and ledger.graph.get("objects"):
         parts.append(
             '取值明确对应本体属性时，在单元格、单值查询、计算或工具结果上填写 field（对象完整id.属性键）和实际 scope。'
             '如 {"id":"qty","label":"数量","cell":"T1!B2","field":"业务对象完整id.qty","scope":"实际对象标识","targets":["已查到的E编号"]}。无实例索引时省略 targets。'
             '先核对定义、类型和单位。不得将表头、多行结果、整组统计或判断结论当成某个成员的属性。无法确定时省略 field。'
         )
-    if ledger.inputs.documents:
+    if ledger.inputs.documents or ledger.files.lazy:
         parts.append(
-            '仅 job.inputs.documents 列明的文档可按位置或关键词取证。检索示例 {"id":"c","label":"查询","search":"关键词"}。'
+            '仅已打开的文档可按位置或关键词取证。示例 {"id":"c","label":"查询","search":"关键词"}'
+            ' 或 {"id":"b","ref":"实际代号","location":"line:2"}，使用实际页、段、行或图元位置。'
         )
         for ref, doc in ledger.inputs.documents.items():
             if doc["locations"]:
@@ -167,6 +170,9 @@ class Run:
         page=None,
         max_turns=None,
         render_check=None,
+        allow_images=False,
+        image_reader=None,
+        extra_guards=(),
     ):
         require(pin, "请由宿主提供已认可版本的摘要")
         definition.verify(bundle, pin=pin, allow_trial=allow_trial)
@@ -189,7 +195,7 @@ class Run:
                 "source": previous["source"],
                 "style": briefing.style_only(previous["style"]),
             }
-        self.files = Files(attachments, blocked)
+        self.files = Files(attachments, [*blocked, *extra_guards])
         self.chat = bool(question)
         require(not self.chat or current, "请先指定要讨论的当前交付物")
         self.base = {
@@ -209,7 +215,10 @@ class Run:
             self.scope,
             initial=current["records"] if current else {},
             capabilities=capabilities,
+            selected=prior.get("inputSelection", [] if self.files.lazy and not current else self.files.refs()),
         )
+        self.explorer = exploration.Explorer(self.ledger.inputs, self.goal, visual=self.ledger.visual,
+                                             allow_images=allow_images, image_reader=image_reader)
         self.instructions = _instructions(self.ledger)
         self.instance_required = False
         self.instance_receipt = None
@@ -230,7 +239,7 @@ class Run:
                                                                 self.files.docs.values(), required=True)
                 else:
                     suggestion = proposed
-        if self.ledger.inputs.tables and self.graph["objects"]:
+        if (self.ledger.inputs.tables or self.files.lazy) and self.graph["objects"]:
             if not self.current:
                 self.instructions += instances.GUIDE
             elif self.ledger.instances:
@@ -275,7 +284,6 @@ class Run:
             },
             "definition": self.definitions.index,
             "availableSkills": list(self.ledger.capabilities),
-            "inputs": self.ledger.inputs.overview(),
         }
         if suggestion:
             self.job["suggestedInstancePlan"] = suggestion
@@ -289,9 +297,32 @@ class Run:
         if self.chat:
             self._show_pages(canvas.resolve(current), page or 1)
             self.job["previousEvaluation"] = current.get("review")
-        self.job["inputNames"] = {k: d["name"] for k, d in self.files.docs.items()}
+        self._refresh_inputs()
         if self.ledger.instances:
             self.job["population"] = instances.summary(self.ledger.instances)
+
+    def _refresh_inputs(self):
+        overview = self.job["inputs"] = self.explorer.overview()
+        refs = {t["ref"] for t in overview["tables"].values()} | set(overview.get("documents", {}))
+        refs.update(item["ref"] for item in overview["catalog"]["items"])
+        self.job["inputNames"] = {k: self.files.docs[k]["name"][:280] for k in self.files.docs if k in refs}
+
+    def _after_open(self):
+        """A table selected later needs the same instance and field checks as a small attachment."""
+        if self.current or self.ledger.instances or not self.ledger.inputs.tables:
+            return
+        plan, self.instance_required = attributes.default_plan(self.ledger.inputs, self.graph)
+        self.job.pop("suggestedInstancePlan", None)
+        self.job.pop("instanceRequirement", None)
+        self.job.pop("instanceFields", None)
+        if plan:
+            proposed, _ = attributes.automatic(self.ledger.inputs, self.graph, plan)
+            self.job["suggestedInstancePlan"] = proposed
+        if self.instance_required:
+            self.job["instanceRequirement"] = "批量输入须先核对实例主键与各属性来源列。缺少索引时无法出稿。"
+            self.job["instanceFields"] = {
+                path: [f["label"], f["type"], f["unit"]] for path, f in attributes.catalog(self.graph).items()
+            }
 
     def _show_pages(self, view, current):
         self.job.update(
@@ -413,6 +444,10 @@ class Run:
         }
 
     def _preview(self, msg):
+        if not self.current:
+            require(self.ledger.inputs.tables or any(d.get("preview") for d in self.ledger.inputs.documents.values())
+                    or any(row.get("state") == "read" for row in self.ledger.visual.values()),
+                    "请先用 explore 打开可读的本次输入。只有图片时需获授权后判读，不能凭文件名出稿。")
         require(not self.instance_required or self.ledger.instances,
                 "请在出稿前调用 instances，明确批量对象、主表、标识列和属性 bindings，不能只保存汇总。")
         existing = self.project or self.current
@@ -446,6 +481,8 @@ class Run:
             len(pages) <= 160 and sum(len(p["items"]) for p in pages) <= 18000,
             "本次候选稿超出规模限制",
         )
+        if self.files.lazy:
+            plan["inputSelection"] = list(self.ledger.inputs.opened)
         if self.ledger.instances:
             plan["instancePlan"] = self.ledger.instances["plan"]
             if self.instance_receipt is None:
@@ -482,6 +519,13 @@ class Run:
 
     def _apply(self, msg):
         tool = msg["tool"]
+        if tool == "explore":
+            try:
+                return self.explorer.execute(msg)
+            finally:
+                if msg.get("action") == "open":
+                    self._after_open()
+                self._refresh_inputs()
         if tool == "instances":
             require(len(encode(msg["plan"]).encode()) <= 40_000, "请精简实例定义")
             require(not self.current and not self.project and not any(
@@ -711,6 +755,7 @@ class Run:
             ok = False
         name = msg.get("tool", "invalid")[:28]
         summary = {
+            "explore": "查阅项目资料",
             "instances": "建立项目实例与分组",
             "record": "取证与核算",
             "draft": "生成并回读成品",
@@ -720,6 +765,9 @@ class Run:
             "answer": "回答问题",
         }.get(name, "请求工具")
         step = {"step": len(self.steps) + 1, "tool": name, "label": summary, "ok": ok}
+        if ok and name == "explore":
+            step["action"] = msg.get("action", "list")
+            step["resultDigest"] = fingerprint(response)
         if (
             ok
             and name in ("record", "inspect")
@@ -796,6 +844,8 @@ class Run:
 
     def finish(self):
         require(self.result, "Agent 尚未交付有效结果，未保存任何项目变更")
+        for item in self.files.items.values():
+            item.verify()
         run = {
             "format": definition.RUN,
             "protocol": PROTOCOL,
@@ -804,6 +854,7 @@ class Run:
             "scope": self.scope,
             "mode": self.job["mode"],
             "inputDigest": fingerprint(self.files.docs),
+            "inputCoverage": self.explorer.report(),
             "steps": self.steps,
             **self.result,
         }

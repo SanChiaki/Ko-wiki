@@ -71,7 +71,7 @@ function jumpToQuote(document,location,caption) {
 }
 
 function libraryDocuments(s) {
-  const docs = Object.values(s.docs).filter(d=>!s.materialOptions.sealed.includes(d.use)).reverse();
+  const docs = s.knowledgeSources.map(id => s.docs[id]).reverse();
   return docs.map(d=>{
     const subjects = new Map();
     for(const v of s.readingIndex||[]) if(v.document===d.id) {
@@ -89,9 +89,9 @@ function libraryDocuments(s) {
 }
 
 function librarySubjects(s) {
-  const grouped = new Map();
+  const grouped = new Map(), sources = new Set(s.knowledgeSources);
   for (const v of s.readingIndex || []) {
-    if (!s.docs[v.document] || s.materialOptions.sealed.includes(s.docs[v.document].use)) continue;
+    if (!sources.has(v.document)) continue;
     if (!grouped.has(v.subject)) grouped.set(v.subject, []);
     grouped.get(v.subject).push(v);
   }
@@ -139,6 +139,7 @@ export function knowledgeLibrary(s) {
     <div class="ws-sources"><section class="card pad"><div class="disc-title"><h2>资料与引用</h2>
       <div class="seg">${btn('libraryBy','按资料','book','slim active','docs')}
         ${btn('libraryBy','按定义','graph','slim','subjects')}</div></div>
+        <p>这里只列学习资料。历史输入参与学习后可用于回放。普通作业、试做输入和独立验收资料不计入已学习资料。</p>
         <div data-library-list>${libraryDocuments(s)}</div></section>
       <div>
         ${Object.values(s.docs).some(d=>d.use==='elements')?

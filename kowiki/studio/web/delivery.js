@@ -16,7 +16,7 @@ import {
   canWrite,
 } from './ui.js';
 import { artwork } from './drawing.js';
-import { toBase64 } from './sources.js';
+import { inputData } from './input-upload.js';
 import {
   choices,
   profile,
@@ -108,7 +108,7 @@ function editor() {
  <label class="dv-drop">
  <input type="file" id="dv-reference" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation">
  ${ic('upload', 21)}<b>${sample ? '换一份参考稿' : '上传参考 PPT'}</b>
- <small>本项目使用 · .pptx · 不超过 24 MB</small></label>
+ <small>本项目使用 · .pptx</small></label>
  ${
    sample
      ? `<div class="dv-reference">${sampleLine(sample)}
@@ -197,10 +197,9 @@ async function inspect() {
 U.changes['dv-reference'] = async (_value, el) => {
   const file = el.files?.[0];
   if (!file) return;
-  if (!file.size || file.size > 24 * 1024 * 1024 || !file.name.toLowerCase().endsWith('.pptx'))
-    throw Error('请选择 24 MB 以内的 .pptx');
+  if (!file.size || !file.name.toLowerCase().endsWith('.pptx')) throw Error('请选择非空的 .pptx');
   if (!draft) draft = structuredClone(current());
-  const data = await toBase64(file);
+  const data = await inputData(file);
   await op({ kind: 'style', name: file.name, base64: data });
   draft.theme = 'reference';
   if (pub().sample.layout) draft.layout = pub().sample.layout;

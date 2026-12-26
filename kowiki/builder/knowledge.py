@@ -29,7 +29,10 @@ def learned(s):
         ids = set(refs.values()) if growth.get("version") else set()
     ids.update(k for row in study.active(s) for k in row["docs"])
     ids.update(k for k, v in s.get("supplements", {}).items() if v["state"] == "ready")
-    return ids
+    # The source tag "一线输入" is shared by training examples and live jobs.
+    # Only the explicit learning purpose may contribute to a knowledge count.
+    return ids.intersection(d["id"] for d in materials.pick(s, materials.SOURCES)
+                            if not d.get("unreadable"))
 
 
 def folder(store, s, doc):
@@ -58,6 +61,8 @@ def prepare(store, s, b, actor):
             yield entry
 
     meta = {"by": actor.name, "time": now(), "base": s["rev"], "document": doc["id"]}
+    if doc.get("unreadable"):
+        return doc, {**meta, "state": "failed", "suggestions": [], "error": doc["unreadable"]}
     try:
         visual = None
         root = folder(store, s, doc)

@@ -93,11 +93,17 @@ def outstanding(s):
 
 def passages(data, doc):
     """Keep consecutive offsets addressable even when a source has a single very long line."""
-    for location, text, label in docs._anchors(data):
-        for start in range(0, len(text), 1100):
-            yield {"doc": doc["id"], "where": location, "quote": text[start:start+1100],
-                   "label":label[:90], "edition":doc["edition"], "use":doc["use"], "scope":doc["scope"],
-                   **({"offset":start} if start else {})}
+    from ..source_text import Lines
+
+    if isinstance(data.get("lines"), Lines):
+        parts = ((f"第 {n} 行", offset, body, "") for n, offset, body in data["lines"].segments(1100))
+    else:
+        parts = ((loc, start, body[start:start+1100], title) for loc, body, title in docs._anchors(data)
+                 for start in range(0, len(body), 1100))
+    for location, start, value, label in parts:
+        yield {"doc": doc["id"], "where": location, "quote": value,
+               "label":label[:90], "edition":doc["edition"], "use":doc["use"], "scope":doc["scope"],
+               **({"offset":start} if start else {})}
 
 
 def _dsh_batches(store, s, group):
@@ -117,11 +123,7 @@ def _dsh_batches(store, s, group):
 
 
 def _windows(store, s, group):
-    entries = []
-    for doc in group:
-        for row in passages(docs.read(store, s, doc), doc):
-            entries.append(row)
-            require(len(entries) <= 60000, "同一项目的学习资料过多，请分批整理")
+    entries = [row for doc in group for row in passages(docs.read(store, s, doc), doc)]
     require(entries, "未找到文本依据")
     return entries
 

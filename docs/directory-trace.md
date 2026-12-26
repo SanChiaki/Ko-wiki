@@ -46,7 +46,7 @@
 python3 -m kowiki quality trace-directory --dir ./作业 --pptx 成品/交付.pptx
 ```
 
-默认读取 PPT 同目录的 `observations.jsonl`。其他文件名用 `--observations 成品/含出件引用的记录.jsonl` 显式指定。只用经过授权的资料，原始文件均须位于目录内。当前单次文件合计上限 24 MiB，记录文件上限 2 MiB、5000 行。只读取当前资料，不需要模型凭证。
+默认读取 PPT 同目录的 `observations.jsonl`。其他文件名用 `--observations 成品/含出件引用的记录.jsonl` 显式指定。只用经过授权的资料，原始文件均须位于目录内。项目原件不按数量或合计体积截断。作业记录文件另有格式校验，上限 2 MiB、5000 行。只读取当前资料，不需要模型凭证。
 
 ## 结果的边界
 

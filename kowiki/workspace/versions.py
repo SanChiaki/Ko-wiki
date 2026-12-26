@@ -67,6 +67,14 @@ class _Replay:
         self.blobs[pid, key] = data
         return key
 
+    def put_input(self, pid, item):
+        return self.put(pid, item.read())
+
+    def attachment(self, pid, doc):
+        from ..source_catalog import Attachment
+
+        return Attachment.from_bytes(doc["name"], self.blob(pid, doc["sha"]))
+
     def blob(self, pid, key):
         return self.blobs[pid, key]
 

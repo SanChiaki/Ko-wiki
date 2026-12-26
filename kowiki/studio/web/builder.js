@@ -4,6 +4,7 @@ import { knowledgeLibrary, mountInventory } from './discoveries.js';
 import { overviewPage, mountOverview } from './overview.js';
 import { accessButton, chatEntry, mountDesk, openChat, parkChat } from './harness.js';
 import { agentLabel, exportsFor, runtimeButton } from './build-runtime.js';
+import { inputRows, selectedFiles } from './input-upload.js';
 import { projectFields, projectOptions } from './adaptive.js';
 import { accountActions, accountForms, accountInfo, connectionError, destination, setupAccount } from './account.js';
 import { versionStrip } from './version-summary.js';
@@ -41,7 +42,6 @@ import {
   run,
   fetchData,
   send,
-  file64,
   progress,
 } from './build-base.js';
 import { checklistLink, deskPanel, draftChecks, job, openBrief, swapCanvas } from './authoring-work.js';
@@ -522,7 +522,7 @@ function newProject(key, sameRelease = false, trial = null) {
         (!trial && r.mode==='grow' && r.canConverse
           ? '<label class="tick"><input type="checkbox" name="investigate" checked><span>生成后允许 Flash 自主调查本次输入和工作稿。结果仅自己可见，另计模型调用。</span></label>' : '') +
         (r.mode === 'grow' ? projectFields(r.requiredFormats) : `<label class="field"><span>选择全部输入表</span><input type="file" required multiple name="files" accept=".xlsx,.csv"></label>
-  <small>按工作表名称识别，请提供一套完整输入，合计不超过 24 MB。<br>${e(expected)}</small>
+  <small>按工作表名称识别，请提供一套完整输入。<br>${e(expected)}</small>
   <details><summary>核对列名与单位</summary>${r.intake.map((t) => line('form', t.sheets.join('、'), [...new Set([t.scope, ...t.fields])].filter(Boolean).join('、'))).join('')}</details>`),
       r.mode === 'grow' ? '用 Flash 生成并进入工作台' : '生成并进入工作台'
     )
@@ -626,12 +626,11 @@ forms({
   },
   use: async (data, f) => {
     const { id, version, name, scope } = data;
+    const files = [...f.elements.files.files, ...selectedFiles(f.elements.projectFolder?.files || [])];
+    if (!files.length) throw Error('请选择本次项目的文件或目录');
+    progress('正在登记项目输入，生成可编辑工作稿…');
     const options = await projectOptions(data, f);
-    progress('正在读取项目输入，生成可编辑工作稿…');
-    const inputs = [];
-    if (Array.from(f.elements.files.files).reduce((n, x) => n + x.size, 0) > 24 * 1024 ** 2)
-      throw Error('本次输入合计超过 24 MB，请按项目范围拆分。');
-    for (const x of f.elements.files.files) inputs.push({ name: x.name, data: await file64(x) });
+    const inputs = await inputRows(files);
     const start = data.trialRev ? { op: 'useTrial', rev: Number(data.trialRev) } : { op: 'use', version };
     const result = await send({ ...start, id, name, scope, inputs, investigate:!!data.investigate, ...options });
     localStorage.koProject = result.project;

@@ -103,6 +103,34 @@ class Conversations(unittest.TestCase):
             "confirmed": True,
         }
 
+    def test_directory_job_and_trial_do_not_enlarge_the_knowledge_library(self):
+        detail = self.get(op="detail")
+        self.assertEqual({detail["docs"][k]["use"] for k in detail["knowledgeSources"]},
+                         {"pastIn", "pastOut"})
+        self.assertTrue(all(detail["docs"][k]["learned"] for k in detail["knowledgeSources"]))
+        before = self.x.load()
+        table = "租约\t借出\t归还\nR77\t28\t5\n".encode()
+        inputs = [{"name": f"本期/附件/{n}.log", "data": base64.b64encode(b"private").decode()}
+                  for n in range(55)]
+        inputs.append({"name": "本期/原表/归还.tsv", "data": base64.b64encode(table).decode()})
+        t = self.do(inputs=inputs)
+        project = t["project"]
+        self.assertIn("R77", str(project["pages"]))
+        self.assertEqual(project["run"]["inputCoverage"]["opened"], ["in56@1"])
+        self.assertEqual(project["run"]["inputCoverage"]["unexamined"], 55)
+        self.assertEqual(self.x.load(), before)
+        self.assertEqual(self.get(op="detail")["sizes"], detail["sizes"])
+        self.assertEqual(self.get(op="detail")["knowledgeSources"], detail["knowledgeSources"])
+        # Registering trial material for the whole team stores it separately from private jobs.
+        self.x.edit("upload", use="trial", authorized=True, **inputs[-1])
+        refreshed = self.get(op="detail")
+        trial = next(d for d in refreshed["docs"].values() if d["use"] == "trial")
+        self.assertNotIn("learned", trial)
+        self.assertNotIn(trial["id"], refreshed["knowledgeSources"])
+        self.assertEqual(refreshed["sizes"], detail["sizes"])
+        self.assertEqual(refreshed["readingIndex"], detail["readingIndex"])
+        self.assertEqual(runs.definition(before), runs.definition(self.x.load()))
+
     def test_private_turns_first_approval_changes_only_the_copy_second_approval_changes_execution(
         self,
     ):

@@ -45,6 +45,13 @@ try:
     rows[1]["inputs"]=["up"]
     write_case(Path(folder.name),files,rows)
     (Path(folder.name)/"私有说明.txt").write_text("do not upload")
+    inputs = Path(folder.name, "当期项目")
+    (inputs / "原表").mkdir(parents=True)
+    (inputs / "原表" / "归还.tsv").write_text(fx.history.fixture.TABLE.replace(",", chr(9)), encoding="utf-8")
+    for i in range(47):
+        (inputs / f"说明{i}.log").write_text("Unselected project input", encoding="utf-8")
+    with (inputs / "待查附件.bin").open("wb") as handle:
+        handle.truncate(25 * 1024**2)
     original=fx.task
     def with_details(prompt):
         reply=original(prompt)
@@ -327,12 +334,24 @@ async function main() {
   await p.locator('.hr-change').waitFor();
   assert.equal(await p.getByText('确认合入草稿', { exact: true }).count(), 0);
   await shot('08-invited');
-  await p
-    .locator('#h-attachments')
-    .setInputFiles({ name: '归还.csv', mimeType: 'text/csv', buffer: Buffer.from(table) });
+  const blocks = [];
+  p.on('response', r => { if (r.url().endsWith('/api/studio/input')) blocks.push(r.status()); });
+  await p.locator('#h-folder').setInputFiles(require('node:path').join(jobDir, '当期项目'));
+  await p.locator('#h-attachments').setInputFiles({name:'补充说明', mimeType:'text/plain', buffer:Buffer.from('另选一份')});
+  await p.locator('.h-selected').filter({hasText:'已选 50 份'}).waitFor();
+  await p.locator('.h-chips').filter({hasText:'当期项目/原表/归还.tsv'}).waitFor();
+  await shot('08-directory');
   await field('text').fill('按前面讨论生成一页，保持待核。');
   await submit('hTalk');
   await p.locator('.h-artwork .art').waitFor();
+  assert.deepEqual(blocks, Array(13).fill(200));
+  assert.match(await p.locator('.h-origin summary').innerText(), /共 50 份 · 已打开 1 份 · 未查阅 49 份/);
+  await p.locator('.h-origin summary').click();
+  const openedSource = p.locator('.h-origin li').filter({hasText:'当期项目/原表/归还.tsv · 已打开'});
+  await openedSource.waitFor();
+  await openedSource.scrollIntoViewIfNeeded();
+  await shot('08-coverage');
+  await p.locator('.h-origin summary').click();
   assert.equal(await p.locator('[data-act=hSave]').count(), 0);
   await fit();
   p = developer;

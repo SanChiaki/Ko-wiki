@@ -1,7 +1,6 @@
 import {
   $,
   B,
-  file64,
   input,
   reason,
   space,
@@ -22,6 +21,7 @@ import {
   canEdit,
   date,
 } from './build-base.js';
+import { inputData } from './input-upload.js';
 import {
   choices,
   orderRows,
@@ -205,7 +205,7 @@ handlers({
         notice(
           '单独上传只提取样式和章节位置，不学习正文、不保存原件。历史项目中的交付件也会自动出现在候选中。'
         ) +
-          '<label class="field"><span>参考 PPT（.pptx，最多 24 MB）</span><input type="file" required name="reference" accept=".pptx"></label>' +
+          '<label class="field"><span>参考 PPT（.pptx）</span><input type="file" required name="reference" accept=".pptx"></label>' +
           input('title', '样本名称', '', '如 客户沟通模板', 'required maxlength="80"') +
           check('authorized', '确认已获本团队使用授权。此文件未用作独立验收对照。'),
         '提取版式'
@@ -264,7 +264,7 @@ forms({
     const before = session;
     await update(
       'upload',
-      { use: 'template', name: title + '.pptx', authorized, data: await file64(reference) },
+      { use: 'template', name: title + '.pptx', authorized, data: await inputData(reference) },
       async (reply) => {
         if (!reply.updated && space().rev === before.rev + 1) session = { ...before, rev: space().rev };
         await B.go(2, true);

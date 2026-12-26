@@ -75,7 +75,9 @@ python3 -m kowiki.agent inspect --agent ./试做包/agent.json
 3. 查看「读取范围」。逐份核对已读位置、字符、图像、例外与分歧线索。点开「通读笔记」查看汇总前的引文和发现。打开「图像核对」查看实际送读的图片、放大区域、观察和疑点。没有可用内容、未授权图片、无法判读的图片和已读但存疑的图片要分开处理。
 4. 在对照、决策和访谈里核实会改变判断的证据。补充资料可以用「新增知识」一次选多份。系统逐份保存学习记录和建议，失败时仅重试失败项。专家确认后再应用建议。
 
-工作台一个构建最多同时登记 500 份资料，单文件上限 24 MiB。请给输入、历史交付、参考和独立验收留出总量。多次上传不改变总量限制。批量学习会增加模型请求量，先用同类文件确认图像质量与团队额度。
+工作台和命令行可以选择文件或目录。资料登记不按文件数量、大小、扩展名拒收。读取器按内容和格式识别正文、表格、PDF、Office 文档与常见图片，未知后缀的可读文本按行定位。空文件、无法可靠解析的二进制原件和含宏的文档保留未读原因，不能用来补齐缺失的证据。单次请求、解压和渲染仍有资源保护。批量学习会增加模型请求量，请核对读取范围与团队额度。
+
+`--materials` 授权整个选定范围进入学习。学习会逐块通读并保留引文，已读历史输入可以进入 Wiki。用现有 Agent 办理本期项目时，请改用[出稿命令](portable-agent.md)，只提供本期输入目录。运行使用同一套读取器，按需查阅并保留作业记录。独立评测须使用未进入学习的项目。
 
 ## 已标注角色的兼容入口
 
@@ -90,7 +92,7 @@ python3 -m kowiki.agent.authoring --dir .kowiki-study/demo learn --allow-dsh --a
 python3 -m kowiki.agent.authoring --dir .kowiki-study/demo status --summary
 ```
 
-- `--folder` 按上述用途递归收集文件，遇到链接、隐藏项、临时稿、未归类内容或不支持的格式时停止并报出位置。系统元数据 `.DS_Store`、`Thumbs.db` 和 `desktop.ini` 除外。自定义结构可把 `--folder ./资料` 换为 `--input observations.csv --history report.pptx --reference ./手册 --reference drawing.png`，每个参数接受文件或目录。
+- `--folder` 按上述用途递归收集文件，遇到链接、隐藏项、临时稿或未归类内容时停止并报出位置。系统元数据 `.DS_Store`、`Thumbs.db` 和 `desktop.ini` 除外。自定义结构可把 `--folder ./资料` 换为 `--input observations.csv --history report.pptx --reference ./手册 --reference drawing.png`，每个参数接受文件或目录。
 - `--summary` 返回登记数量、实际有内容的文件数、字符和分块数、并发上限、读图统计与待访谈项。它只缩短终端回显，不缩减学习范围。去掉该参数可看单份资料和图像的详细记录。
 - 多份同类资料重复传相应参数。`--elements` 登记专家要素表。`--hold out1@1/slide:2` 隔离第一份历史交付的第二页及其内嵌图片。隔离 Excel 单元格时，所在表上的嵌图也不送读。隔离位置只支持历史交付和参考资料。
 - 分块学习后可运行 `python3 -m kowiki.agent.authoring --dir .kowiki-study/demo notes --ref ref1@1` 查看指定资料的原始笔记。`ref1@1` 指第一份参考资料。例外、分歧和待核项优先展示，若返回 `next` 则传 `--start` 加对应数字继续。小批一次完整读取时没有单独的分块笔记。
