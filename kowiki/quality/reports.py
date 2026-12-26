@@ -70,10 +70,45 @@ def _scorecard(card):
     )
 
 
+def visual_rows(quality):
+    if not quality:
+        return []
+    native, advice = quality["native"], quality["modelReview"]
+    review = quality.get("review")
+    sections = [
+        "<h3>视觉质量 · " + h(quality["task"]["label"]) + "</h3>",
+        "<p>" + h(quality["task"]["goal"]) + " " + h(quality["note"]) + "</p>",
+        f"<p>原生检查发现 {native['total']} 处提示。已登记页图 {len(quality['images'])} / {quality['total']} 页。"
+        f"模型已读 {advice['read']} 页。{h(native['note'])}</p>",
+    ]
+    if review:
+        sections.append(f"<p>人工判读 {n(review['percent'])} 分　{h(review['actor'])} · {h(review['time'])}</p>")
+    if native["findings"]:
+        sections.append(table(["页码", "要素", "观察", "建议"], [
+            (row["page"], row["label"], row["reason"], row["fix"]) for row in native["findings"]
+        ]))
+    if advice["read"]:
+        whole = "单页不适用" if quality["total"] == 1 else n(advice["deckScore"])
+        sections.append(f"<p>模型逐页均分 {n(advice['pageMean'])}　整稿 {whole}。{h(advice['rule'])}</p>")
+        for page in [*advice["pages"], advice["deck"]]:
+            if not page:
+                continue
+            label = "第 " + str(page["page"]) + " 页" if "page" in page else "整稿"
+            sections.append("<h4>" + label + " · " + h(page["topic"]) + "</h4>")
+            sections.append(table(["维度", "意见", "位置", "可见依据", "建议"], [
+                (item["label"], item["status"], item["where"], item["reason"], item["fix"])
+                for item in page["checks"]
+            ]))
+            if page.get("detail"):
+                sections.append("<p>局部复核　" + h(page["detail"]["observation"]) + "</p>")
+    return sections
+
+
 def readable(r):
     d, o = r["delivery"], r["ontology"]
     defined = d.get("alignment") == "definition"
     document = d.get("documentComparison")
+    autonomous = d.get("deliveryMode") == "autonomous"
 
     def metric(title, data):
         state = data["state"]
@@ -128,8 +163,13 @@ def readable(r):
         ),
         "参照稿取自合成初版，只检验版式回归。" if d.get("regression") else "",
         "外部文稿未绑定当前血缘，不能核实原始依据。" if not d["trusted"] else "",
+        *d.get("referenceNotes", []),
+        "自主出稿。原稿还原度仅供排查。" if autonomous else
+        "指定模板还原。" if d.get("deliveryMode") == "template" else "",
         "按所选交付定义核对原生内容与页序，未与指定参考稿逐页比对。"
         if defined
+        else "" if document
+        else "未登记参考原稿，原稿还原度未测。" if not d["pages"]
         else "两侧均有页面图，使用结构 70% 加渲染 30%。"
         if d["rendering"]["combined"]
         else "未同时取得两侧渲染图，逐页还原只计原生结构。",
@@ -143,7 +183,7 @@ def readable(r):
         _scorecard(o.get("capability")),
         '<section class="metrics">' + metric("交付物", d) + metric("本体能力", o) + "</section>",
         '<div class="warning">' + h(" ".join(x for x in messages if x)) + "</div>",
-        "<p>两轨单独验收。按已测权重归一，未测分项不补分。关键项失败、缺少参照页或内部稿文字溢出阻断交付。未达到覆盖要求或任一分项低于通过线时，不予通过。</p>",
+        "<p>两轨单独验收。按已测权重归一，未测分项不补分。关键项失败、模板还原缺页或内部稿文字溢出阻断交付。未达到覆盖要求或任一必测分项低于通过线时，不予通过。</p>",
         "<h2>01　交付物</h2>",
         f"<p>已测权重 {d['coverage']}%　·　专家要素表逐项扣分按分项满分 100 折算。</p>",
         table(
@@ -152,12 +192,18 @@ def readable(r):
                 (name, str(d["weights"][k]) + "%", d["factors"][k])
                 for k, name in [
                     ("elements", "专家要素"),
+                    ("visual", "视觉质量（人工判读）"),
                     ("fidelity", "同格式文件对照" if document else "编排与样式" if defined else "逐页还原"),
                     ("evidence", "原始依据"),
                 ]
+                if k in d["weights"]
             ],
         ),
+        table(["维度", "结果", "分数", "范围"], [
+            (v["label"], v["status"], n(v["score"]), v["detail"]) for v in d["dimensions"]
+        ]) if d.get("dimensions") else "",
         '<p class="bad">' + h("、".join(d["blockers"])) + "</p>",
+        *visual_rows(d.get("visualQuality")),
         *composition_rows(r),
         "<h3>专家要素</h3>",
         *(
@@ -194,9 +240,10 @@ def readable(r):
                     for item in document["items"].values() for vote in [item.get("review",{})]
                 ]),
             ] if document else []
-            if defined
+            if defined or not d["pages"]
             else [
-                "<h3>逐页还原</h3><p>" + h(r.get("policy",{}).get("structure","请查看当次评测规则。")) + "</p>",
+                ("<h3>原稿对照 · 仅参考</h3>" if autonomous else "<h3>逐页还原</h3>") +
+                "<p>" + h(r.get("policy",{}).get("structure","请查看当次评测规则。")) + "</p>",
                 table(
                     ["参考页", "实际页", "标题", "结构", "渲染", "分数", "变化"],
                     [

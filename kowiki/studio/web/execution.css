@@ -169,3 +169,30 @@
   .xr.xr-pop-card .xr-split aside { position: static; max-height: none; border: 0; border-top: 1px solid var(--xr-border) }
   .xr .xr-controls [data-compare] { max-width: 100% }
 }
+
+/* Shared by trial, independent comparison and acceptance records. */
+.vq-panel,.vq-dimensions {font-size:14px;line-height:1.65;color:#243850;overflow-wrap:anywhere;min-width:0}
+.vq-dimensions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,184px),1fr));gap:10px;margin:8px 0}
+.vq-dimensions>div {border-radius:10px;border:1px solid #dde5f0;background:#fff;padding:12px 14px;min-width:0}
+.vq-dimensions small,.vq-panel small {color:#536780;font-size:12px}
+.vq-heading {display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;justify-content:space-between;margin-bottom:5px}
+.vq-panel {padding:16px 18px;background:white;margin:10px 0;border:1px solid #dce4ef;border-radius:12px}
+.vq-panel h3,.vq-panel p {margin:0 0 7px}
+.vq-panel p {color:#435972;font-size:13px}
+.vq-panel details {border:0;border-top:1px solid #dce4ef;padding:8px 0;background:transparent;box-shadow:none;border-radius:0}
+.vq-panel details summary {cursor:pointer;padding:6px 0;font-weight:600}
+.vq-native[open] {max-height:420px;overflow:auto}
+.vq-item {padding:8px 12px;margin:4px 0;background:#f4f7fb;border-radius:6px}
+.vq-item .pill {margin-right:6px}
+.vq-item p {margin:3px 0}
+.vq-viewer {background:#edf2f8;border-radius:10px;padding:12px;margin:12px 0}
+.vq-viewer select {display:inline-block;max-width:165px;padding:6px 10px}
+.vq-viewer small {margin-left:10px}
+.vq-viewer img {display:block;max-width:100%;max-height:520px;margin:12px auto 0;box-shadow:0 2px 6px #14244317}
+.vq-viewer button {width:100%;cursor:zoom-in;border:0;padding:0;background:none}
+.vq-viewer button[hidden] {display:none}
+.vq-vote {padding:16px;border-top:1px solid #dce4ec}
+.xr-pair.xr-single {grid-template-columns:1fr}
+.xr .vq-panel {margin:10px 18px}
+.vq-actions {display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 18px}
+.vq-actions label {display:flex;gap:8px;align-items:center}

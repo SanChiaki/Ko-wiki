@@ -169,6 +169,11 @@ def render_generated(store, s):
     return _local(store, s["id"], deck.powerpoint(s))
 
 
+def render_trusted(store, pid, raw):
+    """Explicit local CLI trust, or a native deck generated inside the validation service."""
+    return _local(store, pid, raw)
+
+
 def render_trial(store, pid, raw, report):
     require(report.get("artifacts", {}).get("pptx", {}).get("sha256") == digest(raw),
             "试做稿与生成回执不符")
@@ -220,6 +225,10 @@ def enrich(store, pid, comparisons, gold, actual):
 
 
 def image(store, pid, report, i, side):
+    if side == "visual":
+        images = report["delivery"].get("visualQuality", {}).get("images", [])
+        require(0 <= i < len(images), "此页没有登记渲染结果")
+        return store.blob(pid, images[i])
     require(0 <= i < len(report["delivery"]["pages"]), "页码无效")
     row = report["delivery"]["pages"][i]
 

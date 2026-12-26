@@ -1,6 +1,8 @@
 import { trialRun } from './run-details.js';
 import { scorecard } from './capability.js';
 import { reviewOptions, selectedPercent } from './ui.js';
+import { request } from './session.js';
+import { dimensions, visualPanel, mountViewer, modeName, visionConsent } from './visual-quality.js';
 import { additionalFormats, outputData, requestField, formatNames } from './adaptive.js';
 import { caseReview, caseResult, sourceReview, exampleUsage } from './requirements.js';
 import {
@@ -523,18 +525,21 @@ function variantResults(rows) {
 function metrics(r) {
   const a = r.delivery,
     b = r.ontology;
+  const mode = modeName(r.policy, a.deliveryMode);
   const display = (name, v, word, score, tint) =>
     `<article class="metric ${tint}"><div class="headrow"><b>${name}</b>${pill(verdicts[v.state], v.state === 'pass' ? 'green' : 'amber')}</div><strong>${score ?? '—'}<small> / 100</small></strong><p>${v.passed} / ${v.total} ${word}</p></article>`;
-  return `<div class="metrics">${display('交付稿', a, a.referenceFormat ? '项通过 · 同格式对照' : '项通过 · ' + a.pages + ' 页对照', a.score, 'blue') + display('本体', b, '项能力验证通过', b.score, 'teal')}</div>
+  return `<div class="metrics">${display(mode ? '交付稿 · ' + e(mode) : '交付稿', a, a.referenceFormat ? '项通过 · 同格式对照' : '项通过 · ' + a.pages + ' 页对照', a.score, 'blue') + display('本体', b, '项能力验证通过', b.score, 'teal')}</div>
  <div class="factors">${[
    ['验收要素', a.factors.elements],
-   [a.referenceFormat ? '文件对照' : '按页相似度', a.factors.fidelity],
+   ...(a.visualState ? [['视觉质量', a.factors.visual ?? (a.visualState === 'review' ? '待核' : '未测')]] : []),
+   [a.referenceFormat ? '文件对照' : a.deliveryMode === 'autonomous' ? '原稿还原度（仅参考）' : '原稿还原度', a.factors.fidelity],
    ['数据依据', a.factors.evidence],
  ]
    .map(([k, n]) => `<span>${k} <b>${n ?? '未测'}</b></span>`)
    .join('')}</div>
+ ${a.needsVisual ? notice(a.visualState === 'unmeasured' ? '请为验收稿登记成品页图或启用本机渲染后重新验收。' : '请打开报告，核对成品页图并判读视觉质量。', 'amber') : ''}
  <details><summary>分数和放行条件</summary>
- ${r.policy ? [r.policy.delivery,r.policy.ontology,r.policy.gates].map(text=>'<p>'+e(text)+'</p>').join('') : '<p>请查阅本次验收报告中的分项权重与通过线。</p>'}
+ ${r.policy ? [r.policy.delivery,r.policy.visual,r.policy.ontology,r.policy.gates].filter(Boolean).map(text=>'<p>'+e(text)+'</p>').join('') : '<p>请查阅本次验收报告中的分项权重与通过线。</p>'}
  ${b.coverage.map((c) => line('score', c.name, c.passed + ' / ' + c.count + ' 项通过', pill(c.score == null ? '未测' : String(c.score), c.score != null && c.score >= r.threshold ? 'green' : 'amber'))).join('')}</details>`;
 }
 const reportButtons = () =>
@@ -547,6 +552,18 @@ function validationConsent() {
   return space().mode === 'grow'
     ? check('consent', '允许交给模型处理本次独立项目输入和规则回放的输入。参考稿、评分规则和期望结果将隔离。')
     : '';
+}
+function validationInputs(s, r) {
+  if (!s.pptEvaluation) return '';
+  const p = s.scoringPolicy, task = r?.policy?.visualTask;
+  return select('deliveryMode', 'PPT 交付约定', p.deliveryModes, r?.delivery.deliveryMode || p.mode) +
+    notice('自主出稿要查看成品页图并判读视觉质量。指定模板还原按原稿检查缺页、布局和样式。') +
+    select('visualProfile', '视觉使用场景', p.visualProfiles, task?.profile) +
+    input('visualGoal', '用途补充（可选）', task?.goal, '说明读者和阅读方式', 'maxlength="240"') +
+    (s.visualRenderer ? check('render', '本机渲染本次生成的验收稿，复用已登记的成品页图。', false)
+      : notice('未启用本机渲染，可离线登记验收稿页图后重新验收。')) +
+    (s.vision?.enabled ? check('visualQuality', visionConsent(s.vision), false)
+      : notice(s.vision?.reason || '未启用视觉模型，可人工核对成品页图。'));
 }
 function proofPanel(sources, signable, editable) {
   if (!sources.length) return '';
@@ -648,6 +665,7 @@ export function acceptance() {
      ? form(
          'validate',
          input('scope', scope, documents('blind')[0]?.case || r?.scope || '', '范围须与独立输入相同') +
+           validationInputs(s, r) +
            check('independent', '已核实资料来源。该项目未参与学习、试做和规则修订，参考稿独立于生成件。') +
            (space().runtime ? check('allowImages', '允许首次生成时按需识别独立输入中的图片和扫描页。复评沿用冻结稿。', false) : '') +
            validationConsent(),
@@ -719,6 +737,11 @@ async function report() {
   B.reportSources = sources;
   B.reportId = r.id;
   B.documentComparison = d.documentComparison;
+  B.visualHash = canReview && d.deliveryMode === 'autonomous' && d.visualQuality?.images.length
+    ? d.visualQuality.hash : null;
+  const visualVote = B.visualHash ? '<h3>人工判读视觉质量</h3>' +
+    select('visualVote', '满足程度（留空沿用当前记录）', reviewOptions(r.policy), '', '') +
+    area('visualReason', '判读依据', '', '请说明页码、可读性和对使用场景的影响。', 2, 'maxlength="600"') : '';
   const pending = d.elements.rows.filter((v) => v.op === 'judge');
   const failures = [...d.blockers, ...o.missing, ...o.critical, ...(d.below || []), ...(o.below || [])];
   const rows = (arr) =>
@@ -734,10 +757,10 @@ async function report() {
       )
       .join('');
   const votes =
-    canReview && (pending.length || sources.length || d.documentComparison)
+    canReview && (pending.length || sources.length || d.documentComparison || visualVote)
       ? form(
           'votes',
-          pending
+          visualVote + pending
             .map(
               (x) =>
                 `<h3>${e(x.label)}</h3><p>${e(x.expected)}</p><div class="quote">${e(x.actual)}</div>` +
@@ -755,9 +778,11 @@ async function report() {
   modal(
     canReview ? '独立验收报告' : '验收报告 · 只读',
     (current ? '' : notice('这份报告仅供追溯，不再用于本版放行。', 'amber')) +
-      scorecard(o.capability, r, !current) + metrics(space().validation) +
+      scorecard(o.capability, r, !current) + metrics(space().validation) + dimensions(d) +
       outputReview(r.outputReview) +
       failures.map((t) => notice(t, 'amber')).join('') +
+      (d.referenceNotes || []).map(t => notice(t)).join('') +
+      visualPanel(d.visualQuality, {graded:d.deliveryMode === 'autonomous'}) +
       votes +
       (d.documentComparison
         ? ''
@@ -767,6 +792,9 @@ async function report() {
   <div class="actions footer">${btn('file', '下载详细报告', 'download', '', 'report') + (canReview ? btn('feedback', '回流问题', 'chat') : '')}</div>`,
     'wide-dialog'
   );
+  mountViewer($('#modal'), index => request('/api/studio/build-file?' + new URLSearchParams({
+    id:space().id, rev:space().rev, section:'validation', what:'visualPage', reportId:r.id, index,
+  }), undefined, true));
 }
 function reviewEvidence() {
   const s = space(),
@@ -929,11 +957,13 @@ forms({
     caseResult(await send({ op: 'caseEvidence', id: space().id, key, entity }), f),
   validate: (v) => {
     progress('正在生成独立稿，核对成品并执行本体用例…');
-    return update('validate', v);
+    return update('validate', {...v, allowDsh: v.visualQuality && space().vision?.remote});
   },
   votes: (d) => {
     const r = space().validation;
     if (r.id !== B.reportId) throw Error('请重新打开最新报告');
+    if (d.visualVote && !d.visualReason?.trim()) throw Error('请填写视觉质量判读依据');
+    if (!d.visualVote && d.visualReason?.trim()) throw Error('请选择视觉质量判读结果');
     const support = {};
     B.reportSources.forEach(([pg, v], n) => {
       if (!d['verified' + n]) return;
@@ -944,6 +974,9 @@ forms({
     progress('正在按同一份独立稿重算…');
     return update('validate', {
       support,
+      ...(d.visualVote ? {visualReview: {
+        hash:B.visualHash, percent:selectedPercent(d.visualVote), reason:d.visualReason,
+      }} : {}),
       ...(B.documentComparison
         ? {
             documentReview: {

@@ -37,6 +37,12 @@ try:
             test.sealed_case(('独立参考.xlsx',binary(book)))
         else:
             test.sealed_case()
+            if not os.environ.get('KO_TEST_ARCHIVED'):
+                from kowiki.tests.test_visual_quality import attach
+                state=test.load()
+                raw=test.store.blob(state["id"],state["validation"]["deck"])
+                from kowiki.agent.artifacts import fidelity
+                attach(test.store,state["id"],raw,[(n,80,120) for n in range(len(fidelity.extract(raw)))])
         if os.environ.get('KO_TEST_ARCHIVED'):
             test.audit("feedback", cause="delivery", why="请核对上次验收的扣分原因")
         test.runner.unseen=False
@@ -158,6 +164,19 @@ async function main() {
   assert.equal(await editor.locator('[name="given-business.loan.qty"]').count(), 1);
   await snap('02-exercise');
   await page.keyboard.press('Escape');
+  if (!process.env.KO_TEST_DOCUMENT) {
+    const evaluation = f('validate');
+    await evaluation.locator('[name=deliveryMode]').selectOption('autonomous');
+    await evaluation.locator('[name=visualProfile]').selectOption('technical');
+    await evaluation.locator('[name=visualGoal]').fill('核对租约表格');
+    await evaluation.locator('[name=independent]').check();
+    await evaluation.locator('[name=consent]').check();
+    await send('validate');
+    await page.getByText('请打开报告，核对成品页图并判读视觉质量。').first().waitFor();
+    assert.equal(await page.locator('[data-act=attest]').count(),0);
+  } else {
+    assert.equal(await f('validate').locator('[name=deliveryMode]').count(),0);
+  }
   // Withhold page-level permission once without changing the raw eligibility of
   // any evidence item. A client reimplementing the policy would offer checkboxes.
   const withheld = /\/api\/studio\/builder\?op=reportReview(?:&|$)/;
@@ -209,6 +228,18 @@ async function main() {
       await votes.locator('[name=docNote_' + k + ']').fill('已核对 R9 待还四件及日期缺口。');
     }
     await snap('03-comparison');
+  } else {
+    const panel = page.locator('dialog[open] .vq-panel');
+    assert.match(await panel.innerText(),/技术详读[\s\S]*核对租约表格/);
+    await panel.locator('.vq-viewer img[src]').waitFor();
+    await panel.locator('[data-vq-page]').selectOption('1');
+    await panel.getByAltText('第 2 页成品图').waitFor();
+    await panel.locator('.vq-viewer').scrollIntoViewIfNeeded();
+    await snap('03-visual-viewer');
+    const decision = votes.locator('[name=visualVote]');
+    assert.equal(await decision.inputValue(),'');
+    await decision.selectOption('100');
+    await votes.locator('[name=visualReason]').fill('已逐页核对合成演练的成品图');
   }
   await votes.locator('[name=consent]').check();
   await send('votes');

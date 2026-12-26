@@ -48,7 +48,9 @@ python3 -m kowiki quality run --agent ./试做包/agent.json --pin "$PIN" --tria
   --dir ./本期结果 --gold ./验收/参考稿.pptx --out ./对照报告.json
 ```
 
-可将 `--gold` 改成 `--rubric ./验收/要素表.xlsx` 或两者都提供。不得拿本次成品作参考稿。检查 `technical`、`incomplete`、`delivery.state` 和具体缺口。默认按内容匹配参考页，缺页会阻断通过。若事先明确每页一一对应，可另存一份 `--alignment index` 诊断报告并保留原报告。编号对齐不证明内容相同。技术上有引用的内容仍可能因上游待核而未通过证据检查。没有独立对照时只报告已完成的技术检查。未提供页面图像时不能声称评过视觉效果。单项决策、行为用例以及多模态页面评测见[独立评测](portable-agent.md#不启动-studio-也能评测)。
+先确认是否要求复刻。默认按自主出稿检查，`--gold` 只补充原稿对照。若任务要求指定模板还原，加 `--delivery-mode template`，原稿缺页会阻断。可另存一份 `--alignment index` 诊断报告并保留原报告，手动更换对齐方式不能放行。
+
+用 `--rubric ./验收/要素表.xlsx` 核对每个对象、数值和单位，可与原稿一起提供。不得拿本次成品作参考稿。检查 `technical`、`incomplete`、`delivery.state` 和五项结论，特别核对有引用但上游待核的证据。单独检查视觉质量可用 `python3 -m kowiki quality visual --pptx ./成品.pptx --actual-images ./页图 --out ./视觉.json`。没有实际页图时只报告原生检查，缺少独立验收材料时不能宣称业务通过。单项决策、行为用例及视觉模型授权见[独立评测](portable-agent.md#不启动-studio-也能评测)。
 
 ## 其他已有项目
 

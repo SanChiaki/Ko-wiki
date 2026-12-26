@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..agent import instances
 from ..agent.provenance import bound_inputs, tag
 from ..ontology import require
-from ..quality import element_review, page_review, vision_model, visual
+from ..quality import element_review, page_review, policy, vision_model, visual, visual_quality
 from ..workspace import model, population, providers
 from . import (
     definitions,
@@ -69,7 +69,7 @@ def page_file(store, s, params, actor, lab):
     return f"{side}-{n}.png", store.blob(s["id"], info["pages"][n-1])
 
 
-def pages(store, s, params, actor, lab, *, run=False, render=False, render_local=False):
+def pages(store, s, params, actor, lab, *, run=False, render=False, quality=False, render_local=False):
     record, trial = _edition(store, s, params, actor, lab)
     require(trial, "请先选择试做稿")
     doc, options = _original(record, trial, params)
@@ -77,11 +77,12 @@ def pages(store, s, params, actor, lab, *, run=False, render=False, render_local
     original = store.blob(pid, doc["sha"]) if doc else None
     candidate = store.blob(pid, trial["deck"])
     vision = vision_model.status(providers.builder_allowed(record["team"]))
-    if run:
+    if run or quality:
         vision_model.authorize(vision, params.get("allowDsh"))
+    if run:
         require(doc or not options, "请先选定同项目参考稿")
         require(not doc or visual.read(store, pid, doc["sha"]), "请先离线登记参考稿的逐页图片")
-    if (run or render) and not visual.read(store, pid, trial["deck"]):
+    if (run or render or quality) and not visual.read(store, pid, trial["deck"]):
         require(render_local and trial.get("agentRun"), "请先登记生成稿的逐页图片或启用 --render-local")
         # Render only a verified original Agent output, never an uploaded reference.
         runs.trial_receipt(store, record, trial)
@@ -90,6 +91,11 @@ def pages(store, s, params, actor, lab, *, run=False, render=False, render_local
     if params.get("referencePage") or params.get("actualPage"):
         inspect = (int(params.get("referencePage", 0)), int(params.get("actualPage", 0)))
     result = page_review.compare(store, pid, original, candidate, run=run, inspect=inspect)
+    result["visualQuality"] = visual_quality.inspect(
+        store, pid, candidate, data=runs.get_json(store, s, trial["rendered"]),
+        profile=params.get("visualProfile", "general"), run=quality,
+    )
+    result["visualProfiles"] = policy.describe()["visualProfiles"]
     for row in result["pages"]:
         for side in ("actual", "gold"):
             if row[side]:
@@ -105,6 +111,7 @@ def pages(store, s, params, actor, lab, *, run=False, render=False, render_local
             missing = "未找到渲染器。请检查桌面版 PowerPoint、WPS 演示或 LibreOffice 与 pdftoppm，或离线导入图片。"
     return {**result, "options": options, "original": doc and doc["id"],
             "vision": vision, "canRender": not ready and not missing, "renderReason": missing,
+            "canCheckQuality": vision["enabled"] and not missing,
             "trial": trial["id"], "referenceReady": bool(doc and result["rendering"]["gold"]),
             "enabled": vision["enabled"] and not missing and (not options or bool(result["rendering"]["gold"])),
             "regression": bool(doc)}

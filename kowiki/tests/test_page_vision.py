@@ -96,6 +96,45 @@ class TrialPages(unittest.TestCase):
         self.assertNotIn(self.scope["id"], self.model.call_args.args[0])
         self.assertEqual(len(self.model.call_args.kwargs["images"]), 1)
 
+    def test_visual_quality_reads_only_actual_and_reuses_headless_advice(self):
+        from kowiki.builder import runs
+        from kowiki.quality import visual_quality
+        from kowiki.tests.test_visual_quality import flash as quality_flash
+
+        self.assertTrue(self.get()["canCheckQuality"])
+        self.assertEqual(self.get()["visualQuality"]["state"], "unmeasured")
+        with self.assertRaisesRegex(ValueError, "发送"):
+            self.post("trialQuality")
+        with self.assertRaisesRegex(ValueError, "render-local"):
+            self.post("trialQuality", allowDsh=True, render=False)
+        with self.assertRaises(Forbidden):
+            self.post("trialQuality", allowDsh=True, actor=Actor("读者", "user", (fixture.history.TEAM,)))
+        with self.assertRaisesRegex(ValueError, "重新选择"):
+            self.post("trialQuality", rev=-1, allowDsh=True)
+        self.renderer.assert_not_called()
+        self.model.assert_not_called()
+        # The old single-page prose reply is not acceptable as a structured quality result.
+        with self.assertRaisesRegex(ValueError, "判读答复"):
+            self.post("trialQuality", allowDsh=True)
+        self.assertFalse(self.get()["visualQuality"]["modelReview"]["complete"])
+        self.model.side_effect = quality_flash
+        q = self.post("trialQuality", allowDsh=True)["visualQuality"]
+        self.assertTrue(q["modelReview"]["complete"])
+        self.assertEqual(q["state"], "review")
+        self.assertEqual(q["modelReview"]["pages"][0]["receipts"][0]["image_sha256"], q["images"])
+        state = self.x.load()
+        trial = state["attempts"][-1]
+        data = runs.get_json(self.x.store, state, trial["rendered"])
+        direct = visual_quality.inspect(self.x.store, state["id"], self.raw, data=data, run=True)
+        self.assertEqual(q, direct)
+        self.assertEqual(self.get()["visualQuality"], direct)
+        self.assertEqual(self.get()["modelPages"], 0)
+        self.assertEqual(self.x.load()["rev"], self.scope["rev"])
+        self.assertEqual(self.model.call_count, 2)
+        self.renderer.assert_called_once()
+        self.assertNotIn(self.scope["id"], self.model.call_args.args[0])
+        self.assertEqual(len(self.model.call_args.kwargs["images"]), 1)
+
     def test_disabled_render_denied_grant_old_client_and_stale_selection(self):
         self.assertIn("--render-local", self.get(render=False)["renderReason"])
         with self.assertRaisesRegex(ValueError, "render-local"):

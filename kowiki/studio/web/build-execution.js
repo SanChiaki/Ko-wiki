@@ -5,6 +5,7 @@ import { toGraph } from './build-graph.js';
 import { source } from './build-study.js';
 import { mountDecisions, findings, semantic, chip } from './execution.js';
 import { mountPopulation } from './population.js';
+import { enlarge, visualPanel, visionConsent } from './visual-quality.js';
 
 const button=(k,label,i,pressed)=>`<button type="button" data-xr-tab="${k}" aria-pressed="${!!pressed}">${ic(i,16)}${e(label)}</button>`;
 const openLink=(label, k, arg) => `<button type="button" class="xr-link" data-${k}="${e(arg)}">${e(label)}</button>`;
@@ -12,29 +13,19 @@ const artifact = (p,side,label) => `<figure><figcaption>${label}　${p?'P'+e(p.n
   ${p?.image ? `<button type="button" class="xr-pic" aria-label="放大${label}" data-large="${side}"><img alt="${label}实图" data-frame="${side}"></button>` :
      `<div class="xr-blank">${p?'没有登记渲染图':'没有对应页'}</div>`}<p>${e(p?.title)}</p></figure>`;
 
-function enlarge(img) {
-  const d=document.createElement('dialog');
-  d.className='xr-dialog';
-  const close=document.createElement('button');
-  close.type='button'; close.textContent='关闭';
-  close.onclick=()=>d.close();
-  d.append(close,img.cloneNode());
-  d.onclose=()=>d.remove();
-  document.body.append(d);
-  d.showModal();
-}
-
 async function pages(root, s, report, navigate, page, side='actual') {
   const scope = {id:s.id, key:report.trial, rev:s.rev};
   let original='', data=null, pos=0, sequence=0, compare={};
+  let visualProfile='general';
   async function load(op='', allowDsh=false) {
     const id=++sequence;
-    const pending=op==='trialRender'?'正在生成试做稿逐页图片…':op==='trialVision'?
+    const pending=op==='trialRender'?'正在生成试做稿逐页图片…':op==='trialQuality'?
+      `${data.vision.label} 正在检查试做稿的视觉质量，完成的页面会自动保存。`:op==='trialVision'?
       `${data.vision.label} 正在逐页判读，完成的结果会自动保存。`:'正在读取交付件和页面对应关系…';
     root.innerHTML=`<p role="status" class="xr-empty">${e(pending)}</p>`;
     try {
-      const response=op?await send({...scope,op,original,confirm:true,allowDsh,...compare})
-        :await fetchData('trialPages',{...scope,original,...compare});
+      const response=op?await send({...scope,op,original,confirm:true,allowDsh,visualProfile,...compare})
+        :await fetchData('trialPages',{...scope,original,visualProfile,...compare});
       if(!root.isConnected || sequence!==id)return;
       data=response;
       original=response.original||'';
@@ -59,8 +50,11 @@ async function pages(root, s, report, navigate, page, side='actual') {
     const remaining=compare.actualPage ? !selected.multimodal :
       data.pages.some(v=>v.actual&&!v.multimodal || v.alternative&&!v.alternative.multimodal);
     const canStart=data.enabled && remaining;
+    const q=data.visualQuality;
+    const canCheck=data.canCheckQuality && !q.modelReview.complete;
     const remote=data.vision.remote;
-    const action=compare.actualPage?'比对这两页':data.canRender?'生成图片并判读':'运行视觉评测';
+    const action=compare.actualPage?'比对这两页':data.canRender?
+      (original?'生成图片并判读两稿':'生成图片并判读单页内容'):original?'双图比对':'提取单页观察';
     root.innerHTML=`<div class="xr-line xr-controls">
       ${data.options.length>1?`<select data-original aria-label="同一项目原件">${opts([['','选择同项目原件'],...data.options.map(x=>[x.id,x.name])],original)}</select>`:''}
       ${original?openLink('下载原件','download','source'):''}${openLink('下载试做稿','download','deck')}
@@ -69,28 +63,34 @@ async function pages(root, s, report, navigate, page, side='actual') {
       ${data.canRender?'<button type="button" class="btn slim" data-render-pages>仅生成页面图</button>':''}
       ${canStart?`<button type="button" class="btn primary slim" data-vision ${remote?'disabled':''}>${e(data.vision.label)} · ${action}</button>`:''}
       ${canStart&&remote?`<label class="xr-consent"><input type="checkbox" data-send-pages>允许将${original?'原件和试做稿':'试做稿'}的评测页图发送给 dsh Flash</label>`:''}</div>
-      <div class="xr-summary">${!original?'无参考稿':`<b>成功配对 ${data.matched} 页</b>　原件未匹配 ${counts.missing||0} 页　试做未匹配 ${counts.extra||0} 页
+      <div class="vq-actions">
+        <label>视觉使用场景<select data-profile>${opts(data.visualProfiles,visualProfile)}</select></label>
+        ${canCheck?`<button type="button" class="btn primary slim" data-quality ${remote?'disabled':''}>检查试做稿视觉质量</button>`:''}
+        ${canCheck && remote?`<label class="xr-consent"><input type="checkbox" data-send-quality>${e(visionConsent(data.vision))}</label>`:''}
+      </div>
+      <div class="xr-summary">${!original?'无参考稿，可单独检查试做稿的视觉质量。':`<b>成功配对 ${data.matched} 页</b>　原件未匹配 ${counts.missing||0} 页　试做未匹配 ${counts.extra||0} 页
         ${data.matched?`　配对页平均相似度 ${e(data.matchedScore)}%　发现差异 ${counts.different||0} 页`:''}`}
-      　<span>相似度不代表决策正确。</span></div>
+      　${original?'<span>相似度不代表决策正确。</span>':''}</div>
       ${data.renderReason?`<p class="xr-warn">${e(data.renderReason)}</p>`:''}
       ${remaining&&data.vision.reason?`<p class="xr-warn">${e(data.vision.reason)} 未判读的页面保留未测。</p>`:''}
       ${original&&!data.referenceReady?'<p class="xr-warn">原件尚未登记实际渲染图，请离线导入对应页图，目前仅核对原生内容。</p>':''}
-      <div class="xr-page-layout"><div class="xr-strip"><div class="xr-strip-head">原件　 →　 试做</div>
+      <div class="xr-page-layout"><div class="xr-strip"><div class="xr-strip-head">${original?'原件　 →　 试做':'试做稿'}</div>
       ${data.pages.map((p,i)=>`<button type="button" class="xr-pick" data-pick="${i}" aria-pressed="${pos===i}">
-        <span class="xr-line"><b>${p.gold?'P'+p.gold.number:'—'}　→　${p.actual?'P'+p.actual.number:'—'}</b>${semantic(p)}</span>
+        <span class="xr-line"><b>${original?(p.gold?'P'+p.gold.number:'—')+'　→　':''}${p.actual?'P'+p.actual.number:'—'}</b>${original?semantic(p):''}</span>
         <small>${e((p.gold||p.actual).title)}</small></button>`).join('')}</div>
       <section class="xr-pair-detail">
         ${rowData.gold && allActual.length?`<div class="xr-line xr-manual"><b>${rowData.alternative ? (selected.manual?'手选比对':'参考比对') : '自动配对'}</b>
           <select aria-label="对照试做页" data-other>${opts([['','自动选择'],...allActual.map(p=>[String(p.number),'P'+p.number+' · '+p.title])],String(selected.actual?.number||''))}</select>
           ${selected.manual?openLink('恢复自动选择','clear-other','reset'):''}</div>`:''}
         ${rowData.alternative?`<p class="xr-note">${selected.manual?'仅查看所选页面':'根据标题和正文选取相关试做页'}，不改变配对结果和得分。${rowData.actual?'原配对为 P'+rowData.actual.number+'。':'原件本页仍未匹配。'}</p>`:''}
-        <div class="xr-pair">${artifact(selected.gold,'gold','原件')}${artifact(selected.actual,'actual','试做稿')}</div>
+        <div class="xr-pair ${original?'':'xr-single'}">${original?artifact(selected.gold,'gold','原件'):''}${artifact(selected.actual,'actual','试做稿')}</div>
         ${!rowData.alternative&&selected.gold&&selected.actual?`<div class="xr-summary">相似度 ${e(selected.score)}%　原生结构 ${e(selected.structural??selected.score)}%　实际画面 ${selected.visual?e(selected.visual.score)+'%':'未测'}</div>`:''}
-        ${findings(selected)}
+        ${original || selected.multimodal ? findings(selected) : ''}
         <div class="xr-related"><h4>本页直接引用的决策</h4>
           ${rows.map(d=>openLink(d.label,'show-key',d.key)).join('')||'<small>没有可核对的直接引用</small>'}</div>
-        <details><summary>配对和相似度说明</summary><p>${e(rowData.why.join('。')||'本次比较维度内没有发现差异。')}</p></details>
-      </section></div>`;
+        ${original?`<details><summary>配对和相似度说明</summary><p>${e(rowData.why.join('。')||'本次比较维度内没有发现差异。')}</p></details>`:''}
+      </section></div>
+      ${visualPanel(q, {viewer:false})}`;
     const strip=root.querySelector('.xr-strip');
     strip.scrollTop=oldScroll||0;
     const row=strip.querySelector('[aria-pressed=true]');
@@ -98,6 +98,9 @@ async function pages(root, s, report, navigate, page, side='actual') {
       strip.scrollTop=Math.max(0,row.offsetTop-strip.clientHeight/3);
     const consent=root.querySelector('[data-send-pages]');
     if(consent)consent.onchange=()=>{root.querySelector('[data-vision]').disabled=!consent.checked;};
+    const qualityConsent=root.querySelector('[data-send-quality]');
+    if(qualityConsent)qualityConsent.onchange=()=>{root.querySelector('[data-quality]').disabled=!qualityConsent.checked;};
+    root.querySelector('[data-profile]').onchange=ev=>{visualProfile=ev.target.value;load();};
     const select=root.querySelector('[data-original]');
     if(select)select.onchange=()=>{original=select.value;compare={};load();};
     const pair=root.querySelector('[data-other]');
@@ -135,6 +138,7 @@ async function pages(root, s, report, navigate, page, side='actual') {
       if(v.download)run(()=>file(v.download,v.download==='source'?original:report.trial));
       if(v.renderPages!=null)load('trialRender');
       if(v.vision!=null)load('trialVision',!!consent?.checked);
+      if(v.quality!=null)load('trialQuality',!!qualityConsent?.checked);
     };
   }
   await load();

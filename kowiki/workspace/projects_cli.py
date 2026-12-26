@@ -5,10 +5,21 @@ import sys
 from pathlib import Path
 
 from ..ontology import require
-from ..quality import assessment, visual
+from ..quality import assessment, policy, vision_model, visual
 from ..registry import identifier, write_once
-from . import applications, bindings, deck, files, model, projects, service
+from . import applications, bindings, deck, files, model, projects, providers, service
 from .store import Actor
+
+
+def evaluation_options(parser, *, standalone=False):
+    if not standalone:
+        parser.add_argument("--delivery-mode", choices=policy.DELIVERY_MODES,
+                            help="自主出稿 autonomous（默认）或指定模板还原 template。与页面对齐方式分开选择")
+    parser.add_argument("--visual-profile", choices=policy.PROFILES, default="general",
+                        help="通用演示 general、投屏汇报 briefing、技术详读 technical")
+    parser.add_argument("--visual-goal", default="", help="仅写读者与展示用途，启用视觉模型时随成品页图发送")
+    parser.add_argument("--visual-quality", action="store_true", help="用视觉模型判读成品各页和整稿，无需参考 PPT")
+    parser.add_argument("--allow-dsh", action="store_true", help="允许将所选评测的图片及视觉用途发送给 dsh Flash")
 
 
 def startup_study(args):
@@ -104,7 +115,11 @@ def command(store, args):
                 assessment.install(store, s, d)
                 if role == "submission":
                     submission = d["ref"]
-        report = assessment.score(store, s, submission=submission, alignment=args.alignment)
+        if args.visual_quality:
+            vision_model.authorize(vision_model.status(providers.available(s)), args.allow_dsh)
+        report = assessment.score(store, s, submission=submission, alignment=args.alignment,
+                                  delivery_mode=args.delivery_mode, visual_profile=args.visual_profile,
+                                  visual_goal=args.visual_goal, run_visual=args.visual_quality)
         write_once(args.out, json.dumps(report, ensure_ascii=False, indent=2))
         return {
             "ok": True,

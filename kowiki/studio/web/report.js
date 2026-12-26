@@ -3,6 +3,7 @@ import { findings, semantic, mountDecisions } from './execution.js';
 import { scorecard } from './capability.js';
 import { subject, isDecision } from './definitions.js';
 import { layoutChecks } from './delivery-view.js';
+import { dimensions, visualPanel, mountViewer, modeName, visionConsent } from './visual-quality.js';
 import {
   U,
   $,
@@ -36,7 +37,7 @@ import {
   download,
 } from './ui.js';
 const r = () => U.report;
-const types = { elements: '专家要素', fidelity: '逐页还原', evidence: '原始依据' };
+const types = { elements: '专家要素', fidelity: '原稿还原度', visual: '视觉质量', evidence: '原始依据' };
 const kinds = {
   field: '属性',
   link: words.link,
@@ -84,13 +85,13 @@ const bar = (s, cls = '') =>
   `<div class="meter ${cls}"><div style="width:${Math.max(0, Math.min(100, s || 0))}%"></div></div>`;
 const percent = (s) => (s == null ? '未测' : fmt(s) + '%');
 const chooseReport = (x) =>
-  `r${x.rev}　${x.alignment === 'index' ? '按页码' : x.alignment === 'content' ? '按内容' : x.alignment === 'definition' ? '按交付定义' : '评测'}　${date(x.time)}　${cut(x.target, 22)}`;
+  `r${x.rev}　${modeName(U.s.scoringPolicy, x.deliveryMode)} ${x.alignment === 'index' ? '按页码' : x.alignment === 'content' ? '按内容' : x.alignment === 'definition' ? '按交付定义' : '评测'}　${date(x.time)}　${cut(x.target, 22)}`;
 const access = review;
 function setup() {
   const s = U.s;
   const blocks = [
     ['rubric', '专家要素表', '用独立的预期核对文字、数量、单位、连线和跨页一致性。'],
-    ['gold', '参照 PPT', '按内容或固定页序对齐，展示缺页和每一页的差异。'],
+    ['gold', '参照 PPT', '自主出稿可选。指定模板还原时，核对缺页、布局与样式。'],
     ['probes', '本体能力用例', '声明应能查到的业务定义、输出依赖和改变结论的反例。'],
   ];
   return `<section class="setup card"><div class="setup-intro"><span class="kicker">交付与能力分别验收</span><h2>建立独立对照，再决定什么可以交付</h2><p>缺少评测材料时，仅报告已测范围和缺口。原件、专家答案与测试用例只对开发者可见。</p></div>
@@ -139,11 +140,13 @@ function context() {
   const a = r(),
     d = a.delivery;
   const msg = [
+    modeName(a.policy, d.deliveryMode),
     a.demo ? '合成示例' : '',
     d.alignment === 'definition' ? '按所选交付定义逐页核对，无原稿还原分' : '',
     d.regression ? '初始稿版式回归，不能替代独立客户验收' : '',
     d.referenceCaution || (d.trainingOverlap ? '参照与学习或输入资料重复，只计回归观察，需另备独立对照' : ''),
     !d.trusted ? '外部文稿没有可信血缘' : '',
+    ...(d.referenceNotes || []).slice(0, 2),
     !current() ? '本次为 r' + a.rev + ' 的快照，当前项目已更新至 r' + U.s.rev : '',
   ].filter(Boolean);
   return `<div class="run-meta"><span class="minirow">${ic('lock', 14)} ${esc(cut(a.target, 52))} · r${a.rev} · 通过线 ${a.threshold} 分</span><div class="actions">${btn('reportBasis', '基准与版本', '', 'link slim')}</div></div>
@@ -154,22 +157,24 @@ function summary(kind) {
     delivery = kind === 'delivery',
     percentUsed = delivery ? a.coverage : a.measured;
   const jobs = delivery
-    ? Object.entries(a.factors).map(([k, v]) => ({
+    ? Object.keys(a.weights).map((k) => ({
         k,
-        score: v,
+        score: a.factors[k],
         name: k === 'fidelity' && a.alignment === 'definition' ? '编排与样式' : types[k],
         weight: a.weights[k],
         hint:
           k === 'fidelity'
             ? a.pages.length + (a.alignment === 'definition' ? ' 页核对' : ' 组页面')
+            : k === 'visual' ? a.visualQuality.task.label + ' · ' + a.visualQuality.total + ' 页'
             : a[k].passed + ' / ' + a[k].total + ' 通过',
+        pending: k === 'visual' ? a.visualQuality.state === 'review' : k === 'elements' && !!a.elements.awaiting,
       }))
     : a.coverage.map((g, i) => ({ ...g, k: i, hint: g.passed + ' / ' + g.count + ' 通过' }));
   const other = r()[delivery ? 'ontology' : 'delivery'];
   let blocks = delivery ? a.blockers : a.critical;
   const waiting = delivery && a.elements.awaiting;
   let missing = delivery
-    ? Object.keys(a.factors)
+    ? Object.keys(a.weights)
         .filter((k) => a.factors[k] == null)
         .map((k) =>
           k === 'elements' && waiting
@@ -178,7 +183,7 @@ function summary(kind) {
               ' 条待判读，分项范围 ' +
               a.elements.range.map((x) => num(x)).join(' 至 ') +
               ' 分'
-            : types[k] + '未测'
+            : types[k] + (k === 'visual' && a.visualQuality.state === 'review' ? '待判读' : '未测')
         )
     : a.missing;
   const low = (a.below || []).map((k) => types[k] || k);
@@ -191,7 +196,7 @@ function summary(kind) {
  <div class="score-value">${num(a.score)}${a.score != null ? '<small> / 100</small>' : ''}</div>
  <small>权重覆盖 ${percentUsed}% · ${blocks.length} 项阻断</small>
  </div>
- <div class="factors ${delivery ? '' : 'four'}">${jobs.map((m) => `<button class="factor" data-act="reportFactor" data-arg="${m.k}"><div class="pushrow"><b>${m.name}</b><small>${m.weight}%</small></div><strong>${num(m.score)}</strong>${bar(m.score, delivery ? '' : 'violet')}<small>${m.score == null ? '此项未测' : m.hint}</small></button>`).join('')}</div>
+ <div class="factors ${delivery ? '' : 'four'}">${jobs.map((m) => `<button class="factor" data-act="reportFactor" data-arg="${m.k}"><div class="pushrow"><b>${m.name}</b><small>${m.weight}%</small></div><strong>${m.pending ? '待核' : num(m.score)}</strong>${bar(m.score, delivery ? '' : 'violet')}<small>${m.pending ? '待人工判读' : m.score == null ? '此项未测' : m.hint}</small></button>`).join('')}</div>
  </div><button class="card other-score" data-act="rTab" data-arg="${delivery ? 'ontology' : 'delivery'}"><div class="pushrow"><b>${delivery ? '本体能力' : '交付物'}</b>${ic('next', 17)}</div><strong>${num(other.score)}</strong><span>${badge(other.state)}</span></button>
  </div>
  ${blocks.length ? tip('阻断验收　' + blocks.slice(0, 5).join('、') + (blocks.length > 5 ? ' 等 ' + blocks.length + ' 项' : ''), 'warn') : ''}
@@ -332,26 +337,28 @@ function rowInfo(arg) {
 }
 function pageComparison() {
   const d = r().delivery;
+  const diagnostic = d.deliveryMode === 'autonomous';
   if (d.alignment === 'definition') return layoutChecks(d.composition, current());
   if (!d.pages.length) return empty('未登记参考原稿', '导入一份独立的 PPTX 后，可逐页核对差异。', 'ppt');
   const missed = d.pages.filter((x) => !x.actual).length,
     extra = d.pages.filter((x) => !x.gold).length;
   const rows = d.pages.map((p, i) => ({ ...p, i })).filter((v) => !U.pageFailures || v.score < 100 || ['different','review'].includes(v.semantic));
   if (U.pageOrder) rows.sort((a, b) => a.score - b.score);
-  return `<div class="page-check-header"><div><h3>${combine() ? '原稿与实际渲染对照' : '文稿结构对照'}</h3><p>${combine() ? esc(r().policy?.rendering || '请查看当次评分规则。') + '点击查看差异图。' : '当前仅核对原生文字、布局与图形。示意缩略图没有还原实际字体和图片。'}</p></div><div class="actions">${pill('缺页 ' + missed, missed ? 'red' : '')}${pill('额外页 ' + extra, extra ? 'amber' : '')}</div></div>
+  return `<div class="page-check-header"><div><h3>${combine() ? '原稿与实际渲染对照' : '文稿结构对照'}</h3><p>${diagnostic ? '自主出稿只把差异用于排查。' : ''}${combine() ? esc(r().policy?.rendering || '请查看当次评分规则。') + '点击查看差异图。' : '当前仅核对原生文字、布局与图形。示意缩略图没有还原实际字体和图片。'}</p></div><div class="actions">${pill((diagnostic ? '原稿未配对 ' : '缺页 ') + missed, missed && !diagnostic ? 'red' : '')}${pill((diagnostic ? '成品未配对 ' : '额外页 ') + extra, extra && !diagnostic ? 'amber' : '')}</div></div>
  <div class="pushrow rule-tools"><span>${d.alignment === 'content' ? '按内容一对一匹配' : '按页序比较'} · ${d.pages.length} 组</span><div class="actions"><label class="check"><input id="only-page-diff" type="checkbox" ${U.pageFailures ? 'checked' : ''}>只看差异</label>${btn('pageOrder', U.pageOrder ? '恢复页序' : '低分优先', 'filter', 'slim')}</div></div>
  <div class="page-scores">${
    rows
      .map(
        (p) => `<button class="page-score" data-act="comparePage" data-arg="${p.i}">
  <div class="number-pair"><b>${p.gold ? 'P' + p.gold.number : '—'}</b>${ic('arrow', 14)}<b>${p.actual ? 'P' + p.actual.number : '—'}</b></div>
- <div class="page-changes"><b>${esc(cut((p.gold || p.actual).title, 84))}</b><small>${p.semantic?semantic(p):''} ${esc(p.why.join(' · ') || '在本次比较维度内一致')}</small></div>
+ <div class="page-changes"><b>${esc(cut((p.gold || p.actual).title, 84))}</b><small>${diagnostic && !(p.gold && p.actual) ? pill('未配对') : p.semantic ? semantic(p) : ''} ${esc(p.why.join(' · ') || '在本次比较维度内一致')}</small></div>
  ${bar(p.score, paint(p.score))}<strong class="txt-${paint(p.score)}">${num(p.score)}</strong>${ic('right', 16)}</button>`
      )
      .join('') || empty('本次没有检测到差异', '', 'check')
  }</div>`;
 }
 function firstMeasured({ delivery: d }) {
+  if (!d.elements.total && d.visualQuality && d.deliveryMode === 'autonomous') return 'visual';
   return d.elements.total
     ? 'elements'
     : d.pages.length
@@ -360,18 +367,29 @@ function firstMeasured({ delivery: d }) {
         ? 'evidence'
         : 'elements';
 }
+function visualReview(d) {
+  const q = d.visualQuality;
+  if (!q) return '';
+  const editable = review() && current() && d.deliveryMode === 'autonomous' && q.images.length;
+  return visualPanel(q, {graded:d.deliveryMode === 'autonomous'}) + (editable ? `<form class="vform vq-vote" data-form="judgeVisual">
+    <h3>人工判读视觉质量</h3>
+    ${label('满足程度', `<select name="percent" required>${opts(reviewOptions(r().policy), '')}</select>`)}
+    ${label('判读依据', '<textarea name="reason" maxlength="600" required placeholder="说明页码、可读性和对使用场景的影响"></textarea>')}
+    <div class="actions end">${submit('保存判读并重算')}</div></form>` : '');
+}
 function delivery() {
   const sub = U.reportSection || 'elements';
   const d = r().delivery;
   const tabs = [
     ['elements', '专家要素 ' + d.elements.total],
-    ['fidelity', (d.alignment === 'definition' ? '编排与样式 ' : '逐页还原 ') + d.pages.length],
+    ...(d.visualQuality ? [['visual', '视觉质量 ' + d.visualQuality.total]] : []),
+    ['fidelity', (d.alignment === 'definition' ? '编排与样式 ' : d.deliveryMode === 'autonomous' ? '原稿对照 · 仅参考 ' : '逐页还原 ') + d.pages.length],
     ['evidence', '证据覆盖 ' + d.evidence.total],
   ];
   return (
-    summary('delivery') +
+    summary('delivery') + dimensions(d) +
     `<article class="card check-rows"><div class="check-tabs">${tabbar('rSection', tabs, sub)}${btn('assessStart', '管理基准', 'filter', 'slim')}</div>
- ${sub === 'fidelity' ? pageComparison() : ruleTable(sub)}</article>`
+ ${sub === 'fidelity' ? pageComparison() : sub === 'visual' ? visualReview(d) : ruleTable(sub)}</article>`
   );
 }
 function ontology() {
@@ -496,6 +514,7 @@ export function afterReport() {
     if (root && U.s.execution) mountDecisions(root, U.s.execution);
     return;
   }
+  if (r()) mountViewer($('.report-body'), index => call('image?' + query({id:r().id, index, side:'visual'}), null, true));
   const key = U.s.reports[0]?.id;
   if (!access() || r() || !key || U.reportLoading) return;
   const pid = U.pid;
@@ -521,6 +540,8 @@ function setupRun() {
     return;
   }
   const selected = U.s.checks,
+    policy = U.s.scoringPolicy,
+    task = r()?.delivery.visualQuality?.task,
     external = Object.values(U.s.docs).filter((d) => d.role === 'submission');
   modal(
     '运行双轨评测 · r' + U.s.rev,
@@ -528,7 +549,7 @@ function setupRun() {
  <div><h3>独立对照</h3>${['rubric', 'gold', 'probes']
    .map((k) => {
      const v = selected[k];
-     return `<div class="history-row"><div><b>${words[k]}</b><small>${v ? esc(v.name + ' · ' + (v.pages ? v.pages + ' 页' : v.count + ' 项')) : k === 'gold' && U.s.publication?.bound ? '按交付定义核对时无需原件' : '未导入，本项会标为缺少覆盖'}</small></div>
+     return `<div class="history-row"><div><b>${words[k]}</b><small>${v ? esc(v.name + ' · ' + (v.pages ? v.pages + ' 页' : v.count + ' 项')) : k === 'gold' ? '自主出稿及按交付定义核对时可不提供原件' : '未导入，本项会标为缺少覆盖'}</small></div>
   ${k === 'rubric' || (k === 'probes' && U.s.extension.samples) ? btn('sample', '样表', 'download', 'link slim', k) : ''}${v ? ico('downloadDoc', 'file', '下载当前对照', v.ref) : ''}${btn('upload', v ? '换一版' : '导入', 'upload', 'slim', k)}</div>`;
    })
    .join('')}</div>
@@ -536,25 +557,41 @@ function setupRun() {
  <div class="pushrow"><h3>受测文稿</h3>${btn('upload', '导入外部 PPTX', 'upload', 'slim', 'submission')}</div>
  <select name="submission" id="run-target" aria-label="受测文稿">${opts([['', '当前工作稿 · r' + U.s.rev], ...external.map((d) => [d.ref, d.name + ' · ' + d.ref])], U.submission || '')}</select>
  <div class="pushrow"><small>目录列出标题、代号、表格单元格和实际值，不预填标准答案。</small>${btn('targetCatalog', '要素定位表', 'download', 'slim')}</div>
- <div class="grid2">${label(
+ <div class="grid2">
+ ${label('交付约定', `<select name="deliveryMode" required>${opts(policy.deliveryModes, r()?.delivery.deliveryMode || policy.mode)}</select>`)}
+ ${label(
    '页面匹配',
-   `<select name="alignment">${opts(
+   `<select name="alignment" id="run-alignment">${opts(
      [
        ...(U.s.publication?.bound ? [['definition', '按交付定义 · 编排与样式']] : []),
        ['content', '按内容一对一匹配'],
-       ['index', '按原始页码'],
+       ['index', '按原始页码 · 仅诊断'],
      ],
      U.submission || !U.s.publication?.bound
        ? 'content'
        : r()?.delivery.alignment || (selected.gold ? 'content' : 'definition')
    )}</select>`
  )}
- ${label('通过线（两轨分别适用）', `<input type="number" name="threshold" min="1" max="100" step="0.1" value="${r()?.threshold ?? U.s.scoringPolicy?.threshold ?? ''}" required>`)}</div>
+ ${label('视觉使用场景', `<select name="visualProfile">${opts(policy.visualProfiles, task?.profile)}</select>`)}
+ ${label('通过线（两轨分别适用）', `<input type="number" name="threshold" min="1" max="100" step="0.1" value="${r()?.threshold ?? policy.threshold}" required>`)}</div>
+ ${label('用途补充（可选）', `<input name="visualGoal" maxlength="240" placeholder="例如，给业务负责人投屏汇报，优先突出关键结论" value="${esc(task?.goal || '')}">`)}
+ ${tip('自主出稿由审核人看成品页图判读视觉质量。指定模板还原还要核对原稿、布局和样式。')}
  ${U.info.canRender ? `<label class="check"><input type="checkbox" name="render" id="render-local" ${U.submission ? 'disabled' : 'checked'}>使用本机渲染当前工作稿（已有页面图会复用）</label>` : ''}
- ${U.s.vision?.enabled ? `<label class="check"><input type="checkbox" name="multimodal">${U.s.vision.remote ? '允许将参考稿与受测稿的页图发送给 dsh Flash 判读' : '使用本机 MLX 判读实际页面'}（需先登记参考稿渲染图）</label>` : ''}
+ ${U.s.vision?.enabled ? `<label class="check"><input type="checkbox" name="visualQuality">${esc(visionConsent(U.s.vision))}</label>` : '<small>' + esc(U.s.vision?.reason || '未启用视觉模型，可人工判读已登记的页图。') + '</small>'}
+ ${U.s.vision?.enabled && selected.gold ? `<label class="check"><input type="checkbox" name="multimodal">${U.s.vision.remote ? '允许将参考稿与受测稿的页图发送给 dsh Flash 进行双图比对' : '使用本机 MLX 双图比对'}（需先登记参考稿渲染图）</label>` : ''}
  ${tip('外部 PPTX 直接核对文稿结构。已登记两侧页面图时，自动增加渲染相似度。外部文件不会由网页服务启动 Office 打开。')}
  <div class="actions end">${btn('close', '取消')}${submit('开始评测')}</div><div id="run-feedback" role="status" hidden>正在解析文稿、核对依据并回放用例…</div></form>`
   );
+  syncAlignment();
+}
+function syncAlignment() {
+  const f = $('#run-alignment').form.elements;
+  const definition = f.alignment.value === 'definition';
+  f.deliveryMode.disabled = definition;
+  if (f.multimodal) {
+    f.multimodal.disabled = definition;
+    if (definition) f.multimodal.checked = false;
+  }
 }
 function basis() {
   const a = r();
@@ -581,7 +618,7 @@ function methodology() {
     '<article class="scoring-note">' +
       (policy
         ? '<h3>交付物</h3>' +
-          details([policy.delivery, policy.alignment, policy.structure, policy.rendering]) +
+          details([policy.delivery, policy.visual, policy.alignment, policy.structure, policy.rendering]) +
           '<h3>本体</h3>' + details([policy.ontology]) +
           '<h3>放行条件</h3>' + details([policy.gates])
         : details(['这份旧报告没有附带评分说明。请查看当次记录的分项权重与通过线。'])) +
@@ -607,7 +644,7 @@ function revoke() {
   blobUrls = [];
 }
 $('#modal').addEventListener('close', revoke);
-async function comparePage(index) {
+function comparePage(index) {
   const i = +index,
     p = r().delivery.pages[i],
     diff = !!p.visual;
@@ -633,7 +670,7 @@ async function comparePage(index) {
    diff
      ? `<details class="diff-box"><summary>显示实际渲染差异 · 红色为变化像素</summary><img id="img-diff" alt="像素差异图"><small>前景颜色 ${percent(p.visual.ink)} · 轮廓 ${percent(p.visual.edge)} · 画布 ${percent(p.visual.canvas)} · 长宽比 ${percent(p.visual.ratio)}</small></details>`
      : !p.gold || !p.actual
-       ? tip('未找到可靠的对应页，按零分计入。请核对交付范围，必要时另按页码运行评测。', 'warn')
+       ? tip(r().delivery.deliveryMode === 'autonomous' ? '未配对只影响原稿对照。请用验收要素核对业务完整性。' : '未找到可靠的对应页，原稿还原度按零分计入。请核对交付范围。', 'warn')
        : tip('未登记双方渲染图。没有页面图的一侧使用形状位置示意。')
  }
  <div class="grid4">${scores.map(([label, v]) => `<div class="score-mini"><small>${label}</small><b>${percent(v)}</b>${bar(v, paint(v))}</div>`).join('')}</div>
@@ -642,25 +679,39 @@ async function comparePage(index) {
  ${btn('comparePage', '上一组', 'left', '', i - 1, i === 0 ? 'disabled' : '')}${btn('comparePage', '下一组', 'right', '', i + 1, i === r().delivery.pages.length - 1 ? 'disabled' : '')}</div></div>`,
     'huge'
   );
-  await Promise.all(
-    ['gold', 'actual', 'diff'].map(async (side) => {
-      const img = $('#img-' + side);
-      if (!img) return;
-      const resp = await call('image?' + query({ id: r().id, index: i, side }), null, true);
-      if (!img.isConnected || !$('#modal').open) return;
-      const url = URL.createObjectURL(await resp.blob());
-      img.src = url;
-      blobUrls.push(url);
-    })
-  );
+  // Decoding a diff can outlive this dialog. Keep report switching available.
+  for (const side of ['gold', 'actual', 'diff']) {
+    const img = $('#img-' + side);
+    if (img) loadComparisonImage(img, {id:r().id, index:i, side});
+  }
+}
+async function loadComparisonImage(img, params) {
+  try {
+    const response = await call('image?' + query(params), null, true);
+    const blob = await response.blob();
+    if (!img.isConnected || !$('#modal').open || r()?.id !== params.id) return;
+    img.src = URL.createObjectURL(blob);
+    blobUrls.push(img.src);
+  } catch (err) {
+    if (img.isConnected && $('#modal').open) img.alt = err.message;
+  }
 }
 async function openRun(id) {
-  U.report = await reportBy(id);
-  U.previous = null;
-  U.family = '';
-  U.onlyFail = false;
-  U.reportSection = firstMeasured(U.report);
-  U.render();
+  const picker = $('#run-id');
+  if (picker) picker.disabled = true;
+  try {
+    U.report = await reportBy(id);
+    U.previous = null;
+    U.family = '';
+    U.onlyFail = false;
+    U.reportSection = firstMeasured(U.report);
+    U.render();
+  } finally {
+    if (picker?.isConnected) {
+      picker.value = r().id;
+      picker.disabled = false;
+    }
+  }
 }
 function tab(name) {
   close();
@@ -714,6 +765,7 @@ act({
  }</div>`
     ),
 });
+U.changes['run-alignment'] = syncAlignment;
 U.changes['run-target'] = (v) => {
   const opt = $('select[name=alignment] option[value=definition]');
   if (opt) {
@@ -721,6 +773,7 @@ U.changes['run-target'] = (v) => {
     if (v && opt.selected) opt.parentElement.value = 'content';
   }
   const el = $('#render-local');
+  syncAlignment();
   if (el) {
     el.disabled = !!v;
     if (v) el.checked = false;
@@ -743,15 +796,17 @@ U.changes.family = (v) => {
   U.family = v;
   U.render();
 };
-form({
-  judge: async (f, form) => {
+async function saveJudgment(f, form, visual) {
     if (!f.percent || !f.reason.trim()) throw Error('请选择满足程度并说明理由');
     const button = $('button[type=submit]', form);
     button.disabled = true;
     try {
+      const vote = {percent: selectedPercent(f.percent), reason: f.reason};
       U.report = await call('assess', {
         rev: U.s.rev,
-        adjudicate: { report: f.report, row: +f.row, percent: selectedPercent(f.percent), reason: f.reason },
+        adjudicate: visual
+          ? {report:r().id, visual:{hash:r().delivery.visualQuality.hash, ...vote}}
+          : {report:f.report, row:+f.row, ...vote},
       });
       U.previous = null;
       U.onlyFail = false;
@@ -762,7 +817,10 @@ form({
     } finally {
       button.disabled = false;
     }
-  },
+}
+form({
+  judge: (f, form) => saveJudgment(f, form, false),
+  judgeVisual: (f, form) => saveJudgment(f, form, true),
   assess: async (f, form) => {
     $('#run-feedback').hidden = false;
     const button = $('button[type=submit]', form);
@@ -772,11 +830,15 @@ form({
       const result = await call('assess', {
         rev: U.s.rev,
         alignment: f.alignment,
+        deliveryMode: f.deliveryMode,
+        visualProfile: f.visualProfile,
+        visualGoal: f.visualGoal,
+        visualQuality: f.visualQuality === 'on',
         submission: f.submission || null,
         threshold: +f.threshold,
         render: f.render === 'on',
         multimodal: f.multimodal === 'on',
-        allowDsh: f.multimodal === 'on' && U.s.vision?.remote,
+        allowDsh: (f.multimodal === 'on' || f.visualQuality === 'on') && U.s.vision?.remote,
       });
       U.report = result;
       U.previous = null;

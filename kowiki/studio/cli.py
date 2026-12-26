@@ -75,6 +75,9 @@ def configure(sub):
             p.add_argument("--images", type=Path, help="已导出的页面图目录")
             p.add_argument("--trusted-local", action="store_true", help="在本机渲染已核查并信任的文稿")
         if name == "evaluate":
+            from ..workspace import projects_cli
+
+            projects_cli.evaluation_options(p)
             for arg in ("rubric", "gold", "probes", "submission"):
                 p.add_argument("--" + arg, type=Path)
             p.add_argument("--alignment", choices=("index", "content", "definition"), default="content")

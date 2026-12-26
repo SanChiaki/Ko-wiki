@@ -3,7 +3,7 @@ import { esc as e, cut, display, opts, ic, sourceBadge } from './ui.js';
 
 const states = {missing:'未执行', pending:'待核', proposed:'条件结论', outside:'不适用'};
 const verdicts = {same:'未见差异', different:'发现差异', review:'需复核', missing:'缺对应页',
-  extra:'新增页', unpaired:'未配对', unmeasured:'视觉未测'};
+  extra:'新增页', unpaired:'未配对', unmeasured:'语义未测'};
 const value = v => e(display(v));
 export const marker = (v, label) => `<span class="xr-tag xr-${e(v)}">${e(label)}</span>`;
 export const chip = k => marker(k,states[k] || k);
@@ -11,7 +11,7 @@ const inputs = {input:'原始值',mapping:'资料查询',formula:'核算',calcul
 const note = v => `<p class="xr-note">${e(v)}</p>`;
 const refs = (numbers, enabled) => numbers.map(n=> enabled?
   `<button type="button" class="xr-ref" data-xr-page="${e(n)}">P${e(n)}</button>`:`<span class="xr-ref">P${e(n)}</span>`).join(' ');
-export const semantic = p => marker(p.semantic, verdicts[p.semantic] || '视觉未测');
+export const semantic = p => marker(p.semantic, verdicts[p.semantic] || '语义未测');
 
 export function findings(p) {
   const m=p.multimodal;

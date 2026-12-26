@@ -43,10 +43,15 @@ try:
     fx.task=pause_first_delivery
     dev=account(x.store,'建模人','developer',[fx.history.TEAM])
     from kowiki.tests.test_page_vision import export, flash
+    from kowiki.tests.test_visual_quality import flash as quality
     from kowiki.quality import visual
     from kowiki.agent import dsh
     text_turn=dsh.run
-    dsh.run=lambda prompt,**kw: (flash if "images" in kw else text_turn)(prompt, **kw)
+    def read_image(prompt, **kw):
+        if "images" not in kw:
+            return text_turn(prompt, **kw)
+        return (quality if "hierarchy" in prompt else flash)(prompt, **kw)
+    dsh.run=read_image
     visual._renderers=lambda: iter([("合成渲染",export)])
     http=server.Server(x.store,render_local=True)
     threading.Thread(target=http.serve_forever,daemon=True).start()
@@ -400,6 +405,18 @@ async function authorFromBlank(table, history) {
   assert.match(await execution.innerText(), /1 张试做页已读/);
   assert.equal(await vision.count(), 0);
   await shot('page-vision');
+  const quality = execution.locator('[data-quality]');
+  assert.equal(await quality.isDisabled(),true);
+  await execution.locator('[data-profile]').selectOption('briefing');
+  await execution.locator('.vq-panel').filter({hasText:'投屏汇报'}).waitFor();
+  await execution.locator('[data-send-quality]').check();
+  await quality.click();
+  await execution.locator('.vq-reading > summary').first().click();
+  await execution.locator('.vq-reading').filter({hasText:'信息层级与重点'}).waitFor();
+  assert.equal(await execution.locator('.vq-reading .vq-item').count(),5);
+  assert.equal(await quality.count(),0);
+  assert.match(await execution.locator('.vq-panel').innerText(), /逐页均分 100 分/);
+  await shot('trial-quality');
   await execution.locator('[data-show-key]').first().click();
   await execution.locator('.xr-case').first().waitFor();
   await shot('review-execution');

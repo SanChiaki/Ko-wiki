@@ -84,12 +84,12 @@ else:
     from kowiki.tests import (
         test_decision_cases, test_discovery, test_knowledge, test_live_study,
         test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
-        test_reading, test_study_references, test_delivery_budget,
+        test_reading, test_study_references, test_delivery_budget, test_visual_quality,
     )
     modules = (
         test_decision_cases, test_discovery, test_knowledge, test_live_study,
         test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
-        test_reading, test_study_references, test_delivery_budget,
+        test_reading, test_study_references, test_delivery_budget, test_visual_quality,
     )
 loader = unittest.defaultTestLoader
 tests = [loader.loadTestsFromModule(module) for module in modules]
@@ -279,6 +279,12 @@ def main():
             "桌面浏览器图谱、专家确认及独立访谈",
             ["node", "kowiki/tests/studio_browser.cjs"],
             marker="single-developer DORA",
+            timeout=300,
+        ),
+        run(
+            "桌面浏览器自主出稿、实图判读与独立验收",
+            ["node", "kowiki/tests/learning_browser.cjs"],
+            marker="OK evidence review, single-developer release",
             timeout=300,
         ),
         run(
