@@ -1,8 +1,9 @@
 // The workspace controls eligibility. This page only renders its last committed view.
 import { $, B, btn, date, e, ic, notice, pill, send } from './build-base.js';
+import { acknowledge, studyPanel, updatePanel } from './study-inbox.js';
 
 const count = (n) => Number(n || 0).toLocaleString('zh-CN');
-const labels = {registered: '已登记', paused: '等待续学', needs_examples: '待补充案例', learning: '学习中'};
+const labels = {registered: '已登记', paused: '等待续学', needs_examples: '待补充案例', needs_review: '用途待核', learning: '学习中'};
 let active;
 
 export function stopStudy() {
@@ -69,6 +70,7 @@ function progress(row) {
   const cp = l.checkpoint;
   const im = l.images;
   const caption = l.state === 'registered' ? '等待 Harness 启动学习'
+    : l.state === 'needs_review' ? e(l.reviewReason || '部分资料用途待核。请在原学习目录核对资料与授权范围。')
     : l.state === 'needs_examples' ? (l.ontology ? '本体草稿已可查看。交付试用还需要同一项目的历史输入和交付件。' : '知识已整合，需要补充或核对同一项目的历史输入和交付件')
     : l.state === 'paused' ? '学习已暂停，可在 Harness 中沿用原目录继续'
     : cp.stage === 'integrated' ? '全批知识已整合，正在对照原件核验能力'
@@ -78,7 +80,8 @@ function progress(row) {
     `已处理 ${count(im.completed)}${im.total == null ? ' 张图 · 清点中' : ' / ' + count(im.total) + ' 张图'}` +
     (im.remaining ? ` · ${count(im.remaining)} 张待处理` : '') +
     (im.unread ? ` · ${count(im.unread)} 张未能读出` : '');
-  const hint = l.state === 'needs_examples' ? '暂时没有通过配对核验的能力。'
+  const hint = l.state === 'needs_review' ? '独立知识已保留。请先核对原件用途。'
+    : l.state === 'needs_examples' ? '暂时没有通过配对核验的能力。'
     : cp.conflicts ? '相关证据存在冲突，请先核实依据。'
     : cp.training ? '正在重新核对案例，候选通过对照后会在这里出现。'
     : '等待首个能力检查点。配对案例通过原件对照后即可试用。';
@@ -95,6 +98,7 @@ function progress(row) {
         cp.uncertain && `${count(cp.uncertain)} 份有待核内容`,
       ].filter(Boolean).join('，') + '。', 'amber') : ''}
     </section>
+    ${studyPanel(l)}
     ${ontology(l.ontology)}
     <section class="card ls-trials">
       <div class="ls-heading"><h2>能力试用</h2>${pill(l.trials.length ? l.trials.length + ' 个候选' : '尚未就绪', l.trials.length ? 'green' : 'gray')}</div>
@@ -129,18 +133,29 @@ export async function followStudy(row, header, complete) {
           return complete();
         }
         const html = progress(current);
+        $('#live-study [data-sync-error]')?.remove();
         if (state.previous !== html) {
           const panel = show();
-          const open = new Set(Array.from(panel.querySelectorAll('details[open]'), x => x.dataset.group));
-          panel.innerHTML = html;
-          for (const item of panel.querySelectorAll('details')) item.open = open.has(item.dataset.group);
+          const open = new Set(Array.from(panel.querySelectorAll('details[data-group][open]'), x => x.dataset.group));
+          updatePanel(panel, html, row.id);
+          for (const item of panel.querySelectorAll('details[data-group]')) item.open = open.has(item.dataset.group);
           state.previous = html;
         }
+        await acknowledge($('#live-study'), row.id, current.learning.inbox);
       } catch (err) {
         if (active !== state || err.expired) return;
         if (!row.learning) return false; // A completed handoff remains editable if the source is offline.
-        show().innerHTML = `<h1>${e(row.name)}</h1>` + notice('暂时无法同步，已保留上次修订。' + err.message, 'amber');
-        state.previous = '';
+        const root = show();
+        if (err.status >= 400 && err.status < 500) {
+          root.replaceChildren();
+          state.previous = '';
+        }
+        // A temporary disconnect must not erase an answer still being typed.
+        root.querySelector('[data-sync-error]')?.remove();
+        const warning = document.createElement('div');
+        warning.dataset.syncError = '';
+        warning.innerHTML = notice('暂时无法同步。' + err.message, 'amber');
+        root.prepend(warning);
       }
     }
     state.timer = setTimeout(poll, document.hidden ? 5000 : 2000);

@@ -24,6 +24,7 @@ from . import (
     preview_access,
     runs,
     study,
+    study_panel,
     workflow,
 )
 from . import definitions as defs
@@ -300,6 +301,9 @@ def get(store, b, actor, lab, *, render_local=False):
 
                 return live_study.current(db, s, actor)
             result = detail(db, s, actor, validation=b.get("section") == "validation")
+            if not result["validationView"]:
+                result.update(study_panel.direct(store, s))
+                result.update(study_panel.additions(db, s))
             if result["validationView"]:
                 result["pptEvaluation"] = not any(d["ext"] != ".pptx" for d in docs.pick(s, {"gold"}))
                 result["visualRenderer"] = render_local and visual.available()
@@ -380,7 +384,7 @@ def get(store, b, actor, lab, *, render_local=False):
     if op == "studyProgress":
         from .bridge import activity
 
-        return activity(store,s)
+        return {**activity(store, s), **study_panel.direct(store, s)}
     if op == "visualEvidence":
         from .knowledge import visual_evidence
 
@@ -511,6 +515,8 @@ def download(store, b, actor, lab):
 def write(store, b, actor, lab, reauthorize, *, render_local=False):
     repo.initialize(store)
     op = b["op"]
+    if op in ("receiveStudy", "replyStudy"):
+        return study_panel.submit(store, b, actor, lab, reauthorize)
     if op == "syncStudy" or (op == "conversation" and str(b.get("version")).startswith("checkpoint-")):
         from . import live_study
 

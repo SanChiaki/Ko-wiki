@@ -5,7 +5,7 @@ from collections import defaultdict
 
 from ...ontology import require, text
 from ...sources import locate
-from . import parallel, reading
+from . import parallel, pilots, reading
 
 DEFAULT_GOAL = "梳理原理、事实、方法、经验及例外，辨认材料中是否有可重做的历史项目"
 KINDS = {"concept", "method", "mechanism", "constraint", "pattern", "entity", "case"}
@@ -53,7 +53,8 @@ def _short(value, limit):
 
 
 def block(s, tag, payload, rows):
-    projects = s.manifest["collection"].get("projects")
+    projects = s.manifest.get("collection", {}).get("projects")
+    adaptive = pilots.active(s, "reading")
 
     def project(raw):
         value = raw.get("project")
@@ -73,7 +74,9 @@ def block(s, tag, payload, rows):
         require(type(raw.get("inventory", False)) is bool and (not raw.get("inventory") or raw["role"] == "reference"),
                 "只有明确的通用资料才能提出要素清单")
         require(raw["credibility"] in {"high", "medium", "low"}, "请按证据评估可信度")
-        require(isinstance(raw["topics"], list) and raw["topics"], "请给出有出处的主题")
+        require(isinstance(raw["topics"], list) and (adaptive or raw["topics"]), "请给出有出处的主题")
+        if adaptive:
+            require(type(raw["basis"]) is int and 1 <= raw["basis"] <= len(evidence), "用途判断必须引用已有依据")
         for point in raw["points"]:
             require(point["quote"] in rows[point["id"] - 1]["text"], "请逐字复制本项原文，保留空白")
         for topic in raw["topics"]:
@@ -85,16 +88,26 @@ def block(s, tag, payload, rows):
             ), "basis 和 support 必须是 points 的序号，从 1 开始")
 
     # Do not prime the first judgement with a file name, directory or provisional role.
-    data = {k: payload[k] for k in ("passages", "headers") if k in payload}
-    instruction = READ + (PROJECT if projects else "")
-    if s.manifest["collection"].get("ontologyStudy"):
-        instruction += INVENTORY
-    raw = s.call(tag, instruction, data, check=check)
-    return {
+    context = PROJECT if projects else ""
+    if s.manifest.get("collection", {}).get("ontologyStudy"):
+        context += INVENTORY
+    if adaptive:
+        from . import pilot_reading
+
+        raw = pilot_reading.review(s, tag, payload, rows, check, context)
+    else:
+        data = {k: payload[k] for k in ("passages", "headers") if k in payload}
+        raw = s.call(tag, READ + context, data, check=check)
+    note = {
         "part": tag, "ref": payload["ref"], **reading._notes(raw, rows), **project(raw),
         **({"inventory": True} if raw.get("inventory") else {}),
         **{k: raw[k] for k in ("role", "reason", "credibility", "basis", "topics")},
+        **({"ask": raw["ask"]} if adaptive and raw.get("ask") else {}),
+        **({"investigate": raw["investigate"]} if adaptive and raw.get("investigate") else {}),
     }
+    if adaptive:
+        pilot_reading.focus(s, note)
+    return note
 
 
 PAIR_WINDOW = 120_000
@@ -212,9 +225,13 @@ def _pairing(s, candidates):
     return details
 
 
-def file_role(meta, parts):
+def file_role(s, meta, parts):
     signals = {p["role"] for p in parts}
     require("holdout" not in signals, f"{meta['ref']} 疑似含独立验收答案，请隔离后重新登记")
+    # Early access is not permission to reuse a reference as blind input or vice versa.
+    approved = pilots.early_role(s, meta["ref"])
+    if approved and signals != {approved}:
+        return "unclear"
     if meta.get("wikiPage") or meta.get("elements"):
         return "reference"
     concrete = signals & {"input", "history"}
@@ -231,7 +248,7 @@ def classify(s):
     for meta in s.manifest["files"]:
         key = meta["ref"]
         parts = by_file[key]
-        role = file_role(meta, parts)
+        role = file_role(s, meta, parts)
         roles[key] = role
         reasons[key] = []
         for p in parts:
@@ -246,10 +263,18 @@ def classify(s):
                                           **({"project": p["project"]} if p.get("project") else {})}
     mode = s.manifest["collection"]["mode"]
     plan = {"mode": "knowledge", "roles": roles, "evidence": reasons, "goal": "", "support": []}
+    conflicts = [ref for ref, role in roles.items() if role == "unclear" and pilots.early_role(s, ref)]
     if refs := {m["ref"]: m["wikiPage"] for m in s.manifest["files"] if "wikiPage" in m}:
         plan["wikiReferences"] = refs
     pair = {k for k, role in roles.items() if role in ("input", "history")}
-    if mode == "knowledge":
+    if conflicts:
+        plan["unconfirmedRoles"] = conflicts
+        plan["reason"] = "、".join(conflicts) + " 的登记用途待核。"
+        if missing := [ref for ref in s.manifest.get("elementRefs", ()) if ref in conflicts]:
+            plan["unconfirmedElements"] = missing
+            plan["reason"] += "指定要素清单尚未全部核准，未建立本体范围。"
+        plan["reason"] += "保留独立知识，暂停全批试做。请核对原件后另行登记。"
+    elif mode == "knowledge":
         plan["reason"] = "本次仅整理知识，已按材料内容标注用途。"
     elif not {"input", "history"} <= set(roles.values()):
         missing = [label for key, label in (("input", "历史输入"), ("history", "实际历史交付")) if key not in roles.values()]

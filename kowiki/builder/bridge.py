@@ -7,7 +7,7 @@ from copy import deepcopy
 from .. import learning, sources
 from ..adaptive import author, pages
 from ..agent import dsh
-from ..agent.authoring import interview, pipeline, reading, review, vision
+from ..agent.authoring import interview, pilots, pipeline, reading, review, vision
 from ..agent.authoring.session import (
     ACTION_STYLE,
     DECISION_STUDY,
@@ -33,6 +33,18 @@ def source_key(s):
     return fingerprint(
         [s["contract"], s.get("resetAt"), [(d["id"], d["sha"]) for d in docs.pick(s, docs.TRAIN)]]
     )
+
+
+def pilot_source(s):
+    return fingerprint([source_key(s), s["id"], s["team"], bool(s["lab"]),
+                        [[d.get(k) for k in ("name", "use", "case", "scope", "edition")]
+                         for d in docs.pick(s, docs.TRAIN)]])
+
+
+def imported_pilot(s, manifest):
+    """Bind the accepted private copy to this handoff, independently of any early sharing."""
+    require(s.get("harnessStudy") and manifest.get("pilot"), "缺少已核对的试点交接记录")
+    return fingerprint([s["harnessStudy"], pilot_source(s), manifest])
 
 
 def validate_sources(s):
@@ -75,7 +87,7 @@ def study_findings(store, s, key, start):
     return reading.findings(folder_for(store,s), pin, ref, start)
 
 
-def _session(store, s):
+def _session(store, s, *, study_pilot=None):
     validate_sources(s)
     folder = folder_for(store,s)
     mapping = {}
@@ -111,9 +123,17 @@ def _session(store, s):
                     "decisionStudy": DECISION_STUDY,
                     "groups": mapping,
                     "contract": s["contract"],
+                    **(pilots.paired(fs, s["team"], pilot_source(s)) if study_pilot else {}),
                 },
             )
     session = Session(folder)
+    if study_pilot is not None:
+        require(study_pilot == pilots.active(session, "reading"), "已登记的学习方式不能切换，请按原设置继续")
+    if "harnessPilot" in s:
+        require(s["harnessPilot"] == imported_pilot(s, session.manifest), "学习试点交接范围已改变")
+    elif session.manifest.get("pilot"):
+        require(session.manifest["pilot"].get("team") == s["team"]
+                and session.manifest.get("pilotSource") == pilot_source(s), "学习试点范围已改变")
     progress = s.get("growth", {})
     if progress.get("vision"):
         session.visual = vision.restore(folder, progress["vision"]["digest"])
@@ -310,7 +330,7 @@ def reply(s, b, actor):
     return "答复本轮 DORA · " + key
 
 
-def build(store, s, actor, *, allow_images=False):
+def build(store, s, actor, *, allow_images=False, study_pilot=False):
     require(enabled(s), "请为当前团队启用 dsh Flash")
     previous = s.get("growth", {})
     if previous.get("next") == "improve":
@@ -322,12 +342,14 @@ def build(store, s, actor, *, allow_images=False):
     require(not previous.get("waiting"), "请先答复影响交付的判断")
     require(not previous or previous["source"] == source_key(s), "资料已改变，请重新学习")
     with exclusive((store.root, s["id"])):
-        session = _session(store, s)
         stage = list(pipeline.STAGES)[len(done)]
+        session = _session(store, s, study_pilot=study_pilot if stage == "discover" else None)
         if stage == "discover":
             require(allow_images is True or not any(d.get("visualOnly") for d in docs.pick(s, docs.TRAIN)),
                     "纯图像资料需另行授权 dsh Flash 读图")
-            if allow_images is True:
+            if study_pilot:
+                pilots.prepare(session, allow_images)
+            elif allow_images is True:
                 pipeline.prepare_images(session)
         if stage == "distill":
             session.put("responses", previous.get("answers", []))
@@ -363,6 +385,10 @@ def reset(s, b, actor):
         "witness",
         "interviewNotes",
         "decisionReports",
+        "studyReplies",
+        "studyPending",
+        "studyReview",
+        "harnessPilot",
     ):
         s.pop(key, None)
     s.update(items={}, itemChecks={}, studies={}, resetAt=s["rev"] + 1)

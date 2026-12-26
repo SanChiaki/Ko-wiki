@@ -10,7 +10,7 @@ from pathlib import Path
 from ...ontology import require
 from ...registry import write_once
 from .. import briefing, definition
-from . import checkpoint_query, intake, interview, pipeline
+from . import checkpoint_query, intake, interview, pilots, pipeline, study_inbox
 from .candidate import candidate
 from .session import Session, start
 
@@ -18,6 +18,15 @@ from .session import Session, start
 def report(session, result, compact):
     if "agent" in session.manifest:
         result = {**result, "agent": session.manifest["agent"]}
+    if pilots.active(session, "questions") and ("status" in result or "done" in result):
+        state = study_inbox.snapshot(session, full=not compact)
+        result = {**result, "inbox": {k: state[k] for k in ("cursor", "open", "toReview")}}
+        if state.get("inquiry"):
+            result["inbox"]["inquiry"] = state["inquiry"]
+        if result.get("interview"):
+            from ...sources import fingerprint
+
+            result["inbox"]["plan"] = fingerprint(result["interview"])
     return summary(session, result) if compact else result
 
 
@@ -32,7 +41,8 @@ def summary(session, result):
         "held": len(session.manifest["hold"]),
         **{
             k: result[k]
-            for k in ("agent", "status", "activity", "checkpoint", "done", "next", "version", "counts", "waiting", "interview")
+            for k in ("agent", "status", "inbox", "activity", "checkpoint", "done", "next", "version",
+                      "counts", "waiting", "interview")
             if k in result
         },
     }
@@ -59,7 +69,9 @@ def summary(session, result):
         from . import collection
 
         compact.update(collection.compact(session, result))
-        if result.get("status") == "needs_examples":
+        if result.get("route", {}).get("unconfirmedRoles"):
+            compact["nextAction"] = result["route"]["reason"]
+        elif result.get("status") == "needs_examples":
             compact["nextAction"] = ("要素本体已可查询，使用 ontology 查看依据和待核项。"
                                      if result.get("ontology") else "") + (
                 "保留本批知识和原目录。交付试做还需要同一项目的配对案例，请另建新一轮，禁止删除、重置或重跑登记。")
@@ -80,6 +92,13 @@ def main():
                       help="自动通读未标注用途的文件或目录，可重复；独立验收件须另存")
     init.add_argument("--mode", choices=("auto", "knowledge", "ability"),
                       help="--materials 默认自动判断；仅知识或希望学会交付也须核对内容")
+    init.add_argument("--pilot", choices=pilots.MODES, action="append", default=[],
+                      help="新建任务时试用学习中提问或片段阅读，可重复")
+    init.add_argument("--early-input", action="append", default=[], metavar="REF",
+                      help="已核实用途、允许提前显示的项目输入，如 doc1@1。双开时可只读查询并显示核查依据")
+    init.add_argument("--early-reference", action="append", default=[], metavar="REF",
+                      help="已核实用途、允许提前显示的通用参考。未知或混合材料请勿选择")
+    init.add_argument("--pilot-team", help="允许已关联 Studio 的指定开发团队查看片段、问题和核查依据，提交共享纪要")
     init.add_argument("--base-wiki", type=Path, help="只读复制明确选定的已有知识库，在本轮内续写")
     init.add_argument("--wiki-ref", action="append", default=[], metavar="ID",
                       help="允许逐块学习 --base-wiki 中选定的页面，只用作参考。可重复")
@@ -120,11 +139,24 @@ def main():
     pages.add_argument("--query", default="", help="在单份知识页中查找文字")
     pages.add_argument("--start", type=int, default=0)
     checkpoint_query.commands(sub)
+    inbox = sub.add_parser("inbox", help="查看阶段问题。界面收到后可凭编号确认送达")
+    inbox.add_argument("--ack", metavar="QUESTION")
+    inbox.add_argument("--by")
+    respond = sub.add_parser("reply", help="学习中也可从标准输入提交答复，先保留供复核，不自动用于学习")
+    respond.add_argument("--question", required=True)
+    respond.add_argument("--request", required=True, help="本次提交的独立编号，重试时复用")
+    respond.add_argument("--by", required=True)
+    respond.add_argument("--unknown", action="store_true", help="这次未能确定，保留补答入口")
+    respond.add_argument("--share", action="store_true", help="允许在项目内共享本次纪要")
+    respond.add_argument("--simulated", action="store_true")
     reply = sub.add_parser("answer", help="逐项记录专家原话，模拟访谈须显式标记")
     reply.add_argument("--decision", required=True)
     reply.add_argument("--field", choices=[interview.NOTE, *interview.DIMENSIONS], default=interview.NOTE)
     reply.add_argument("--by", required=True)
     reply.add_argument("--simulated", action="store_true")
+    reply.add_argument("--from-reply", help="复核适用性后把一条共享的阶段访谈答复确认为本轮纪要")
+    reply.add_argument("--plan", help="正式访谈版本，见 status 中的 inbox.plan")
+    reply.add_argument("--confirm-use", action="store_true", help="确认该纪要适用，允许在后续获准的学习中送模")
     for command in (init, learn, status, reply):
         command.add_argument("--summary", action="store_true", help="只返回登记数量、通读及读图统计、阶段和待访谈问题")
     export = sub.add_parser("export", help="只可导出试做候选，无发布权限")
@@ -142,7 +174,9 @@ def main():
         require(not (a.input or a.history or a.folder or a.reference
                      or a.hold or a.criteria or a.format), "自动学习与已指定角色或隔离位置不能混用，请单独登记")
         collection.register(a.dir, a.materials, goal=a.goal, mode=a.mode or "auto",
-                            base_wiki=a.base_wiki, wiki_refs=a.wiki_ref, agent_name=a.agent_name, elements=a.elements)
+                            base_wiki=a.base_wiki, wiki_refs=a.wiki_ref, agent_name=a.agent_name, elements=a.elements,
+                            pilots=a.pilot, early_inputs=a.early_input, early_references=a.early_reference,
+                            pilot_team=a.pilot_team)
     elif a.action == "init":
         require(a.goal and not a.mode and not a.base_wiki and not a.wiki_ref,
                 "自由资料请使用 --materials。显式配对模式需要 --goal，不能设置 --mode 或 --base-wiki")
@@ -157,6 +191,7 @@ def main():
             references=group["reference"],
             hold=a.hold,
             elements=group["elements"], agent_name=a.agent_name,
+            pilots=a.pilot, early_inputs=a.early_input, early_references=a.early_reference, pilot_team=a.pilot_team,
             contract={"deliver": a.goal, "criteria": a.criteria, "formats": a.format},
         )
         if not a.summary and a.agent_name is None:
@@ -174,6 +209,13 @@ def main():
 
         require(batch and not a.once, "补接要素请使用已建库的自动学习目录，无需 --once")
         return report(batch, ontology_study.attach(batch, a.elements), a.summary)
+    if a.action == "inbox":
+        if a.ack:
+            study_inbox.receive(session, a.ack, a.by)
+        return study_inbox.snapshot(session, evidence=True)
+    if a.action == "reply":
+        return study_inbox.receive(session, a.question, a.by, reply=sys.stdin.read(4001), request=a.request,
+                                   shared=a.share, unknown=a.unknown, simulated=a.simulated)
     if a.action == "checkpoint":
         return report(session, checkpoint_query.query(session, a), False)
     if a.action == "trial":
@@ -211,19 +253,22 @@ def main():
         write_once(a.out, definition.encode(result))
         return {"status": "trial", "digest": result["digest"]}
     if a.action == "answer":
-        require(
-            (session.path / "turns/interview.json").is_file()
-            and not (session.path / "revised.json").exists(),
-            "当前没有可答复的访谈",
-        )
-        interview.record(
-            session,
-            a.decision,
-            a.field,
-            sys.stdin.read(4001),
-            simulated=a.simulated,
-            by=a.by,
-        )
+        from contextlib import nullcontext
+        from . import checkpoint_store
+
+        answer = None if a.from_reply else sys.stdin.read(4001)
+        owner = batch or session
+        lock = checkpoint_store.writer(owner) if pilots.active(owner, "questions") else nullcontext()
+        with lock:
+            require((session.path / "turns/interview.json").is_file()
+                    and not (session.path / "revised.json").exists(), "当前没有可答复的访谈")
+            if a.from_reply:
+                require(a.confirm_use and a.plan and a.field == interview.NOTE and not a.simulated,
+                        "请核对本轮计划和送模授权，演练标记从原记录继承")
+                study_inbox.confirm(owner, session, a.decision, a.from_reply, a.plan, a.by)
+            else:
+                require(not (a.plan or a.confirm_use), "引用阶段纪要须指定 --from-reply")
+                interview.record(session, a.decision, a.field, answer, simulated=a.simulated, by=a.by)
     if batch:
         return report(batch, collection.describe(batch), a.summary)
     from . import checkpoint_store, checkpoints

@@ -146,6 +146,8 @@ def _attach(store, s, session, actor):
     # Check the projected rules and citations against the frozen candidate on the private copy.
     induction.freeze(session, session.get(version), version)
     status.update(source=bridge.source_key(s), by=actor.name, time=now(), model=dsh.MODEL)
+    if session.manifest.get("pilot"):
+        s["harnessPilot"] = bridge.imported_pilot(s, session.manifest)
     s.update(bridge.package(s, session, status, actor))
     require(len(set(status["references"].values())) == len(s["docs"]), "部分学习资料没有对应的原件")
     agent_host._package_for(store, runs.snapshot(s))

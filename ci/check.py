@@ -77,8 +77,10 @@ elif suite == "archive":
 elif suite == "study":
     from kowiki.tests import test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study
     from kowiki.tests import test_study_checkpoints, test_verify_resume, test_ontology_study
+    from kowiki.tests import test_study_pilots, test_pilot_host, test_study_inquiry
     modules = (test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study,
-               test_study_checkpoints, test_verify_resume, test_ontology_study)
+               test_study_checkpoints, test_verify_resume, test_ontology_study,
+               test_study_pilots, test_pilot_host, test_study_inquiry)
 else:
     assert suite == "contract"
     from kowiki.tests import (
@@ -244,6 +246,12 @@ def main():
             ["node", "kowiki/tests/ontology_study_browser.cjs"],
             marker="OK read-only ontology checkpoint",
             timeout=90,
+        ),
+        run(
+            "学习试点、已核片段、提问送达和待答期间继续学习",
+            ["node", "kowiki/tests/pilots_browser.cjs"],
+            marker="OK learning pilots, visible delivery, continued work and authenticated replies",
+            timeout=120,
         ),
         run(
             "批量全量学习、图像授权、原图与局部回查",

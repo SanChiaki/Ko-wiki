@@ -79,6 +79,14 @@ def check_queries(queries, limit=25, *, required=True):
             require(isinstance(job.get("ref"), str), "查询原文需要指定资料代号")
 
 
+class ModelFailure(ValueError):
+    """A failed model call or answer. Scope, cached receipt and source errors stay separate."""
+
+
+class InvalidTurn(ModelFailure):
+    """An exhausted validation retry for one model response, not a transport or access failure."""
+
+
 def encode(o):
     return json.dumps(o, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
@@ -171,13 +179,15 @@ def new_agent(name):
     return {"id": "agent-" + secrets.token_hex(12), "name": name.strip()}
 
 
-def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(), contract=None, agent_name=None):
+def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(), contract=None, agent_name=None,
+          pilots=(), early_inputs=(), early_references=(), pilot_team=None):
     """Each explicit role accepts files or directories in selection order."""
     from ... import learning
-    from . import intake
+    from . import intake, pilots as pilot_options
 
     require(inputs and history, "请提供历史输入与交付件")
     require(agent_name is None or not hold, "含隔离位置的学习不能接入团队 Agent")
+    require(not pilot_team or agent_name, "向 Studio 团队开放试点须登记学习中的 Agent")
     files = []
     references = list(intake.expand(references, folder))
     elements = list(intake.expand(elements, folder))
@@ -204,6 +214,10 @@ def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(),
                 rows = figures.inventory(src.blob(ref)[1], info["format"], src.get(ref)[1])
                 remaining.difference_update(ref+"/"+item["where"] for item in rows)
         require(not remaining, "隔离位置无效")
+        experiment = pilot_options.registration(manifest, pilots, early_inputs, early_references, pilot_team)
+        early = experiment.get("pilot", {}).get("early", {})
+        require(all(f["ref"] not in early or early[f["ref"]] == f["role"] for f in manifest),
+                "提前展示不能改变已登记的资料用途")
         save(
             dest / "intake.json",
             {
@@ -214,6 +228,7 @@ def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(),
                 "preset": 0,
                 "actionStyle": ACTION_STYLE,
                 "decisionStudy": DECISION_STUDY,
+                **experiment,
                 **({"elementRefs": [item["ref"] for item in manifest[-len(elements):]]} if elements else {}),
                 **({"contract": contract} if contract else {}),
             },
@@ -266,7 +281,7 @@ def _decoded(answer):
 
 
 class Session:
-    def __init__(self, folder, *, invoke=None, selected=None):
+    def __init__(self, folder, *, invoke=None, selected=None, pilot_feedback=None):
         self.path = Path(folder)
         self.source = sources.Sources(self.path)
         self.manifest = load(self.path / "intake.json")
@@ -296,6 +311,11 @@ class Session:
         )
         self.goal = self.manifest["goal"]
         self.invoke = invoke or dsh.run
+        if "pilotFeedback" in self.manifest:
+            require(self.manifest.get("batch") and self.manifest["pilotFeedback"] is True
+                    and pilot_feedback is not False, "校验反馈与试做来源不符")
+            pilot_feedback = True
+        self.pilot_feedback = bool(pilot_feedback or self.manifest.get("pilot"))
         # A resumed run may skip an obsolete repair. Include only calls accepted
         # on this path, whether recovered from their exact prompt or run afresh.
         self.accepted = {}
@@ -473,6 +493,16 @@ class Session:
                 return self.invoke(prompt, timeout=1200)
         return self.invoke(prompt, timeout=1200)
 
+    def _request(self, prompt):
+        try:
+            return self._invoke(prompt)
+        except ValueError as exc:
+            cause = exc.__cause__
+            if not (isinstance(cause, subprocess.CalledProcessError) and "--dump-config" in cause.cmd):
+                raise
+            # A concurrent harness startup can fail its preflight before receiving any data.
+            return self._invoke(prompt)
+
     def call(self, tag, instruction, data, *, check=None, attempts=3):
         if tag in ("trial-queries", "trial") and (self.visual or self.reading):
             from . import reading
@@ -532,15 +562,9 @@ class Session:
                 # never become accepted turns. A restart can reuse previous valid receipts.
                 print(f"Flash {tag} · {attempt}  {len(prompt.encode())} bytes", file=sys.stderr, flush=True)
                 try:
-                    answer, rec = self._invoke(prompt)
+                    answer, rec = self._request(prompt)
                 except ValueError as exc:
-                    cause = exc.__cause__
-                    if not (
-                        isinstance(cause, subprocess.CalledProcessError) and "--dump-config" in cause.cmd
-                    ):
-                        raise
-                    # A concurrent harness startup can fail its preflight before receiving any data.
-                    answer, rec = self._invoke(prompt)
+                    raise ModelFailure(str(exc)) from exc
                 require(isinstance(answer, str) and isinstance(rec, dict)
                         and rec.get("input_sha256") == key and rec.get("output_sha256") == registry.digest(answer.encode()),
                         "模型回执与本次输入或输出不符")
@@ -554,7 +578,7 @@ class Session:
             except (TypeError, KeyError, ValueError, IndexError, AttributeError) as e:
                 save(folder / "error.json", str(e))
                 if attempt >= attempts:
-                    raise ValueError(f"{tag} 结果未通过校验：{e}") from e
+                    raise InvalidTurn(f"{tag} 结果未通过校验：{e}") from e
                 limit = 4800 if self.manifest.get("batch") and directive in ("decisions", "reconcile") else 700
                 prompt = (
                     base
@@ -588,7 +612,7 @@ def validated_sources(s, rows):
         known.update(ref + ":" + key + "." + col for col in info["columns"])
     known.update(k for k, doc in s.inputs.documents.items() if doc["preview"])
     rejected = []
-    for r in rows:
+    for index, r in enumerate(rows, 1):
         refs = r["sources"]
         require(isinstance(refs, list) and all(isinstance(i, str) for i in refs), "sources 须为位置数组")
         for i in refs:
@@ -604,6 +628,14 @@ def validated_sources(s, rows):
                     known.add(i)
         rejected.extend(i for i in refs if i not in known)
         r["sources"] = [i for i in refs if i in known]
+        if not r["sources"] and s.pilot_feedback and s.inputs.profile:
+            key, table = next(iter(s.inputs.profile.items()))
+            ref = table["ref"]
+            col = next(iter(table["columns"]), None)
+            example = f"{ref}/{key}" + (f" 或 {ref}:{key}.{col}" if col else "")
+            raise ValueError(f"第 {index} 项 sources 没有可用的原始位置键。历史交付及参考资料须用已提供的原址。"
+                             f"若依据项目输入表格，使用 ref/表代号 或 ref:表代号.列字母，格式示例 {example}。"
+                             "表格原单元格坐标不属于这里的键。请逐项按实际依据选择，无法支持的判断应撤回。")
         require(r["sources"], "每项至少引用一个已给出的原始位置键，例如 " + next(iter(s.citable), "请检查材料范围"))
     return rejected
 

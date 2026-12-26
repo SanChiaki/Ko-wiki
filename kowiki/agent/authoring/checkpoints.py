@@ -8,7 +8,7 @@ from time import monotonic
 
 from ... import sources
 from ...ontology import require
-from . import checkpoint_drafts, parallel, synthesis
+from . import checkpoint_drafts, parallel, pilots, study_inquiry, synthesis
 from . import checkpoint_store as store
 from .session import load, save
 
@@ -48,6 +48,10 @@ class Coordinator:
 
     def restore(self):
         """Already integrated inputs need validation, never another model turn or another render."""
+        if self.s.manifest.get("pilot"):
+            from . import study_inbox
+
+            study_inbox.reconcile(self.book)
         for ref, pin in {**self.book.files, **self.retry}.items():
             self.records[ref] = store.restore_material(self.s, self.metas[ref], pin)
         return self.records
@@ -108,7 +112,10 @@ class Coordinator:
             view.path = book.root / "integration"
             view.accepted = {}
             notes = (note for record in records for note in record["notes"])
-            for i, items in enumerate(synthesis.windows(notes, _topic_id), 1):
+            # Reserve output space for the required per-topic claims and provenance, even for
+            # compact tabular input. This changes request boundaries only, never coverage.
+            options = {"max_bytes": 24_000} if pilots.active(self.s, "reading") else {}
+            for i, items in enumerate(synthesis.windows(notes, _topic_id, **options), 1):
                 section = synthesis.integrate(view, f"wiki-links-{book.next_id}-{i}", items, current, edges)
                 store.apply_section(current, edges, section, book.next_id)
                 sections.append(section)
@@ -166,16 +173,23 @@ def connect(s, key):
         missing = {r: p for r, p in pins.items() if r not in book.files}
         if missing:
             coordinator.integrate(missing, preview=False)
-    require(not s.manifest.get("elementRefs") or book.ontology, "请核对指定的要素清单，存在空白或无法读取的材料")
+    warnings = []
+    if (selected := s.manifest.get("elementRefs")) and not book.ontology:
+        plan = s.get("route")
+        require(sources.fingerprint(plan) == s.get("batch")["route"], "分流记录已改变")
+        require(pilots.active(s, "reading") and plan.get("unconfirmedElements") and set(selected) <= pins.keys(),
+                "请核对指定的要素清单，存在空白或无法读取的材料")
+        warnings.append({"summary": plan["reason"], "links": []})
     expected = Counter((n["part"], i) for n in s.reading["notes"] for i in range(1, len(n["topics"]) + 1))
     actual = Counter(tuple(point) for item in book.entries() for part in item["sections"] for point in part["covered"])
     require(book.files == pins and expected == actual
             and {key(t) for n in s.reading["notes"] for t in n["topics"]} == book.current.keys(),
             "仍有主题未整合或重复整合")
     # The current conclusions replace older statements in the overview. The audit trail keeps both.
-    return [{"summary": row["claim"], "current": row, "links": []} for row in book.current.values()] + [
+    sections = [{"summary": row["claim"], "current": row, "links": []} for row in book.current.values()] + [
         {"summary": "", "links": [e for e in book.edges.values() if not e.get("reviewRequired")]}
     ]
+    return warnings + study_inquiry.overview(s) + sections
 
 
 def finish(s, plan, child=None):
@@ -221,7 +235,10 @@ def paired(s, *, once, allow_images):
         if not (s.path / "progress.json").exists() and store.latest(s):
             require(store.Archive(s).binding["images"] == allow_images, "请保持原检查点的图文授权范围")
         s.share_blind_attempts(s.path / store.ROOT / "blind")
-        if (not once and not allow_images and len(s.manifest["files"]) > reading.INLINE_FILES
+        if s.manifest.get("pilot"):
+            pilots.prepare(s, allow_images, incremental=not once)
+        if (not pilots.active(s, "reading") and not once and not allow_images
+                and len(s.manifest["files"]) > reading.INLINE_FILES
                 and not (s.path / "progress.json").exists() and not s.manifest.get("batch")):
             streaming.prepare(s, {"scope": sources.fingerprint(s.manifest), "images": False})
         result = pipeline.advance(s, once=once, allow_images=allow_images)

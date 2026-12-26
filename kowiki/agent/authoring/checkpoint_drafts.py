@@ -7,7 +7,7 @@ from copy import copy
 from ... import sources
 from ...ontology import require
 from . import checkpoint_store as store
-from . import pipeline, selection, vision
+from . import pilots, pipeline, selection, study_inbox, vision
 from .candidate import candidate
 from .session import Session
 
@@ -23,7 +23,7 @@ def _groups(s, records, by_ref):
         return {}, 0
     roles, keys = {}, defaultdict(set)
     for ref, record in records.items():
-        roles[ref] = selection.file_role(by_ref[ref], record["notes"])
+        roles[ref] = selection.file_role(s, by_ref[ref], record["notes"])
     parts = [part for ref, role in roles.items() if role in ("input", "history")
              for part in records[ref]["notes"] if part["role"] == role and part.get("project")]
     names = {p["project"]["key"] for p in parts}
@@ -114,7 +114,9 @@ def seal(s, child, archive, case, basis, refs, context):
     # Evidence and review details are readable in the study only, outside the runtime bundle.
     decisions = [{k: d[k] for k in ("id", "label", "goal", "method", "depends", "evidence")}
                  for d in draft["decisions"]]
+    early = case != "batch" and "interview" in done and pilots.active(s, "questions")
     return {
+        **({"prompts": study_inbox.preview(child)} if early else {}),
         "decisions": store._store(archive.root, "decisions", decisions),
         "case": case, "basis": basis, "refs": refs, "goal": child.goal,
         "topics": [v["topic"] for v in context], "version": archive.next_id,
@@ -140,7 +142,7 @@ def _build(s, archive, case, basis, view, refs, context, outline):
              "route": sources.fingerprint(plan), "wiki": {"basis": basis}}
     if not root.exists():
         collection._project(view, state, plan, folder=root, knowledge=context, outline=outline)
-    child = Session(root, invoke=s.invoke)
+    child = Session(root, invoke=s.invoke, pilot_feedback=bool(s.manifest.get("pilot")))
     require(child.manifest.get("batch") == collection._binding(view, state)
             and child.manifest.get("checkpointKnowledge", []) == context
             and child.manifest.get("checkpointOntology") == outline
@@ -160,6 +162,10 @@ def schedule(s, archive, records, pins, current, edges, *, ontology=None):
     from . import ontology_draft
 
     outline = ontology_draft.outline(archive.root, ontology or archive.ontology) if groups else None
+    if (groups and not outline and s.manifest.get("collection") and s.manifest.get("elementRefs")
+            and pilots.active(s, "reading")):
+        # These drafts all depend on the explicitly requested inventory, possibly still being read.
+        return [], pending + len(groups), {}
     previous = {draft["case"]: draft for draft in archive.drafts}
     drafts, jobs = [], {}
     for case, refs in groups.items():
@@ -173,7 +179,7 @@ def schedule(s, archive, records, pins, current, edges, *, ontology=None):
         scoped = []
         for topic in context:
             ref = topic["basis"]["source"].partition("/")[0]
-            if ref not in selected and selection.file_role(by_ref[ref], records[ref]["notes"]) != "reference":
+            if ref not in selected and selection.file_role(s, by_ref[ref], records[ref]["notes"]) != "reference":
                 continue
             scoped.append(topic)
             selected.add(ref)

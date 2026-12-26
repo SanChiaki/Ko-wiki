@@ -71,6 +71,7 @@ def attach(s, paths):
         state = s.get("batch")
         plan = collection._restore(s, state)
         require(state.get("wiki") and plan["mode"] == "knowledge", "只能为已建库的知识批次补接要素范围")
+        require(not plan.get("unconfirmedElements"), "本批指定清单的用途待核，请先核实原件并另行登记")
         book = store.Archive(s, images=state["images"])
         inputs = []
         for i, item in enumerate(intake.materials(paths, s.path), 1):
