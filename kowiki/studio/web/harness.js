@@ -15,7 +15,6 @@ import {
   date,
   fetchData,
   send,
-  file64,
   handlers,
   forms,
   watch,
@@ -25,11 +24,12 @@ import {
   select,
   current,
 } from './build-base.js';
+import { inputName, inputRows, selectedFiles } from './input-upload.js';
 import { releaseRoot } from './release-context.js';
 import { sourceBadge } from './ui.js';
 import { request } from './session.js';
 import { artwork } from './drawing.js';
-import { runText, steps } from './run-details.js';
+import { inputCoverage, runText, steps } from './run-details.js';
 import { reviewPanel, selectedEdits, withChatWait } from './harness-review.js';
 import { composeInterview, interviewCanvas, interviewHistory, interviewPicker } from './harness-interview.js';
 import { workspaceTabs, deskStart, myDrafts, restoreBrief } from './authoring-work.js';
@@ -230,21 +230,24 @@ function compose(d, t) {
         first
           ? `<button type="button" class="h-plus" data-act="hPick" aria-label="添加输入资料">${ic('add', 16)}添加资料</button>
           <input type="file" id="h-attachments" name="hAttachments" multiple hidden>
+          <button type="button" class="h-plus" data-act="hFolder" aria-label="添加输入目录">${ic('upload', 16)}添加目录</button>
+          <input type="file" id="h-folder" name="hFolderFiles" multiple webkitdirectory hidden>
           ${d.cases.length ? btn('hCase', '历史输入', 'history', 'link slim') : ''}`
           : `<small data-chat-page aria-live="polite">${pageHint()}</small>`
       }
         <div class="push"></div><button class="h-send" type="submit" aria-label="发送">${ic('send', 20)}</button>
       </div>
     </div>
-    <small>发送即允许 dsh Flash 读取所选资料与对话${d.checkpoint ? '，仅用于本次试用。' : '，自动整理建议。'}</small>
+    <div class="h-image-option">${check('allowImages', '允许本次按需识别图片和扫描页', false)}</div>
+    <small>发送即允许 dsh Flash 读取所选资料与对话，输入保留在本次作业。${d.checkpoint ? '本次仅供试用。' : '自动整理的建议需确认才会合入草稿。'}</small>
   </form>`;
 }
 function selections() {
   const h = state();
   const picked = h.data.cases.find((c) => c.id === h.selection);
-  const list = picked?.files || h.files.map((f) => f.name);
+  const list = picked?.files || h.files.map(inputName);
   if (!list.length) return '';
-  return `<div class="h-chips">${list
+  return `<small>已选 ${list.length} 份 · 请将验收答案和评分资料单独存放</small><div class="h-chips">${list
     .map(
       (name, i) => `<span title="${e(name)}">${ic('file', 14)}
     <span>${e(name)}</span>${!picked ? ico('hRemove', 'close', '移除此资料', i) : ''}</span>`
@@ -334,10 +337,22 @@ function deck(t) {
         )
         .join('')}
       </section>`
-        : `<div class="h-origin">${ic('stack', 16)}<span>${p.files.map(e).join(' · ')}</span>
+        : `<div class="h-origin">${ic('stack', 16)}${inputSummary(p)}
        ${t.repeatFrom ? btn('hHistoryGo', '查看上次结果', 'back', 'slim', t.repeatFrom) : ''}</div>`
     }
   </div>`;
+}
+function inputSummary(p) {
+  const c = p.run?.inputCoverage;
+  if (!c) return `<span>${p.files.map(e).join(' · ')}</span>`;
+  const names = Object.entries(p.sourceTags);
+  const opened = new Set(c.opened), searched = new Set(c.searched);
+  return `<details><summary>${inputCoverage(c)}</summary>
+    <ul>${p.files.map((file, i) => {
+      const ref = names[i]?.[0];
+      const state = c.unreadable[ref] || c.pendingImages?.[ref] || (opened.has(ref) ? '已打开' : searched.has(ref) ? '已检索' : '未查阅');
+      return `<li>${e(file)} · ${e(state)}</li>`;
+    }).join('')}</ul></details>`;
 }
 function tabs() {
   const h = state(),
@@ -596,6 +611,7 @@ handlers({
   hTrial: id => newSession('', id),
   hNew: () => newSession(),
   hPick: () => $('#h-attachments')?.click(),
+  hFolder: () => $('#h-folder')?.click(),
   hFocus: () => $('.h-textbox textarea')?.focus(),
   hCase: () =>
     modal(
@@ -705,22 +721,21 @@ forms({
     : submit('confirmInterview', { finding: data.finding, confirmed: !!data.confirmed, resolve: !!data.resolve }, 'review'),
   hAccess: (data) => accessChange('invite', { member: data.member, confirmed: !!data.confirm }),
   hTalk: async (data) => {
-    const h = state(),
-      inputs = [];
+    const h = state();
     h.input = data.text;
     if (thread()?.dora) return submit('send', { text: data.text, authorized: true });
     if (!thread() && h.data.checkpoint && !h.files.length)
       return toast('请先添加本次试做的新输入。', true);
     if (!thread() && h.data.trialOf && !h.files.length && !h.selection)
       return toast('请先添加试做资料，或选用原输入。', true);
-    if (h.files.reduce((n, x) => n + x.size, 0) > 24 * 1024 ** 2)
-      throw Error('本次上传总量请控制在 24 MB 以内。');
-    for (const f of h.files) inputs.push({ name: f.name, data: await file64(f) });
+    if (h.files.length) progress(`正在登记 ${h.files.length} 份输入…`);
+    const inputs = await inputRows(h.files);
     await submit(
       'send',
       {
         text: data.text,
         inputs,
+        allowImages: !!data.allowImages,
         case: h.selection,
         name: data.scope?.trim() || (inputs.length || h.selection ? '本次输入的全部范围' : '业务讨论'),
         page: chatPage() + 1,
@@ -738,16 +753,15 @@ forms({
       'review'
     ),
 });
-watch({
-  hAttachments: (el) => {
-    if (!el.files.length) return;
-    const h = state();
-    h.files.push(...el.files);
-    h.selection = '';
-    el.value = '';
-    inputUI();
-  },
-});
+function addInputs(el) {
+  if (!el.files.length) return;
+  const h = state();
+  for (const file of selectedFiles(el.files)) h.files.push(file);
+  h.selection = '';
+  el.value = '';
+  inputUI();
+}
+watch({hAttachments:addInputs, hFolderFiles:addInputs});
 document.addEventListener('input', ({ target }) => {
   if (!state() || !target.closest?.('.h-workspace')) return;
   if (target.matches('.h-textbox textarea')) state().input = target.value;

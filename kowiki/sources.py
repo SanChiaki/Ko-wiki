@@ -4,24 +4,24 @@ from __future__ import annotations
 import csv
 import json
 import re
-from collections import Counter
+from collections import Counter, OrderedDict
 from io import BytesIO, StringIO
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from . import registry
+from . import _files, registry, source_text
 from .ontology import require, text
+from .source_catalog import Attachment, hash_stream
 
 ROLES = ("input", "history", "reference")
 FORMATS = (".xlsx", ".pptx", ".csv", ".md", ".txt", ".docx", ".pdf")
 
 
-STUDY_IMAGES = (".png", ".jpg", ".jpeg")
-LIMIT = 24 * 1024 * 1024
+STUDY_IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif")
+MACRO_DOCUMENTS = (".xlsm", ".xlsb", ".xlam", ".docm", ".pptm", ".ppsm")
 
 
 def inspect_package(raw, ext):
-    require(0 < len(raw) <= LIMIT, "文件须在 24 MB 以内")
     if ext not in (".xlsx", ".pptx", ".docx"):
         return
     try:
@@ -99,17 +99,27 @@ def same(a, b):
     return fingerprint(a) == fingerprint(b)
 
 
+def _as_text(data):
+    """Only decode genuine text. A filename never authorizes a program or a codec."""
+    return source_text.checked(data.decode(source_text.encoding(data)))
+
+
 def _decode(data, suffix):
     if suffix in STUDY_IMAGES:
         from PIL import Image
 
-        with Image.open(BytesIO(data), formats=("PNG", "JPEG")) as im:
-            require(im.format == ("PNG" if suffix == ".png" else "JPEG") and im.width * im.height <= 24000000,
-                    "图片格式不符或超过 2400 万像素")
-            im.verify()
+        formats = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP",
+                   ".bmp": "BMP", ".tif": "TIFF", ".tiff": "TIFF", ".gif": "GIF"}
+        try:
+            with Image.open(BytesIO(data), formats=(formats[suffix],)) as im:
+                require(im.format == formats[suffix] and im.width * im.height <= 24000000,
+                        "图片格式不符或超过 2400 万像素")
+                im.verify()
+        except Image.DecompressionBombError as exc:
+            raise ValueError("图片像素过多，无法安全读取") from exc
         return {"image": registry.digest(data)}
-    if suffix == ".csv":
-        rows = list(csv.reader(StringIO(data.decode("utf-8-sig")), strict=True))
+    if suffix in (".csv", ".tsv"):
+        rows = csv.reader(StringIO(_as_text(data)), delimiter="\t" if suffix == ".tsv" else ",", strict=True)
         return {"tables": {"data": [[v or None for v in row] for row in rows]}}
     if suffix == ".xlsx":
         from openpyxl import load_workbook
@@ -124,7 +134,87 @@ def _decode(data, suffix):
         from . import source_documents as docs
 
         return {".pptx": docs.presentation, ".docx": docs.word, ".pdf": docs.pdf}[suffix](data)
-    return {"lines": data.decode("utf-8-sig").splitlines()}
+    return {"lines": _as_text(data).splitlines()}
+
+
+def _document(data, suffix):
+    """Shared non-executing reader. An opaque or corrupt input never becomes evidence."""
+    if not data:
+        return {"unreadable": "空文件", "sha256": registry.digest(data)}
+    if suffix in MACRO_DOCUMENTS:
+        return {"unreadable": "已登记原件，不读取可能包含宏的文档", "sha256": registry.digest(data)}
+    try:
+        inspect_package(data, suffix)
+        return _decode(data, suffix)
+    except (BadZipFile, KeyError, csv.Error, ValueError, SyntaxError, OSError,
+            RuntimeError, TypeError, OverflowError, IndexError, AttributeError) as exc:
+        reason = ("没有可用的只读解析器，或文本编码不受支持" if isinstance(exc, UnicodeError)
+                  else str(exc)[:160] if type(exc) is ValueError else "文件格式异常，无法可靠解析")
+        return {"unreadable": reason, "sha256": registry.digest(data)}
+
+
+def document(data, suffix):
+    return read_document(Attachment.from_bytes("input", data), suffix)
+
+
+def _format(item, suffix):
+    """Recognize a known container behind an unfamiliar suffix, without unpacking it."""
+    if suffix in (*STUDY_IMAGES, *MACRO_DOCUMENTS, ".xlsx", ".docx", ".pptx", ".pdf", ".csv", ".tsv"):
+        return suffix
+    with item.stream() as handle:
+        first = handle.read(16)
+        for marker, kind in (
+            (b"%PDF-", ".pdf"), (b"\x89PNG\r\n\x1a\n", ".png"), (b"\xff\xd8\xff", ".jpg"),
+            (b"GIF87a", ".gif"), (b"GIF89a", ".gif"), (b"II*\0", ".tiff"), (b"MM\0*", ".tiff"),
+        ):
+            if first.startswith(marker):
+                return kind
+        if first.startswith(b"RIFF") and first[8:12] == b"WEBP":
+            return ".webp"
+        if first.startswith(b"PK\x03\x04"):
+            try:
+                with ZipFile(handle) as archive:
+                    for member, kind in (("xl/workbook.xml", ".xlsx"), ("word/document.xml", ".docx"),
+                                         ("ppt/presentation.xml", ".pptx")):
+                        if member in archive.NameToInfo:
+                            return kind
+            except (BadZipFile, ValueError, OSError):
+                pass
+    return suffix
+
+
+def read_document(item, suffix):
+    """Use a sparse line index for large text. The threshold only changes how data is stored."""
+    actual = _format(item, suffix)
+    if item.size > 1024**2 and actual not in (
+        *STUDY_IMAGES, *MACRO_DOCUMENTS, ".csv", ".tsv", ".xlsx", ".docx", ".pptx", ".pdf"
+    ):
+        try:
+            return {"lines": source_text.Lines(item)}
+        except UnicodeError:
+            return {"unreadable": "没有可用的只读解析器，或文本编码不受支持", "sha256": item.sha}
+        except ValueError as exc:
+            item.verify()
+            return {"unreadable": str(exc)[:160], "sha256": item.sha}
+    result = _document(item.read(), actual)
+    if suffix != actual and "unreadable" not in result:
+        result["readAs"] = actual
+    return result
+
+
+def native_units(data):
+    """Share the address space of reading blocks and runtime full-text search."""
+    from .source_documents import DOCUMENTS
+
+    for kind in DOCUMENTS:
+        for i, value in enumerate(data.get(kind, ()), 1):
+            if compact(value):
+                yield f"{kind[:-1]}:{i}", value
+    for title, table in data.get("tables", {}).items():
+        for i, row in enumerate(table, 1):
+            for j, value in enumerate(row, 1):
+                if value is not None and compact(value):
+                    yield f"{title}!{column(j)}{i}", str(value)
 
 
 def tables(data):
@@ -184,7 +274,8 @@ def locate(data, location):
 
 
 def _allowed(suffix, role):
-    return suffix in FORMATS or (role in ROLES and suffix in STUDY_IMAGES)
+    return (role in ROLES and isinstance(suffix, str)
+            and (not suffix or re.fullmatch(r"\.[^/\\\x00-\x1f]+", suffix)))
 
 
 class Sources:
@@ -192,32 +283,46 @@ class Sources:
         self.folder = folder / "sources"
         self.project = read_mapping(folder / "project.yaml").get("project")
         require(text(self.project), "project.yaml 缺少 project")
-        self.cache = {}
+        self.cache = OrderedDict()
 
-    def add(self, path, ref, role):
-        return self._register(path.read_bytes, path.suffix.lower(), ref, role)
+    def add(self, path, ref, role, *, catalogue=False):
+        return self.add_attachment(Attachment.from_path(path.name, path), ref, role, catalogue=catalogue)
 
-    def import_snapshot(self, source, ref, alias):
+    def add_attachment(self, item, ref, role, *, catalogue=True):
+        versioned(ref)
+        ext = Path(item.name).suffix.lower()
+        require(_allowed(ext, role), "无效的资料角色或扩展名")
+        if not catalogue and ext in (".xlsx", ".pptx", ".docx"):
+            inspect_package(item.read(), ext)
+        target = self.folder / "blobs" / item.sha
+        if not target.exists():
+            with _files.writer(target) as f:
+                item.copy_to(f)
+        else:
+            with target.open("rb") as f:
+                require(hash_stream(f) == item.sha, f"快照已变化 {ref}")
+        entry = {"project": self.project, "ref": ref, "role": role, "format": ext, "sha256": item.sha}
+        if catalogue:
+            entry["catalogue"] = True
+        registry.write_once(self.folder / (ref + ".yaml"), registry.dump(entry))
+        return entry
+
+    def import_snapshot(self, source, ref, alias, *, role=None):
         """Copy a verified immutable snapshot, rebinding its reference in this project only."""
-        entry, data = source.blob(ref)
-        return self._register(lambda: data, entry["format"], alias, entry["role"])
+        entry = source.metadata(ref)
+        require(role in (None, entry["role"]) or (
+            source.project == "collection" and self.project == "build" and entry["role"] == "reference"
+        ), "不能更改已确定的资料角色")
+        path = source.folder / "blobs" / entry["sha256"]
+        item = Attachment.from_path("snapshot" + entry["format"], path, expected=entry["sha256"])
+        return self.add_attachment(item, alias, role or entry["role"], catalogue=entry.get("catalogue", False))
 
     def _register(self, read_bytes, suffix, ref, role):
         versioned(ref)
         require(role in ROLES, f"未知资料角色 {role}")
         require(_allowed(suffix, role),
                 f"不支持该文件类型 {suffix}")
-        data = read_bytes()
-        inspect_package(data, suffix)
-        sha = registry.digest(data)
-        entry = {"project": self.project, "ref": ref, "role": role, "format": suffix, "sha256": sha}
-        target = self.folder / "blobs" / sha
-        if target.exists():
-            require(registry.digest(target.read_bytes()) == sha, f"快照已变化 {ref}")
-        else:
-            registry.write_once(target, data)
-        registry.write_once(self.folder / (ref + ".yaml"), registry.dump(entry))
-        return entry
+        return self.add_attachment(Attachment.from_bytes("input" + suffix, read_bytes()), ref, role, catalogue=False)
 
     def refs(self):
         return [p.stem for p in sorted(self.folder.glob("*.yaml"))]
@@ -236,6 +341,11 @@ class Sources:
         entry = self.metadata(ref)
         return entry, self._read_blob(entry)
 
+    def attachment(self, ref, name):
+        entry = self.metadata(ref)
+        path = self.folder / "blobs" / entry["sha256"]
+        return Attachment.from_path(name, path, expected=entry["sha256"])
+
     def _read_blob(self, entry):
         raw = (self.folder / "blobs" / entry["sha256"]).read_bytes()
         require(registry.digest(raw) == entry["sha256"], f"资料快照已变化 {entry['ref']}")
@@ -243,19 +353,30 @@ class Sources:
 
     def get(self, ref, *, runtime=False):
         versioned(ref)
-        entry = self.cache[ref][0] if ref in self.cache else self.metadata(ref)
+        cached = self.cache.get(ref)
+        entry = cached[0] if cached else self.metadata(ref)
         require(not runtime or entry["role"] != "history", f"出稿不能使用历史交付件 {ref}")
-        if ref not in self.cache:
-            blob = self._read_blob(entry)
-            try:
-                data = _decode(blob, entry["format"])
-            except (BadZipFile, KeyError, csv.Error, ValueError, SyntaxError) as exc:
-                raise ValueError(f"无法解析 {ref}，请检查文件及格式") from exc
-            self.cache[ref] = (entry, data)
-        return self.cache[ref]
+        if not cached:
+            if entry.get("catalogue"):
+                path = self.folder / "blobs" / entry["sha256"]
+                item = Attachment.from_path(ref, path, expected=entry["sha256"])
+                data = read_document(item, entry["format"])
+            else:
+                raw = self._read_blob(entry)
+                try:
+                    data = _decode(raw, entry["format"])
+                except (BadZipFile, KeyError, csv.Error, ValueError, SyntaxError) as exc:
+                    raise ValueError(f"无法解析 {ref}，请检查文件及格式") from exc
+            cached = self.cache[ref] = (entry, data)
+            if entry.get("catalogue"):
+                while len(self.cache) > 8:
+                    self.cache.popitem(last=False)
+        return cached
 
     def inspect(self, ref):
         meta, data = self.get(ref)
+        if isinstance(data.get("lines"), source_text.Lines):
+            return {**meta, "lineCount": len(data["lines"]), "preview": list(data["lines"].preview())}
         if "tables" in data:
             return {**meta, "tables": {s: {"rows": max(0, len(t)-1),
                     "headers": {column(i): h for i, h in enumerate(t[0], 1)} if t else {}}

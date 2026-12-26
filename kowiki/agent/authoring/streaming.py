@@ -9,6 +9,7 @@ from functools import lru_cache
 from heapq import heappop, heappush
 
 from ...ontology import require
+from ...sources import FORMATS
 from . import checkpoints, figures, pages, parallel, reading, vision
 from .study_progress import Progress
 
@@ -50,7 +51,9 @@ class Stream:
         for doc in self.docs:
             if doc.ref in self.recovered:
                 continue
-            if state["images"] and not s.visual and doc.meta["format"] in figures.SUPPORTED:
+            if state["images"] and not s.visual and (
+                    doc.meta["format"] in figures.SUPPORTED or doc.meta["format"] not in FORMATS
+            ):
                 self.scan.append(doc)
             else:
                 self.ready.append(doc)

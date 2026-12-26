@@ -7,6 +7,7 @@ local Flash adapter, but only the host process receives provider credentials.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -28,6 +29,7 @@ def run_agent(
     previous=None,
     ask=None,
     render_check=False,
+    read_images=None,
 ):
     """Run a trusted program with a host-approved definition and input selection."""
     if bool(previous) != bool(ask):
@@ -59,8 +61,11 @@ def run_agent(
         cmd += ["--from-run", str(Path(previous).resolve(strict=True)), "--ask", ask]
     if render_check:
         cmd.append("--render-check")
-    for path in inputs:
-        cmd += ["--input", str(Path(path).resolve(strict=True))]
+    if read_images:
+        cmd.append("--allow-images")
+    for path in ([inputs] if isinstance(inputs, (str, os.PathLike)) else inputs):
+        # Preserve the caller's selected link itself for the runtime's scope checks.
+        cmd += ["--input", str(Path(path).absolute())]
     env = {
         key: os.environ[key]
         for key in (
@@ -94,7 +99,13 @@ def run_agent(
                     return event
                 # Forward exactly one request per line. Tools, pins and paths
                 # are controlled by the runtime and host, never the model.
-                reply = call_model(event["prompt"])
+                if "images" in event:
+                    if not read_images:
+                        raise ValueError("本次未授权读图")
+                    images = [base64.b64decode(image, validate=True) for image in event["images"]]
+                    reply = read_images(event["prompt"], images)
+                else:
+                    reply = call_model(event["prompt"])
                 if isinstance(reply, str):
                     reply = json.loads(
                         re.sub(r"^```(?:json)?\s*|\s*```$", "", reply.strip())
@@ -130,16 +141,18 @@ def main():
     parser.add_argument("--trial", action="store_true")
     parser.add_argument("--allow-dsh", action="store_true", required=True)
     parser.add_argument("--render-check", action="store_true")
+    parser.add_argument("--allow-images", action="store_true")
     options = vars(parser.parse_args())
     options.pop("allow_dsh")
     from kowiki.agent.dsh import run
 
-    def flash(prompt):
-        response, receipt = run(prompt, timeout=360)
+    def flash(prompt, images=()):
+        response, receipt = run(prompt, timeout=360, images=images)
         print("host", receipt["model"], receipt["output_sha256"][:12], file=sys.stderr)
         return response
 
-    result = run_agent(**options, call_model=flash)
+    images = flash if options.pop("allow_images") else None
+    result = run_agent(**options, call_model=flash, read_images=images)
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result.get("ok") else 1
 

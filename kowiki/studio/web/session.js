@@ -5,6 +5,8 @@ let channel;
 let clearPage;
 const pending = new AbortController();
 
+export const demoSession = () => !!actor?.demoUser;
+
 export function watchSession(onEnd) {
   sessionStorage.removeItem('koKey');
   localStorage.removeItem('koKey');

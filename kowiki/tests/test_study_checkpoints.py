@@ -329,6 +329,39 @@ collection.advance(Session(sys.argv[1], invoke=invoke), allow_images=False)
         self.assertFalse((fx.tmp / "bad").exists())
         fx.mock.assert_not_called()
 
+    def test_directory_trial_excludes_study_files_and_preserves_the_checkpoint(self):
+        self.pair()
+        fx = self.fx
+        fx.learn()
+        before = fx.call("checkpoint")
+        fx.mock.reset_mock()
+        inputs = fx.tmp / "本期项目"
+        nested = inputs / "分部"
+        nested.mkdir(parents=True)
+        (nested / "本期.tsv").write_text("租约\t借出\t归还\nA88\t9\t7\n", encoding="utf-8")
+        out = fx.tmp / "本期结果"
+
+        def trial(folder, destination):
+            return fx.call("trial", "--allow-dsh", "--allow-images", "--scope", "本期",
+                           "--input", folder, "--out", destination, "--format", "pptx")
+
+        with self.assertRaisesRegex(ValueError, "学习目录外"):
+            trial(inputs, inputs / "输出")
+        with self.assertRaisesRegex(ValueError, "学习目录外"):
+            trial(fx.tmp, out)
+        copied = nested / "重命名.txt"
+        copied.write_bytes((fx.root / "B.txt").read_bytes())
+        with self.assertRaisesRegex(ValueError, "重叠"):
+            trial(inputs, out)
+        self.assertFalse(out.exists())
+        fx.mock.assert_not_called()
+        copied.unlink()
+        result = trial(inputs, out)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["agentDigest"], before["trials"][0]["digest"])
+        self.assertEqual(self.model.jobs[-1]["inputs"]["catalog"]["total"], 1)
+        self.assertEqual(fx.call("checkpoint"), before)
+
     def test_knowledge_only_or_unverified_pairs_never_implicitly_train(self):
         fx = self.fx
         fx.pair()

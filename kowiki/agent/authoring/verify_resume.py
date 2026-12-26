@@ -13,7 +13,8 @@ from collections import Counter
 from pathlib import Path
 
 from ... import sources
-from . import collection, vision
+from ...source_catalog import relative_name
+from . import collection, intake, vision
 from .session import Session, staging
 
 
@@ -153,7 +154,7 @@ def audit(root, count, floor, *, registered_from=None):
             tasks["cachedUncertain"] += int(row["state"] == "read" and bool(row.get("uncertain")))
 
     for meta in files:
-        s.source.blob(meta["ref"])
+        s.source.attachment(meta["ref"], meta["name"])
     if s.visual:
         # The engine restores the sealed report directly, without re-encoding its PNGs.
         meta = {m["ref"]: m for m in files}
@@ -255,6 +256,12 @@ def new_ability_agent(src, dst, name):
         and not any((src / "vision").glob("*.report.json")),
         "仅适用旧版第一轮读图中断且没有其他学习产物的目录。请改用完整副本路径。",
     )
+    # Changing decoders can change image coordinates and invalidate a previously valid receipt.
+    catalogue = m["files"][0].get("catalogue", False)
+    ensure(
+        type(catalogue) is bool and all(f.get("catalogue", False) is catalogue for f in m["files"]),
+        "资料读取方式不一致，请改用完整副本路径。",
+    )
     # One private subdirectory per input preserves both order and duplicate basenames.
     with tempfile.TemporaryDirectory(dir=dst.parent) as scratch:
         paths = []
@@ -268,11 +275,16 @@ def new_ability_agent(src, dst, name):
                 and f["role"] == "reference",
                 "资料名称或角色不适合重新登记，请改用完整副本路径。",
             )
+            relative = relative_name(f.get("relativePath", filename))
+            ensure(relative.rsplit("/", 1)[-1] == filename, "资料路径与名称不符，请改用完整副本路径。")
             stored = Path(scratch) / str(i) / filename
             stored.parent.mkdir(mode=0o700)
-            stored.write_bytes(old.source.blob(f["ref"])[1])
-            paths.append(stored)
-        collection.register(dst, paths, goal=opts["goal"], mode=opts["mode"], agent_name=name)
+            with stored.open("xb") as handle:
+                old.source.attachment(f["ref"], filename).copy_to(handle)
+            paths.append(intake.Material(stored, relative))
+        collection.register(
+            dst, paths, goal=opts["goal"], mode=opts["mode"], agent_name=name, catalogue=catalogue
+        )
     new = Session(dst, invoke=no_model)
     expected = {**opts, "mode": opts["mode"] if opts["goal"] else "ability"}
     ensure(

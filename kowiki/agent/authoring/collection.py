@@ -12,7 +12,9 @@ from . import checkpoint_drafts, checkpoint_store, checkpoints, intake, pipeline
 from .session import ACTION_STYLE, DECISION_STUDY, Session, load, new_agent, save, staging
 
 
-def register(folder, paths, *, goal=None, mode="auto", base_wiki=None, wiki_refs=(), agent_name=None):
+def register(folder, paths, *, goal=None, mode="auto", base_wiki=None, wiki_refs=(), agent_name=None,
+             catalogue=True):
+    """New studies use the current decoder. Resume must keep the decoder pinned by the old snapshots."""
     require(mode in {"auto", "knowledge", "ability"}, "学习模式无效")
     require(not wiki_refs or base_wiki is not None, "选择 Wiki 页面请同时指定 --base-wiki")
     require(mode != "knowledge" or agent_name is None, "仅知识学习不能同时指定 Agent")
@@ -38,20 +40,25 @@ def register(folder, paths, *, goal=None, mode="auto", base_wiki=None, wiki_refs
             options["base"] = compilation.snapshot(base_wiki, root, folder)
             if wiki_refs:
                 prior = list(compilation.selected_notes(root, wiki_refs))
-        for i, (path, page) in enumerate(chain(((p, None) for p in files), prior), 1):
+        inherited = ((intake.Material(path, path.name), page) for path, page in prior)
+        for i, (item, page) in enumerate(chain(((p, None) for p in files), inherited), 1):
+            path = item.path
             try:
-                meta = src.add(path, f"doc{i}@1", "reference")
+                meta = src.add(path, f"doc{i}@1", "reference", catalogue=catalogue)
             except ValueError as exc:
                 raise ValueError(f"{path.name} · {exc}") from exc
             if meta["format"] == ".md" and page is None:
                 from ...wiki.compilation import note_identity
 
-                page = note_identity(src.blob(meta["ref"])[1])
+                try:
+                    page = note_identity(src.blob(meta["ref"])[1])
+                except UnicodeError:
+                    page = None
             if page:
                 require(not any(m.get("wikiPage", {}).get("id") == page["id"] for m in manifest),
                         "同一 Wiki 页面不可重复或混用多个版本，请核对 " + page["id"])
                 meta["wikiPage"] = page
-            manifest.append({**meta, "name": path.name})
+            manifest.append({**meta, **item.names})
         if len(manifest) >= 4:
             options["projects"] = True
         save(dest / "intake.json", {"goal": purpose, "files": manifest, "hold": [], "collection": options, **identity})
@@ -128,10 +135,8 @@ def _project(s, state, plan, *, folder=None, knowledge=()):
         files = []
         for info in s.manifest["files"]:
             ref = info["ref"]
-            meta = target._register(lambda ref=ref: s.source.blob(ref)[1], info["format"], ref, roles[ref])
-            if "wikiPage" in info:
-                meta["wikiPage"] = info["wikiPage"]
-            files.append({**meta, "name": info["name"]})
+            meta = target.import_snapshot(s.source, ref, ref, role=roles[ref])
+            files.append({**info, **meta})
         manifest = {
             "goal": plan["goal"], "files": files, "hold": s.manifest["hold"], "preset": 0,
             "actionStyle": ACTION_STYLE, "decisionStudy": DECISION_STUDY,

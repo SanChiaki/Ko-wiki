@@ -106,19 +106,24 @@ def policy(data):
     }
 
 
-def isolated(inputs, blocked):
-    """Enforce a file's intended use even if it was renamed or repackaged."""
+CONFLICT = "项目输入与历史交付件、版式参考或验收答案内容重叠，不能当作本次事实"
+
+
+def check_input(meta, data, blocked):
+    """Check decoded content before exposing even a preview to the model."""
     from .separation import equivalent, input_signature
 
+    signature = {**input_signature(data), "sha": meta["sha256"]}
+    require(not any(equivalent(signature, old) for old in blocked), CONFLICT)
+
+
+def isolated(inputs, blocked):
+    """Enforce a file's intended use even if it was renamed or repackaged."""
     if not blocked:
         return
     for key in inputs.refs():
         meta, data = inputs.get(key, runtime=True)
-        signature = {**input_signature(data), "sha": meta["sha256"]}
-        require(
-            not any(equivalent(signature, old) for old in blocked),
-            "项目输入与历史交付件、版式参考或验收答案内容重叠，不能当作本次事实",
-        )
+        check_input(meta, data, blocked)
 
 
 __all__ = [

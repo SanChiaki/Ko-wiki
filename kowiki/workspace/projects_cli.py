@@ -62,7 +62,6 @@ def command(store, args):
                 alias, sep, name = pair.partition("=")
                 require(sep and name and alias in profile["inputs"], "请按方案中的输入别名指定 别名=文件路径")
                 path = Path(name)
-                require(path.stat().st_size <= files.LIMIT, "输入文件太大")
                 files.register(store, s, path.name, path.read_bytes(), "input", profile["inputs"][alias])
             rows = bindings.apply(store, s, profile, actor.name)
             model.resolve(s)
@@ -101,7 +100,6 @@ def command(store, args):
         for role in ("rubric", "gold", "probes", "submission"):
             path = getattr(args, role)
             if path:
-                require(path.stat().st_size <= files.LIMIT, "验收文件过大")
                 d = files.register(store, s, path.name, path.read_bytes(), role)
                 assessment.install(store, s, d)
                 if role == "submission":

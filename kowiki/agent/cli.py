@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import sys
@@ -12,6 +13,7 @@ from tempfile import TemporaryDirectory
 from .._files import publish_directory
 from ..ontology import require
 from ..registry import digest
+from ..source_catalog import attachments
 from ..sources import fingerprint
 from . import attributes, definition, review
 from .runtime import Run
@@ -85,14 +87,18 @@ def _step(step):
     )
 
 
-def _read_host(prompt):
-    print(definition.encode({"done": False, "prompt": prompt}), flush=True)
+def _read_host(prompt, **parts):
+    print(definition.encode({"done": False, "prompt": prompt, **parts}), flush=True)
     line = sys.stdin.buffer.readline(800002)
     require(
         line and len(line) <= 800001 and line.endswith(b"\n"),
         "宿主已断开或工具请求过长",
     )
     return line
+
+
+def _host_images(prompt, pages):
+    return _read_host(prompt, images=[base64.b64encode(p).decode("ascii") for p in pages]).decode().strip()
 
 
 def _host_investigation(prompt, *, timeout):
@@ -132,7 +138,7 @@ def parser():
             group.add_argument("--allow-dsh", action="store_true", help="授权使用本机 dsh Flash")
             group.add_argument("--stdio", action="store_true", help="宿主自行调用模型，每行一个 JSON 对象")
         if cmd == "investigate":
-            q.add_argument("--input", required=True, type=Path, action="append", help="原始输入，顺序与生成时一致")
+            q.add_argument("--input", required=True, type=Path, action="append", help="原始文件或目录，范围与顺序和生成时一致")
             q.add_argument("--out", type=Path, required=True)
         if cmd != "run":
             continue
@@ -141,8 +147,9 @@ def parser():
             required=True,
             type=Path,
             action="append",
-            help="可重复传入多份项目输入",
+            help="可重复指定文件或目录。仅提供本次项目输入，独立验收答案请另存",
         )
+        q.add_argument("--allow-images", action="store_true", help="授权所选宿主按需读取本次输入图片")
         q.add_argument("--scope", required=True)
         q.add_argument("--request", default="")
         q.add_argument(
@@ -185,14 +192,14 @@ def _investigate(args, bundle):
     from .authoring import discovery, session
 
     require(not args.out.exists() and not args.out.is_symlink(), "请使用新的调查目录")
-    require((args.allow_dsh != args.stdio) and len(args.input) <= 40 and
-            sum(p.stat().st_size for p in args.input) <= 160 * 1024 * 1024, "核对输入范围及模型授权")
+    require(args.allow_dsh != args.stdio, "请选择本次授权的模型宿主")
     state, run, _, _, report, changed = read_result(args.dir, bundle)
     require(not changed, "交付文件已变化，请使用实际提交的原件")
-    inputs = [(p.name, p.read_bytes()) for p in args.input]
+    inputs = list(attachments(args.input, outside=(args.agent, args.out, args.dir)))
     require(definition.Files(inputs, bundle["guards"]).docs == state["docs"], "调查必须使用同次出稿的输入与顺序")
     with session.staging(args.out) as dest:
         source = session.inputs_only(dest, bundle["goal"], inputs,
+                                     guards=bundle["guards"], selected=state["deliveryPlan"].get("inputSelection"),
                                      invoke=_host_investigation if args.stdio else None)
         audit = discovery.investigate(
             source, bundle, canvas.resolve(state), run_id=run["id"],
@@ -237,11 +244,6 @@ def execute(args, *, blocked=()):
     require(
         bool(args.from_run) == bool(args.ask), "对话需要同时指定 --from-run 与 --ask"
     )
-    require(
-        len(args.input) <= 40
-        and sum(p.stat().st_size for p in args.input) <= 160 * 1024 * 1024,
-        "输入数量或总大小超过限制",
-    )
     options = {}
     if args.from_run:
         state, previous, evaluated = _resume(args.from_run, bundle)
@@ -253,11 +255,9 @@ def execute(args, *, blocked=()):
             "question": args.ask,
             "revision": state["rev"] + 1,
         }
-    if args.style:
-        require(args.style.stat().st_size <= 64 * 1024 * 1024, "参考样式文件过大")
     run = Run(
         bundle,
-        [(f.name, f.read_bytes()) for f in args.input],
+        attachments(args.input, outside=(args.agent, args.out, args.style, args.from_run)),
         args.scope,
         instruction=args.request,
         style=args.style.read_bytes() if args.style else None,
@@ -266,10 +266,11 @@ def execute(args, *, blocked=()):
         allow_trial=args.trial,
         max_turns=args.turns,
         render_check=args.render_check,
+        allow_images=args.allow_images,
+        extra_guards=blocked,
+        image_reader=_host_images if args.stdio and args.allow_images else None,
         **options,
     )
-    if blocked:
-        definition.briefing.isolated(run.files, blocked)
     if args.from_run:
         require(
             run.files.docs == options["current"]["docs"],

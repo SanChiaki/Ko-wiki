@@ -13,7 +13,8 @@ from ..agent import briefing, dsh
 from ..agent.authoring import collection, induction, interview, pipeline
 from ..agent.authoring.session import Session, load
 from ..ontology import require
-from ..registry import digest, identifier
+from ..registry import identifier
+from ..source_catalog import hash_stream
 from ..sources import fingerprint
 from ..workspace import agent_host
 from ..workspace.store import Forbidden, Store, now, short
@@ -93,14 +94,16 @@ def _records(session, destination=None):
     for path in paths:
         source = _plain(root / path)
         require(source.is_file(), "缺少学习记录或候选，请核实原学习目录")
-        raw = source.read_bytes()
-        records[path] = digest(raw)
-        if path in blobs:
-            require(records[path] == blobs[path], "资料快照已变化")
-        if destination:
-            target = destination / path
-            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            target.write_bytes(raw)
+        with source.open("rb") as handle:
+            if destination:
+                target = destination / path
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with _files.writer(target, replace=True) as dest:
+                    records[path] = hash_stream(handle, dest)
+                    if path in blobs:
+                        require(records[path] == blobs[path], "资料快照已变化")
+            else:
+                records[path] = hash_stream(handle)
     return records
 
 
@@ -125,9 +128,11 @@ def _attach(store, s, session, actor):
             "edition": group.get("edition", ref),
             "scope": group.get("scope", "本次学习" if use in materials.GENERAL else ""),
         }
-        doc = materials.prepare(store, s, body, actor, raw=session.source.blob(ref)[1])
+        doc = materials.prepare(store, s, body, actor, raw=session.source.attachment(ref, body["name"]))
         require(doc["ext"] == entry["format"], "资料格式与原件不一致")
         doc["studyRef"] = ref
+        if "relativePath" in entry:
+            doc["relativePath"] = entry["relativePath"]
         workflow.apply(None, s, body, actor, doc)
     # Keep same-name documents as an unresolved edition conflict. The existing review
     # gates require the team to resolve it before further learning or publication.

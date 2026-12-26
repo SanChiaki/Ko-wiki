@@ -150,7 +150,7 @@ def remember(s, meta, counts, notes, visuals):
 def restore_material(s, meta, pin):
     record = _read(s.path / ROOT, "materials", pin)
     ref = meta["ref"]
-    require(record["ref"] == ref and record["source"] == s.source.blob(ref)[0]["sha256"]
+    require(record["ref"] == ref and record["source"] == s.source.attachment(ref, meta["name"]).sha
             and record["counts"]["blocks"] == len(record["notes"]), "检查点原件或分块不符")
     for note in record["notes"]:
         tag = note["part"]

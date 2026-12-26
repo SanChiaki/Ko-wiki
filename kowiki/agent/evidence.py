@@ -13,6 +13,7 @@ from functools import partial
 from ..ontology import require, text
 from ..source_documents import DOCUMENTS, passages
 from ..source_grids import native_location
+from ..source_text import Lines
 from ..sources import column, compact, fingerprint, locate, shape, shape_value, tables
 
 
@@ -102,12 +103,15 @@ def sql_columns(headers):
 def summary(data, ext, kind, keys):
     """A bounded overview. Large decks and images are not expanded into model context."""
     count = len(data[kind])
-    examples = []
-    for n, raw in enumerate(data[kind], 1):
-        if text(raw):
-            examples.append({"location": f"{kind[:-1]}:{n}", "quote": raw[:160]})
-        if len(examples) == 3:
-            break
+    if isinstance(data[kind], Lines):
+        examples = list(data[kind].preview())
+    else:
+        examples = []
+        for n, raw in enumerate(data[kind], 1):
+            if text(raw):
+                examples.append({"location": f"{kind[:-1]}:{n}", "quote": raw[:160]})
+            if len(examples) == 3:
+                break
     result = {
         "format": ext,
         "pages": count if kind in ("slides", "pages") else 0,
@@ -131,42 +135,54 @@ def summary(data, ext, kind, keys):
 class Inputs:
     """Read runtime inputs only. Never put project answers or prior queries in this database."""
 
-    def __init__(self, sources, groups=None):
+    def __init__(self, sources, groups=None, *, selected=None):
         self.groups = groups or {}
         self.tables, self.profile = {}, {}
         self.documents, self._data = {}, {}
-        for ref in sources.refs():
-            if sources.metadata(ref)["role"] != "input":
+        self.sources = sources
+        self.opened = []
+        for ref in (sources.refs() if selected is None else selected):
+            if sources.metadata(ref)["role"] == "input":
+                self.open(ref)
+        if selected is None:
+            require(self.tables or self.documents or any("image" in data for data in self._data.values()),
+                    "未找到可用于试做的输入资料")
+
+    def open(self, ref):
+        """Assign table numbers once in opening order. Never renumber previously cited tables."""
+        if ref in self._data:
+            return
+        require(self.sources.metadata(ref)["role"] == "input", "只允许打开本次项目输入")
+        info, data = self.sources.get(ref, runtime=True)
+        if "unreadable" in data:
+            return
+        self._data[ref] = data
+        self.opened.append(ref)
+        keys = []
+        for name, rows in tables(data).items():
+            if not rows or not rows[0]:
                 continue
-            info, data = sources.get(ref, runtime=True)
-            self._data[ref] = data
-            keys = []
-            for name, rows in tables(data).items():
-                if not rows or not rows[0]:
-                    continue
-                key = f"T{len(self.tables) + 1}"
-                keys.append(key)
-                self.tables[key] = rows
-                self.profile[key] = {
-                    "ref": ref,
-                    "sheet": name,
-                    "rows": len(rows) - 1,
-                    "columns": describe(rows),
+            key = f"T{len(self.tables) + 1}"
+            keys.append(key)
+            self.tables[key] = rows
+            self.profile[key] = {
+                "ref": ref,
+                "sheet": name,
+                "rows": len(rows) - 1,
+                "columns": describe(rows),
+            }
+            if name in data.get("origins", {}):
+                bands = data["origins"][name]
+                self.profile[key]["native"] = {
+                    "parts": sum(b["pages"] for b in bands),
+                    "bands": len(bands),
+                    "first": bands[0]["first"],
+                    "last": max(bands, key=lambda b: b["lastPage"])["last"],
+                    "note": "原生表按同标题同列头分页。分栏按唯一首列值对齐。单元格保留原文，空白为 NULL，数值核实后再 CAST。",
                 }
-                if name in data.get("origins", {}):
-                    bands = data["origins"][name]
-                    self.profile[key]["native"] = {
-                        "parts": sum(b["pages"] for b in bands),
-                        "bands": len(bands),
-                        "first": bands[0]["first"],
-                        "last": max(bands, key=lambda b: b["lastPage"])["last"],
-                        "note": "原生表按同标题同列头分页。分栏按唯一首列值对齐。单元格保留原文，空白为 NULL，数值核实后再 CAST。",
-                    }
-            for kind in DOCUMENTS:
-                if kind in data:
-                    self.documents[ref] = summary(data, info["format"], kind, keys)
-        require(self.tables or self.documents or any("image" in data for data in self._data.values()),
-                "未找到可用于试做的输入资料")
+        for kind in DOCUMENTS:
+            if kind in data:
+                self.documents[ref] = summary(data, data.get("readAs", info["format"]), kind, keys)
 
     def overview(self):
         return {
@@ -243,6 +259,13 @@ class Inputs:
         def matches():
             for grids in (False, True):
                 for key in refs:
+                    lines = self._data[key].get("lines")
+                    if isinstance(lines, Lines):
+                        if not grids:
+                            for n, _, quote in lines.matches(term):
+                                context = None if term.fullmatch(quote.strip()) else quote.strip().casefold()
+                                yield {"ref": key, "location": f"line:{n}", "quote": quote}, context
+                        continue
                     for location, value in passages(
                         self._data[key], include_tables=grids, include_text=not grids
                     ):
@@ -315,7 +338,13 @@ class Inputs:
             require(
                 text(ref) and ref in self.documents, "按位置读取须指定本次输入文档 ref"
             )
-            result = self.read(ref, location)
+            lines = self._data[ref].get("lines")
+            line = re.fullmatch(r"line:([1-9]\d*)", location)
+            paged = isinstance(lines, Lines) and line
+            if paged:
+                result = {"text": lines.window(int(line[1]), offset, 4001)}
+            else:
+                result = self.read(ref, location)
             logic = f"读取 {ref}/{location}"
             complete = True
             if "shapes" in result and "/table:" not in location:
@@ -365,16 +394,17 @@ class Inputs:
                         complete = False
             else:
                 value = result["text"]
-                require(not offset or offset < len(value), "续读位置超出原文范围")
+                start = 0 if paged else offset
+                require(not offset or start < len(value), "续读位置超出原文范围")
                 rows.append(
                     [
                         ref,
                         location,
-                        value[offset : offset + 4000],
+                        value[start : start + 4000],
                         {"header": result.get("header")},
                     ]
                 )
-                complete = len(value) <= offset + 4000
+                complete = len(value) <= start + 4000
                 if not complete:
                     more = {"ref": ref, "location": location, "offset": offset + 4000}
         evidence = []

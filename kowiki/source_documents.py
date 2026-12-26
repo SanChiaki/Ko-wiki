@@ -69,14 +69,14 @@ def pdf(raw):
     require(raw.startswith(b"%PDF-"), "PDF 文件无效")
     try:
         result = subprocess.run(
-            [exe, "-f", "1", "-l", "601", "-enc", "UTF-8", "-", "-"],
+            [exe, "-enc", "UTF-8", "-", "-"],
             input=raw,
             capture_output=True,
             timeout=20,
             check=True,
         )
         pages = result.stdout.decode().rstrip("\f").split("\f")
-        require(len(pages) <= 600 and len(result.stdout) <= 10 * 1024**2, "请将 PDF 拆分成较小的章节")
+        require(len(result.stdout) <= 10 * 1024**2, "请将 PDF 拆分成较小的章节")
         return {"pages": pages}
     except (subprocess.SubprocessError, OSError, UnicodeError) as exc:
         raise ValueError("无法读取 PDF 文本，请核对文件或先做文字识别") from exc

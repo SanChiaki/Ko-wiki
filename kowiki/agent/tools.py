@@ -130,9 +130,10 @@ class _MissingUpstream(ValueError):
 
 
 class Ledger:
-    def __init__(self, files, graph, scope, *, initial=None, capabilities=None):
+    def __init__(self, files, graph, scope, *, initial=None, capabilities=None, selected=None):
         self.files = files
-        self.inputs = Inputs(files)
+        self.inputs = Inputs(files, selected=selected)
+        self.visual = {}
         self.instances = None
         self.graph = graph
         self.scope = scope
@@ -236,6 +237,10 @@ class Ledger:
         mode = modes[0]
         if mode in ("location", "search"):
             ref = task.get("ref")
+            if mode == "location" and str(task["location"]).startswith("visual:"):
+                require(isinstance(ref, str) and self.visual.get((ref, task["location"]), {}).get("state") == "read",
+                        "先按已授权的实际图片编号完成判读，不能引用不存在的图像观察")
+                return "visual"
             if not self.inputs.documents or (
                 (mode == "location" or ref is not None)
                 and (not isinstance(ref, str) or ref not in self.inputs.documents)
@@ -308,6 +313,15 @@ class Ledger:
                 logic="读取 " + raw["location"],
             )
             visible["address"] = raw["location"]
+        elif mode == "visual":
+            ref, loc = task["ref"], task["location"]
+            view = self.visual[ref, loc]
+            ev = {**_source({"docs": self.files.docs}, ref), "location": loc,
+                  "original": view["where"], "image": view["image"], "value": view["observation"],
+                  "uncertain": view["uncertain"], "kind": "visual-input", "resultSha": fingerprint(view)}
+            row.update(kind="input", value=view["observation"], evidence=[ev], pending=True,
+                       logic="图像判读，需人工复核 " + view["where"])
+            visible.update(reviewRequired=True, uncertain=view["uncertain"])
         elif mode in ("sql", "search", "location"):
             query = {
                 k: v

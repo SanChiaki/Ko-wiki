@@ -13,14 +13,18 @@ from ..agent.separation import equivalent, input_signature, normal
 from ..ontology import require
 from ..quality import rubric
 from ..registry import digest
+from ..source_catalog import Attachment, relative_name
+from ..source_text import Lines
 from ..sources import (
     FORMATS,
     STUDY_IMAGES,
     _decode,
     column,
+    document,
     fingerprint,
     inspect_package,
     locate,
+    read_document,
 )
 from ..workspace import files
 from ..workspace.store import now, short, uid
@@ -46,13 +50,31 @@ SUPPORTED = set(FORMATS)
 
 
 def raw_bytes(data):
+    if isinstance(data, Attachment):
+        return data.read()
     require(isinstance(data, str), "请选择文件")
     return base64.b64decode(data, validate=True)
 
 
-def decode(raw, ext):
+def project_inputs(rows, *, portable=True):
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows), "请选择本次输入资料")
+    items = []
+    for row in rows:
+        name = relative_name(row.get("name"))
+        data = row.get("data")
+        if portable and isinstance(data, Attachment):
+            require(data.name == name, "上传资料名称已改变")
+            items.append(data)
+        else:
+            items.append((name, raw_bytes(data)))
+    return items
+
+
+def decode(raw, ext, *, use=None, catalogue=False):
+    if catalogue:
+        return document(raw, ext)
     inspect_package(raw, ext)
-    if ext == ".json":
+    if ext == ".json" and use == "probes":
         return rubric.parse_probes(raw)
     return files._tables(digest(raw), ext, raw)
 
@@ -87,12 +109,22 @@ def _anchors(data):
                     yield prefix.format(n), str(v).strip(), ""
 
 
+def _has_text(data):
+    lines = data.get("lines")
+    if isinstance(lines, Lines):
+        return any(piece.strip() for _, _, piece, _ in lines.pieces())
+    return bool(next(_anchors(data), None))
+
+
 def read(store, s, doc):
-    return decode(store.blob(s["id"], doc["sha"]), doc["ext"])
+    if doc.get("catalogue"):
+        return read_document(store.attachment(s["id"], doc), doc["ext"])
+    return decode(store.blob(s["id"], doc["sha"]), doc["ext"], use=doc.get("use"))
 
 
 def inspect(store, s, doc, query="", start=0, *, location=None):
     data = read(store, s, doc)
+    require("unreadable" not in data, data.get("unreadable", "原件无法读取"))
     sheet = location if isinstance(location, str) and location in data.get("tables", {}) else ""
     if sheet:
         # An aggregate cites the worksheet it read. Do not invent a single
@@ -106,6 +138,12 @@ def inspect(store, s, doc, query="", start=0, *, location=None):
         if display:
             kind = {"行": "line", "段": "paragraph", "页": "slide" if "slides" in data else "page"}
             location = f"{kind[display[2]]}:{display[1]}"
+        if isinstance(data.get("lines"), Lines) and (match := re.fullmatch(r"line:([1-9]\d*)", location)):
+            offset = int(start)
+            require(offset >= 0, "原文位置超出范围")
+            value = data["lines"].window(int(match[1]), offset, 12001)
+            return {"rows": [{"where": location, "value": value[:12000], "label": ""}], "more": False,
+                    **({"textNext": offset + 12000} if len(value) > 12000 else {})}
         value, header = locate(data, location)
         body = "" if value is None else str(value)
         if display:
@@ -167,10 +205,14 @@ def mentions_scope(data, scope):
     )
 
 
+def open_input(s, use):
+    return use == "knowledge" or (s.get("mode") == "grow" and use in (*TRAIN, "trial", "blind"))
+
+
 def allowed_formats(s, use):
     """Offer the same formats to every authoring host that the intake will accept."""
-    if use == "knowledge" or (s.get("mode") == "grow" and use in TRAIN):
-        return SUPPORTED.union(STUDY_IMAGES)
+    if open_input(s, use):
+        return SUPPORTED.union(STUDY_IMAGES, (".tsv", ".json"))
     inputs = SUPPORTED if s.get("mode") == "grow" else {".xlsx", ".csv"}
     return {
         "trial": inputs,
@@ -189,6 +231,7 @@ def options(s):
         "history": list(HISTORY),
         "sealed": list(SEALED),
         "formats": {key: sorted(allowed_formats(s, key)) for key in USES},
+        "openInputs": sorted(key for key in USES if open_input(s, key)),
         # These are editable form suggestions only. A presentation can be an input.
         "historyDefaults": {
             ext: ("" if s.get("mode") == "grow" else "pastOut") if ext == ".pptx" else "pastIn"
@@ -203,13 +246,21 @@ def complete(group):
 
 
 def prepare(store, s, b, actor, raw=None):
-    name = short(b["name"], 180)
-    ext = Path(name).suffix.lower()
     use = b["use"]
     require(use in USES, "请选择资料用途")
+    catalogue = open_input(s, use)
+    name = relative_name(b["name"], check_role=use != "blind") if catalogue else short(b["name"], 180)
+    ext = Path(name).suffix.lower()
     allowed = allowed_formats(s, use)
-    require(ext in allowed, "支持 " + "、".join(sorted(allowed)))
-    raw = raw if raw is not None else raw_bytes(b.get("data"))
+    require(catalogue or ext in allowed, "支持 " + "、".join(sorted(allowed)))
+    payload = raw if raw is not None else b.get("data")
+    if isinstance(payload, Attachment):
+        require(payload.name == name, "上传资料名称已改变")
+        item = payload
+    else:
+        item = Attachment.from_bytes(name, raw if raw is not None else raw_bytes(payload))
+    if not catalogue:
+        raw = item.read()
     sample = None
     if use == "template":
         from .definitions import provider
@@ -234,29 +285,31 @@ def prepare(store, s, b, actor, raw=None):
                 "无法核对样本与独立验收资料是否重复，请另存为标准 PPTX"
             ) from exc
     else:
-        data = decode(raw, ext)
+        data = read_document(item, ext) if catalogue else decode(raw, ext, use=use)
     if use == "rubric":
         rubric.parse_rows(data)
     visual = {}
-    if use in SOURCES and (s.get("mode") == "grow" or use == "knowledge"):
+    if catalogue and "unreadable" not in data:
         from ..agent.authoring import figures
 
-        images = figures.inventory(raw, ext, data)
-        if ext in figures.SUPPORTED:
+        if data.get("readAs", ext) in figures.SUPPORTED:
+            raw = item.read()
+            images = figures.inventory(raw, ext, data)
             visual["visualCount"] = len(images)
-        if images:
-            visual["visualKey"] = figures.content_key(raw, ext, data, images)
-        if images and not next(_anchors(data), None) and any(not r.get("blocked") for r in images):
-            visual["visualOnly"] = True
+            if images:
+                visual["visualKey"] = figures.content_key(raw, ext, data, images)
+                if not _has_text(data) and any(not r.get("blocked") for r in images):
+                    visual["visualOnly"] = True
     if use in SOURCES or use in ("trial", "blind") or (use == "gold" and ext != ".pptx"):
-        first = next(_anchors(data), None)
-        require(first or visual.get("visualOnly"), "没有可学习的文本或表格，请提供可读取的原件或截图")
+        if not visual.get("visualOnly") and not _has_text(data):
+            require(catalogue, "没有可学习的文本或表格，请提供可读取的原件或截图")
+            visual["unreadable"] = data.get("unreadable") or "没有可读取的正文、表格或图片"
     case = short(b.get("case", ""), 90, empty=use not in HISTORY and use != "blind")
     version = short(b.get("edition", ""), 80, empty=use not in SOURCES)
     scope = short(b.get("scope", ""), 200, empty=use not in GENERAL)
     signature = input_signature(data)
     if visual.get("visualOnly"):
-        signature["content"] = fingerprint(["visual", digest(raw)])
+        signature["content"] = fingerprint(["visual", item.sha])
     # Old immutable revisions lack cross-format digests. Re-read only such originals
     # during preparation. The live validation below also catches concurrent uploads.
     for old in [*s["docs"].values(), *s["retired"]]:
@@ -269,9 +322,10 @@ def prepare(store, s, b, actor, raw=None):
         "name": name,
         "ext": ext,
         "use": use,
+        **({"catalogue": True} if catalogue else {}),
         **({"sourceTag": tag({"use": use})} if use in SOURCES or use == "trial" else {}),
         "case": case,
-        "sha": sample["sha"] if sample else store.put(s["id"], raw),
+        "sha": sample["sha"] if sample else store.put_input(s["id"], item),
         **({"sample": sample} if sample else {}),
         **signature,
         **visual,
@@ -279,7 +333,7 @@ def prepare(store, s, b, actor, raw=None):
         "scope": scope,
         "by": actor.name,
         "time": now(),
-        "size": len(raw),
+        "size": item.size,
         "shared": use in GENERAL and b.get("shared") is True,
         "sheets": list(data.get("tables", {})) if isinstance(data, dict) else [],
     }
@@ -303,10 +357,6 @@ def reserved(s, scope):
 def validate(s, doc):
     private = doc["use"] in SEALED
     active = list(s["docs"].values())
-    # Only a verified Harness handoff can set studyRef. Keep the separate upload budget
-    # available for new validation files even when a study has thousands of references.
-    require(doc.get("studyRef") or sum(not d.get("studyRef") for d in active) < 500,
-            "单个构建最多登记 500 份资料")
     for index, old in enumerate(active + s["retired"]):
         if equivalent(old, doc):
             if reason := _separation(old["use"], doc["use"]):

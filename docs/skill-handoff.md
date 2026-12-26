@@ -31,9 +31,13 @@ python3 -m kowiki.agent run --agent ./试做包/agent.json --pin "$PIN" --trial 
 python3 -m kowiki.agent verify --agent ./试做包/agent.json --pin "$PIN" --trial --dir ./本期结果
 ```
 
+也可以直接指定目录，例如 `--input ./本期输入`，或多次传入文件与目录。把学习目录、历史成品、参考答案和输出放在输入目录外。Agent 由清单开始，按需打开、查找和回查原文。需要读图时另行授权 `--allow-images`。在 `run.json` 的 `inputCoverage` 核对实际查阅范围、无法读取的文件和未查阅数量。
+
 核对 `delivery.pptx`、`run.json`、`scene.json`、`lineage.json`、`evaluation.json`。若有 `instance-values.json`，按原输入同等保护，续问时保留。运行到上限、缺少文件或含未解决的判断时，说明缺口。技术复核不代表业务验收。
 
 ## 3　独立评测
+
+`/kowiki-learn` 的历史输入是学习资料。`/kowiki-apply` 的本期输入只供本次作业和追溯，普通运行不会改写知识、定义或发布版本。Studio 中「试做输入」和「独立输入」也不计入已学习资料。已学过的同项目可用于回放。若要检验泛化能力，选未参与学习、访谈与调参的完整项目，先锁定定义摘要和输入清单。已经用于修改定义的验收项目应转作回归案例。
 
 在另一个验收会话中提供冻结的结果目录、同一版本和单独保管的验收依据。评测命令需要完整源码仓。
 

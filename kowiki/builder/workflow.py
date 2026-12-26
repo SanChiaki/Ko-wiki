@@ -209,7 +209,7 @@ def prepare(store, s, b, actor, reusable=None):
         if op == "reuse":
             require(reusable and reusable["use"] in docs.GENERAL and reusable.get("shared"), "资料未授权复用")
             return docs.prepare(
-                store, s, {**reusable, "shared": False}, actor, store.blob(b["agent"], reusable["sha"])
+                store, s, {**reusable, "shared": False}, actor, store.attachment(b["agent"], reusable)
             )
         if b.get("use") == "template":
             gates.previous(s, 1 if s.get("mode") == "grow" else 2)

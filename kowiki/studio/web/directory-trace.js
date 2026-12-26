@@ -1,6 +1,6 @@
 // Local selection, explicit transfer, transient read-back. The server owns all trace decisions.
 import { $, $$, esc as e, ic, modal } from './ui.js';
-import { file64 } from './build-base.js';
+import { inputRows } from './input-upload.js';
 import { request } from './session.js';
 import { mountTrace } from './directory-view.js';
 
@@ -35,7 +35,7 @@ async function originals(file, pptx) {
       todo.push(...row.inputs);
     } else if (row.type === 'fact' && typeof row.source === 'string' && row.source.includes('#')) {
       const path = row.source.slice(0, row.source.lastIndexOf('#')).normalize('NFC');
-      if (/\.(csv|xlsx)$/i.test(path)) inputs.add(path);
+      if (/\.(csv|tsv|xlsx)$/i.test(path)) inputs.add(path);
     }
   }
   return inputs;
@@ -78,7 +78,7 @@ export function openDirectoryTrace() {
     box.innerHTML = header() + `<div class="dt-fields">
       <label>交付的 PPT<select data-pptx>${slides.length > 1 ? option('', '请选择成品') : ''}${choices(slides)}</select></label>
       <label>观测记录<select data-log>${logs.length > 1 ? option('?', '多份记录，请选择一份') : ''}${choices(logs)}${option('', '不读取记录，仅看成品')}</select></label>
-      </div><section data-checklist></section>${errorSlot}<div class="dt-pick-row"><small>本次文件合计上限为 24 MiB</small>
+      </div><section data-checklist></section>${errorSlot}<div class="dt-pick-row"><small>仅上传勾选的文件，本次核对后不保留</small>
       <button type="button" class="btn primary" data-read disabled>${ic('eye',16)}只读打开</button></div>`;
     if (outputs.length === 1) $('[data-pptx]', box).value = outputs[0];
     checklist();
@@ -105,12 +105,11 @@ export function openDirectoryTrace() {
     const current = ++turn;
     const log = $('[data-log]', box).value, pptx = $('[data-pptx]', box).value;
     const paths = [pptx, log, ...$$('input:checked', box).map(n => n.value)].filter(Boolean);
-    if (paths.reduce((n, k) => n + files.get(k).size, 0) > 24 * 1024 ** 2) return err('所选文件合计超过 24 MiB。');
     err('');
     button.disabled = true;
     button.textContent = '正在回读…';
     try {
-      const parts = await Promise.all(paths.map(async path => ({ path, data: await file64(files.get(path)) })));
+      const parts = await inputRows(paths.map(path => files.get(path)), paths);
       if (!alive() || current !== turn) return;
       const result = await request('/api/studio/directory-trace', { pptx, log, files: parts });
       if (!alive() || current !== turn) return;

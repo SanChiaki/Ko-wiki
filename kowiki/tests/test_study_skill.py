@@ -143,11 +143,23 @@ class StudySkill(unittest.TestCase):
         self.assertEqual(self.cli("status", "--summary"), state)
         self.driver.assert_not_called()
 
-    def test_reject_ambiguous_missing_hidden_or_unsupported_inputs_before_registration(self):
+    def test_unrecognized_suffix_and_opaque_document_are_both_registered(self):
+        self.write("历史交付/报告.xls", b"\xd0\xcf\x11\xe0")
+        self.write("通用参考/核对.log", "需要核实状态".encode())
+        self.register()
+        from kowiki.agent.authoring.session import Session
+
+        study = Session(self.study)
+        contents = {item["name"]: study.source.get(item["ref"])[1] for item in study.manifest["files"]}
+        self.assertIn("unreadable", contents["报告.xls"])
+        self.assertEqual(contents["核对.log"], {"lines": ["需要核实状态"]})
+        self.driver.assert_not_called()
+
+    def test_reject_ambiguous_missing_or_hidden_inputs_before_registration(self):
         for name in (
             "独立验收/对照.txt",
             "散落文件.txt",
-            "历史交付/报告.xls",
+            "历史交付/参考答案.xlsx",
             "通用参考/.私有/资料.txt",
             "历史交付/~$文稿.docx",
         ):

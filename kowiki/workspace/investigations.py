@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..agent.authoring.session import inputs_only
-from ..agent import briefing, definition, review
+from ..agent import definition, review
 from ..agent.authoring import discovery
 from ..ontology import require
 from ..sources import fingerprint
@@ -40,14 +40,14 @@ def inspect(store, p, actor, thread):
     spec = agent_host._pinned(store, p)
     docs = [p["docs"][ref] for ref in p["bindingProfile"]["inputs"].values()]
     require(docs and all(d["role"] == "input" for d in docs), "仅可读取当前项目输入")
-    files = [(d["name"], store.blob(p["id"], d["sha"])) for d in docs]
+    files = [store.attachment(p["id"], d) for d in docs]
     require(fingerprint(definition.Files(files, spec["guards"]).docs) == p["agentRun"]["inputDigest"],
             "项目原始输入已变化，请重新出稿")
     # Separate users, releases, working copies and receipts even when their inputs coincide.
     folder = store.root / "investigations" / fingerprint([actor.name, p["id"], current])
     with exclusive(("discovery", str(folder))):
-        session = inputs_only(folder, spec["goal"], files)
-        briefing.isolated(session.source, spec["guards"])
+        session = inputs_only(folder, spec["goal"], files, guards=[*spec["guards"], *p.get("reservedInputs", ())],
+                              selected=p.get("deliveryPlan", {}).get("inputSelection"))
         report = discovery.investigate(
             session, spec, model.resolve(p), run_id=p["agentRun"]["id"],
             scope=p["agentRun"]["scope"], request=p.get("deliveryPlan", {}).get("instruction", ""),

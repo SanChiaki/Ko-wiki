@@ -109,10 +109,7 @@ def arguments():
 
 
 def read_file(path):
-    require(
-        path.is_file() and path.stat().st_size <= files.LIMIT,
-        "资料不存在或超过文件上限",
-    )
+    require(path.is_file(), "找不到指定资料")
     return path.read_bytes()
 
 

@@ -166,7 +166,8 @@ def _office(z, ext, parsed, held):
 
 def inventory(raw, ext, parsed, *, held=()):
     """Only stable parent addresses. A held page or paragraph never reaches the planner."""
-    if ext not in SUPPORTED:
+    ext = parsed.get("readAs", ext)
+    if ext not in SUPPORTED or "unreadable" in parsed:
         return []
     inspect_package(raw, ext)
     if ext in STUDY_IMAGES:
@@ -198,6 +199,7 @@ def inventory(raw, ext, parsed, *, held=()):
 
 def content_key(raw, ext, parsed, images):
     """Distinguish otherwise identical study documents whose diagrams show different evidence."""
+    ext = parsed.get("readAs", ext)
     if ext in STUDY_IMAGES or ext == ".pdf":
         return digest(raw)
     keys, parts = [], {}

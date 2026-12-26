@@ -23,7 +23,8 @@ def commands(sub):
     trial.add_argument("--at", help="默认本次请求开始时已提交的最新检查点")
     trial.add_argument("--case", help="有多个试做候选时选择其中一个")
     trial.add_argument("--allow-dsh", action="store_true", required=True)
-    trial.add_argument("--input", type=Path, action="append", required=True)
+    trial.add_argument("--input", type=Path, action="append", required=True, help="本次项目输入的文件或目录，可重复")
+    trial.add_argument("--allow-images", action="store_true", help="授权按需读取本次输入图片")
     trial.add_argument("--scope", required=True)
     trial.add_argument("--request", default="")
     trial.add_argument("--format", choices=briefing.FORMATS, action="append", default=[])
@@ -79,12 +80,16 @@ def trial(s, a):
     draft, = candidates
     store.agent(s, draft)
     require(a.allow_dsh and not a.out.resolve().is_relative_to(s.path.resolve())
-            and all(not p.resolve().is_relative_to(s.path.resolve()) for p in a.input),
+            and all(not p.resolve().is_relative_to(s.path.resolve())
+                    and not s.path.resolve().is_relative_to(p.resolve())
+                    and not a.out.resolve().is_relative_to(p.resolve()) for p in a.input),
             "试做须授权 dsh，请使用学习目录外的新输入和输出目录")
     with staging(a.out) as dest:
         params = ["run", "--agent", str(store._path(book.root, "agents", draft["object"])),
                   "--trial", "--pin", draft["digest"], "--allow-dsh", "--scope", a.scope,
                   "--request", a.request, "--out", str(dest)]
+        if a.allow_images:
+            params.append("--allow-images")
         for path in a.input:
             params.extend(["--input", str(path)])
         for fmt in a.format:

@@ -143,6 +143,9 @@ def detail(db, s, actor, *, validation=False):
     public["canStudyImages"] = public["canStudyWithDsh"] and vision.available()
     public["studyWorkers"] = parallel.workers()
     learned = knowledge.learned(s)
+    # The knowledge library, source citations and counters all use the same role boundary.
+    # In particular, a pending study is visible but an ordinary trial is not.
+    public["knowledgeSources"] = [d["id"] for d in docs.pick(s, docs.SOURCES)]
     public["docs"] = {
         k: {**d, "sourceTag": tag(d), "learned": k in learned} if d["use"] in docs.SOURCES else d
         for k, d in s["docs"].items() if validation or d["use"] not in docs.SEALED

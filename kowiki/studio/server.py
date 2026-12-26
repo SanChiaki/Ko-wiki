@@ -12,9 +12,12 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from .. import builder
 from ..ontology import require
-from ..workspace import applications, commands, files
+from ..workspace import applications, commands
 from ..workspace.store import Actor, Conflict, Forbidden, encode
 from .cli import DEMO_USERS
+
+# Bound the JSON transport frame. Attachments can span any number of upload frames.
+MAX_JSON_BYTES = 32 * 1024**2 + 8192
 
 WEB = Path(__file__).parent / "web"
 
@@ -199,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
             require(
                 self.headers.get_content_type() == "application/json"
-                and 0 < length <= (8192 if account else files.LIMIT * 4 // 3 + 8192),
+                and 0 < length <= (8192 if account else MAX_JSON_BYTES),
                 "请求格式或大小无效",
             )
             try:
@@ -223,6 +226,16 @@ class Handler(BaseHTTPRequestHandler):
             require(write and not url.query and body == {"key": study.key}, "请刷新后打开本次学习记录")
             key = study.open(store, actor, bool(self.server.lab_actors), lambda: self._actor([]))
             return self._json({"id": key})
+        if url.path == "/api/studio/input":
+            require(write and not url.query, "只接受资料分块上传")
+            if self.server.demo:
+                raise Forbidden("请使用独立工作区的账号登录")
+            return self._json(commands.append_upload(store, self._session(), body))
+        with commands.bind_uploads(store, self._session(), body if write else None):
+            return self._dispatch(url, body, write, store, listing, actor)
+
+    def _dispatch(self, url, body, write, store, listing, actor):
+        study = self.server.study
         if url.path == "/api/studio/directory-trace":
             require(write and not url.query, "只接受本次选择的作业文件")
             if self.server.demo:

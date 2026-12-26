@@ -627,8 +627,10 @@ class TestServer(Workspace):
         )
         with self.assertRaises(ValueError):
             files.inspect_package(b"not zip", ".xlsx")
-        with self.assertRaises(ValueError):
-            self.upload(b"example", "example.xlsm")
+        ref = self.upload(b"example", "example.xlsm")
+        self.assertIn("宏", self.s["docs"][ref]["unreadable"])
+        with self.assertRaisesRegex(ValueError, "宏"):
+            files.read(self.db, self.s, ref, runtime=True)
 
 
 class TestScopeAndAcceptance(Workspace):

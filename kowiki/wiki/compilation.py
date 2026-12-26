@@ -15,6 +15,7 @@ import yaml
 from .. import _files, registry, sources
 from ..common import FRONTMATTER, ID_PATTERN
 from ..ontology import require
+from ..source_catalog import hash_stream
 from . import dashboard, home, infer, lint
 from .core import KB, as_list
 from .validate import has_errors, validate
@@ -171,17 +172,23 @@ def working_page(meta, blocks, visuals):
 
 def _write_source(root, s, meta, blocks, topics, source_id, visuals, title):
     ref = meta["ref"]
-    _, raw = s.source.blob(ref)
-    raw_dir = "large" if len(raw) > 20_000_000 else "study"
-    relative = f"raw/{raw_dir}/{source_id}" + meta["format"]
+    original = s.source.attachment(ref, meta["name"])
+    raw_dir = "large" if original.size > 20_000_000 else "study"
+    # Plain text with a script, HTML or unknown suffix is archived as inert text.
+    suffix = s.source.get(ref)[1].get("readAs", meta["format"])
+    relative = f"raw/{raw_dir}/{source_id}" + (
+        suffix if suffix in sources.FORMATS + sources.STUDY_IMAGES else ".txt"
+    )
     dest = root / relative
     if dest.exists():
-        require(dest.read_bytes() == raw, "已有 Wiki 原件与登记摘要不符")
+        with dest.open("rb") as handle:
+            require(hash_stream(handle) == original.sha, "已有 Wiki 原件与登记摘要不符")
     else:
-        registry.write_once(dest, raw)
+        with _files.writer(dest) as handle:
+            original.copy_to(handle)
     level = min((n["credibility"] for n in blocks), key=LEVELS.index)
     links = {}
-    lines = [f"# {title}", f"[原始资料](../{relative}) · {len(raw)} 字节 · {meta['sha256']}"]
+    lines = [f"# {title}", f"[原始资料](../{relative}) · {original.size} 字节 · {meta['sha256']}"]
     for n, block in enumerate(blocks, 1):
         lines.extend(_block_lines(n, block))
         for topic in block["topics"]:
@@ -294,6 +301,8 @@ def _build(root, s, plan, sections):
     for meta in s.manifest["files"]:
         ref = meta["ref"]
         entry = {"ref": ref, "name": meta["name"], "role": plan["roles"][ref], "sha256": meta["sha256"]}
+        if "relativePath" in meta:
+            entry["relativePath"] = meta["relativePath"]
         records.append(entry)
         if page := meta.get("wikiPage"):
             entry["wikiPage"] = page

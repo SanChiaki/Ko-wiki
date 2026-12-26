@@ -70,6 +70,7 @@ def _options(instructions):
         )
     return {
         "style": materials.raw_bytes(attachment.get("data")) if attachment else None,
+        "allow_images": instructions.get("allowImages") is True,
         "instruction": instructions.get("request", ""),
         "formats": instructions.get("format", []),
         "history": instructions.get("history", ()),
@@ -177,6 +178,7 @@ def checkpoint_trial(store, s, attachments, scope, instructions, on_step):
 
 
 def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step):
+    reserved = (instructions or {}).get("reservedInputs", [])
     runtime = Run(
         spec,
         attachments,
@@ -186,6 +188,7 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
         project_id=p["id"],
         name=p["name"],
         revision=p["rev"],
+        extra_guards=reserved,
         **_options(instructions or {}),
     )
     result = _run(store, s, p, runtime, sealed=sealed, on_step=on_step)
@@ -193,14 +196,17 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
         _keep_files(store, result)
     if on_scene is not None:
         on_scene(result["project"])
-    for ref, (name, raw) in zip(runtime.files.refs(), attachments, strict=True):
-        files.register(store, p, name, raw, "input", ref)
+    for ref, item in runtime.files.items.items():
+        files.register_input(store, p, ref, item, decoded=runtime.ledger.inputs._data.get(ref),
+                             problem=runtime.files.errors.get(ref))
     p["bindingProfile"] = {
         "scope": scope,
         "inputs": {ref.split("@")[0]: ref for ref in runtime.files.refs()},
     }
     p["selection"].update(runtime=definition.FORMAT, agentDigest=spec["digest"])
     p["deliveryGuards"] = spec["guards"]
+    if reserved:
+        p["reservedInputs"] = reserved
     install(p, result)
     return p
 
@@ -305,7 +311,7 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_s
     question = short(body.get("text"), 2400)
     docs = [s["docs"][ref] for ref in s["bindingProfile"]["inputs"].values()]
     require(all(d["role"] == "input" for d in docs), "只能读取本次已绑定的输入")
-    inputs = [(d["name"], store.blob(s["id"], d["sha"])) for d in docs]
+    inputs = [store.attachment(s["id"], d) for d in docs]
     current = {
         k: s[k]
         for k in ("id", "rev", "name", "kind", "records", "pages", "deliveryPlan")
@@ -332,6 +338,8 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_s
         page=body.get("page") or 1,
         history=history,
         question=question,
+        allow_images=body.get("allowImages") is True,
+        extra_guards=s.get("reservedInputs", ()),
     )
     require(
         fingerprint(engine.files.docs) == s["agentRun"]["inputDigest"],
@@ -435,7 +443,7 @@ def replay_context(store, s, trial):
     from ..builder import runs
 
     view = runs.get_json(store, s, trial["rendered"])
-    docs = [(d["name"], store.blob(s["id"], d["sha"])) for d in trial["inputs"]]
+    docs = [store.attachment(s["id"], d) for d in trial["inputs"]]
     sources = definition.Files(docs, [])
     require(
         fingerprint(sources.docs) == trial["agentRun"]["inputDigest"],
@@ -458,7 +466,7 @@ def replay_context(store, s, trial):
     ]
     return {
         "selection": trial["growthSelection"],
-        "headers": Inputs(sources).profile,
+        "headers": Inputs(sources, selected=trial.get("deliveryPlan", {}).get("inputSelection")).profile,
         "pages": pages,
         "evidence": {
             k: {

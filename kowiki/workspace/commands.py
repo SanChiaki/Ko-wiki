@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from ..ontology import require
 from ..quality import visual
 from ..registry import identifier
+from ..source_catalog import Attachment
 from . import (
     applications,
     bindings,
@@ -18,8 +19,12 @@ from . import (
     scenarios,
     service,
     tooling,
+    uploads,
 )
 from .store import Forbidden, uid
+
+append_upload = uploads.append
+bind_uploads = uploads.bind
 
 
 @dataclass(frozen=True)
@@ -75,12 +80,13 @@ def directory_trace(body):
     require(set(body) == {"files", "pptx", "log"} and isinstance(body["log"], str),
             "请只提交本次选择的作业文件")
     rows = body["files"]
-    require(isinstance(rows, list) and 1 <= len(rows) <= 44, "请选择一份成品和所需依据")
+    require(isinstance(rows, list) and rows, "请选择一份成品和所需依据")
     selected = {}
     for row in rows:
         name = relative(row["path"])
-        require(name not in selected and isinstance(row["data"], str), "资料路径重复或内容无效")
-        selected[name] = base64.b64decode(row["data"], validate=True)
+        data = row["data"]
+        require(name not in selected and isinstance(data, (str, Attachment)), "资料路径重复或内容无效")
+        selected[name] = data if isinstance(data, Attachment) else base64.b64decode(data, validate=True)
     return job_trace.report(selected, pptx=body["pptx"], log=body["log"])
 
 

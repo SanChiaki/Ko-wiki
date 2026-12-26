@@ -12,7 +12,7 @@ from pathlib import Path
 
 def decode(raw, page=0):
     """Isolate PDFium's state, time and native failures from other Studio requests."""
-    if not raw.startswith(b"%PDF-") or not 0 < len(raw) <= 24 * 1024**2 or not 0 <= page <= 600:
+    if not raw.startswith(b"%PDF-") or page < 0:
         raise ValueError("PDF 文件或页码无效")
     try:
         result = subprocess.run(
@@ -40,9 +40,9 @@ def _main():
     import pypdfium2 as pdf
 
     n = int(sys.argv[1])
-    payload = sys.stdin.buffer.read(24 * 1024**2 + 1)
+    payload = sys.stdin.buffer.read()
     with pdf.PdfDocument(payload) as document:
-        if not 1 <= len(document) <= 600 or not 0 <= n <= len(document):
+        if not len(document) or not 0 <= n <= len(document):
             raise ValueError("PDF 页数超出范围")
         if n:
             page = document[n - 1]

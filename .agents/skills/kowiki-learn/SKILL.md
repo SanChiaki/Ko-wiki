@@ -35,7 +35,7 @@ description: 用 dsh 从历史输入、交付成品和通用资料构建全新 A
 - 普通 `learn` 默认每 50 份新就绪资料或等待 10 分钟安排一次增量整合，末尾不足一组也会处理。只要有新资料就能推进。整合占用共享并发中的至多一个名额。不要为了提前看到结果拆批、抽样或启动第二个学习进程。
 - 同一学习目录可边学边查。用上述命令前缀加 `checkpoint` 查看当前结论和 `trials`，加 `checkpoint --list` 看已提交的版本。加 `checkpoint --query "关键词"` 查结论，按返回值用 `checkpoint --topic "主题ID" --history` 查看旧结论、修订原因和来源。用 `checkpoint --case "案例ID"` 查看判断方法和引文。可加 `--at CP-0002` 回查指定版本，按 `next` 加 `--start` 翻页。查询不调用模型。
 - 报告 `checkpoint.id`、`covered / total` 已整合份数、`trials` 可试做数和 `pendingCases` 待核数。单份就绪、跨资料整合和全批收尾分别说明。`caution` 或 `conflict` 要给出依据和待核点，不能因文件较晚读到就认定更权威。候选暂时撤下时先查新证据和 `training`，不要静默退回旧版。
-- 用户明确要求在新输入上试用且已授权 dsh 时，沿用命令前缀加 `trial --allow-dsh --at "检查点ID" --case "案例ID" --input "新项目输入" --scope "项目范围" --out "新输出目录"`。从 `trials` 选同一版本下的案例，有多个时按目标核实选择。输入和输出置于学习目录外。核对 `ok`、`checkpoint.json` 和作业记录，说明使用的版本、实际交付与待核限制。只试做，不发布或回写学习数据。详细用法见[检查点说明](../../../docs/full-study.md#学习中查询知识和试用-agent)。
+- 用户明确要求在新输入上试用且已授权 dsh 时，沿用命令前缀加 `trial --allow-dsh --at "检查点ID" --case "案例ID" --input "新项目输入" --scope "项目范围" --out "新输出目录"`。从 `trials` 选同一版本下的案例，有多个时按目标核实选择。输入可选文件或目录，与输出和学习目录分开放置。仅在用户授权试做时按需读取输入图片后加 `--allow-images`。核对 `ok`、`checkpoint.json` 和作业记录，说明使用的版本、实际交付与待核限制。只试做，不发布或回写学习数据。详细用法见[检查点说明](../../../docs/full-study.md#学习中查询知识和试用-agent)。
 
 ## 授权后执行
 

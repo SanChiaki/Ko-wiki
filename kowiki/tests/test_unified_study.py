@@ -526,8 +526,10 @@ class UnifiedStudy(unittest.TestCase):
 
     def test_unread_is_reported_and_never_fills_the_missing_side(self):
         doc = self.put("A.txt", "")
-        with self.assertRaisesRegex(ValueError, "24 MB"):
-            self.register()
+        only = self.tmp / "只有空文件"
+        self.assertEqual(self.register(folder=only)["registered"]["materials"], 1)
+        with self.assertRaisesRegex(ValueError, "没有可读内容"):
+            self.learn(folder=only)
         self.mock.assert_not_called()
         doc.write_text("  \n\t", encoding="utf-8")
         self.put("B.txt", "简单概念")
@@ -538,6 +540,26 @@ class UnifiedStudy(unittest.TestCase):
         self.assertEqual(report["coverage"]["withContent"], 1)
         self.assertEqual(report["route"]["mode"], "knowledge")
         self.assertIn("未取得可读内容", (self.study / report["wiki"]["overview"]).read_text(encoding="utf-8"))
+
+    def test_directory_paths_and_mixed_unread_sources_without_image_consent(self):
+        self.put("甲组/说明.log", "文本里有可核对的归还要求")
+        self.put("乙组/说明.log", "另一份说明避免混淆同名文件")
+        picture = self.put("纯图片.unknown", bitmap())
+        self.put("附件.dat", b"\0opaque")
+        self.register("--mode", "knowledge")
+        with self.assertRaisesRegex(ValueError, "授权"):
+            self.call("learn", "--allow-dsh", "--summary")
+        self.mock.assert_not_called()
+        picture.unlink()
+        self.study = self.tmp / "text-only"
+        self.register("--mode", "knowledge")
+        self.assertEqual(self.call("learn", "--allow-dsh", "--summary")["wiki"]["unread"], 1)
+        manifest = Session(self.study).manifest["files"]
+        paths = {f["relativePath"] for f in manifest if f["name"] == "说明.log"}
+        self.assertEqual(paths, {self.root.name + "/" + k + "/说明.log" for k in ("甲组", "乙组")})
+        self.assertEqual(self.transport.images, 0)
+        state = self.call("status")["coverage"]["files"]
+        self.assertEqual(sum(bool(f.get("unreadable")) for f in state), 1)
 
     def test_an_identical_snapshot_does_not_duplicate_knowledge_or_modify_the_base(self):
         self.put("A.txt", "核查凭证")

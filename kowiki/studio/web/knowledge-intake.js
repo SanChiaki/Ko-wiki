@@ -1,7 +1,8 @@
 import { consent, visualRows, completed, submitFiles } from './study-progress.js';
 // The authoring service supplies evidence, classification, suggestions and eligibility.
 import { B, e, space, canEdit, modal, btn, area, form, hidden, input, check,
-  select, file64, notice, handlers, forms, progress, update, date, pill, watch, send } from './build-base.js';
+  select, notice, handlers, forms, progress, update, date, pill, watch, send } from './build-base.js';
+import { inputData, inputName, selectedFiles } from './input-upload.js';
 import { sourceBadge } from './ui.js';
 
 export function addKnowledge(s, cls = 'slim soft') {
@@ -13,13 +14,13 @@ function entry() {
   const s = space();
   if (!s.canLearnMore) return modal('新增知识', notice(s.contract?.deliver ?
     '当前团队未启用 dsh Flash。启用后可以自动学习新增资料。' : '先在工作台保存交付目标，再学习新资料。','amber'));
-  const allowed = s.materialOptions.formats.knowledge.join(',');
   modal('新增知识', form('newKnowledge',
     notice('供当前 Agent 的开发团队使用。提交后自动分类和学习，修改建议由专家确认后合入草稿。仅供本次试做使用的文件，请选“添加新输入”。') +
     `<div class="ki-switch"><label><input type="radio" name="mode" value="file" checked>上传文件</label>
       <label><input type="radio" name="mode" value="text">粘贴文字</label></div>
-      <fieldset data-ki-form="file"><label class="field"><span>学习资料 · 可多选，单份不超过 24 MB</span>
-        <input type="file" name="attachment" multiple required accept="${e(allowed)}"></label><small>${e(allowed.split(',').join('　'))}</small>${consent(s)}</fieldset>
+      <fieldset data-ki-form="file">${check('knowledgeFolder', '选择整个目录，包含子目录', false)}
+        <label class="field"><span>学习资料 · 可多选</span>
+        <input type="file" name="attachment" multiple required></label><small>请只选择允许学习的资料，独立测评项目请单独存放。</small>${consent(s)}</fieldset>
       <fieldset data-ki-form="text" disabled hidden>
         ${input('title','资料名称','','例如，现场反馈纪要','required maxlength="170"')}
         ${area('text','原文','','保留适用条件、例外和原始表述',5,'required maxlength="50000"')}
@@ -69,7 +70,9 @@ export function studyResult(doc) {
 export function documentTags(doc) {
   if (doc.learned === undefined) return '';
   const failed = space().supplements?.[doc.id]?.state === 'failed';
-  return `<div class="ki-meta">${sourceBadge(doc.sourceTag)}<small>${doc.tagReview?'人工确认 · ':''}${doc.learned?'已学习':failed?'学习失败':'待学习'}</small>
+  const state = doc.learned ? '已学习' : doc.unreadable ? '未读 · ' + doc.unreadable : failed ? '学习失败' : '待学习';
+  const origin = doc.studyRef ? 'Harness 学习记录 · ' : '';
+  return `<div class="ki-meta">${sourceBadge(doc.sourceTag)}<small>${origin}${doc.tagReview?'人工确认 · ':''}${e(state)}</small>
     ${canEdit()?btn('tagKnowledge','调整标签','edit','slim plain',doc.id):''}</div>`;
 }
 
@@ -105,6 +108,11 @@ handlers({
     '重试学习'),'small-dialog'),
 });
 watch({
+  knowledgeFolder: el => {
+    const input = el.form.elements.attachment;
+    input.webkitdirectory = el.checked;
+    input.value = '';
+  },
   mode: input => {
     if(input.form?.dataset.form !== 'newKnowledge') return;
     for(const box of input.form.querySelectorAll('[data-ki-form]')) box.hidden = box.disabled = box.dataset.kiForm!==input.value;
@@ -113,11 +121,11 @@ watch({
 forms({
   newKnowledge: async ({mode,title,text,authorized,allowImages,edition,scope},f)=>{
     const files = mode === 'text' ? [new File([text],title.trim()+'.txt',{type:'text/plain'})] :
-      Array.from(f.elements.attachment.files);
+      selectedFiles(f.elements.attachment.files);
     if (!files.length) throw Error('请至少选择一份资料');
-    const items = files.map(file=>({file,name:file.name}));
+    const items = files.map(file=>({file,name:inputName(file)}));
     const replies = await submitFiles(items, async ({file,name}, revision) => send({
-      op:'addKnowledge', ...revision, name, data:await file64(file), authorized, edition, scope,
+      op:'addKnowledge', ...revision, name, data:await inputData(file), authorized, edition, scope,
       allowImages: mode==='file' && allowImages,
     }), 'dsh Flash 正在学习并核对证据');
     const first = replies.find(result => result.reply)?.reply;

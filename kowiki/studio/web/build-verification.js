@@ -86,10 +86,11 @@ function trialInput() {
       : '';
   const summary = s.intake.map((r) => r.sheets.join('、')).join('、');
   if (growth)
-    return `<div class="trial-input">${title('生成完整试做稿', fallback ? '使用一个项目的历史输入，原交付件和访谈原文不会交给出稿模型。' : '可混合使用 PPT、表格和文档。仅依据本次输入和候选定义。', canEdit() ? btn('upload', '选择其他输入', 'upload', '', 'trial') : '')}
+    return `<div class="trial-input">${title('生成完整试做稿', fallback ? '使用一个项目的历史输入，原交付件和访谈原文不会交给出稿模型。' : '可以选择文件或目录。试做输入只用于本次作业和复核，不加入学习资料。', canEdit() ? btn('upload', '选择其他输入', 'upload', '', 'trial') : '')}
   ${docList([s.trialSources.use], canEdit() && !fallback)}
   ${s.simulationOnly ? notice('含模拟答复，仅可试做，发布已关闭。', 'amber') : ''}
   ${ready() ? form('trial', choice + input('scope', '交付范围', latest()?.scope || '当前输入覆盖的全部范围', '交付范围或场景') + requestField(latest()?.request) + additionalFormats(s.outputPolicy?.formats, latest()?.requestedFormats) + check('consent', '允许 dsh Flash 读取本次输入和候选定义。') +
+    (s.runtime ? check('allowImages', '允许本次试做按需识别图片和扫描页', false) : '') +
     (s.runtime ? '<label class="tick"><input name="investigate" type="checkbox" checked><span>成稿后由 Agent 自主调查。可查同案历史原件、通用资料及本次输入，不读取独立验收答案。另计模型调用。</span></label>' : ''), latest() ? '重新生成并复验' : '生成试做稿') : ''}</div>`;
   return `<div class="trial-input">${title('用一套输入试做', '按工作表名称匹配。需要 ' + summary + '。', canEdit() ? btn('upload', '添加输入表', 'upload', '', 'trial') : '')}
  ${docList(['trial'], canEdit())}
@@ -648,6 +649,7 @@ export function acceptance() {
          'validate',
          input('scope', scope, documents('blind')[0]?.case || r?.scope || '', '范围须与独立输入相同') +
            check('independent', '已核实资料来源。该项目未参与学习、试做和规则修订，参考稿独立于生成件。') +
+           (space().runtime ? check('allowImages', '允许首次生成时按需识别独立输入中的图片和扫描页。复评沿用冻结稿。', false) : '') +
            validationConsent(),
          r ? '重新独立验收' : '开始独立验收'
        )

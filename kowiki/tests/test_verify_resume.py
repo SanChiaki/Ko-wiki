@@ -11,7 +11,7 @@ from unittest.mock import patch
 from kowiki import sources
 from kowiki.agent import dsh
 from kowiki.agent.authoring import verify_resume as audit
-from kowiki.agent.authoring import vision
+from kowiki.agent.authoring import collection, vision
 from kowiki.agent.authoring.session import Session, load, save
 from kowiki.tests import test_unified_study as fxlib
 
@@ -77,6 +77,9 @@ class ResumeTests(unittest.TestCase):
         self.assertTrue(result["agentRegistered"])
         self.assertEqual(result["newMode"], "ability")
         self.assertEqual(result["imageTasks"]["needsZoomOnly"], 1)
+        files = Session(self.src).manifest["files"]
+        self.assertTrue(all("relativePath" in f and f.get("catalogue") for f in files))
+        self.assertEqual(Session(self.dst).manifest["files"], files)
         self.assertNotIn("agent", load(self.src / "intake.json"))
         self.assertFalse((self.dst / "batch.json").exists())
         self.assertEqual(old, audit.inventory(self.src))
@@ -88,6 +91,35 @@ class ResumeTests(unittest.TestCase):
             [len(c.kwargs["images"]) for c in self.fx.mock.call_args_list if "images" in c.kwargs], [2]
         )
         self.assertEqual(old, audit.inventory(self.src))
+
+    def test_legacy_enrollment_preserves_the_original_decoder_and_receipts(self):
+        legacy = self.fx.tmp / "旧版批次"
+        collection.register(legacy, [self.fx.root / "a.png", self.fx.root / "b.md"], catalogue=False)
+        s = Session(legacy)
+        self.assertTrue(all("relativePath" not in f and "catalogue" not in f for f in s.manifest["files"]))
+        s.put("batch", {"images": True, "scope": sources.fingerprint(s.manifest)})
+        with (
+            patch.dict(os.environ, KOWIKI_STUDY_WORKERS="1", KOWIKI_STUDY_VISION_CALLS="1"),
+            self.assertRaises(vision.BudgetReached),
+        ):
+            vision.prepare(s, authorized=True)
+        self.fx.mock.reset_mock()
+        self.args.source = legacy
+        self.args.new_ability_agent = "旧版接续"
+        before = audit.inventory(legacy)
+        result = audit.check(self.args)
+        self.assertEqual(result["receipts"]["matched"], 1)
+        self.assertEqual(Session(self.dst).manifest["files"], s.manifest["files"])
+        self.assertEqual(audit.inventory(legacy), before)
+        self.fx.mock.assert_not_called()
+
+    def test_invalid_relative_path_cannot_be_enrolled(self):
+        self.args.new_ability_agent = "不可重建"
+        m = load(self.src / "intake.json")
+        m["files"][0]["relativePath"] = "../a.png"
+        save(self.src / "intake.json", m)
+        save(self.src / "batch.json", {"scope": sources.fingerprint(m), "images": True})
+        self.check_rejected(ValueError)
 
     def test_existing_id_is_preserved_by_copy_and_never_reissued(self):
         self.args.new_ability_agent = "首次登记"
