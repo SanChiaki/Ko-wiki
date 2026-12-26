@@ -59,7 +59,7 @@ def _read(s, state, meta):
     require(isinstance(sha, str) and len(sha) == 64 and all(c in "0123456789abcdef" for c in sha),
             "单份学习记录编号无效")
     relative = f"{ROOT}/{ref}-{sha}.md"
-    raw = (s.path / relative).read_bytes()
+    raw = _files.read_bytes(s.path / relative)
     require(registry.digest(raw) == sha, "单份知识页已改变")
     return {**item, "path": relative}, raw.decode()
 

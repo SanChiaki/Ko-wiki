@@ -147,7 +147,7 @@ def save(file, value):
 
 
 def load(file):
-    return json.loads(file.read_text(encoding="utf8"))
+    return json.loads(_files.read_bytes(file).decode("utf8"))
 
 
 @contextmanager
