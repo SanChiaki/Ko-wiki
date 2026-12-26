@@ -76,9 +76,9 @@ elif suite == "archive":
     modules = (test_mixed_study,)
 elif suite == "study":
     from kowiki.tests import test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study
-    from kowiki.tests import test_study_checkpoints, test_verify_resume
+    from kowiki.tests import test_study_checkpoints, test_verify_resume, test_ontology_study
     modules = (test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study,
-               test_study_checkpoints, test_verify_resume)
+               test_study_checkpoints, test_verify_resume, test_ontology_study)
 else:
     assert suite == "contract"
     from kowiki.tests import (
@@ -238,6 +238,12 @@ def main():
             ["node", "kowiki/tests/live_study_browser.cjs"],
             marker="OK live Harness registration",
             timeout=100,
+        ),
+        run(
+            "知识批次形成要素本体，保留判断依据和配对缺口",
+            ["node", "kowiki/tests/ontology_study_browser.cjs"],
+            marker="OK read-only ontology checkpoint",
+            timeout=90,
         ),
         run(
             "批量全量学习、图像授权、原图与局部回查",

@@ -123,7 +123,7 @@ def seal(s, child, archive, case, basis, refs, context):
     }
 
 
-def _build(s, archive, case, basis, view, refs, context):
+def _build(s, archive, case, basis, view, refs, context, outline):
     from . import collection
 
     root = archive.root / "work" / basis
@@ -139,10 +139,11 @@ def _build(s, archive, case, basis, view, refs, context):
     state = {"scope": sources.fingerprint(view.manifest), "reading": sources.fingerprint(view.reading),
              "route": sources.fingerprint(plan), "wiki": {"basis": basis}}
     if not root.exists():
-        collection._project(view, state, plan, folder=root, knowledge=context)
+        collection._project(view, state, plan, folder=root, knowledge=context, outline=outline)
     child = Session(root, invoke=s.invoke)
     require(child.manifest.get("batch") == collection._binding(view, state)
             and child.manifest.get("checkpointKnowledge", []) == context
+            and child.manifest.get("checkpointOntology") == outline
             and child.manifest["files"] == [{**m, "role": plan["roles"][m["ref"]], "project": "build"}
                                              for m in view.manifest["files"]], "试做项目或证据范围已改变")
     collection._seed(child, view, plan)
@@ -150,16 +151,22 @@ def _build(s, archive, case, basis, view, refs, context):
     return seal(s, child, archive, case, basis, refs, context)
 
 
-def schedule(s, archive, records, pins, current, edges):
+def schedule(s, archive, records, pins, current, edges, *, ontology=None):
     """Carry forward valid trials. Invalidate affected ones before their replacements are ready."""
     by_ref = {m["ref"]: m for m in s.manifest["files"]}
     view = copy(s)
     view.source = sources.Sources(s.path)
     groups, pending = _groups(view, records, by_ref)
+    from . import ontology_draft
+
+    outline = ontology_draft.outline(archive.root, ontology or archive.ontology) if groups else None
     previous = {draft["case"]: draft for draft in archive.drafts}
     drafts, jobs = [], {}
     for case, refs in groups.items():
         selected = set(refs)
+        selected.update(r for r in s.manifest.get("elementRefs", ()) if r in records)
+        if outline:
+            selected.update(outline["elementRefs"] + outline["references"])
         context = _context(records, refs, current, edges) if s.manifest.get("collection") else []
         # Include the actual reference behind a revised rule. Case inputs and deliverables
         # from another project can never enter this projection through a topic match.
@@ -175,12 +182,13 @@ def schedule(s, archive, records, pins, current, edges):
         if any(current[row["topic"]]["change"] == "conflict" for row in context):
             pending += 1
             continue
-        basis = sources.fingerprint([archive.binding, {r: pins[r] for r in refs}, context])
+        basis = sources.fingerprint([archive.binding, {r: pins[r] for r in refs}, context,
+                                     *([outline] if outline else [])])
         if case in previous and previous[case]["basis"] == basis:
             store.agent(s, previous[case])
             drafts.append(previous[case])
             continue
-        jobs[case] = (basis, refs, context)
+        jobs[case] = (basis, refs, context, outline)
     return drafts, pending, jobs
 
 
@@ -192,9 +200,9 @@ def train(s, archive, records, jobs=None):
     while archive.training:
         case, *remaining = archive.training
         require(case in jobs, "待续学的案例与证据不符")
-        basis, refs, context = jobs[case]
+        basis, refs, context, outline = jobs[case]
         view = _view(s, refs, records, by_ref)
-        draft = _build(s, archive, case, basis, view, refs, context)
+        draft = _build(s, archive, case, basis, view, refs, context, outline)
         drafts = [*archive.drafts, draft] if draft else archive.drafts
         pending = archive.history[-1]["pendingCases"] - int(bool(draft))
         archive.commit("preview", {}, [], drafts, pending, training=remaining)

@@ -283,7 +283,8 @@ def new_ability_agent(src, dst, name):
                 old.source.attachment(f["ref"], filename).copy_to(handle)
             paths.append(intake.Material(stored, relative))
         collection.register(
-            dst, paths, goal=opts["goal"], mode=opts["mode"], agent_name=name, catalogue=catalogue
+            dst, paths, goal=opts["goal"], mode=opts["mode"], agent_name=name, catalogue=catalogue,
+            ontology_study=opts.get("ontologyStudy", False),
         )
     new = Session(dst, invoke=no_model)
     expected = {**opts, "mode": opts["mode"] if opts["goal"] else "ability"}

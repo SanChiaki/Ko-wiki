@@ -124,6 +124,7 @@ def public(item, pin):
         "covered": item["covered"], "total": item["total"], "added": len(item["files"]),
         "topics": item["topics"], "revisions": item["revisions"], "conflicts": item["conflicts"],
         "withGaps": item["withGaps"], "uncertain": item["uncertain"],
+        **({"ontology": item["ontology"]} if item.get("ontology") else {}),
         "trials": len(item["drafts"]), "pendingCases": item["pendingCases"], "training": len(item["training"]),
     }
 
@@ -193,7 +194,7 @@ class Archive:
     """Walk only published ancestors. Deltas contain new material pins and changed conclusions."""
     def __init__(self, s, *, images=None, at=None):
         self.s, self.root = s, s.path / ROOT
-        self.pin = None
+        self.pin = self.ontology = None
         self.history, self.files, self.current, self.edges = [], {}, {}, {}
         self.drafts, self.training = [], []
         self.binding = binding(s, images)
@@ -228,6 +229,7 @@ class Archive:
         for section in item["sections"]:
             apply_section(self.current, self.edges, section, item["id"])
         self.drafts, self.training = item["drafts"], item["training"]
+        self.ontology = item.get("ontology")
         self.gaps, self.uncertain = item["withGaps"], item["uncertain"]
         self.pin = pin
         self.history.append(public(item, pin))
@@ -237,6 +239,9 @@ class Archive:
             yield _read(self.root, "versions", record["digest"])
 
     def verify_integrations(self):
+        if self.ontology:
+            from . import ontology_draft, ontology_impact
+            ontology_impact.verify(self.s, ontology_draft.read(self.root, self.ontology))
         audit = copy(self.s)
         audit.path = self.root / "integration"
         for item in self.entries():
@@ -247,7 +252,8 @@ class Archive:
                     require(sources.fingerprint(audit.get("receipts/" + name)) == pin, "检查点整合回执已改变")
                     audit.verified_turn(name)
 
-    def commit(self, stage, files, sections, drafts, pending_cases=0, gaps=0, uncertain=0, *, training=()):
+    def commit(self, stage, files, sections, drafts, pending_cases=0, gaps=0, uncertain=0, *, training=(),
+               ontology=None):
         current = dict(self.current)
         changes = [u for part in sections for u in part["updates"]]
         current.update((u["topic"], u) for u in changes)
@@ -261,6 +267,8 @@ class Archive:
             "conflicts": sum(u["change"] == "conflict" for u in current.values()),
             "drafts": drafts, "pendingCases": pending_cases, "training": list(training),
         }
+        if ontology or self.ontology:
+            body["ontology"] = ontology or self.ontology
         require(_head(self.s) == self.pin, "检查点已由其他学习进程更新")
         pin = _store(self.root, "versions", body)
         self._apply(pin, body)

@@ -60,7 +60,9 @@ def summary(session, result):
 
         compact.update(collection.compact(session, result))
         if result.get("status") == "needs_examples":
-            compact["nextAction"] = "保留本批知识和原目录。待用户补充同一项目的配对案例后另建新一轮，禁止删除、重置或重跑登记。"
+            compact["nextAction"] = ("要素本体已可查询，使用 ontology 查看依据和待核项。"
+                                     if result.get("ontology") else "") + (
+                "保留本批知识和原目录。交付试做还需要同一项目的配对案例，请另建新一轮，禁止删除、重置或重跑登记。")
     return compact
 
 
@@ -82,7 +84,7 @@ def main():
     init.add_argument("--wiki-ref", action="append", default=[], metavar="ID",
                       help="允许逐块学习 --base-wiki 中选定的页面，只用作参考。可重复")
     init.add_argument("--folder", type=Path, help="递归登记同一项目的历史输入、历史交付和可选通用参考目录")
-    init.add_argument("--elements", action="append", type=Path, default=[], help="专家要素表，仅用于引导学习范围")
+    init.add_argument("--elements", action="append", type=Path, default=[], help="请 Agent 核实要素范围，可单独提供或与 --materials 合用")
     for role in ("input", "history", "reference"):
         init.add_argument(
             "--" + role,
@@ -101,7 +103,14 @@ def main():
     learn.add_argument("--allow-images", action="store_true",
                        help="首次学习时，另行授权 dsh Flash 按需读取获准资料中的图片和局部放大图")
     learn.add_argument("--once", action="store_true")
+    learn.add_argument("--elements", type=Path, action="append", default=[],
+                       help="为已完成知识整理的批次补接要素清单，复用通读和读图结果")
     status = sub.add_parser("status")
+    ontology = sub.add_parser("ontology", help="查看当前或指定版本的要素、判断依据与缺口")
+    ontology.add_argument("--at", help="学习检查点，如 CP-0001")
+    ontology.add_argument("--element", help="要素名、要素 ID 或判断 ID")
+    ontology.add_argument("--start", type=int, default=0)
+    ontology.add_argument("--graph", action="store_true", help="包含本体草稿全图")
     impact = sub.add_parser("impact", help="按原件或 Wiki 页反查直接引用、下游判断和版本差异")
     impact.add_argument("--wiki", type=Path, help="可选，和另一份授权的 Wiki 快照只读对比")
     notes = sub.add_parser("notes", help="查看指定资料在汇总前的分块笔记和原始位置")
@@ -127,13 +136,13 @@ def main():
     target.add_argument("--out-dir", type=Path, help="另存完整试做目录，包括定义、作业说明、运行时和清单")
     export.add_argument("--preview", action="store_true", help="允许试评已对照、尚未完成访谈的草稿")
     a = parser.parse_args()
-    if a.action == "init" and a.materials:
+    if a.action == "init" and (a.materials or (a.elements and not (a.input or a.history or a.folder))):
         from . import collection
 
-        require(not (a.input or a.history or a.folder or a.reference or a.elements
+        require(not (a.input or a.history or a.folder or a.reference
                      or a.hold or a.criteria or a.format), "自动学习与已指定角色或隔离位置不能混用，请单独登记")
         collection.register(a.dir, a.materials, goal=a.goal, mode=a.mode or "auto",
-                            base_wiki=a.base_wiki, wiki_refs=a.wiki_ref, agent_name=a.agent_name)
+                            base_wiki=a.base_wiki, wiki_refs=a.wiki_ref, agent_name=a.agent_name, elements=a.elements)
     elif a.action == "init":
         require(a.goal and not a.mode and not a.base_wiki and not a.wiki_ref,
                 "自由资料请使用 --materials。显式配对模式需要 --goal，不能设置 --mode 或 --base-wiki")
@@ -154,6 +163,17 @@ def main():
             return {"status": "registered"}
     session = Session(a.dir)
     batch = session if session.manifest.get("collection") else None
+    if a.action == "ontology":
+        from . import ontology_draft
+
+        require(batch, "请在自动学习目录中查看要素本体")
+        return report(batch, ontology_draft.query(batch, at=a.at, element=a.element,
+                                                  start=a.start, full=a.graph), False)
+    if a.action == "learn" and a.elements:
+        from . import ontology_study
+
+        require(batch and not a.once, "补接要素请使用已建库的自动学习目录，无需 --once")
+        return report(batch, ontology_study.attach(batch, a.elements), a.summary)
     if a.action == "checkpoint":
         return report(session, checkpoint_query.query(session, a), False)
     if a.action == "trial":
