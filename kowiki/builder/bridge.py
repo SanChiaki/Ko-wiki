@@ -196,6 +196,24 @@ def template_project(s, pid, name):
     return p
 
 
+def components(s, projection, profile):
+    """Build the canonical Studio cards from one validated Agent projection."""
+    p = {**model.empty("draft","候选本体"), **projection}
+    p["modules"]["business"]["version"] = "1.0.0"
+    for item in p["methods"].values():
+        item["version"] = s["version"]
+    keys = ("modules", "questions", "methods", "guidance", "decisions", "dependencies", "decisionBindings", "decisionNotes")
+    learned = {k: deepcopy(p[k]) for k in keys if k in p}
+    cards = definitions._cards(model.editable_template(p), None)
+    return dict(
+        items=cards,
+        learned=learned,
+        componentHash=fingerprint([cards, profile]),
+        intake=profile,
+        itemChecks={},
+    )
+
+
 def package(s, session, status, actor):
     """Only the projection goes into an edition. Historical examples stay in the build revision."""
     pending = status["next"] is not None
@@ -220,20 +238,8 @@ def package(s, session, status, actor):
     version = status["version"]
     if not version:
         return result
-    p = {**model.empty("draft","候选本体"), **pipeline.projection(session, version)}
-    p["modules"]["business"]["version"] = "1.0.0"
-    for item in p["methods"].values():
-        item["version"] = s["version"]
-    keys = ("modules", "questions", "methods", "guidance", "decisions", "dependencies", "decisionBindings", "decisionNotes")
-    learned = {k: deepcopy(p[k]) for k in keys if k in p}
-    cards = definitions._cards(model.editable_template(p), None)
-    profile = intake(session)
+    result.update(components(s, pipeline.projection(session, version), intake(session)))
     result.update(
-        items=cards,
-        learned=learned,
-        componentHash=fingerprint([cards, profile]),
-        intake=profile,
-        itemChecks={},
         connector={
             "id": "generic",
             "version": "1.0.0",

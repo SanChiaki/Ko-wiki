@@ -29,6 +29,7 @@ class Coordinator:
         self.records = {}
         self.queue = deque()
         self.enabled = enabled
+        self.scope_ready = set()
         self.count = _frequency("FILES", 50)
         self.seconds = _frequency("SECONDS", 600)
         self.intent = self.book.root / "building.json"
@@ -54,6 +55,8 @@ class Coordinator:
     def add(self, doc):
         if self.enabled:
             pin = store.remember(self.s, doc.meta, doc.counts, doc.notes, doc.visuals)
+            if doc.meta.get("elements") or any(note.get("inventory") for note in doc.notes):
+                self.scope_ready.add(doc.ref)
             self.queue.append((monotonic(), doc.ref, pin))
 
     def delay(self):
@@ -63,7 +66,7 @@ class Coordinator:
             return 0
         if not self.queue:
             return None
-        if len(self.queue) >= self.count:
+        if self.scope_ready or len(self.queue) >= self.count:
             return 0
         return max(0, self.queue[0][0] + self.seconds - monotonic())
 
@@ -81,6 +84,7 @@ class Coordinator:
         for _ in range(min(len(self.queue), self.count)):
             _, ref, batch_pin = self.queue.popleft()
             batch[ref] = batch_pin
+        self.scope_ready.difference_update(batch)
         plan = {"parent": self.book.pin, "binding": self.book.binding, "files": batch}
         save(self.intent, {**plan, "digest": sources.fingerprint(plan)})
         return batch
@@ -108,15 +112,24 @@ class Coordinator:
                 section = synthesis.integrate(view, f"wiki-links-{book.next_id}-{i}", items, current, edges)
                 store.apply_section(current, edges, section, book.next_id)
                 sections.append(section)
+        ontology = book.ontology
+        if self.s.manifest.get("collection", {}).get("ontologyStudy"):
+            from . import ontology_impact, ontology_scope
+
+            ontology = ontology_scope.discover(self.s, book, self.records, batch)
+            if ontology:
+                ontology = ontology_impact.integrate(self.s, ontology, current, edges, self.records,
+                                                     book=book, sections=sections)
         drafts, pending, jobs = [], 0, {}
         if preview:
             drafts, pending, jobs = checkpoint_drafts.schedule(
-                self.s, book, self.records, {**book.files, **batch}, current, edges
+                self.s, book, self.records, {**book.files, **batch}, current, edges, ontology=ontology
             )
         gaps = sum(any(row["state"] == "pending" for row in r["visuals"]) for r in records)
         uncertain = sum(any(row["state"] == "read" and row["uncertain"].strip()
                             for row in r["visuals"]) for r in records)
-        book.commit("learning", batch, sections, drafts, pending + len(jobs), gaps, uncertain, training=jobs)
+        book.commit("learning", batch, sections, drafts, pending + len(jobs), gaps, uncertain,
+                    training=jobs, ontology=ontology)
         self.intent.unlink(missing_ok=True)
         if jobs:
             checkpoint_drafts.train(self.s, book, self.records, jobs)
@@ -142,12 +155,18 @@ def connect(s, key):
     pins = dict(_materials(s))
     require(all(pins.get(ref) == pin for ref, pin in {**book.files, **coordinator.retry}.items()),
             "检查点证据与全批通读记录不一致")
+    if book.files and len(book.files) < len(pins) and s.manifest["collection"].get("ontologyStudy"):
+        # Already bound by the identical material pins above. Only notes are needed for later mappings.
+        for note in s.reading["notes"]:
+            if note["ref"] in book.files:
+                coordinator.records.setdefault(note["ref"], {"notes": []})["notes"].append(note)
     with parallel.single_lane():
         if coordinator.retry:
             coordinator.integrate(coordinator.take(), preview=False)
         missing = {r: p for r, p in pins.items() if r not in book.files}
         if missing:
             coordinator.integrate(missing, preview=False)
+    require(not s.manifest.get("elementRefs") or book.ontology, "请核对指定的要素清单，存在空白或无法读取的材料")
     expected = Counter((n["part"], i) for n in s.reading["notes"] for i in range(1, len(n["topics"]) + 1))
     actual = Counter(tuple(point) for item in book.entries() for part in item["sections"] for point in part["covered"])
     require(book.files == pins and expected == actual

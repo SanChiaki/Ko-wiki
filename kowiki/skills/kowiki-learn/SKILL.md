@@ -1,6 +1,6 @@
 ---
 name: kowiki-learn
-description: 用 dsh 从历史输入、交付成品和通用资料构建全新 Agent，让 KoWiki Studio 显示学习进度、试用能力检查点和继续构建。也用于学习文件、目录、书籍、规范，整理 Markdown 知识库，按证据判断能否学会交付，继续学习、答复访谈或查进度。默认全量通读、主动核图、并发处理。
+description: 用 dsh 从历史输入、交付成品和通用资料构建全新 Agent，让 KoWiki Studio 显示学习进度、试用能力检查点和继续构建。也用于从专家清单建立本体草稿、用知识更新判断依据，学习文件、目录、书籍、规范，整理 Markdown 知识库，按证据判断能否学会交付，继续学习、答复访谈或查进度。默认全量通读、主动核图、并发处理。
 ---
 
 在仓库根目录用 `kowiki.agent.authoring`。先读 `kowiki/AGENTS.md`。只用 dsh Flash 推理。学习中可查询已提交的检查点，按版本试用 Agent。命令使用项目环境，缺少示例路径时使用已安装项目依赖的 Python。不要在外层会话预读正文、打开原图或手写知识和规则。
@@ -29,6 +29,13 @@ description: 用 dsh 从历史输入、交付成品和通用资料构建全新 A
 ```sh
 .venv/bin/python -m kowiki.agent.authoring --dir "<学习目录>" init --folder "<资料根目录>" --goal "<交付目标>" --summary
 ```
+
+## 让知识影响本体
+
+- 把专家清单与其他材料一同登记。由 dsh 在通读时主动识别判断范围，解释层级、分组、归属和字段，逐项引用原文。不要要求用户转换格式、标列名、填满合并单元格或手工映射主题。用户已经指出哪份是清单时，可在登记命令中加 `--elements "清单路径"`，也可只登记清单。已含于混合目录的同一路径只登记一次。需要共同确定初始范围的多份清单可重复此参数。
+- 在 `knowledge` 路由也要检查 `ontology`。即使状态为 `needs_examples`，仍可查看本体。报告分组、要素、判断数以及已有依据、明示规则、缺口、来源待核和冲突。清单本身只界定范围。后到清单提出的新增要素见 `scopeReview`，不得直接扩展已确定的范围。建库后按 `ontologyFiles` 定位导出结果。按检查点核对新增、修订和分歧，不把案例数字、模板或读图推测写成一般规则。
+- 用同一命令前缀加 `ontology` 列要素，`ontology --element "名称或 ID"` 查判断、原文、位置和待核原因，`ontology --at CP-0001 --graph` 回看当时的图。查询不调用模型。若用户已指出要素来源但学习后没有本体，核对是否旧批次、清单未识别或原件不可读，不要用手写图来补齐。
+- 对已建库、尚无本体的旧知识批次，用户明确授权该清单和本批证据送给 dsh 后，在原目录执行 `learn --allow-dsh --elements "清单路径" --summary`。保留原登记、分流、通读和读图回执。不得重置原目录或换掉已核实的范围。草稿不得冒充可运行的 Agent 或经批准的规则。
 
 ## 学习中查结论和试做
 
@@ -74,7 +81,7 @@ KOWIKI_MODEL_PROVIDER=dsh .venv/bin/python -m kowiki studio serve --dir "<Studio
 - 实时并发看 `activity.inFlight.total`、其中的 `images`、`reading` 和活动中的 `integration`，上限看 `workers`，同时说明 `updatedAt` 的快照时间。图片任务单列 `activity.images.completed / total`。只在 `images.etaSeconds` 有值时报告读图剩余时间，整库综合和能力学习另计。旧版 `phase=images` 的 `completed` 只统计图片任务。总数或在途数缺失时说明未知，不用材料比例、图片文件数或回执数外推。
 - 自动批次通读中，用同一命令前缀加 `pages` 列出已就绪的单份知识页，可加 `--query "关键词"` 检索。按返回的 `ref` 用 `notes --ref 资料编号` 核对引文。两者都可按 `next` 传 `--start` 翻页。标为 `provisional` 的内容仅代表该份资料，不能据此确认跨项目结论、配对或生成能力候选。
 - 用 `route.mode`、`reason`、`counts`、`support` 解释内容判定。完整 `status` 的 `route.evidence` 给出逐份依据。多项目核对 `route.cases` 和共同交付目标，标识对不上或缺一侧时说明缺口，不跨项目补齐。知识学习给出 `wiki.overview` 路径及未读项。能力学习同时给出推断的交付目标、`ability/` 进度和待核项。不要把分类、通读或建库说成已获得可发布能力。
-- `needs_examples` 或未找到配对依据时，已整理的知识有效。保留结果并停止，不改模式重跑。只问缺失部分，不能强行配对或伪造答案。用户补充材料后用新目录同时登记所需原件，可用 `--base-wiki` 续写已选知识库。
+- `needs_examples` 或未找到配对依据时，已整理的知识和本体草稿仍然有效。保留结果并停止，不改模式重跑。只问缺失部分，不能强行配对或伪造答案。用户补充材料后用新目录同时登记所需原件，可用 `--base-wiki` 续写已选知识库。
 - 核对 `registered` 和 `coverage` 中的文件、字符、分块和实际并发上限。按 `vision` 分别报已读、未读、存疑及放大数，存疑计入已读。用 `notes --ref 资料编号` 查原始引文，按 `next` 继续翻页。dsh 或附件失败时保留记录并报告阻塞，不读取凭据、不切换模型、不自行降级。
 - 有 `waiting` 时暂停，按 `interview` 一次问一个问题。取得明确原话和身份后，在同一个学习目录用 `answer --decision 决策标识 --by 答复人 --summary` 从标准输入记录，模拟答复标 `--simulated`。答完后继续原 `learn`。不可代答、代审、自动发布或向全局库同步。
 - 查询本批知识时按 `docs/full-study.md` 在指定的 `knowledge/` 内检索。查看规则引用或影响时，在原学习目录执行 `impact`，仅在明确选定了对比库时加 `--wiki "<知识库目录>"`。区分直接引用、下游依赖和版本变化，不能据此改写规则。获准读取的材料以外不自行扩展范围。

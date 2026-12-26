@@ -1,7 +1,7 @@
 """Follow an authorized Harness intake without making the workspace a learning worker.
 
-The workspace retains its own append-only Agent history. Only a change to the usable
-trial set (or a full handoff) creates a revision. Progress samples never do.
+The workspace retains its own append-only Agent history. A new ontology draft, a change
+to the usable trial set or a full handoff creates a revision. Progress samples never do.
 """
 from __future__ import annotations
 
@@ -121,9 +121,35 @@ def _view(s, link, source, history):
         "learning": {
             "total": s["learning"]["total"], "checkpoint": cp, "history": history,
             "trials": [{k: v for k, v in t.items() if k != "asset"} for t in s["learning"]["trials"]],
+            **({"ontology": s["learning"]["ontology"]} if "ontology" in s["learning"] else {}),
             "enabled": bridge.enabled(s), **source.activity(cp),
         },
     }
+
+
+def _ontology(s, book):
+    """Read one authorized immutable draft. It grants no trial, edit or publication permission."""
+    from ..agent.authoring import ontology_draft
+
+    if not book.ontology or s["learning"].get("ontology", {}).get("digest") == book.ontology["digest"]:
+        return False
+    draft = ontology_draft.read(book.root, book.ontology)
+    project = ontology_draft.application(draft, book.s.manifest["goal"])
+    ontology_draft.graph(project)
+    s.update(bridge.components(s, project, []))
+    rows = []
+    for row in ontology_draft.decisions(draft):
+        rows.append({
+            **{k: row[k] for k in ("id", "group", "name", "label", "supported", "pending", "conflict", "rules",
+                                     "verifySource")},
+            "evidence": [{"file": m["evidence"]["file"], "location": m["evidence"]["source"].partition("/")[2],
+                          "status": m["status"], "reason": m.get("conflictReason") or m["reason"]}
+                         for m in row["matches"]],
+            "origins": [{k: item[k] for k in ("file", "location", "groupLocation")} for item in row["sources"]],
+        })
+    proposed = [{k: item[k] for k in ("group", "name")} for item in draft.get("scopeReview", [])]
+    s["learning"]["ontology"] = {**book.ontology, "items": rows, "proposed": proposed}
+    return True
 
 
 def _trials(store, s, book):
@@ -223,6 +249,8 @@ def sync(store, key, actor, lab, reauthorize):
                 event = "接入已对照的全批候选 · " + cp["id"]
             else:
                 require("learning" in s, "全批对照后不能退回阶段试做")
+                if _ontology(s, book):
+                    event = "更新要素本体草稿 · " + cp["id"]
                 trials = _trials(store, s, book)
                 if s["learning"]["trials"] != trials:
                     s["learning"]["trials"] = trials

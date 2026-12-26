@@ -33,12 +33,43 @@ export function trialHistory(id, rows) {
   ).join('')}</section>`;
 }
 
+function ontology(draft) {
+  if (!draft) return '';
+  const groups = new Map();
+  for (const item of draft.items) {
+    if (!groups.has(item.group)) groups.set(item.group, []);
+    groups.get(item.group).push(item);
+  }
+  const labels = {applied:'已引用', example:'案例', review:'待核'};
+  const proof = (item) => item.evidence.length ? `<details class="ls-proof" data-group="${e(item.id)}">
+    <summary>查看依据与待核项（${count(item.evidence.length)}）</summary>
+    ${item.evidence.map(p => `<p><small>${labels[p.status]} · ${e(p.file)} ${e(p.location)}</small>
+      ${e(p.reason)}</p>`).join('')}</details>` : '';
+  const origin = p => e(p.file + ' · 要素 ' + p.location +
+    (p.groupLocation && p.groupLocation !== p.location ? ' · 分组 ' + p.groupLocation : ''));
+  const detail = (item) => `<li>
+    <div><b>${e(item.name)}</b> ${item.conflict ? pill('有冲突', 'amber') :
+      item.supported ? pill('有依据', 'green') : pill('缺依据', 'gray')}
+      ${item.verifySource ? pill('来源待核', 'amber') : ''}
+      ${item.pending ? pill(count(item.pending) + ' 条待核', 'amber') : ''}</div>
+    <small>${e(item.label)} · ${item.origins.map(origin).join('、')}</small>
+    ${item.rules.map(r => `<p>${e(r)}</p>`).join('')}${proof(item)}</li>`;
+  return `<section class="card ls-ontology"><div class="ls-heading"><h2>本体草稿</h2>
+    <small>${count(draft.groups)} 个分组 · ${count(draft.elements)} 个要素 · ${count(draft.decisions)} 项判断</small></div>
+    <p>已有依据 ${count(draft.supported)} 项，其中 ${count(draft.withRules)} 项有明确规则。缺依据 ${count(draft.notCovered)} 项，待核建议 ${count(draft.pending)} 条。</p>
+    ${draft.proposed?.length ? `<details data-group="scope-review"><summary>范围待核 · ${count(draft.proposed.length)} 项</summary>
+      <ul>${draft.proposed.map(p => `<li>${e(p.group)} · ${e(p.name)}</li>`).join('')}</ul></details>` : ''}
+    ${Array.from(groups, ([name, items]) => `<details data-group="${e(name)}"><summary>${e(name)}
+      <small>${count(items.length)} 项</small></summary><ul>${items.map(detail).join('')}</ul></details>`).join('')}
+  </section>`;
+}
+
 function progress(row) {
   const l = row.learning;
   const cp = l.checkpoint;
   const im = l.images;
   const caption = l.state === 'registered' ? '等待 Harness 启动学习'
-    : l.state === 'needs_examples' ? '知识已整合，需要补充或核对同一项目的历史输入和交付件'
+    : l.state === 'needs_examples' ? (l.ontology ? '本体草稿已可查看。交付试用还需要同一项目的历史输入和交付件。' : '知识已整合，需要补充或核对同一项目的历史输入和交付件')
     : l.state === 'paused' ? '学习已暂停，可在 Harness 中沿用原目录继续'
     : cp.stage === 'integrated' ? '全批知识已整合，正在对照原件核验能力'
     : cp.training ? '正在根据已整合的证据核对交付能力'
@@ -64,6 +95,7 @@ function progress(row) {
         cp.uncertain && `${count(cp.uncertain)} 份有待核内容`,
       ].filter(Boolean).join('，') + '。', 'amber') : ''}
     </section>
+    ${ontology(l.ontology)}
     <section class="card ls-trials">
       <div class="ls-heading"><h2>能力试用</h2>${pill(l.trials.length ? l.trials.length + ' 个候选' : '尚未就绪', l.trials.length ? 'green' : 'gray')}</div>
       ${l.trials.length ? l.trials.map(t => candidate(row,t)).join('') : `<p class="ls-empty">${ic('info',18)}${hint}</p>`}
@@ -98,7 +130,10 @@ export async function followStudy(row, header, complete) {
         }
         const html = progress(current);
         if (state.previous !== html) {
-          show().innerHTML = html;
+          const panel = show();
+          const open = new Set(Array.from(panel.querySelectorAll('details[open]'), x => x.dataset.group));
+          panel.innerHTML = html;
+          for (const item of panel.querySelectorAll('details')) item.open = open.has(item.dataset.group);
           state.previous = html;
         }
       } catch (err) {

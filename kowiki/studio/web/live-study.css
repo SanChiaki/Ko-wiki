@@ -112,3 +112,28 @@
 .ls-history a:hover { text-decoration: underline; }
 .ls-history span { flex: 1; overflow-wrap: anywhere; }
 .ls-history small { color: var(--muted); }
+
+.ls-ontology details {
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.ls-ontology summary {
+  padding: 12px 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+.ls-ontology summary small { display: inline; margin-left: 8px; }
+.ls-ontology .ls-proof { margin-top: 10px; border: 0; }
+.ls-ontology .ls-proof summary { color: var(--primary); padding: 4px 0; font-size: 13px; }
+.ls-ontology .ls-proof p { font-size: 14px; }
+.ls-ontology ul {
+  list-style: none;
+  background: var(--bg);
+  margin: 0 0 14px;
+  border-radius: 10px;
+  padding: 0 18px;
+}
+.ls-ontology li { padding: 14px 0; }
+.ls-ontology li + li { border-top: 1px solid var(--line); }
+.ls-ontology li small { display: block; margin-top: 5px; }
+.ls-ontology li p { margin: 8px 0 0; }

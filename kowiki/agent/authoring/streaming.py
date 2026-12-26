@@ -48,7 +48,7 @@ class Stream:
         self.blob = lru_cache(maxsize=self.limit)(s.source.blob)
         self.checkpoints = checkpoints.Coordinator(s, state["images"], enabled=incremental)
         self.recovered = self.checkpoints.restore()
-        for doc in self.docs:
+        for doc in sorted(self.docs, key=lambda d: not d.meta.get("elements")):
             if doc.ref in self.recovered:
                 continue
             if state["images"] and not s.visual and (
@@ -74,6 +74,8 @@ class Stream:
             doc.visuals = [None] * len(jobs)
             doc.pictures = jobs
             heappush(self.pictures, (len(jobs), doc.number))
+        elif doc.meta.get("elements"):
+            self.ready.appendleft(doc)
         else:
             self.ready.append(doc)
 

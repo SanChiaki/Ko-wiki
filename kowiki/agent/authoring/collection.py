@@ -13,19 +13,26 @@ from .session import ACTION_STYLE, DECISION_STUDY, Session, load, new_agent, sav
 
 
 def register(folder, paths, *, goal=None, mode="auto", base_wiki=None, wiki_refs=(), agent_name=None,
-             catalogue=True):
+             catalogue=True, elements=(), ontology_study=True):
     """New studies use the current decoder. Resume must keep the decoder pinned by the old snapshots."""
     require(mode in {"auto", "knowledge", "ability"}, "学习模式无效")
     require(not wiki_refs or base_wiki is not None, "选择 Wiki 页面请同时指定 --base-wiki")
     require(mode != "knowledge" or agent_name is None, "仅知识学习不能同时指定 Agent")
-    files = intake.materials(paths, folder)
+    files = intake.materials(paths, folder) if paths else []
+    marked = intake.materials(elements, folder) if elements else []
+    original = {m.path.resolve() for m in files}
+    files.extend(m for m in marked if m.path.resolve() not in original)
+    require(files, "请至少登记一份学习资料")
+    element_paths = {m.path.resolve() for m in marked}
     options = {"mode": mode, "goal": (goal or "").strip()}
+    if ontology_study:
+        options["ontologyStudy"] = True
     require(len(options["goal"]) <= 4000, "学习目标过长")
     identity = {}
-    if mode != "knowledge" and (agent_name is not None or mode == "ability" or options["goal"]):
+    if mode != "knowledge" and (agent_name is not None or mode == "ability" or options["goal"] or marked):
         default = " ".join(options["goal"].split())[:64] or "新建 Agent"
         identity["agent"] = new_agent(default if agent_name is None else agent_name)
-        if agent_name is not None and not options["goal"]:
+        if (agent_name is not None or marked) and not options["goal"]:
             options["mode"] = "ability"
     purpose = options["goal"] or selection.DEFAULT_GOAL
     with staging(folder) as dest:
@@ -58,6 +65,9 @@ def register(folder, paths, *, goal=None, mode="auto", base_wiki=None, wiki_refs
                 require(not any(m.get("wikiPage", {}).get("id") == page["id"] for m in manifest),
                         "同一 Wiki 页面不可重复或混用多个版本，请核对 " + page["id"])
                 meta["wikiPage"] = page
+            if path.resolve() in element_paths:
+                meta["elements"] = True
+                identity.setdefault("elementRefs", []).append(meta["ref"])
             manifest.append({**meta, **item.names})
         if len(manifest) >= 4:
             options["projects"] = True
@@ -97,14 +107,14 @@ def _restore(s, state):
 
 
 def _binding(s, state):
-    return {k: state[k] for k in ("scope", "reading", "route", "wiki", "context") if k in state}
+    return {k: state[k] for k in ("scope", "reading", "route", "wiki", "context", "outline") if k in state}
 
 
-def _groups(plan):
+def _groups(plan, elements=()):
     if not plan.get("cases"):
         return {}
     uses = {"input": "pastIn", "history": "pastOut", "reference": "guide"}
-    return {ref: {"case": plan["cases"].get(ref, ""), "use": uses[role]}
+    return {ref: {"case": plan["cases"].get(ref, ""), "use": "elements" if ref in elements else uses[role]}
             for ref, role in plan["roles"].items()}
 
 
@@ -114,11 +124,15 @@ def ability(s):
             and (s.path / "ability/intake.json").is_file(), "尚无能力学习候选，请先核对分流结果和项目配对")
     child = Session(s.path / "ability", invoke=s.invoke)
     plan = s.get("route")
+    outline = child.manifest.get("checkpointOntology")
+    elements = (outline or {}).get("elementRefs", s.manifest.get("elementRefs", []))
     require(child.manifest.get("batch") == _binding(s, state)
             and ("context" not in state or state["context"] == sources.fingerprint(
                 child.manifest.get("checkpointKnowledge", [])))
+            and state.get("outline") == (sources.fingerprint(outline) if outline else None)
+            and child.manifest.get("elementRefs", []) == elements
             and child.goal == plan["goal"]
-            and child.manifest.get("groups", {}) == _groups(plan)
+            and child.manifest.get("groups", {}) == _groups(plan, elements)
             and child.manifest["files"] == [
                 {**f, "project": "build", "role": plan["roles"][f["ref"]]}
                 for f in s.manifest["files"]
@@ -126,7 +140,7 @@ def ability(s):
     return child
 
 
-def _project(s, state, plan, *, folder=None, knowledge=()):
+def _project(s, state, plan, *, folder=None, knowledge=(), outline=None):
     """Rebind only checked roles. No second model reading, no Wiki or history in the blind trial."""
     roles = plan["roles"]
     with staging(folder or s.path / "ability") as dest:
@@ -143,8 +157,13 @@ def _project(s, state, plan, *, folder=None, knowledge=()):
             "contract": {"deliver": plan["goal"], "criteria": "", "formats": []},
             "batch": _binding(s, state),
         }
-        if groups := _groups(plan):
+        elements = (outline or {}).get("elementRefs", s.manifest.get("elementRefs", []))
+        if groups := _groups(plan, elements):
             manifest["groups"] = groups
+        if elements:
+            manifest["elementRefs"] = elements
+        if outline:
+            manifest["checkpointOntology"] = outline
         if knowledge:
             manifest["checkpointKnowledge"] = list(knowledge)
         if not s.manifest.get("collection"):
@@ -225,6 +244,14 @@ def impact(s, wiki=None):
     for decision, points in report.get("knowledgeTrace", {}).items():
         for point in points:
             cited.setdefault(point["source"].partition("/")[0], set()).add(decision)
+    if report.get("ontology") and not report.get("version"):
+        from . import ontology_draft
+
+        draft = ontology_draft.read(s.path / checkpoint_store.ROOT, report["ontology"])
+        for row in ontology_draft.decisions(draft):
+            for link in row["matches"]:
+                if link["status"] == "applied":
+                    cited.setdefault(link["evidence"]["ref"], set()).add(row["decision"])
     edges = {}
     if version := report.get("version"):
         for d in s.get("ability/" + version)["decisions"]:
@@ -262,13 +289,18 @@ def impact(s, wiki=None):
             if row["state"] != "unchanged":
                 review.update(row["direct"] + row["downstream"])
     return {"version": report.get("version"), "compared": wiki is not None, "references": rows,
-            "review": sorted(review)}
+            "review": sorted(review), **({"ontology": report["ontology"]} if "ontology" in report else {})}
 
 
 def _report(s, state, plan, result=None):
     report = {"status": "incomplete", "next": "read", "done": []}
     if snapshot := checkpoint_store.latest(s):
         report["checkpoint"] = snapshot
+    if pointer := (snapshot or {}).get("ontology") or state.get("ontology"):
+        report["ontology"] = pointer
+        if state.get("wiki"):
+            from . import ontology_draft
+            report["ontologyFiles"] = ontology_draft.output(s, pointer).relative_to(s.path).as_posix()
     if s.visual:
         report["vision"] = vision.public(s.visual)
     if s.reading:
@@ -320,22 +352,30 @@ def advance(s, *, allow_images, once=False):
         state, plan = _read(s, allow_images, incremental=not once)
         if once and not before:
             return _report(s, state, plan)
-        if not state.get("wiki"):
+        compiled = not state.get("wiki")
+        if compiled:
             from ...wiki import compilation
             state["wiki"] = compilation.compile_batch(s, plan, connect=checkpoints.connect)
             s.put("batch", state)
-            checkpoints.finish(s, plan)
-            if once:
-                return _report(s, state, plan)
-        else:
-            checkpoints.finish(s, plan)
+        checkpoints.finish(s, plan)
+        snapshot = checkpoint_store.latest(s) or {}
+        if pointer := snapshot.get("ontology") or state.get("ontology"):
+            from . import ontology_draft, ontology_impact
+
+            ontology_impact.verify(s, ontology_draft.read(s.path / checkpoint_store.ROOT, pointer))
+            ontology_draft.publish(s, pointer)
+        if compiled and once:
+            return _report(s, state, plan)
         result = None
         if plan["mode"] == "ability":
             if not (s.path / "ability").exists():
                 context = checkpoint_drafts.for_goal(s, checkpoint_store.Archive(s), plan)
                 state["context"] = sources.fingerprint(context)
+                outline = ontology_draft.outline(s.path / checkpoint_store.ROOT, pointer) if pointer else None
+                if outline:
+                    state["outline"] = sources.fingerprint(outline)
                 s.put("batch", state)
-                _project(s, state, plan, knowledge=context)
+                _project(s, state, plan, knowledge=context, outline=outline)
             child = ability(s)
             _seed(child, s, plan)
             result = pipeline.advance(child, once=once, allow_images=allow_images)
@@ -357,7 +397,7 @@ def compact(s, report):
             result["route"]["cases"] = len(set(plan["cases"].values()))
     if report.get("knowledgeTrace"):
         result["citedSources"] = len({r["sha256"] for rows in report["knowledgeTrace"].values() for r in rows})
-    for k in ("wiki", "project"):
+    for k in ("wiki", "project", "ontology", "ontologyFiles"):
         if k in report:
             result[k] = deepcopy(report[k])
     return result

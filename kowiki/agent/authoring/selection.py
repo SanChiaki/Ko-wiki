@@ -27,6 +27,11 @@ basis 指能体现材料角色的那条依据。credibility 为 high、medium、
 type 选 concept、method、mechanism、constraint、pattern、entity、case。不同主题分开写，无须生造通用规律。
 summary 最多 800 字，reason 最多 200 字，每条 finding 最多 260 字，body 最多 600 字。"""
 
+INVENTORY = """
+主动识别原文中是否有专家列出的判断范围、业务要素体系或应逐项核实的清单。依据内容、层级和上下文，
+不要依据文件名、扩展名、固定表头或列顺序。普通项目数据、目录和历史成品不算。若确有清单且为通用资料，
+额外输出 inventory 为 true，并在 reason 说明依据。否则省略 inventory。"""
+
 PROJECT = """
 若材料是实际输入或已完成交付，有明确项目代号或唯一完整项目名称时，另在顶层输出 project 字符串，
 逐字复制某条正文中连续的项目代号，优先用项目编号。不得用表头、客户、站点、商品、行号、单号、日期或推断值。
@@ -65,6 +70,8 @@ def block(s, tag, payload, rows):
         evidence = reading._notes(raw, rows)["evidence"]
         require(raw["role"] in ROLES and _short(raw["reason"], 400), "请核对材料角色及理由")
         project(raw)
+        require(type(raw.get("inventory", False)) is bool and (not raw.get("inventory") or raw["role"] == "reference"),
+                "只有明确的通用资料才能提出要素清单")
         require(raw["credibility"] in {"high", "medium", "low"}, "请按证据评估可信度")
         require(isinstance(raw["topics"], list) and raw["topics"], "请给出有出处的主题")
         for point in raw["points"]:
@@ -79,9 +86,13 @@ def block(s, tag, payload, rows):
 
     # Do not prime the first judgement with a file name, directory or provisional role.
     data = {k: payload[k] for k in ("passages", "headers") if k in payload}
-    raw = s.call(tag, READ + PROJECT if projects else READ, data, check=check)
+    instruction = READ + (PROJECT if projects else "")
+    if s.manifest["collection"].get("ontologyStudy"):
+        instruction += INVENTORY
+    raw = s.call(tag, instruction, data, check=check)
     return {
         "part": tag, "ref": payload["ref"], **reading._notes(raw, rows), **project(raw),
+        **({"inventory": True} if raw.get("inventory") else {}),
         **{k: raw[k] for k in ("role", "reason", "credibility", "basis", "topics")},
     }
 
@@ -204,7 +215,7 @@ def _pairing(s, candidates):
 def file_role(meta, parts):
     signals = {p["role"] for p in parts}
     require("holdout" not in signals, f"{meta['ref']} 疑似含独立验收答案，请隔离后重新登记")
-    if meta.get("wikiPage"):
+    if meta.get("wikiPage") or meta.get("elements"):
         return "reference"
     concrete = signals & {"input", "history"}
     if len(concrete) == 1 and "unclear" not in signals and not ("input" in signals and "reference" in signals):
