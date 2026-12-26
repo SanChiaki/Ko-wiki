@@ -68,7 +68,10 @@ assert importlib.util.find_spec("kowiki.studio") is None
 assert importlib.util.find_spec("kowiki.viewer") is None
 
 suite, = sys.argv[1:]
-if suite == "archive":
+if suite == "conversation":
+    from kowiki.tests import test_harness, test_dialogue, test_canvas_feedback
+    modules = (test_harness, test_dialogue, test_canvas_feedback)
+elif suite == "archive":
     from kowiki.tests import test_mixed_study
     modules = (test_mixed_study,)
 elif suite == "study":
@@ -79,12 +82,12 @@ else:
     from kowiki.tests import (
         test_decision_cases, test_discovery, test_knowledge,
         test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
-        test_reading, test_study_references, test_harness, test_dialogue, test_delivery_budget, test_canvas_feedback,
+        test_reading, test_study_references, test_delivery_budget,
     )
     modules = (
         test_decision_cases, test_discovery, test_knowledge,
         test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
-        test_reading, test_study_references, test_harness, test_dialogue, test_delivery_budget, test_canvas_feedback,
+        test_reading, test_study_references, test_delivery_budget,
     )
 loader = unittest.defaultTestLoader
 tests = [loader.loadTestsFromModule(module) for module in modules]
@@ -167,12 +170,13 @@ def isolated():
             )
         shutil.rmtree(root / "kowiki/studio")
         shutil.rmtree(root / "kowiki/viewer")
-        # Each suite gets the same process deadline. The 300-file archive performs
-        # thousands of file operations and must not consume the contract suite's time.
+        # Each suite keeps its own 200 s deadline. On Windows the conversation and
+        # contract tests together can exceed it, even when both suites pass.
         checks = [
             run(label, [*PYTHON, "-I", "-c", HEADLESS, suite], cwd=root, marker=marker)
             for suite, label, marker in (
                 ("contract", "移除 Studio 后构建、回放、运行、双入口逐项对照和独立评测", "逐项一致"),
+                ("conversation", "移除 Studio 后验证对话、访谈与画布反馈", "完全移除 Studio 目录后通过"),
                 ("study", "移除 Studio 后图文通读、知识建库和能力分流", "完全移除 Studio 目录后通过"),
                 ("archive", "移除 Studio 后 300 份混合资料学习至人工复核", "完全移除 Studio 目录后通过"),
             )

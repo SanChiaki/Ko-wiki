@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const { signIn } = require('./browser_accounts.cjs');
+const { signIn, navigationWait } = require('./browser_accounts.cjs');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ko-studio-browser-')),
   python = process.env.PYTHON || 'python3';
 const args = ['-m', 'kowiki', 'studio'];
@@ -177,7 +177,7 @@ async function main() {
   await page.locator('#at-layer').selectOption('0');
   assert.match(await atNode('inventory.Batch').getAttribute('class'), /band-0/);
   await page.reload();
-  await atNode('inventory.Batch').waitFor();
+  await atNode('inventory.Batch').waitFor(navigationWait);
   assert.match(await atNode('inventory.Batch').getAttribute('class'), /band-0/);
   await atNode('inventory.Batch').click();
   await click('atRestoreLayers');
