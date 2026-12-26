@@ -95,15 +95,6 @@ export function values(f) {
   for (const t of $$('input[type=checkbox]', f)) data[t.name] = t.checked;
   return data;
 }
-export function file64(file) {
-  return new Promise((resolve, reject) => {
-    if (!file?.size || file.size > 24 * 1024 ** 2) return reject(Error('请选择 24 MB 以内的非空文件'));
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(',')[1]);
-    reader.onerror = () => reject(Error('读取文件失败'));
-    reader.readAsDataURL(file);
-  });
-}
 
 function request(path, params = {}, post = false, download = false) {
   if (!post) path += '?' + new URLSearchParams(params);

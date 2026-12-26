@@ -12,6 +12,7 @@ from ..agent.provenance import tag
 from ..ontology import require
 from ..quality import assessment, composition, rubric, vision_model
 from ..quality.policy import review_percent
+from ..source_catalog import Attachment
 from ..sources import column
 from ..tasks import catalog as capability_catalog
 from ..tasks import changes, goals, material
@@ -233,8 +234,10 @@ def _transition(store, s, body, actor, db, chat):
             actor.check("developer")
         else:
             actor.check("user", "developer")
-        require(isinstance(body.get("base64"), str), "需要文件")
-        raw = base64.b64decode(body["base64"], validate=True)
+        raw = body.get("base64")
+        require(isinstance(raw, (str, Attachment)), "需要文件")
+        if isinstance(raw, str):
+            raw = base64.b64decode(raw, validate=True)
         doc = files.register(store, s, body["name"], raw, role)
         if role in ("rubric", "probes", "gold", "submission"):
             assessment.install(store, s, doc)
@@ -351,10 +354,11 @@ def modify(store, pid, body, actor, *, reauthorize=None):
         require(
             c
             and short(body.get("name"), 180).lower().endswith(".pptx")
-            and isinstance(body.get("base64"), str),
+            and isinstance(body.get("base64"), (str, Attachment)),
             "请选择 .pptx 参考文件",
         )
-        chat = design.sample(base64.b64decode(body["base64"], validate=True), [c])
+        sample = body["base64"]
+        chat = design.sample(sample.read() if isinstance(sample, Attachment) else base64.b64decode(sample, validate=True), [c])
         require(
             not any(d["sha"] == chat["sha"] and d["role"] in files.PRIVATE for d in s["docs"].values()),
             "不能使用受限资料作为参考稿",
@@ -464,9 +468,10 @@ def office_export(store, s, actor, body):
     actor.check("developer","user")
     if body.get("rev") != s["rev"]:
         raise Conflict("项目已经变化，请重新核对填充区域")
-    require(isinstance(body.get("data"),str),"请提供已授权的正式模板")
+    require(isinstance(body.get("data"), (str, Attachment)), "请提供已授权的正式模板")
     require(body.get("authorized") is True, "请确认已获模板使用授权")
-    raw=base64.b64decode(body["data"],validate=True)
+    data = body["data"]
+    raw = data.read() if isinstance(data, Attachment) else base64.b64decode(data, validate=True)
     fmt=body.get("format")
     guards=template_export.project_guards(store,s)
     if body.get("op")=="inspect":

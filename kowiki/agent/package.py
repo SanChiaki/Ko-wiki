@@ -13,9 +13,9 @@ from .prompt_view import EXPERIENCE, OBSERVATION
 from .runtime import PROTOCOL
 
 _FILES = {
-    "": "__init__ _files common ontology registry sources source_grids source_documents source_pdf",
-    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence instances attributes citations canvas review dsh reading",
-    "agent/authoring": "__init__ discovery session trial references dialogue refinement",
+    "": "__init__ _files common ontology registry sources source_catalog source_text source_grids source_documents source_pdf",
+    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence exploration instances attributes citations canvas review dsh reading",
+    "agent/authoring": "__init__ discovery session trial references dialogue refinement figures layout_view parallel vision",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word",
 }
 _REQUIREMENTS = "PyYAML>=6.0\nopenpyxl>=3.1\npython-pptx>=1.0\nPillow>=10.1\nlxml>=4.9\nXlsxWriter>=3.0\npypdfium2>=5.0,<6\n"
@@ -103,7 +103,9 @@ def entries(bundle):
 {command} --scope "本次范围" --input "项目输入.xlsx" --out "本次输出" --allow-dsh
 ```
 
-每份输入单独添加 --input。参考样式用 --style，不能作为事实。输出目录须为新路径。
+--input 可以直接指定目录，也可重复提供文件和目录。目录保留相对路径，Agent 按需查阅。
+仅给本次输入，验收答案和评分资料单独保管。普通运行只保存作业，学习请另行发起。
+图片与扫描页经授权后加 --allow-images。参考样式用 --style，不能作为事实。输出目录须为新路径。
 在原交付完成后，可用同一份输入和已生成的工作稿另行调查。先确认允许模型读取这些内容。
 
 ```sh

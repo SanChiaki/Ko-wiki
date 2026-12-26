@@ -112,64 +112,8 @@ class BudgetReached(ValueError):
     pass
 
 
-class Study:
-    """No model may supply a file name, reference id, crop path, runtime or permission."""
-
-    def __init__(self, root, goal, *, authorized, invoke=None):
-        require(
-            authorized is True and available(), "请明确授权 dsh Flash 读取所选材料中的图片，并核查附件组件"
-        )
-        self.root, self.goal, self.invoke = Path(root), goal, invoke or dsh.run
-        self.lock = Lock()
-        self.limit = int(os.getenv("KOWIKI_STUDY_VISION_CALLS", "0"))
-        require(self.limit >= 0, "视觉请求预算不能为负数")
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.calls = 0
-
-    def _call(self, scope, prompt, check, pages):
-        correction = prompt + "\n仅输出指定对象。zoom 无需放大请写空数组 []，禁止输出字符串或浮点数。"
-        if _file(self.root, _request(scope, correction, pages), ".json").is_file():
-            return self._ask(scope, correction, check, pages)
-        try:
-            return self._ask(scope, prompt, check, pages)
-        except MalformedReading:
-            return self._ask(scope, correction, check, pages)
-
-    def _ask(self, scope, prompt, check, pages):
-        key = _request(scope, prompt, pages)
-        path = _file(self.root, key, ".json")
-        cached = path.is_file()
-        if cached:
-            event = load(path)
-        else:
-            with self.lock:
-                if self.limit and self.calls >= self.limit:
-                    raise BudgetReached("已达到本轮读图请求预算。已保存有效回执，请再次授权继续。")
-                self.calls += 1
-            with parallel.slot():
-                raw, receipt = self.invoke(prompt, timeout=180, images=list(pages))
-            event = {"answer": raw, "receipt": receipt}
-        answer = _check(prompt, pages, event)
-        try:
-            parsed = check(answer)
-        except ValueError as exc:
-            if cached:
-                raise
-            raise MalformedReading(str(exc)) from exc
-        if not cached:
-            for page in pages:
-                item = _file(self.root, digest(page), ".png")
-                with self.lock:
-                    if not item.exists():
-                        write_once(item, page)
-                    else:
-                        image(self.root, digest(page))
-            save(path, {**event, "prompt": prompt, "scope": scope})
-        else:
-            require(event.get("prompt") == prompt and event.get("scope") == scope, "视觉取证范围已改变")
-            for page in pages:
-                image(self.root, digest(page))
-        return parsed, key
+class FigureReader:
+    """The same extraction, visible-region handling, observation and zoom protocol in every mode."""
 
     def document(self, ref, role, raw, ext, parsed, *, held=()):
         jobs = self.tasks(ref, role, raw, ext, parsed, held=held)
@@ -240,6 +184,65 @@ class Study:
         )
         return row
 
+class Study(FigureReader):
+    """No model may supply a file name, reference id, crop path, runtime or permission."""
+
+    def __init__(self, root, goal, *, authorized, invoke=None):
+        require(
+            authorized is True and available(), "请明确授权 dsh Flash 读取所选材料中的图片，并核查附件组件"
+        )
+        self.root, self.goal, self.invoke = Path(root), goal, invoke or dsh.run
+        self.lock = Lock()
+        self.limit = int(os.getenv("KOWIKI_STUDY_VISION_CALLS", "0"))
+        require(self.limit >= 0, "视觉请求预算不能为负数")
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.calls = 0
+
+    def _call(self, scope, prompt, check, pages):
+        correction = prompt + "\n仅输出指定对象。zoom 无需放大请写空数组 []，禁止输出字符串或浮点数。"
+        if _file(self.root, _request(scope, correction, pages), ".json").is_file():
+            return self._ask(scope, correction, check, pages)
+        try:
+            return self._ask(scope, prompt, check, pages)
+        except MalformedReading:
+            return self._ask(scope, correction, check, pages)
+
+    def _ask(self, scope, prompt, check, pages):
+        key = _request(scope, prompt, pages)
+        path = _file(self.root, key, ".json")
+        cached = path.is_file()
+        if cached:
+            event = load(path)
+        else:
+            with self.lock:
+                if self.limit and self.calls >= self.limit:
+                    raise BudgetReached("已达到本轮读图请求预算。已保存有效回执，请再次授权继续。")
+                self.calls += 1
+            with parallel.slot():
+                raw, receipt = self.invoke(prompt, timeout=180, images=list(pages))
+            event = {"answer": raw, "receipt": receipt}
+        answer = _check(prompt, pages, event)
+        try:
+            parsed = check(answer)
+        except ValueError as exc:
+            if cached:
+                raise
+            raise MalformedReading(str(exc)) from exc
+        if not cached:
+            for page in pages:
+                item = _file(self.root, digest(page), ".png")
+                with self.lock:
+                    if not item.exists():
+                        write_once(item, page)
+                    else:
+                        image(self.root, digest(page))
+            save(path, {**event, "prompt": prompt, "scope": scope})
+        else:
+            require(event.get("prompt") == prompt and event.get("scope") == scope, "视觉取证范围已改变")
+            for page in pages:
+                image(self.root, digest(page))
+        return parsed, key
+
 
 def report(rows):
     body = {
@@ -269,14 +272,16 @@ def prepare(session, *, authorized):
     def jobs():
         for info in session.manifest["files"]:
             ref = info["ref"]
-            if info["format"] not in figures.SUPPORTED:
+            parsed = session.source.get(ref)[1]
+            ext = parsed.get("readAs", info["format"])
+            if ext not in figures.SUPPORTED or "unreadable" in parsed:
                 continue
             held = [
                 key.split("/", 1)[1] for key in session.manifest.get("hold", []) if key.startswith(ref + "/")
             ]
             _, raw = session.source.blob(ref)
             yield from reader.tasks(
-                ref, info["role"], raw, info["format"], session.source.get(ref)[1], held=held
+                ref, info["role"], raw, ext, parsed, held=held
             )
 
     session.progress("images")

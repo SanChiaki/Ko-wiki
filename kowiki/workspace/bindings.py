@@ -53,10 +53,10 @@ def apply(store, s, profile, actor):
     rules = profile["rules"]
     require(
         isinstance(inputs, dict)
-        and 0 < len(inputs) <= 24
+        and inputs
         and isinstance(rules, list)
         and 0 < len(rules) <= 120,
-        "映射方案需包含 1 至 24 个输入和 1 至 120 条规则",
+        "映射方案需包含输入和 1 至 120 条规则",
     )
     for ref in inputs.values():
         versioned(ref)

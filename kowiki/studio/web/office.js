@@ -1,4 +1,5 @@
 // Project-only binding. A raw form lives in the open dialog, never in model context.
+import { inputData } from './input-upload.js';
 import {
   U,
   $,
@@ -39,25 +40,18 @@ act({
 
 form({
   'office-pick': async ({ attachment, approved }) => {
-    if (!attachment?.size || attachment.size > 24 * 1024 ** 2) throw Error('请上传 24 MB 以内的非空模板');
-    const data = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(Error('读取模板失败'));
-      reader.onload = () => resolve(reader.result.split(',')[1]);
-      reader.readAsDataURL(attachment);
-    });
+    if (!attachment?.size) throw Error('请上传非空模板');
     const body = {
       rev: U.s.rev,
       format: attachment.name.split('.').at(-1).toLowerCase(),
-      data,
       authorized: !!approved,
     };
-    const info = await call('office', { ...body, op: 'inspect' });
-    edit(info, body);
+    const info = await call('office', { ...body, data: await inputData(attachment), op: 'inspect' });
+    edit(info, body, attachment);
   },
 });
 
-function edit(info, body) {
+function edit(info, body, attachment) {
   const selections = new Map();
   const choices = new Map(info.choices.map((r) => [r.key, r]));
   let selected = info.regions[0];
@@ -158,7 +152,7 @@ function edit(info, body) {
         if (key) spec.bindings[id] = key;
         else spec.fixed.push(id);
       }
-      await saveResponse(await call('office', { ...body, spec, op: 'export' }, true));
+      await saveResponse(await call('office', { ...body, data: await inputData(attachment), spec, op: 'export' }, true));
       close();
     });
   refresh();
@@ -166,7 +160,7 @@ function edit(info, body) {
   $('#modal').addEventListener(
     'close',
     () => {
-      body.data = '';
+      attachment = null;
       $('#modal .office-map')?.remove();
     },
     { once: true }

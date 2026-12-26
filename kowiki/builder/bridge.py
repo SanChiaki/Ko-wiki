@@ -86,11 +86,9 @@ def _session(store, s):
                 ("ref", "reference", docs.pick(s, docs.GENERAL)),
             ):
                 for n, d in enumerate(groups, 1):
-                    ext = d["ext"]
-                    raw = store.blob(s["id"], d["sha"])
-                    sources.inspect_package(raw, ext)
                     ref = f"{prefix}{n}@1"
-                    fs.append({**src._register(lambda raw=raw: raw, ext, ref, role), "name": d["name"]})
+                    item = store.attachment(s["id"], d)
+                    fs.append({**src.add_attachment(item, ref, role), "name": d["name"]})
                     mapping[ref] = {
                         "use": d["use"],
                         "purpose": docs.TRAIN[d["use"]],

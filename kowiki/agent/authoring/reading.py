@@ -6,8 +6,8 @@ import re
 from collections import defaultdict
 
 from ...ontology import require, text
-from ...source_documents import DOCUMENTS
-from ...sources import column, compact, fingerprint, locate
+from ...source_text import Lines
+from ...sources import compact, fingerprint, locate, native_units as _native
 from . import figures, parallel, vision
 from .session import encode, load, save
 
@@ -42,25 +42,20 @@ def size(o):
     return len(encode(o).encode())
 
 
-def _native(data):
-    for kind in DOCUMENTS:
-        for i, value in enumerate(data.get(kind, ()), 1):
-            if compact(value):
-                yield f"{kind[:-1]}:{i}", value
-    for title, table in data.get("tables", {}).items():
-        for i, row in enumerate(table, 1):
-            for j, value in enumerate(row, 1):
-                if value is not None and compact(value):
-                    yield f"{title}!{column(j)}{i}", str(value)
-
-
 def _entries(s, meta, visuals):
     ref = meta["ref"]
     held = set(s.manifest["hold"])
-    for location, value in _native(s.source.get(ref)[1]):
-        source = ref + "/" + location
-        if source not in held:
-            yield {"source": source, "text": value}
+    data = s.source.get(ref)[1]
+    if isinstance(data.get("lines"), Lines):
+        for line, offset, value in data["lines"].segments(8000):
+            source = f"{ref}/line:{line}"
+            if source not in held:
+                yield {"source": source, "text": value, "offset": offset}
+    else:
+        for location, value in _native(data):
+            source = ref + "/" + location
+            if source not in held:
+                yield {"source": source, "text": value}
     for row in visuals:
         if row["state"] == "read":
             yield {
@@ -73,14 +68,15 @@ def _entries(s, meta, visuals):
 
 def _blocks(entries, counts):
     """Offset ranges concatenate exactly, even for a single line larger than a model turn."""
-    group, used = [], 0
+    group, used, last = [], 0, None
     for row in entries:
         value = row["text"]
         if "visual" not in row:
-            counts["locations"] += 1
+            counts["locations"] += int(row["source"] != last)
+            last = row["source"]
             counts["characters"] += len(value)
         for start in range(0, len(value), 8000):
-            item = {**row, "offset": start, "text": value[start : start + 8000]}
+            item = {**row, "offset": row.get("offset", 0) + start, "text": value[start : start + 8000]}
             cost = size(item) + 12
             require(cost <= BLOCK_BYTES, "单段资料超出通读窗口")
             if group and used + cost > BLOCK_BYTES:
@@ -265,16 +261,18 @@ def _summarize(s, notes, files):
 
 
 def _require_readable(s, figures_by_ref):
-    """Reject image-only files before any text request, even in an otherwise usable mixed intake."""
+    """Require authorization before sending any part of a full study with image-only files."""
     for meta in s.manifest["files"]:
         ref = meta["ref"]
-        if meta["format"] not in figures.SUPPORTED:
+        data = s.source.get(ref)[1]
+        if data.get("readAs", meta["format"]) not in figures.SUPPORTED:
             continue
         views = figures_by_ref.get(ref, ())
         if any(r["state"] == "read" for r in views):
             continue
         held = {k.partition("/")[2] for k in s.manifest["hold"] if k.startswith(ref + "/")}
-        data = s.source.get(ref)[1]
+        if "unreadable" in data:
+            continue
         if any(loc not in held for loc, _ in _native(data)):
             continue
         if not s.visual:
@@ -390,6 +388,13 @@ def prepare(s):
 
 def persist(s, files, notes, *, inline=False):
     """Keep unabridged notes for the Wiki. Reduce only after roles are known, separately by role."""
+    for file in files:
+        if not file["blocks"]:
+            data = s.source.get(file["ref"])[1]
+            reason = "没有取得可读取内容"
+            if "image" in data or data.get("figurePages"):
+                reason = "没有可辨认的图片内容" if s.visual else "未授权读图，未取得可读正文"
+            file["unreadable"] = data.get("unreadable", reason)
     merges, cautions, points = 0, [], {}
     if not inline:
         points = _retain(s.path, notes, files)

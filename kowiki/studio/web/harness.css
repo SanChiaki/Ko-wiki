@@ -69,7 +69,12 @@
 .h-artwork .art { display:block; width:100%; height:auto; aspect-ratio:16/9 }
 .h-paging { justify-content:center; padding:10px 0; color:#536784; font-size:13px }
 .h-origin { color:#5e7392; font-size:13px; border-top:1px solid #e5ebf2; padding:14px 0 }
-.h-origin span { flex:1 }
+.h-origin span,.h-origin details { flex:1; min-width:0 }
+.h-origin summary { cursor:pointer }
+.h-origin ul { max-height:190px; overflow:auto; overflow-wrap:anywhere; padding-left:18px; line-height:1.65 }
+.h-tools { flex-wrap:wrap }
+.h-compose .h-image-option .tick { font-size:12px; margin:8px 0 0 }
+.h-selected>small { display:block; font-size:12px; margin-bottom:5px }
 .h-compare,.hr-change,.hr-record,.hr-inbox { padding:17px 19px; border:1px solid #dbe4ef; border-radius:12px; background:white; margin-top:14px }
 .h-compare del,.h-compare strong { display:block; padding:4px 12px; margin:6px 0; border-radius:5px }
 .h-compare del { background:#fff2ef; color:#99452e }

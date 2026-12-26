@@ -168,6 +168,8 @@ def get_json(store, s, sha):
 
 
 def _inputs(store, s, src):
+    if s.get("runtime"):
+        return [store.attachment(s["id"], d) for d in src]
     return [(d["name"], store.blob(s["id"], d["sha"])) for d in src]
 
 
@@ -298,7 +300,7 @@ def trial(store, s, b, actor):
         scope,
         _inputs(store, s, inputs),
         actor,
-        instructions={"request": request, "format": extra_formats},
+        instructions={"request": request, "format": extra_formats, "allowImages": b.get("allowImages") is True},
         on_scene=store_scene,
     )
     return _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen)
@@ -507,7 +509,7 @@ def incident(store, s, b, actor):
     return issue
 
 
-def _sealed_inputs(store, s, scope, actor):
+def _sealed_inputs(store, s, scope, actor, *, allow_images=False):
     inputs = docs.pick(s, {"blind"})
     require(not docs.overlap(s, scope), "独立项目不能与学习或试做范围相同")
     require(
@@ -522,7 +524,8 @@ def _sealed_inputs(store, s, scope, actor):
     # PPTX core properties and notes embed the project id. Rechecking one sealed
     # submission must resolve to the same exact bytes, including the notes.
     sealed_id = "assessment-" + fingerprint([s["id"], validation_key(s), scope])[:28]
-    return generate(store, snapshot(s), scope, _inputs(store, s, inputs), actor, sealed_id=sealed_id)
+    return generate(store, snapshot(s), scope, _inputs(store, s, inputs), actor,
+                    instructions={"allowImages": allow_images}, sealed_id=sealed_id)
 
 
 def validate(store, s, b, actor):
@@ -533,7 +536,7 @@ def validate(store, s, b, actor):
     learned = s.get("mode") == "grow"
     if learned:
         require(b.get("consent") is True, "请允许本次独立输入和回放用例的输入项交由模型处理")
-    p = _sealed_inputs(store, s, scope, actor)
+    p = _sealed_inputs(store, s, scope, actor, allow_images=b.get("allowImages") is True)
     generated = deck.powerpoint(p)
     review = comparison = None
     exports = {}
@@ -695,18 +698,19 @@ def issue_ok(s, issue):
 
 def _project(store, payload, b, actor):
     files_in = b.get("inputs")
-    require(isinstance(files_in, list) and 1 <= len(files_in) <= 24, "请选择新项目的输入资料")
+    require(isinstance(files_in, list) and files_in, "请选择新项目的输入资料")
     return generate(
         store,
         payload,
         b.get("scope"),
-        [(short(row["name"], 180), docs.raw_bytes(row["data"])) for row in files_in],
+        docs.project_inputs(files_in, portable=bool(payload.get("runtime"))),
         actor,
         short(b.get("name"), 96),
         instructions={
             "request": b.get("request", ""),
             "format": b.get("formats", []),
             "style": b.get("style"),
+            "allowImages": b.get("allowImages") is True,
         },
     )
 

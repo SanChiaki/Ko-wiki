@@ -201,7 +201,12 @@ async function main() {
   assert.equal(await shell.evaluate((el) => el.isConnected), true);
   await click('step', '[data-arg="3"]');
   await click('upload', '[data-arg="trial"]');
-  assert.ok((await page.locator('dialog[open] input[type=file]').getAttribute('accept')).includes('.pptx'));
+  const picker = page.locator('dialog[open] input[type=file]');
+  assert.equal(await picker.getAttribute('accept'), null);
+  await page.locator('dialog[open] input[name=directory]').check();
+  assert.ok(await picker.evaluate(el => el.webkitdirectory));
+  await page.locator('dialog[open] input[name=directory]').uncheck();
+  assert.equal(await picker.evaluate(el => el.webkitdirectory), false);
   await page.locator('dialog[open] input[type=file]').setInputFiles([ppt('核对记录.pptx', carrier)]);
   await submit('upload');
   await done();
@@ -219,6 +224,18 @@ async function main() {
   await submit('case-evidence');
   await page.locator('.kw-case-detail').filter({ hasText: 'slide:1/table:' }).waitFor();
   assert.equal(await page.locator('select[name=attempt] option').count(), 2);
+  await click('library');
+  const library = page.locator('[data-library-list]');
+  await library.locator('.ws-source').first().waitFor();
+  assert.doesNotMatch(await library.innerText(), /核对记录\.pptx|试做输入/);
+  assert.match(await library.innerText(), /历史输入/);
+  assert.match(await library.innerText(), /已学习/);
+  if (process.env.KOWIKI_TEST_ARTIFACTS) {
+    const path = require('node:path').join(process.env.KOWIKI_TEST_ARTIFACTS, '09-knowledge.png');
+    await page.screenshot({ path, animations:'disabled' });
+  }
+  await click('libraryBy', '[data-arg="subjects"]');
+  assert.doesNotMatch(await library.innerText(), /核对记录\.pptx|试做输入/);
   assert.deepEqual(errors, []);
   console.log(
     'OK empty registry, task, intake, seven learning steps, human DORA, graph, trial, template, exports, equivalent PPT replay'

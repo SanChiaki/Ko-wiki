@@ -177,13 +177,20 @@ class Adaptive(unittest.TestCase):
     def test_failed_import_can_retry_without_crossing_runs(self):
         dest = self.work / "attempt"
         with self.assertRaises(ValueError):
-            author.inputs_only(dest, "租约", [("a.csv", TABLE.encode()), ("b.docx", b"broken")])
+            author.inputs_only(dest, "租约", [("a.csv", TABLE.encode()), ("../b.docx", b"broken")])
         self.assertFalse(dest.exists())
         run = author.inputs_only(dest, "租约", [("a.csv", TABLE.encode())])
         self.assertEqual(run.source.refs(), ["in1@1"])
         with self.assertRaises(ValueError):
             author.inputs_only(dest, "租约", [("a.csv", (TABLE + "R3,8,7").encode())])
         self.assertEqual(run.source.blob("in1@1")[1], TABLE.encode())
+
+    def test_corrupt_document_is_a_gap_beside_usable_inputs(self):
+        run = author.inputs_only(self.work / "mixed", "租约", [("a.csv", TABLE.encode()), ("b.docx", b"broken")])
+        self.assertEqual(run.source.refs(), ["in1@1", "in2@1"])
+        self.assertIn("tables", run.source.get("in1@1")[1])
+        self.assertIn("unreadable", run.source.get("in2@1")[1])
+        self.assertNotIn("in2@1", run.inputs.documents)
 
     def test_same_projection_two_carriers_and_exact_native_addresses(self):
         deck_in = Presentation()
@@ -544,11 +551,13 @@ class Adaptive(unittest.TestCase):
 
         from kowiki import registry
         from kowiki.builder import bridge
+        from kowiki.source_catalog import Attachment
 
         store = Mock(root=self.work)
         data = {"pastIn": TABLE, "pastOut": HISTORY, "guide": "只适用长租"}
         content = {registry.digest(text.encode()): text.encode() for text in data.values()}
         store.blob.side_effect = lambda _, sha: content[sha]
+        store.attachment.side_effect = lambda _, doc: Attachment.from_bytes(doc["name"], content[doc["sha"]])
         docs = {}
         for key, text in data.items():
             ext = ".csv" if key == "pastIn" else ".txt"

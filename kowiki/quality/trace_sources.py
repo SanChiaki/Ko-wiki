@@ -23,7 +23,7 @@ def relative(name):
 
 def split_source(value):
     name, sep, cell = value.rpartition("#")
-    require(sep and PurePosixPath(name).suffix.lower() in (".csv", ".xlsx"), "需要 CSV 或 XLSX 单元格位置")
+    require(sep and PurePosixPath(name).suffix.lower() in (".csv", ".tsv", ".xlsx"), "需要 CSV、TSV 或 XLSX 单元格位置")
     sheet, _, address = cell.rpartition("!")
     match = re.fullmatch(r"([A-Z]{1,3})([1-9]\d{0,5})", address)
     require(match and len(sheet) <= 100, "请使用表名和单元格地址")
@@ -137,8 +137,8 @@ def verify_inputs(facts, files):
             groups[name].append((sheet, row, fact, cell, col))
         except ValueError as e:
             fact["issue"] = str(e)
-    limit = [2000000]
     for name, group in groups.items():
+        limit = [2000000]
         if name not in files:
             for _, _, fact, _, _ in group:
                 fact["issue"] = "未提供引用的原表"
@@ -148,14 +148,15 @@ def verify_inputs(facts, files):
         targets = defaultdict(lambda: defaultdict(list))
         try:
             sources.inspect_package(data, ext)
-            if ext == ".csv":
+            if ext in (".csv", ".tsv"):
                 for sheet, row, fact, cell, col in group:
                     if sheet and sheet != "data":
-                        fact["issue"] = "CSV 不含指定工作表"
+                        fact["issue"] = "分隔文本不含指定工作表"
                     else:
                         targets["data"][row].append((fact, cell, col))
                 if targets:
-                    rows = ([v or None for v in r] for r in csv.reader(StringIO(data.decode("utf-8-sig")), strict=True))
+                    rows = ([v or None for v in r] for r in csv.reader(
+                        StringIO(sources._as_text(data)), delimiter="\t" if ext == ".tsv" else ",", strict=True))
                     _read("", rows, targets["data"], limit)
             else:
                 for sheet, row, fact, cell, col in group:

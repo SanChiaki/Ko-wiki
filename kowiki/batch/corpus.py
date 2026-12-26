@@ -13,9 +13,8 @@ from pathlib import Path
 from .. import learning, registry
 from .._files import publish_directory
 from ..ontology import require
+from ..source_catalog import Attachment, relative_name
 from ..sources import (
-    FORMATS,
-    LIMIT,
     ROLES,
     Sources,
     fingerprint,
@@ -110,16 +109,17 @@ def prepare(folder, dest, goal):
         for r in dirs:
             for idx, f in enumerate(clean_inputs(r), 1):
                 require(
-                    f.is_file() and not f.is_symlink() and f.suffix.lower() in FORMATS,
-                    identity + " 有不支持的附件或目录",
+                    f.is_file() and not f.is_symlink(),
+                    identity + " 资料角色目录只可包含普通文件",
                 )
-                require(f.stat().st_size <= LIMIT, identity + " 的单个文件超过 24 MiB，请按业务范围分拆")
+                relative_name(f.name)
                 key = f.stem if "@" in f.stem else f"{r.name}-{idx:03}@1"
                 versioned(key)
                 require(key not in raw, identity + " 的资料代号重复，请改用唯一别名或版本")
-                b = f.read_bytes()
-                inspect_package(b, f.suffix.lower())
-                sha = hashlib.sha256(b).hexdigest()
+                item = Attachment.from_path(f.name, f)
+                if f.suffix.lower() in (".xlsx", ".docx", ".pptx"):
+                    inspect_package(item.read(), f.suffix.lower())
+                sha = item.sha
                 row = {
                     "ref": key,
                     "format": f.suffix.lower(),
@@ -128,7 +128,7 @@ def prepare(folder, dest, goal):
                     "file": f.name,
                 }
                 pack["documents"].append(row)
-                raw[key] = f
+                raw[key] = item
                 digests[sha].append((identity, key, r.name))
         require(any(d["role"] == "input" for d in pack["documents"]), identity + " 缺少 input")
         pack["has_history"] = any(d["role"] == "history" for d in pack["documents"])
@@ -158,7 +158,7 @@ def prepare(folder, dest, goal):
             learning.init(case, pack["id"], goal, SEED)
             src = Sources(case)
             for doc in pack["documents"]:
-                added = src.add(raw[doc["ref"]], doc["ref"], doc["role"])
+                added = src.add_attachment(raw[doc["ref"]], doc["ref"], doc["role"])
                 require(added["sha256"] == doc["sha256"], "登记过程中原文件发生变化")
                 src.get(doc["ref"])
             save(case / "task.md", learning.brief(case))

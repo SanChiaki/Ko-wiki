@@ -12,6 +12,7 @@ from pathlib import Path
 from ..agent.artifacts.scene import short
 from ..ontology import require
 from ..registry import digest, identifier, write_once
+from ..source_catalog import Attachment
 from ..sources import fingerprint
 from . import accounts, center
 from .accounts import Actor, Forbidden
@@ -112,6 +113,28 @@ class Store(accounts.Accounts):
         data = (self.folder(pid) / "assets" / sha).read_bytes()
         require(digest(data) == sha, "资料与登记版本不符")
         return data
+
+    def attachment(self, pid, doc):
+        """Rebind only a previously registered project blob, never a submitted file path."""
+        sha = doc["sha"]
+        require(isinstance(sha, str) and len(sha) == 64 and sha.isalnum(), "资料标识错误")
+        path = self.folder(pid) / "assets" / sha
+        return Attachment.from_path(doc["name"], path, expected=sha)
+
+    def put_input(self, pid, item):
+        from .._files import writer
+
+        if isinstance(item.source, bytes):
+            return self.put(pid, item.source)
+        doc = {"sha": item.sha, "name": item.name}
+        path = self.folder(pid) / "assets" / item.sha
+        if not path.exists():
+            try:
+                with writer(path) as handle:
+                    item.copy_to(handle)
+            except FileExistsError:
+                pass
+        return self.attachment(pid, doc).sha
 
     def copy_release(self, source, pid, rev):
         """Transfer only the published references needed by an isolated review workspace."""

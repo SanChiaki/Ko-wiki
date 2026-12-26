@@ -57,6 +57,11 @@ class IncrementalStudy(unittest.TestCase):
         x = self.x
         fixture.trial_and_validate(x)
         baseline = x.load()
+        detail = self.read()
+        self.assertEqual(set(detail["knowledgeSources"]), knowledge.learned(baseline))
+        self.assertEqual({baseline["docs"][i]["use"] for i in detail["knowledgeSources"]}, {"pastIn", "pastOut"})
+        self.assertTrue(set(detail["knowledgeSources"]).isdisjoint(
+            d["id"] for d in materials.pick(baseline, {"trial", *materials.SEALED})))
         test = self.read("overview")["series"][0]["points"][-1]
         self.assertEqual(test["sizes"]["knowledge"], 2)
         self.assertEqual(test["scores"]["total"], self.read()["scorecard"]["total"])

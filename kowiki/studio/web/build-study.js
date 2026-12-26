@@ -1,3 +1,4 @@
+import { inputData, inputName, selectedFiles } from './input-upload.js';
 import { submitFiles, completed, showImage } from './study-progress.js';
 import { address } from './decision-review.js';
 import { outputData } from './adaptive.js';
@@ -35,7 +36,6 @@ import {
   watch,
   fetchData,
   send,
-  file64,
   progress,
   current,
   update,
@@ -67,7 +67,7 @@ const typeIcon = (d) => (d.ext === '.pptx' ? 'ppt' : d.ext === '.xlsx' || d.ext 
 export function documentRow(d, edit) {
   return line(
     typeIcon(d),
-    d.name,
+    d.relativePath || d.name,
     [B.index.uses[d.use], d.edition, d.scope, d.by].filter(Boolean).join(' · '),
     (d.use === 'template'
       ? ''
@@ -135,8 +135,8 @@ export function materials() {
 
 function fileControl(accept, multiple = true) {
   return `<label class="drop"><span>${ic('upload', 21)}选择本机文件</span>
- <input name="files" type="file" required ${multiple ? 'multiple' : ''} accept="${e(accept)}">
- <small>${e(accept.replaceAll('.', '').replaceAll(',', ' · '))}　每份最多 24 MB</small></label><div id="picked"></div>`;
+ <input name="files" type="file" required ${multiple ? 'multiple' : ''} ${accept ? `accept="${e(accept)}"` : ''}>
+ <small>${accept ? e(accept.replaceAll('.', '').replaceAll(',', ' · ')) : '保留目录层级，无法解析的资料会标出原因。'}</small></label><div id="picked"></div>`;
 }
 function upload(arg) {
   const [use, preset] = arg.split('|');
@@ -146,6 +146,7 @@ function upload(arg) {
     secret = sealed.includes(use);
   const purposes = past ? history : gen ? general : [use];
   const accept = [...new Set(purposes.flatMap((key) => formats[key]))].join(',');
+  const open = purposes.every(key => options().openInputs?.includes(key));
   const t = gen ? '通用知识' : past ? '历史项目' : B.index.uses[use];
   modal(
     '登记' + t,
@@ -176,7 +177,8 @@ function upload(arg) {
           : '') +
         (secret ? notice('留出资料只用于验收。系统先生成稿件，再挂接对照。', 'blue', 'lock') : '') +
         (use === 'blind' ? input('case', '独立项目编号', preset || '', '与稍后验收时填写的范围一致') : '') +
-        fileControl(accept, use !== 'template' && (!secret || use === 'blind')) +
+        (open && !past ? check('directory', '选择整个目录，包含子目录', false) : '') +
+        fileControl(open ? '' : accept, use !== 'template' && (!secret || use === 'blind')) +
         (use === 'template' ? check('authorized', '我已获版式使用授权。仅提取样式，原稿不保留。') : '') +
         (gen ? check('shared', '允许同一团队的其他 Agent 引用这一版通用资料', false) : '') +
         (gen || past
@@ -193,14 +195,14 @@ function picked(el) {
     past = f.elements.namedItem('use')?.value === 'past';
   const { history, historyDefaults } = options();
   const value = f.elements.namedItem('case')?.value || '';
-  const list = Array.from(el.files).filter((x) => !x.name.startsWith('.'));
+  const list = selectedFiles(el.files);
   if (!$('#picked')) return;
   $('#picked').innerHTML = list
     .map((file, i) => {
       const path = file.webkitRelativePath?.split('/') || [];
       const name = path.length > 2 ? path[1] : value;
       const suggestion = historyDefaults[file.name.slice(file.name.lastIndexOf('.')).toLowerCase()];
-      return `<div class="pick">${ic('file', 16)}<span>${e(file.name)}</span>${
+      return `<div class="pick">${ic('file', 16)}<span>${e(inputName(file))}</span>${
         past
           ? input('case' + i, '项目', name, '跟随上方编号', 'maxlength="90"') +
             select(
@@ -218,13 +220,13 @@ function picked(el) {
     .join('');
 }
 async function uploadFiles(data, f) {
-  const files = Array.from(f.elements.files.files).filter((x) => !x.name.startsWith('.'));
+  const files = selectedFiles(f.elements.files.files);
   const selected = files.map((file, i) => ({ file, i })).filter(({ i }) => !$$('.pick', f)[i]?.hidden);
   if (!selected.length) throw Error('请选择至少一份资料');
   const rows = selected.map(({ file, i }) => ({
     file,
     i,
-    name: file.name,
+    name: inputName(file),
     use: data['purpose' + i] || data.category || data.use,
     case: data['case' + i] || data.case || '',
     scope: data.scope || '',
@@ -234,7 +236,7 @@ async function uploadFiles(data, f) {
   }));
   if (rows.some((r) => options().history.includes(r.use) && !r.case.trim())) throw Error('每份历史资料都要有项目编号');
   const results = await submitFiles(rows, async ({file, i, ...fields}, revision) => {
-    const reply = await send({ op: 'upload', ...revision, ...fields, data: await file64(file) });
+    const reply = await send({ op: 'upload', ...revision, ...fields, data: await inputData(file) });
     $$('.pick', f)[i].hidden = true;
     return reply;
   }, '登记资料');

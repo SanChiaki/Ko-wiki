@@ -180,20 +180,12 @@ def _inputs(store, s, b):
         items = [d for d in materials.pick(s, {"pastIn"}) if d["case"] == case]
         require(items, "请选择同一历史项目的输入资料")
         return runs._inputs(store, s, items)
-    require(
-        isinstance(data, list)
-        and len(data) <= 24
-        and all(isinstance(d, dict) for d in data),
-        "一次最多选择 24 份新输入",
-    )
-    return [
-        (short(r.get("name"), 180), materials.raw_bytes(r.get("data"))) for r in data
-    ]
+    return materials.project_inputs(data)
 
 
 def _files(store, p):
     return [
-        (p["docs"][ref]["name"], store.blob(p["id"], p["docs"][ref]["sha"]))
+        store.attachment(p["id"], p["docs"][ref])
         for ref in p["bindingProfile"]["inputs"].values()
     ]
 
@@ -201,14 +193,13 @@ def _files(store, p):
 def _generate(store, s, snapshot, t, actor, inputs, request, *, case=None, on_step=None):
     require(inputs, "请先提供本次输入资料")
     # The user may only select historical inputs explicitly. Reject sealed holdout inputs too.
+    forbidden = []
     if not t["version"]:
         forbidden = [
             {k: r[k] for k in ("sha", "content", "equivalents") if k in r}
             for r in [*materials.pick(s, {"blind"}), *s.get("retired", [])]
             if r["use"] == "blind"
         ]
-        if forbidden:
-            definition.Files(inputs, forbidden)
     def keep_scene(scene):
         t["sourceCase"] = case
         t["sourceScene"] = store.put(t["id"], encode(scene).encode())
@@ -220,7 +211,9 @@ def _generate(store, s, snapshot, t, actor, inputs, request, *, case=None, on_st
         inputs,
         actor,
         name=t["name"],
-        instructions=request,
+        # Blind inputs are private to this draft. Check each selected file before any
+        # model-visible read, without adding their signatures to the portable bundle.
+        instructions={**request, "reservedInputs": forbidden},
         on_step=on_step,
         on_scene=keep_scene if case and not t["version"] and not request.get("history") else None,
         keep_files=True,
@@ -594,7 +587,8 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
                 t,
                 actor,
                 inputs,
-                {"request": text, "format": b.get("formats", []), "history": history},
+                {"request": text, "format": b.get("formats", []), "history": history,
+                 "allowImages": b.get("allowImages") is True},
                 case=b.get("case"),
                 on_step=on_step,
             )

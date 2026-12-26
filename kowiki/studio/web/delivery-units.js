@@ -2,7 +2,6 @@
 import {
   area,
   e,
-  file64,
   handlers,
   input,
   notice,
@@ -15,6 +14,7 @@ import {
   values,
   watch,
 } from './build-base.js';
+import { inputRows } from './input-upload.js';
 import { mapFields, updateMap } from './delivery-map.js';
 
 const kinds = [
@@ -209,7 +209,8 @@ handlers({
     target.replaceChildren();
     const { units } = readUnits(values(f));
     if (!units?.length) throw Error('请在上方勾选要试的交付说明');
-    const file = await file64(f.elements.du_pptx.files[0]);
+    const original = f.elements.du_pptx.files[0];
+    if (!original?.size) throw Error('请选择非空的成品 PPTX');
     const checks = f.elements.du_facts.files[0];
     if (checks?.size > 512000) throw Error('请精简实例清单后重试');
     const instances = checks ? JSON.parse(await checks.text()) : undefined;
@@ -217,11 +218,6 @@ handlers({
       throw Error('实例清单格式不正确');
     const selected = [...f.elements.du_renders.files],
       refs = [...f.elements.du_looks.files];
-    const size = [...selected, ...refs, f.elements.du_pptx.files[0], checks].reduce(
-      (sum, x) => sum + (x?.size || 0),
-      0
-    );
-    if (size > 24 * 1024 ** 2 - 65536) throw Error('资料总量过大，请压缩页面图后重试，或用本机命令核对');
     if (refs.length && (!selected.length || units.length !== 1 || refs.length < 2 || refs.length > 12))
       throw Error('画面对照需要选一份说明，提供本次成品逐页图片和 2 至 12 张同类历史样例');
     if (selected.length > 1) {
@@ -229,8 +225,9 @@ handlers({
       selected.sort((a, b) => index(a) - index(b));
       if (selected.some((v, i) => index(v) !== i + 1)) throw Error('成品页面图请从 1 开始连续编号');
     }
-    const renders = selected.length ? await Promise.all(selected.map(file64)) : undefined;
-    const looks = refs.length ? await Promise.all(refs.map(file64)) : undefined;
+    const [file, ...pages] = (await inputRows([original, ...selected, ...refs])).map(row => row.data);
+    const renders = selected.length ? pages.slice(0, selected.length) : undefined;
+    const looks = refs.length ? pages.slice(selected.length) : undefined;
     const state = space();
     const r = await send({
       id: state.id,

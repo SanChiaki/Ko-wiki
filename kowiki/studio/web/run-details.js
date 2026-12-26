@@ -63,6 +63,17 @@ export function driver(run) {
   return r?.driver === 'stdio' ? '外部宿主' : r?.model || '测试宿主';
 }
 
+export function inputCoverage(c) {
+  if (!c) return '';
+  const opened = new Set(c.opened);
+  const searched = c.searched.filter(ref => !opened.has(ref) && !c.unreadable[ref]).length;
+  const pending = Object.keys(c.pendingImages || {}).length;
+  return `共 ${c.registered} 份 · 已打开 ${opened.size} 份` +
+    (searched ? ` · 仅检索 ${searched} 份` : '') +
+    ` · 未查阅 ${c.unexamined} 份 · 无法读取 ${Object.keys(c.unreadable).length} 份` +
+    (pending ? ` · 图片待核 ${pending} 份` : '');
+}
+
 export function steps(run, facts = {}) {
   if (!run) return '';
   const failed = run.steps.filter((step) => !step.ok).length;
@@ -70,6 +81,7 @@ export function steps(run, facts = {}) {
   const duration = run.steps.reduce((sum, step) => sum + (step.receipt?.seconds || 0), 0);
   return `<details class="ar-steps"><summary>${ic('flow', 16)} 运行记录 <span>${e(driver(run))} · ${run.steps.length} 步${revisions ? ' · ' + revisions + ' 次成品检查' : ''}</span></summary>
     <div class="ar-meta">Agent v${e(run.agent.version)} · 定义 ${e(run.agent.digest.slice(0, 12))}${duration ? ' · 模型用时 ' + Math.round(duration) + ' 秒' : ''}${failed ? ' · ' + failed + ' 次请求未采用' : ''}</div>
+    ${run.inputCoverage ? `<div class="ar-meta">${inputCoverage(run.inputCoverage)}。已打开仅表示可供取证，实际引用请核对依据。</div>` : ''}
     <ol>${run.steps
       .map((step) => {
         const labels = (step.records || []).map((k) => facts[k]?.label || k);

@@ -1,7 +1,7 @@
-import { area, e, file64, check } from './build-base.js';
+import { inputData } from './input-upload.js';
+import { area, e, check } from './build-base.js';
 import { readUnits, unitEditor } from './delivery-units.js';
 
-export const supported = '.xlsx,.csv,.pptx,.docx,.pdf,.txt,.md';
 const types = { pptx: 'PPT', docx: 'Word', xlsx: 'Excel' };
 export const formatNames = (plan) => (plan?.formats || []).map((k) => types[k]).join('、') || '按任务选择';
 
@@ -49,8 +49,10 @@ export const requestField = (value) =>
   );
 
 export function projectFields(required) {
-  return `<label class="field"><span>本次项目资料</span><input type="file" required multiple name="files" accept="${supported}"></label>
-  <small>可混合上传 Excel、CSV、PPT、Word、PDF 和文本，合计不超过 24 MB。图片或扫描件需先识别文字。</small>
+  return `<label class="field"><span>本次项目文件</span><input type="file" multiple name="files"></label>
+  <label class="field"><span>或选择整个目录</span><input type="file" multiple webkitdirectory name="projectFolder"></label>
+  <small>文件和目录可以一起选。Agent 按需查阅，无法读取的资料会单列。请把验收答案和评分资料放在其他目录。</small>
+  ${check('allowImages', '允许模型按需查看本次资料中的图片和扫描页', false)}
   ${requestField()}
   <details><summary>补充文件要求或参考样式</summary>
     ${additionalFormats(required)}
@@ -64,7 +66,8 @@ export async function projectOptions(v, f) {
   if (sample && !v.authorized) throw Error('请先确认版式参考授权');
   return {
     request: v.request,
+    allowImages: !!v.allowImages,
     formats: outputData(v).formats,
-    ...(sample ? { style: { data: await file64(sample), authorized: true } } : {}),
+    ...(sample ? { style: { data: await inputData(sample), authorized: true } } : {}),
   };
 }

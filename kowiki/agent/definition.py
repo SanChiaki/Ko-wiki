@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import re
+from collections import OrderedDict
 from copy import deepcopy
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
-from .. import sources
+from .. import source_catalog, sources
 from ..ontology import require
 from ..registry import digest, identifier, version
 from . import briefing
@@ -194,49 +195,56 @@ def preferences(bundle, *, instruction="", formats=(), style=None):
 
 
 class Files:
-    """In-memory read-only source adapter shared by CLI, RPC and graphical clients."""
+    """An ordered input manifest, independent of the bounded decoded-document cache."""
 
     def __init__(self, attachments, blocked):
-        self.docs = {}
-        self._data = {}
-        require(1 <= len(attachments) <= 40, "请提供本次输入资料（1 至 40 份）")
-        require(
-            sum(len(raw) for _, raw in attachments) <= 160 * 1024 * 1024,
-            "输入合计超过 160 MiB",
-        )
-        for n, (name, raw) in enumerate(attachments, 1):
-            name = short(name, 200)
-            suffix = Path(name).suffix.lower()
-            require(
-                Path(name).name == name
-                and "\\" not in name
-                and suffix in sources.FORMATS,
-                "请使用有效的项目输入文件名与格式",
-            )
-            sources.inspect_package(raw, suffix)
+        self.docs, self.items = {}, {}
+        self._cache = OrderedDict()
+        self.checked, self.errors = set(), {}
+        self._guards = tuple(blocked)
+        excluded = {g["sha"] for g in self._guards if g.get("sha")}
+        for n, item in enumerate(source_catalog.attachments(attachments), 1):
+            require(item.sha not in excluded, briefing.CONFLICT)
             ref = f"in{n}@1"
-            meta = {
-                "ref": ref,
-                "role": "input",
-                "format": suffix,
-                "sha256": digest(raw),
-            }
+            self.items[ref] = item
             self.docs[ref] = {
-                "name": name,
+                "name": item.name,
                 "ref": ref,
                 "role": "input",
-                "sha": meta["sha256"],
-                "ext": suffix,
+                "sha": item.sha,
+                "ext": Path(item.name).suffix.lower(),
             }
-            self._data[ref] = meta, sources._decode(raw, suffix)
-        briefing.isolated(self, blocked)
+        require(self.items, "请选择至少一份本次输入资料")
+        # Only a presentation preference for older hosts. Directories always start
+        # with their catalogue. Additional documents are opened by reference.
+        self.lazy = (len(self.items) > 4 or sum(d.size for d in self.items.values()) > 1024**2
+                     or any("/" in d.name for d in self.items.values()))
 
     def refs(self):
         return list(self.docs)
 
     def metadata(self, ref):
-        return self._data[ref][0]
+        require(isinstance(ref, str) and ref in self.docs, "只允许读取本次项目输入")
+        d = self.docs[ref]
+        return {"ref": ref, "role": "input", "format": d["ext"], "sha256": d["sha"]}
+
+    def raw(self, ref):
+        self.metadata(ref)
+        return self.items[ref].read()
 
     def get(self, ref, *, runtime):
-        require(runtime and ref in self._data, "只允许读取本次项目输入")
-        return self._data[ref]
+        require(runtime, "只允许读取本次项目输入")
+        meta = self.metadata(ref)
+        self.items[ref].verify()
+        if ref not in self._cache:
+            data = sources.read_document(self.items[ref], meta["format"])
+            if self._guards and ref not in self.checked:
+                briefing.check_input(meta, data, self._guards)
+            self.checked.add(ref)
+            if reason := data.get("unreadable"):
+                self.errors[ref] = reason
+            self._cache[ref] = data
+            while len(self._cache) > 4:
+                self._cache.popitem(last=False)
+        self._cache.move_to_end(ref)
+        return meta, self._cache[ref]

@@ -32,7 +32,14 @@ def task(prompt):
             "refs": ["delta"],
             "message": "已核对本项目的借出和归还两列，请补充到期日。",
         }
-    if not steps or steps[-1]["tool"] in ("instances", "inspect"):
+    if not job["inputs"]["tables"] and job["inputs"].get("catalog") and job["mode"] != "chat":
+        # A synthetic host takes the same two paged tool calls as an external JSONL caller.
+        if not steps:
+            return {"tool": "explore", "action": "list", "ext": ".tsv"}
+        rows = steps[-1]["result"].get("items", [])
+        if len(rows) == 1 and rows[0]["ext"] == ".tsv":
+            return {"tool": "explore", "action": "open", "ref": rows[0]["ref"]}
+    if not steps or steps[-1]["tool"] in ("instances", "inspect", "explore"):
         key = "business.chase"
         fn = job["definition"]["decisions"][key]["functions"][0]["id"]
         return {

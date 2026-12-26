@@ -1,3 +1,4 @@
+import { inputData, inputName, selectedFiles } from './input-upload.js';
 import {
   U,
   $,
@@ -38,9 +39,9 @@ const roles = () =>
       ? ['input', 'reference']
       : [];
 const spec = {
-  input: ['.xlsx,.csv,.md,.txt,.pptx,.docx,.pdf', '业务输入可绑定字段。导入后，打开原文选择单元格、文稿页或文本行。'],
-  reference: ['.xlsx,.csv,.md,.txt,.pptx,.docx,.pdf', '可作为项目参考依据，需明确指定引用位置。'],
-  history: ['.xlsx,.csv,.md,.txt,.pptx,.docx,.pdf', '用于知识梳理和访谈，工作稿与出稿模型不能直接使用历史答案。'],
+  input: ['', '业务输入可绑定字段。导入后，打开原文选择单元格、文稿页或文本行。'],
+  reference: ['', '可作为项目参考依据，需明确指定引用位置。'],
+  history: ['', '用于知识梳理和访谈，工作稿与出稿模型不能直接使用历史答案。'],
   gold: ['.pptx', '按页对比的参考原稿。文件只进入评测区。'],
   submission: ['.pptx', '外部交付件。可按页比对并按可解析的锚点评分，不推断外部文件的原始证据。'],
   probes: ['.json,.xlsx', '独立于本体定义的能力用例，支持存在性、关系、边界和行为检查。'],
@@ -58,7 +59,7 @@ export function evidenceLink(e) {
         .flatMap((f) => f.evidence || [])
         .indexOf(e)
     : -1;
-  const content = `<span class="doc-icon ${has ? U.s.docs[e.ref].ext.slice(1) : ''}">${ic(e.type === 'manual' ? 'edit' : e.type === 'method' ? 'book' : 'file', 17)}</span>
+  const content = `<span class="doc-icon ${has ? esc(U.s.docs[e.ref].ext.slice(1)) : ''}">${ic(e.type === 'manual' ? 'edit' : e.type === 'method' ? 'book' : 'file', 17)}</span>
  <div>${sourceBadge(inputTag(e.ref))}<b>${esc(e.name || sourceName(e.ref) || e.by || '人工输入')}</b>
  <small>${esc([location, e.header, e.reason].filter(Boolean).join(' · '))}</small>
  ${value != null ? `<span class="ev-value">${esc(cut(display(value), 320))}</span>` : ''}
@@ -90,13 +91,13 @@ function docs() {
   ${group
     .map((d) => {
       const count = fields.filter((f) => f.source?.ref === d.ref).length;
-      return `<div class="doc-row"><span class="doc-icon ${d.ext.slice(1)}">${ic('file', 20)}</span><div><b>${esc(d.name)}</b><small>${esc(d.ref)}　${sizes(d.size)}　${d.count ? d.count + (d.ext === '.pptx' ? ' 页' : ' 行') : Object.keys(d.sheets).length ? Object.keys(d.sheets).length + ' 张表' : ''} ${count ? '· 已绑 ' + count + ' 项' : ''}</small></div>
+      return `<div class="doc-row"><span class="doc-icon ${esc(d.ext.slice(1))}">${ic('file', 20)}</span><div><b>${esc(d.name)}</b><small>${esc(d.ref)}　${sizes(d.size)}　${d.count ? d.count + (d.ext === '.pptx' ? ' 页' : ' 行') : Object.keys(d.sheets).length ? Object.keys(d.sheets).length + ' 张表' : ''} ${count ? '· 已绑 ' + count + ' 项' : ''}${d.unreadable ? ' · 无法读取 · ' + esc(d.unreadable) : ''}</small></div>
    ${['input', 'reference', 'history'].includes(role) ? btn('preview', '查看原文', 'eye', 'slim', d.ref) : ''}
    ${ico('downloadDoc', 'download', '下载此版本', d.ref)}</div>`;
     })
     .join('')}</div>`;
      })
-     .join('') || empty('项目还没有原始资料', '可以上传 Excel、CSV、PPTX、Markdown 或纯文本。', 'project')
+     .join('') || empty('项目还没有原始资料', '选择文件或目录，保留原件和版本。', 'project')
  }
  </div>`
   );
@@ -122,23 +123,24 @@ function upload(role) {
    )}</select>`
  )}<div id="upload-help">${tip(spec[role][1])}</div>
  ${U.s.deliveryPlan ? tip('这里添加的是补充材料。已生成的结论和原始输入保持不变。') : ''}
- <label class="upload-zone">${ic('upload', 28)}<b>从本机选择文件</b><small id="format">${esc(spec[role][0])} · 单个文件不超过 24 MB</small><input type="file" name="raw" id="upload-raw" accept="${spec[role][0]}" required multiple></label>
+ <label id="upload-directory" class="tick" ${spec[role][0] ? 'hidden' : ''}><input id="choose-directory" type="checkbox">选择整个目录，包含子目录</label>
+ <label class="upload-zone">${ic('upload', 28)}<b>选择本机资料</b><small id="format">${esc(spec[role][0] || '支持多选，无法解析的文件会单独标明')}</small><input type="file" name="raw" id="upload-raw" accept="${spec[role][0]}" required multiple></label>
  ${U.s.demo ? tip('示例项目允许切换身份，请只使用合成数据。', 'warn') : ''}
  <small>同名文件会保留新版本。已有绑定继续指向旧版本，选择新位置后才会变更。</small>
  <div class="actions end">${btn('close', '取消')}${submit('导入')}</div></form>`,
     'small'
   );
 }
-export const toBase64 = (file) =>
-  new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result.split(',')[1]);
-    r.onerror = () => reject(Error('读取失败'));
-    r.readAsDataURL(file);
-  });
+U.changes['choose-directory'] = (_, el) => {
+  $('#upload-raw').webkitdirectory = el.checked;
+  $('#upload-raw').value = '';
+};
 U.changes['upload-role'] = (r) => {
   $('#upload-help').innerHTML = tip(spec[r][1]);
-  $('#format').textContent = spec[r][0] + ' · 每文件不超过 24 MB';
+  $('#format').textContent = spec[r][0] || '支持多选，无法解析的文件会单独标明';
+  $('#upload-directory').hidden = !!spec[r][0];
+  $('#choose-directory').checked = false;
+  $('#upload-raw').webkitdirectory = false;
   $('#upload-raw').accept = spec[r][0];
   $('#upload-raw').value = '';
 };
@@ -166,7 +168,8 @@ async function preview(ref, loc = null, extend = {}) {
   const table = data.kind === 'table',
     n = data.rows.at(-1)?.row || data.start;
   const columns = table ? Math.min(12, Math.max(0, data.columns - data.left + 1)) : 1;
-  const sheets = Object.keys(doc.sheets).length ? Object.keys(doc.sheets) : [['','原始文稿'], ...Object.keys(doc.grids || {}).map((key) => [key, '提取表格 · ' + key])];
+  const tables = data.sheets || Object.keys(doc.sheets);
+  const sheets = tables.length ? tables : [['','原始文稿'], ...(data.grids || Object.keys(doc.grids || {})).map((key) => [key, '提取表格 · ' + key])];
   const selector = sheets.length > 1 || table ? `<select id="preview-sheet" aria-label="工作表">${opts(sheets, data.sheet)}</select>` : '';
   const sel = table
     ? selector +
@@ -262,15 +265,15 @@ U.changes['match-all'] = (v, el) => {
 };
 form({
   upload: async (f, el) => {
-    const files = Array.from(el.elements.raw.files);
-    if (files.some((file) => file.size > 24 * 1024 * 1024)) throw Error('请将单个文件限制在 24 MB 内');
+    const files = selectedFiles(el.elements.raw.files);
+    if (!files.length) throw Error('请至少选择一份资料');
     if (['rubric', 'probes', 'gold'].includes(f.role) && files.length > 1)
       throw Error('一轮仅支持一份同类验收基准');
     let n = 0;
     try {
       for (const file of files) {
-        const data = await toBase64(file);
-        U.s = await call('op', { rev: U.s.rev, kind: 'upload', name: file.name, role: f.role, base64: data });
+        const data = await inputData(file);
+        U.s = await call('op', { rev: U.s.rev, kind: 'upload', name: inputName(file), role: f.role, base64: data });
         n++;
       }
     } catch (e) {
@@ -392,8 +395,7 @@ form({
     if (
       data?.format !== 'ko-bindings/1' ||
       !Array.isArray(data.rules) ||
-      !data.inputs ||
-      Object.keys(data.inputs).length > 24
+      !data.inputs || typeof data.inputs !== 'object' || Array.isArray(data.inputs)
     )
       throw Error('请选择符合格式的映射方案');
     U.mapping = data;
