@@ -163,6 +163,20 @@ def generate(store, s, p, attachments, scope, instructions=None, *, sealed=False
     require(allowed or bridge.enabled(s), "当前团队未启用 dsh Flash，未生成替代稿")
     require(not sealed or (on_scene is None and not keep_files and on_step is None), "独立验收的封存稿不得转作试做附件")
     spec = bundle(s, p)
+    return _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step)
+
+
+def checkpoint_trial(store, s, attachments, scope, instructions, on_step):
+    """Run the exact sealed Harness candidate. There are no editable Studio cards yet."""
+    spec = s["checkpointTrial"]
+    require(bridge.enabled(s) and spec["status"] == "trial" and spec["id"] == s["id"],
+            "当前团队未获准运行本次 dsh 试做")
+    p = model.empty(uid("project"), scope)
+    p["selection"].update(agent=s["id"], version=spec["version"])
+    return _execute(store, s, p, attachments, scope, instructions, spec, False, None, True, on_step)
+
+
+def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step):
     runtime = Run(
         spec,
         attachments,

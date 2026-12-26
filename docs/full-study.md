@@ -15,7 +15,7 @@
 | 同类交付分散在多个项目，每个项目的输入和成品都有明确的对应标识 | 按原文标识分开核对，每组都通过且目标一致才学共同能力。查询按项目隔离 |
 | 输入和成品只在不同项目间凑得齐、对象不符或一个文件混入两种角色 | 保留知识，说明配对缺口。请按实际项目分开，不跨项目拼接 |
 | 明确要求只建库 | `--mode knowledge`，即使材料齐全也不试做 |
-| 明确要求学会交付、材料却不足 | 指定 `--goal` 或 `--mode ability`，只创建有依据的知识，状态 `needs_examples` 提示缺口 |
+| 明确要求学会交付、材料却不足 | 保留登记的 Agent 和有依据的知识，状态 `needs_examples` 提示缺口，未核实的能力不可试用 |
 
 资料角色先由 dsh 逐块判断，输入不含文件名或用户诉求。引擎核对每块引文和主题引用。发现输入与成品后，再把双方依据和诉求交给 dsh 检查项目、对象、时间范围、可重做性和目标。同一项目的大批候选分窗口核对，窗口间保留共同的输入和成品。多个项目需要能在原文核实的项目代号或完整名称，每份候选原件只能归属一个项目。各自复核后，再核对是否能复用同一交付目标。`route.cases` 是对应关系，盲试只接收输入一侧的匿名分组。任一组不能确认时保留为知识。对模型判断存疑可查看完整 `status` 的 `route.evidence` 和 `route.checks`。图像观察是待核推断。全量送读的覆盖报告和知识归纳的正确性应分别核对。
 
@@ -40,6 +40,88 @@ python3 -m kowiki wiki --root .kowiki-study/demo/knowledge search "盘点"
 - 下一批需要续写指定库时，在**新目录**初始化时附加 `--base-wiki .kowiki-study/demo/knowledge`。这会复制选定库的原件、页面、规约和日志到受控快照，按内容摘要去重，在同类型同名的自动主题后补充新依据。旧库不变。旧库只供本轮续写，模型只会读取本次明确登记的材料。要复用以前的说明，可对每篇获准页面加一个 `--wiki-ref 页面ID`，或把获准的 Markdown 页面单独加入 `--materials`，同时核对来源版本。不会自动遍历个人库或向其他项目共享。
 - `ability/` 存放独立能力学习项目。前面读过的资料改按核实后的角色使用，同一批文字和图片不再整体送读。盲试只可见本次输入，历史交付、手册、Wiki 综述和评测答案不进入盲试。后续核对和归纳可回查授权原件。完整 `status` 的 `knowledgeTrace` 按决策列出直接引用的原件位置和对应来源页，关联主题只供进一步阅读。
 - `kowiki-ingest` 保留为旧兼容入口，默认走知识学习。只有明确要求维护已有全局库时才按原 Wiki 规约办理。
+
+### 不等整批结束，先查已读材料
+
+用 `--materials` 登记的资料逐份推进。纯文本可立即通读。图像清点在后台进行，一份材料自己的图片和放大请求都有结果后，就将视觉观察连同该份正文送读。可读正文不会因别的文件含图而等待。若有多个待处理的文件，优先推进剩余图片较少的文件。读图、正文和增量整合共用 `KOWIKI_STUDY_WORKERS` 个名额，默认 4，可设 1 到 8。并发只改变处理顺序，材料、页、分块的最终顺序仍按原登记和原文排列。
+
+同一批次只运行一个学习进程。可以在另一个终端执行以下只读命令，不会发送模型请求。
+
+```sh
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo status --summary
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo pages
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo pages --query "适用期限"
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo notes --ref doc3@1
+```
+
+`pages` 按登记顺序列出已可查的单份知识页。关键词会匹配页内的主题、正文、短引文和图像观察。用返回的 `path` 在学习目录内打开 Markdown，或把 `ref` 传给 `notes` 核查引文与位置。每页最多 24 条，按 `next` 的数字加 `--start` 继续。通读中已有的记录标记为 `provisional`，重新从头查询可看到先前尚未就绪的资料。
+
+| 在 `status --summary` 的 `activity` 中查看 | 含义 |
+| --- | --- |
+| `documents.ready / documents.total` | 本轮已核对全部可读分块、可查单份笔记的份数。含图的有 `readyWithImages` 份。出现未读图的 `withGaps` 和读图存疑的 `uncertain` 均为其中的子集，可能重叠。 |
+| `documents.empty`、`documents.blocked` | 空文件、只有不可辨认图像的文件均不计入就绪。后者会阻止整批完成，其他材料仍能通读。 |
+| `inFlight.total`、`workers`、`peak` | 在 `updatedAt` 时刻学习进程在途的 dsh 请求数、本轮上限、峰值。包括读图 `images`、正文 `reading` 和活动中的整合 `integration`。 |
+| `inventory.completed / inventory.total` | 已清点的可能含图文件数。清点完成前，`images.discovered` 仅为已发现的图片任务数，`images.total` 为空。 |
+| `images.completed / images.total` | 已处理图片任务数与清点后的总任务数，包括未读。局部放大和格式重试计入 `calls.images`，不增加图片任务数。`images.cached` 和 `blocks.cached` 分别记录纯复用的图片任务数和分块数。 |
+| `images.perHour`、`images.etaSeconds` | 取最近至多 201 个需要新调用的图片任务。至少 11 个且首尾跨度满 60 秒才计算速率。清点完成后按剩余图片数估算读图秒数，暂停时不给剩余时间。后续正文、跨文档综合、访谈和能力学习用时另计。 |
+
+`done` 只记录整批阶段。单份内容保存在 `working-knowledge/`，原始引文索引见 `points/`。增量整合期间已可查询跨文档结论。全批通读后再核实资料角色和案例关系、生成索引、校验并写入 `knowledge/`。正式整合使用经验证的原始学习记录，手改临时页面不会改变候选。疑似独立验收答案的材料不会生成单份页，整批停止。
+
+旧版 `phase=images` 的 `completed` 单位是图片任务。升级不会改变已经启动的进程。原进程退出并释放写入锁后，在同一目录、同一图文授权下继续原 `learn` 命令，不重复 `init`。引擎用原件、位置、图像和请求内容校验回执，已通过的请求可复用。续跑时统计随本轮重新核验推进。读图预算用完时，已就绪材料可继续通读，未完成的图片保留到恢复后再核对。勿并行启动第二个写入进程或手动清空学习目录。
+
+显式配对和 Studio 使用同一调度处理获准读图的五份及以上资料。配对模式可用 `notes` 查询原始分块笔记，跳过自动建库。Harness 的显式配对在输入和历史交付齐备、通过对照后同样提供阶段试做。四份及以内保留小批一次完整送读的判断，超出窗口时仍全量分块。单步 `--once` 保留原有阶段边界，首次通读不会额外启动能力训练。
+
+### 从旧版读图阶段切换
+
+先准备新版代码和相同的 dsh 图像配置。确认旧任务已正常退出，保留原学习目录。对已开启图文学习的 `--materials` 批次，在新版仓库根目录检查。将 `OLD` 设为含 `intake.json` 的原目录，`NEW` 设为原目录以外尚不存在的路径。
+
+```sh
+python3 -m kowiki.agent.authoring.verify_resume --source "$OLD" --copy-to "$NEW"
+```
+
+省略 `--copy-to` 就只检查。工具使用本批快照、图像和 dsh 回执离线核对，不发送模型请求。可加 `--expect-materials` 和 `--min-receipts` 指定已核实的材料总数和回执下限。发现写入标记、原件变化、回执失配或缺少关联 PNG 时会停止。请核对配置和备份，保留原登记和锁文件。
+
+确认 `ok`、`copyCreated` 为真，`receipts.unmatched` 为零。`imageTasks.fullyCached` 是完整命中的图片任务数。原图与放大各有回执，`needsZoomOnly` 表示只需补放大。尚未落盘的调用可能重发。核对副本状态和剩余额度后，在原有图文授权范围内仅对副本运行 `learn`。保留原目录和旧代码即可退回停写时的进度。
+
+```sh
+python3 -m kowiki.agent.authoring --dir "$NEW" status --summary
+python3 -m kowiki.agent.authoring --dir "$NEW" learn --allow-dsh --allow-images --summary
+```
+
+默认沿用原来的 Agent 登记和模式。若用户明确要求给没有 ID 的旧学习新建 Agent，可在复制时加 `--new-ability-agent "名称"`，只适用于首轮读图中断且尚无后续成果、无基础 Wiki 的自动或能力学习。此选项会建立新身份，未指定目标的 `auto` 会变为 `ability`。工具不会关联 Studio 团队或发布。已关联的 Agent 仍绑定原目录和团队。
+
+### 学习中查询知识和试用 Agent
+
+普通 `learn` 默认边学边整合。每累计 **50 份**新就绪的非空资料，或首份未整合材料等了 **10 分钟**，就安排一次检查点。最后一组在收尾时整合。任一条件满足即可，没有新增资料时不会重复调用。`KOWIKI_STUDY_CHECKPOINT_FILES` 和 `KOWIKI_STUDY_CHECKPOINT_SECONDS` 可分别调整这两个正整数。这里的份数控制提交频率，全部材料仍逐份通读。整合时最多占用学习并发中的一个名额，其他名额可继续读图和读正文。并发为 1 时依次推进。
+
+首个检查点前可先看 `pages` 和 `notes`。有版本后，以下命令只读已提交的记录，无需模型授权。示例中的版本、主题 ID 和案例 ID 请以实际返回值为准。
+
+```sh
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo checkpoint --list
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo checkpoint --query "归还"
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo checkpoint --topic "主题ID" --history
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo checkpoint --at CP-0002 --case "案例ID"
+```
+
+- `status --summary` 的 `checkpoint` 表示已提交的最近版本。`covered / total` 是已整合份数与登记份数，`added` 是本次新增份数。`trials` 是可试用的 Agent 数，`pendingCases` 包括配对不足、需核实或仍在训练的候选，`training` 是其中等待训练完成的数量。`withGaps`、`uncertain` 以材料为单位。图像任务数另看 `vision` 或 `activity.images`。
+- `checkpoint` 返回当前主题和试做列表。`--query` 检索标题、结论、修订理由和引文。按返回的 `topic` 配合 `--history` 追溯历次证据。`--at` 固定到某次提交，查询和试做开始后都不会切换版本。有 `next` 时传 `--start` 继续翻页。`--case` 展示候选的判断方法、依赖与直接引文。
+- 同类型同名的主题会带上旧结论和引文供 dsh 复核。新材料点名其他主题或已有直接关系时，也会对照相关结论。后读到的材料没有天然优先权。`new` 表示新增，`confirm` 表示确认，`revise` 表示修订，`conflict` 保留分歧。仅有图像判读、低可信或未核实的证据不能单独推翻旧规则。修订保留先前结论和出处，存疑项带 `caution`。不同措辞之间的关联仍可能漏判，重要决策应回查原件。
+- `learning` 提交本次证据和知识结论。案例配对核实后，先用其输入盲试，再对照实际交付、归纳方法。每个候选单独提交 `preview`。自动学习中，无关主题不触发已核实案例的重复归纳。同一案例的输入、历史交付、隔离范围与盲试请求完全一致时可复用经校验的盲试回执。关联结论改变时，受影响的候选会从最新列表撤下，复核后再给新版。分歧未解时可查历史。`--mode knowledge` 不训练能力。
+- `integrated` 表示完成整批覆盖检查和 Wiki 建库。全批重新核对范围、项目分组和共同目标。多个项目分别通过配对核验但目标不同，保留各自的试做版本，禁止强行合并。能继续共同能力学习的会按原流程产生 `trial`，可能仍需访谈。未完成的版本不会替换最近一次成功提交。历史版本只用于回查与试做，不能作为独立验收、审核或发布记录。
+
+#### 在新输入上试做
+
+仅在用户要求试用并允许把本次新输入发送给 dsh 后执行。先用 `checkpoint` 查 `trials`。只有一个候选可省略 `--case`。省略 `--at` 即使用命令开始时的最新提交。试做可与学习同时运行，独立消耗 dsh 调用额度。
+
+```sh
+python3 -m kowiki.agent.authoring --dir .kowiki-study/demo trial --allow-dsh --at CP-0002 --case "案例ID" --input "新项目.csv" --scope "本次核对范围" --format pptx --out "试做结果-01"
+```
+
+可重复 `--input`，用 `--request` 补充本次要求。输入和输出均应在学习目录之外。输出另存检查点、案例、Agent 和作业摘要的对应关系 `checkpoint.json` 以及 `run.json`。有成稿时另含 `delivery.*`、`scene.json`、`evaluation.json` 和 `lineage.json`。检查 `ok` 与评测记录后再说明结果，试做不会更新原候选或写回学习事实。
+
+#### 确认中断后续学
+
+确认本批原进程已经退出，保持资料和图文授权不变，重新运行原来的 `learn` 即可。引擎核验原件、通读回执、图像记录和已提交版本。未提交的整合保留选中的同一组资料，已成功的请求按原提示和摘要复用。新版写入进程非正常退出时，系统会自动释放进程锁。旧版遗留的未知占用标记会阻止写入，需先核实原进程。原目录内的 `checkpoints/` 包含证据、试做定义和中间记录，按原件权限保管。
 
 ### 复用旧 Wiki，检查版本变化
 
@@ -67,6 +149,48 @@ python3 -m kowiki.agent inspect --agent ./试做包/agent.json
 ```
 
 `--out-dir` 生成 `agent.json`、`AGENTS.md`、`manifest.json` 和精简运行时，与同一定义的 ZIP 包清单一致。也可用 `--out ./agent.json` 仅保存定义。两种方式均不发布。核对试做版本摘要，使用新项目的输入[出稿、核验与独立对照](skill-handoff.md)。不要将整个学习目录、原始资料或独立答案交给出稿模型。作业记录由执行时产生。
+
+## 在 Studio 接着构建 Agent
+
+### 从登记开始查看进度
+
+在 Harness 中一次说明目标、材料和授权范围即可。下面使用合成资料和已有的[团队开发者账号](empty-agent.md#本地桌面操作)。
+
+> 用「资料」里的历史输入、成品和通用参考构建「盘点助手」。允许 dsh Flash 读取本批合成图文及局部放大，允许把本批原件、证据和访谈交给 ./工作台 的 team-example 团队。登记后就打开 Studio，我想边学边试。请保留待核问题，不要发布。
+
+`kowiki-learn` 按以下顺序操作。先在学习根目录登记 Agent，再将其关联到已获授权的工作区。两步都不调用模型。
+
+```sh
+python3 -m kowiki.agent.authoring --dir .kowiki-study/盘点 init --materials ./资料 \
+  --agent-name 盘点助手 --summary
+python3 -m kowiki studio link-study --dir ./工作台 --from-study .kowiki-study/盘点 --team team-example
+```
+
+核对登记回执的 `agent.id` 与关联回执的 `id` 一致。团队共享和交给 dsh 处理分别授权。只在 Harness 使用时可省略工作区关联，后续随时用原目录接入。已授权学习时运行下面两条命令，学习和服务各使用一个终端。已运行的 Studio 只需重新打开根地址或刷新 Agent 中心。
+
+```sh
+python3 -m kowiki.agent.authoring --dir .kowiki-study/盘点 learn --allow-dsh --allow-images --summary
+KOWIKI_MODEL_PROVIDER=dsh python3 -m kowiki studio serve --dir ./工作台
+```
+
+- **登记时**就生成固定 ID，写入 `intake.json`。未指定名称的混合批次使用 `--mode ability` 或明确的 `--goal` 也会登记身份。普通自动学习和 `--mode knowledge` 不预建 Agent。显式配对的 `--folder` 可加 `--agent-name`，含隔离位置的学习目录不可转入团队。
+- **开发者登录后**会在原工作区打开这个 Agent。登记发生在原件复制之前，团队草稿首次打开才写入开发者身份。已有项目保持原样，指定项目的链接仍可直接打开。普通成员、其他团队和演示身份无法接收这份记录。
+- **学习页打开期间**自动检查新进度。材料就绪、跨资料整合和读图分别计数。浏览器关闭后 Harness 仍可继续学习，重新打开会追到最新提交。中断时对同一原目录沿用首次授权重新执行 `learn`，无需重新登记或导入。
+- **阶段试用**从首个已核实配对且完成原件对照的能力检查点开始。只整合知识时不开放试用。团队已获 dsh 权限时，选择相应案例的「试用此版本」，在新标签页提供新输入。运行的是与命令行同一摘要的试做定义。工作稿和作业记录仅本人可见，不生成正式项目。缺配对时按提示补充，冲突或需重核时暂停受影响的候选，旧稿保留原版本。
+- **全批候选完成原件对照后**接入同一 Agent 的可编辑草稿。此时才复制必要原件和学习记录，整库、调用日志和独立验收材料留在原目录。可继续访谈、独立验收和签认。接入不会确认访谈、代替验收或发布。工作区有人工修订后，以工作区为准，后续 Harness 同步不会覆盖它。
+
+### 接续已有学习目录
+
+也可在启动服务时一次指定学习根目录与团队。工作区必须位于学习目录外，自动分流时请指定包含 `intake.json` 的根目录，切勿传 `ability/`、`agent.json` 或试做包。
+
+```sh
+KOWIKI_MODEL_PROVIDER=dsh python3 -m kowiki studio serve --dir ./工作台 \
+  --from-study .kowiki-study/盘点 --team team-example --name 盘点助手
+```
+
+有固定 ID 的批次可省略 `--name`。第一次接入会绑定团队、原学习路径和登记摘要，请保留原目录。普通重启直接使用 `studio serve --dir ./工作台`。之前没有登记 Agent 身份的旧批次，需保留 `--name` 并完成原件对照，按同一工作区、团队、名称和学习快照复用已接收的草稿。`studio import --from-project` 用于创建交付项目。
+
+经核验的 Harness 批次可整体接入。Studio 另行上传的材料仍有 500 份上限。同名参考资料保留各自的引用，先在「学习资料」说明版本适用范围再续学。旧版四段访谈如有某个判断只答了一部分，请先在原学习目录答完这一项。尚未答复的判断可以留在草稿中继续。
 
 ## 在工作台使用
 
@@ -116,4 +240,4 @@ python3 -m kowiki.agent.authoring --dir .kowiki-study/demo status --summary
 - 各块引用需在本块找到，汇总按用途分开，须覆盖每一份子笔记。例外、冲突和疑点在需要压缩时另行汇总。可按原址或关键词回查原件。`coverage` 记录送读范围，`vision` 记录图像、疑点和未读原因。通读能核对送入模型的范围，不能保证模型理解或记住每个细节。
 - 文件、读图、分块和重复页组等独立任务可以并发。依赖先前结论的阶段依次推进。首次识别、独立试做、对照、提炼、逐组比较、修订和准备访谈完成后，有待解分歧时会暂停，答复后才形成新版本。
 - 失败后在原学习目录重试同一命令。已通过校验的相同请求可复用，失败的分块不会令整个阶段显示完成。首次成功学习后，读图范围与材料版本固定。改变材料或由纯文字切换到读图时，在新目录或新一轮学习中登记。
-- 原件、分块请求与回执、图像和局部保存在受控学习目录。`calls/`、`turns/`、`points/`、`vision/` 与 `reference-reads/` 都可能含敏感信息，须按原件权限保管。已确认的版本、发布审批和独立验收沿用原有流程。
+- 原件、分块请求与回执、图像和局部保存在受控学习目录。`calls/`、`turns/`、`points/`、`vision/`、`working-knowledge/`、`working-notes/`、`checkpoints/` 与 `reference-reads/` 都可能含敏感信息，须按原件权限保管。已确认的版本、发布审批和独立验收沿用原有流程。

@@ -11,6 +11,7 @@ from ...sources import column, compact, fingerprint, locate
 from . import figures, parallel, vision
 from .session import encode, load, save
 
+INLINE_FILES = 4
 INLINE_BYTES = 154_000
 BLOCK_BYTES = 88_000
 NOTES_BYTES = 220_000
@@ -264,22 +265,29 @@ def _summarize(s, notes, files):
     return notes, merges + extra, cautions
 
 
-def _require_readable(s, figures_by_ref):
-    """Reject image-only files before any text request, even in an otherwise usable mixed intake."""
+class UnreadableImage(ValueError):
+    """There is no text alternative to this document's unreadable images."""
+
+
+def check_file(s, meta, views):
+    """An empty list means the file was inspected. None means vision was not authorized."""
+    if meta["format"] not in figures.SUPPORTED or any(r["state"] == "read" for r in views or ()):
+        return
+    ref = meta["ref"]
+    held = {k.partition("/")[2] for k in s.manifest["hold"] if k.startswith(ref + "/")}
+    data = s.source.get(ref)[1]
+    if any(loc not in held for loc, _ in _native(data)):
+        return
+    if views is None:
+        views = figures.inventory(s.source.blob(ref)[1], meta["format"], data, held=held)
+    if views:
+        raise UnreadableImage(f"{meta['name']} 只有图像，请授权 dsh 读图或补充可辨认的原件")
+
+
+def require_readable(s, figures_by_ref):
+    """Reject unauthorized image-only files before submitting any text."""
     for meta in s.manifest["files"]:
-        ref = meta["ref"]
-        if meta["format"] not in figures.SUPPORTED:
-            continue
-        views = figures_by_ref.get(ref, ())
-        if any(r["state"] == "read" for r in views):
-            continue
-        held = {k.partition("/")[2] for k in s.manifest["hold"] if k.startswith(ref + "/")}
-        data = s.source.get(ref)[1]
-        if any(loc not in held for loc, _ in _native(data)):
-            continue
-        if not s.visual:
-            views = figures.inventory(s.source.blob(ref)[1], meta["format"], data, held=held)
-        require(not views, f"{meta['name']} 只有图像，请授权 dsh 读图或补充可辨认的原件")
+        check_file(s, meta, figures_by_ref.get(meta["ref"], [] if s.visual else None))
 
 
 def _retain(path, notes, files):
@@ -300,6 +308,18 @@ def _retain(path, notes, files):
     return pins
 
 
+def points(path, key, ref, count):
+    require(text(key) and re.fullmatch("[a-f0-9]{64}", key), "笔记编号无效")
+    rows = load(path / "points" / (key + ".json"))
+    require(
+        fingerprint(rows) == key
+        and len(rows) == count
+        and all(row["source"].partition("/")[0] == ref for row in rows),
+        "分块笔记或引用已改变",
+    )
+    return rows
+
+
 def findings(path, pin, ref, start=0):
     """One file at a time, with concerns first. The cursor can reach every confirmed passage quote."""
     require(text(pin) and re.fullmatch("[a-f0-9]{64}", pin), "学习记录编号无效")
@@ -312,20 +332,17 @@ def findings(path, pin, ref, start=0):
     require(entry and record["mode"] == "blocks", "该资料没有逐块笔记")
     key = record.get("pointIndex", {}).get(ref)
     if key:
-        require(re.fullmatch("[a-f0-9]{64}", key), "笔记编号无效")
-        rows = load(path / "points" / (key + ".json"))
-        require(
-            fingerprint(rows) == key
-            and len(rows) == entry["points"]
-            and all(row["source"].partition("/")[0] == ref for row in rows),
-            "分块笔记或引用已改变",
-        )
+        rows = points(path, key, ref, entry["points"])
     else:
         # All original points are still present in early non-reduced reports.
         require(not record["merges"], "该批次未保留分块笔记索引，请查阅原始分块记录")
         rows = [
             r for note in record["notes"] for r in note["evidence"] if r["source"].partition("/")[0] == ref
         ]
+    return page(ref, rows, start)
+
+
+def page(ref, rows, start):
     require(type(start) is int and 0 <= start < len(rows), "笔记位置超出范围")
     rows.sort(key=lambda r: r["kind"] not in CAUTIONS)
     return {
@@ -338,6 +355,24 @@ def findings(path, pin, ref, start=0):
     }
 
 
+def file_counts(meta, visuals):
+    return {
+        "ref": meta["ref"],
+        "role": meta["role"],
+        "locations": 0,
+        "characters": 0,
+        "blocks": 0,
+        "images": sum(r["state"] == "read" for r in visuals),
+    }
+
+
+def jobs_for(s, number, meta, visuals, counts):
+    """Preserve the original receipt key and the order of text, tables, then visual observations."""
+    for i, block in enumerate(_blocks(_entries(s, meta, visuals), counts), 1):
+        counts["blocks"] += 1
+        yield f"read-file-{number}-{i}", meta, block
+
+
 def prepare(s):
     """Small intakes go in the complete discovery prompt. Larger ones receive separate reading turns."""
     s.progress("reading")
@@ -345,30 +380,21 @@ def prepare(s):
     if s.visual:
         for row in s.visual["rows"]:
             figures[row["ref"]].append(row)
-    _require_readable(s, figures)
+    require_readable(s, figures)
 
     def jobs():
         for n, meta in enumerate(s.manifest["files"], 1):
-            ref = meta["ref"]
-            counts = {
-                "ref": ref,
-                "role": meta["role"],
-                "locations": 0,
-                "characters": 0,
-                "blocks": 0,
-                "images": sum(r["state"] == "read" for r in figures[ref]),
-            }
+            visuals = figures[meta["ref"]]
+            counts = file_counts(meta, visuals)
             files.append(counts)
-            for i, block in enumerate(_blocks(_entries(s, meta, figures[ref]), counts), 1):
-                counts["blocks"] += 1
-                yield f"read-file-{n}-{i}", meta, block
+            yield from jobs_for(s, n, meta, visuals, counts)
 
     from itertools import chain
 
     stream = jobs()
     pending = []
     total = 0
-    inline = not s.manifest.get("collection") and len(s.manifest["files"]) <= 4
+    inline = not s.manifest.get("collection") and len(s.manifest["files"]) <= INLINE_FILES
     if inline:
         for job in stream:
             pending.append(job)

@@ -303,8 +303,11 @@ def reserved(s, scope):
 def validate(s, doc):
     private = doc["use"] in SEALED
     active = list(s["docs"].values())
-    require(len(active) < 500, "单个构建最多登记 500 份资料")
-    for old in active + s["retired"]:
+    # Only a verified Harness handoff can set studyRef. Keep the separate upload budget
+    # available for new validation files even when a study has thousands of references.
+    require(doc.get("studyRef") or sum(not d.get("studyRef") for d in active) < 500,
+            "单个构建最多登记 500 份资料")
+    for index, old in enumerate(active + s["retired"]):
         if equivalent(old, doc):
             if reason := _separation(old["use"], doc["use"]):
                 raise ValueError(reason)
@@ -313,11 +316,15 @@ def validate(s, doc):
             if (old["use"] in SOURCES and doc["use"] in SOURCES and old["sha"] != doc["sha"]
                     and old.get("visualKey", "") != doc.get("visualKey", "")):
                 continue
-            if old in active:
+            if index < len(active):
                 if "knowledge" in (old["use"], doc["use"]):
                     require({old["use"], doc["use"]} - SOURCES, "已登记相同知识，请查看现有材料或重试学习")
+                # A frozen study can cite identical forms under distinct registered references.
+                # Only the server-side handoff sets studyRef. Separation above still applies.
+                separate_refs = (old.get("studyRef") and doc.get("studyRef")
+                                 and old["studyRef"] != doc["studyRef"])
                 require(
-                    old["use"] != doc["use"] or old["case"] != doc["case"],
+                    old["use"] != doc["use"] or old["case"] != doc["case"] or separate_refs,
                     "已登记相同资料",
                 )
     if private and doc["use"] != "blind":

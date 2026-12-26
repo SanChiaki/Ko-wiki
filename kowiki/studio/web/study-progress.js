@@ -79,7 +79,12 @@ export function monitor(id) {
       if (stopped) return;
       const units = {images:'处图像已检查',reading:'个分块已核对',merge:'组合并已校验',families:'组重复页已对照',decisions:'批决策已复核依据'};
       const label = units[status.phase];
-      if (label) progress(`dsh Flash · 共 ${status.files} 份资料 · ${status.completed} ${label}`);
+      if (status.phase === 'streaming') {
+        const { documents, images, inFlight, workers } = status;
+        const total = images.total ?? '清点中';
+        const gaps = documents.withGaps ? `（${documents.withGaps} 份有未读图）` : '';
+        progress(`dsh Flash · 已通读 ${documents.ready} / ${documents.total} 份${gaps} · 已检查 ${images.completed} / ${total} 图 · 当前并发 ${inFlight.total} / ${workers}`);
+      } else if (label) progress(`dsh Flash · 共 ${status.files} 份资料 · ${status.completed} ${label}`);
       else if (status.phase === 'discover') progress('dsh Flash 正在汇总学习结果，识别交付要求…');
     } catch {
       // The POST owns the error state. A dropped progress read cannot invalidate it.

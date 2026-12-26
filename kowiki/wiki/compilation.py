@@ -136,6 +136,39 @@ def _topic_id(topic):
     return "topic-" + sources.fingerprint([topic["type"], title])[:24]
 
 
+def _block_lines(n, block):
+    yield f"## 阅读记录 {n}"
+    yield clean(block["summary"])
+    yield "材料判断　" + clean(block["reason"])
+    for point in block["evidence"]:
+        label = "读图推断" if point.get("visual") else LABELS[point["kind"]]
+        yield (f"- **{label}**　{clean(point['finding'])}　「{clean(point['quote'])}」"
+               f"（{_location(point)}）")
+
+
+def _image_lines(visuals):
+    if visuals:
+        yield "## 图像观察"
+        for view in visuals:
+            label = "模型判读，待复核" if view["state"] == "read" else "未读"
+            yield (f"- {clean(view['where'])}（{label}）　" + clean(view.get("observation", ""))
+                   + " " + clean(view.get("uncertain", "")))
+
+
+def working_page(meta, blocks, visuals):
+    """No inferred cross-file links or global role until all documents have been checked."""
+    lines = [f"# {clean(meta['name'])}", "单份学习记录，跨资料结论待整库核对。",
+             f"{clean(meta['ref'])} · {meta['sha256']}"]
+    for n, block in enumerate(blocks, 1):
+        lines.extend(_block_lines(n, block))
+        for topic in block["topics"]:
+            points = (block["evidence"][i - 1] for i in dict.fromkeys(topic["support"]))
+            lines += ["### " + clean(topic["title"]), clean(topic["body"]),
+                      "依据　" + "、".join(_location(p) for p in points)]
+    lines.extend(_image_lines(visuals))
+    return "\n\n".join(lines) + "\n"
+
+
 def _write_source(root, s, meta, blocks, topics, source_id, visuals, title):
     ref = meta["ref"]
     _, raw = s.source.blob(ref)
@@ -150,22 +183,13 @@ def _write_source(root, s, meta, blocks, topics, source_id, visuals, title):
     links = {}
     lines = [f"# {title}", f"[原始资料](../{relative}) · {len(raw)} 字节 · {meta['sha256']}"]
     for n, block in enumerate(blocks, 1):
-        lines += [f"## 阅读记录 {n}", clean(block["summary"]), "材料判断　" + clean(block["reason"])]
-        for point in block["evidence"]:
-            label = "读图推断" if point.get("visual") else LABELS[point["kind"]]
-            lines.append(f"- **{label}**　{clean(point['finding'])}　「{clean(point['quote'])}」"
-                         f"（{_location(point)}）")
+        lines.extend(_block_lines(n, block))
         for topic in block["topics"]:
             key = _topic_id(topic)
             links[key] = clean(topic["title"])
             evidence = [block["evidence"][i-1] for i in dict.fromkeys(topic["support"])]
             topics[key].append((source_id, title, topic, evidence, level))
-    if visuals:
-        lines.append("## 图像观察")
-        for view in visuals:
-            label = "模型判读，待复核" if view["state"] == "read" else "未读"
-            lines.append(f"- {clean(view['where'])}（{label}）　" + clean(view.get("observation", ""))
-                         + " " + clean(view.get("uncertain", "")))
+    lines.extend(_image_lines(visuals))
     lines += ["## 相关主题", "　".join(_link(k, v) for k, v in links.items())]
     _page(root / "wiki" / (source_id + ".md"), {
         "id": source_id, "title": title, "type": "source", "domain": ["general"],
@@ -175,7 +199,7 @@ def _write_source(root, s, meta, blocks, topics, source_id, visuals, title):
     return list(links)
 
 
-def _write_topic(root, kb, key, parts, links):
+def _write_topic(root, kb, key, parts, links, current, by_ref):
     _, _, topic, _, _ = parts[0]
     title = clean(topic["title"])
     prior = kb.notes.get(key)
@@ -190,6 +214,20 @@ def _write_topic(root, kb, key, parts, links):
         body = ["# " + title]
     rel = meta.setdefault("relations", {})
     refs = as_list(rel.get("from_source"))
+    if current:
+        claim = clean(current["claim"])
+        if not prior:
+            meta["summary"] = claim
+        label = "当前结论 · 待核" if current["caution"] else "当前结论"
+        body += [f"## {label} · {current['version']}", claim, clean(current["reason"])]
+        point = current["basis"]
+        origin = by_ref[point["source"].partition("/")[0]]
+        if origin["id"] != key:
+            if not origin.get("wikiPage") and origin["id"] not in refs:
+                refs.append(origin["id"])
+            body.append("核对引文　" + _link(origin["id"], clean(origin["name"])) + " · "
+                        + _location(point) + "　“" + clean(point["quote"]) + "”")
+        body.append("## 各份资料的原始说法与依据")
     for source, label, section, points, level in parts:
         if source not in refs:
             refs.append(source)
@@ -219,7 +257,11 @@ def _overview(root, kb, records, sections):
     meta["summary"] = clean(sections[0]["summary"]) if sections else "本轮材料及其知识主题"
     body.append(f"## {datetime.date.today().isoformat()} 学习记录")
     for section in sections:
-        body.append(clean(section["summary"]))
+        if current := section.get("current"):
+            prefix = "待核 · " if current["caution"] else ""
+            body.append(prefix + clean(current["title"]) + "　" + clean(current["claim"]))
+        elif section["summary"]:
+            body.append(clean(section["summary"]))
     body += ["### 资料与出处"] + [
         "- " + _link(item["id"], clean(item["name"])) if item.get("id")
         else "- 未取得可读内容　" + clean(item["name"]) for item in records
@@ -240,7 +282,10 @@ def _build(root, s, plan, sections):
         by_file[block["ref"]].append(block)
     for row in (s.visual or {}).get("rows", []):
         visuals[row["ref"]].append(row)
+    conclusions = {}
     for section in sections:
+        if current := section.get("current"):
+            conclusions[current["topic"]] = current
         for edge in section["links"]:
             links[edge["from"]].append(edge)
     records, known = [], {}
@@ -272,12 +317,13 @@ def _build(root, s, plan, sections):
                     title += " · " + meta["sha256"][:10]
                 known[key] = _write_source(root, s, meta, by_file[ref], topics, key, visuals[ref], title)
         entry.update(id=key, topics=known[key])
+    by_ref = {r["ref"]: r for r in records}
     for key, parts in topics.items():
         # A repeated source may already have pages in the old snapshot. Its fresh model
         # descriptions are not new pages and cannot become dangling relation targets.
         _write_topic(root, kb, key, parts, [
             edge for edge in links[key] if edge["target"] in topics or edge["target"] in kb.notes
-        ])
+        ], conclusions.get(key), by_ref)
     if topics or not kb.notes.get("overview"):
         _overview(root, kb, records, sections)
     with (root / "log.md").open("a", encoding="utf-8") as log:

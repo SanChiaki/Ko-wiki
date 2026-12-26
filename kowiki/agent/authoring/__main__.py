@@ -9,36 +9,16 @@ from pathlib import Path
 
 from ...ontology import require
 from ...registry import write_once
-from .. import briefing, definition, projection, separation
-from . import intake, interview, pipeline
+from .. import briefing, definition
+from . import checkpoint_query, intake, interview, pipeline
+from .candidate import candidate
 from .session import Session, start
 
 
-def candidate(session, *, name, agent_id, version, preview=False):
-    require((session.path / "progress.json").is_file(), "请先执行 learn 形成候选")
-    stages = list(pipeline.STAGES)
-    done = session.get("progress")["done"]
-    require(
-        done == stages or (preview and "reconcile" in done and done == stages[:len(done)]),
-        "完成学习并核对 DORA 答复后方可导出候选，原件对照后可用 --preview 试评",
-    )
-    draft = pipeline.projection(session, "revised" if done == stages else "contrasted")
-    graph = projection.portable_graph(draft)
-    guards = []
-    for meta in session.manifest["files"]:
-        if meta["role"] != "input":
-            data = session.source.get(meta["ref"])[1]
-            guards.append({"sha": meta["sha256"], "purpose": "study", **separation.input_signature(data)})
-    return definition.seal(
-        agent_id=agent_id,
-        edition=version,
-        name=name,
-        goal=session.goal,
-        graph=graph,
-        delivery=briefing.options(session.manifest.get("contract", {})),
-        ontology=draft["modules"],
-        guards=guards,
-    )
+def report(session, result, compact):
+    if "agent" in session.manifest:
+        result = {**result, "agent": session.manifest["agent"]}
+    return summary(session, result) if compact else result
 
 
 def summary(session, result):
@@ -52,7 +32,7 @@ def summary(session, result):
         "held": len(session.manifest["hold"]),
         **{
             k: result[k]
-            for k in ("status", "activity", "done", "next", "version", "counts", "waiting", "interview")
+            for k in ("agent", "status", "activity", "checkpoint", "done", "next", "version", "counts", "waiting", "interview")
             if k in result
         },
     }
@@ -92,6 +72,7 @@ def main():
     parser.add_argument("--dir", type=Path, required=True)
     sub = parser.add_subparsers(dest="action", required=True)
     init = sub.add_parser("init", help="登记一组历史项目和可选通用资料")
+    init.add_argument("--agent-name", help="一键构建时登记 Agent 名称和固定 ID，后续沿用同一 Agent")
     init.add_argument("--goal", help="期望学会的交付目标，--materials 不指定时从资料内容判断")
     init.add_argument("--materials", type=Path, action="append", default=[],
                       help="自动通读未标注用途的文件或目录，可重复；独立验收件须另存")
@@ -126,6 +107,10 @@ def main():
     notes = sub.add_parser("notes", help="查看指定资料在汇总前的分块笔记和原始位置")
     notes.add_argument("--ref", required=True)
     notes.add_argument("--start", type=int, default=0)
+    pages = sub.add_parser("pages", help="列出已完成的单份知识页，整批通读期间也可查")
+    pages.add_argument("--query", default="", help="在单份知识页中查找文字")
+    pages.add_argument("--start", type=int, default=0)
+    checkpoint_query.commands(sub)
     reply = sub.add_parser("answer", help="逐项记录专家原话，模拟访谈须显式标记")
     reply.add_argument("--decision", required=True)
     reply.add_argument("--field", choices=[interview.NOTE, *interview.DIMENSIONS], default=interview.NOTE)
@@ -148,7 +133,7 @@ def main():
         require(not (a.input or a.history or a.folder or a.reference or a.elements
                      or a.hold or a.criteria or a.format), "自动学习与已指定角色或隔离位置不能混用，请单独登记")
         collection.register(a.dir, a.materials, goal=a.goal, mode=a.mode or "auto",
-                            base_wiki=a.base_wiki, wiki_refs=a.wiki_ref)
+                            base_wiki=a.base_wiki, wiki_refs=a.wiki_ref, agent_name=a.agent_name)
     elif a.action == "init":
         require(a.goal and not a.mode and not a.base_wiki and not a.wiki_ref,
                 "自由资料请使用 --materials。显式配对模式需要 --goal，不能设置 --mode 或 --base-wiki")
@@ -162,13 +147,24 @@ def main():
             group["history"],
             references=group["reference"],
             hold=a.hold,
-            elements=group["elements"],
+            elements=group["elements"], agent_name=a.agent_name,
             contract={"deliver": a.goal, "criteria": a.criteria, "formats": a.format},
         )
-        if not a.summary:
+        if not a.summary and a.agent_name is None:
             return {"status": "registered"}
     session = Session(a.dir)
     batch = session if session.manifest.get("collection") else None
+    if a.action == "checkpoint":
+        return report(session, checkpoint_query.query(session, a), False)
+    if a.action == "trial":
+        return report(session, checkpoint_query.trial(session, a), False)
+    if a.action in ("notes", "pages"):
+        from . import pages as working
+
+        if a.action == "pages":
+            require(batch, "仅 --materials 学习目录支持单份知识页")
+            return working.search(batch, a.query, a.start)
+        return working.findings(session, a.ref, a.start)
     if batch:
         from . import collection
 
@@ -179,19 +175,9 @@ def main():
                 result = collection.advance(batch, once=a.once, allow_images=a.allow_images)
             else:
                 result = collection.describe(batch)
-            return summary(batch, result) if a.summary else result
-        if a.action == "notes":
-            from . import reading
-
-            require((batch.path / "batch.json").exists(), "请先完成逐块通读")
-            return reading.findings(batch.path, batch.get("batch").get("reading"), a.ref, a.start)
+            return report(batch, result, a.summary)
         session = collection.ability(batch)
     require(a.action != "impact", "仅 --materials 学习目录支持反查知识引用")
-    if a.action == "notes":
-        from . import reading
-
-        require((session.path / "progress.json").is_file(), "请先完成逐块通读")
-        return reading.findings(session.path, session.get("progress").get("readingDigest"), a.ref, a.start)
     if a.action == "export":
         result = candidate(session, name=a.name, agent_id=a.id, version=a.version, preview=a.preview)
         if a.out_dir:
@@ -219,17 +205,20 @@ def main():
             by=a.by,
         )
     if batch:
-        report = collection.describe(batch)
-        return summary(batch, report) if a.summary else report
+        return report(batch, collection.describe(batch), a.summary)
+    from . import checkpoint_store, checkpoints
+
     if a.action == "learn":
-        result = pipeline.advance(session, once=a.once, allow_images=a.allow_images)
+        result = checkpoints.paired(session, once=a.once, allow_images=a.allow_images)
     elif (session.path / "progress.json").is_file():
         result = pipeline.describe(session, session.get("progress")["done"])
     elif (session.path / "reading-progress.json").is_file():
         result = {"status": "incomplete", "activity": session.get("reading-progress")}
     else:
         result = {"status": "registered"}
-    return summary(session, result) if a.summary else result
+    if snapshot := checkpoint_store.latest(session):
+        result["checkpoint"] = snapshot
+    return report(session, result, a.summary)
 
 
 if __name__ == "__main__":

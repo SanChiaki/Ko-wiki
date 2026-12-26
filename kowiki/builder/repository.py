@@ -23,6 +23,12 @@ def initialize(store):
                 actor TEXT, time TEXT, event TEXT, hash TEXT NOT NULL, data TEXT NOT NULL,
                 PRIMARY KEY(id, rev));
             CREATE INDEX IF NOT EXISTS builds_team ON builds(team, lab, id, rev);
+            CREATE TABLE IF NOT EXISTS pending_studies(
+                agent TEXT PRIMARY KEY, root TEXT NOT NULL, team TEXT NOT NULL, name TEXT NOT NULL,
+                receipt TEXT NOT NULL, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS build_studies(
+                agent TEXT PRIMARY KEY, root TEXT NOT NULL, scope TEXT NOT NULL, rev INTEGER NOT NULL,
+                head TEXT, progress TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS editions(
                 id TEXT NOT NULL, version TEXT NOT NULL, team TEXT NOT NULL, lab INTEGER NOT NULL,
                 rev INTEGER, actor TEXT, time TEXT, hash TEXT NOT NULL, data TEXT NOT NULL,
@@ -232,7 +238,9 @@ def directory(db, actor, lab):
                 """SELECT b.id,b.rev,b.actor,b.time,b.team,json_extract(b.data,'$.name') name,
                 json_extract(b.data,'$.version') version,json_extract(b.data,'$.status') status,
                 json_extract(b.data,'$.mode') mode, json_extract(b.data,'$.runtime') runtime,
-                json_extract(b.data,'$.connector.id') connector
+                json_extract(b.data,'$.connector.id') connector,
+                json_type(b.data,'$.learning') IS NOT NULL learning,
+                EXISTS(SELECT 1 FROM build_studies WHERE agent=b.id AND rev=b.rev) tracking
                 FROM builds b JOIN (SELECT id,max(rev) rev FROM builds WHERE team=? AND lab=? GROUP BY id) c
                 ON b.id=c.id AND b.rev=c.rev""",
                 (team, lab),
@@ -267,7 +275,8 @@ def directory(db, actor, lab):
     }
 
 
-def create(db, b, actor, lab):
+def new_draft(b, actor, lab):
+    """Prepare an authorized draft. Its first revision is saved only once it is complete."""
     actor.check("developer")
     team = b["team"]
     access(actor, team)
@@ -309,6 +318,11 @@ def create(db, b, actor, lab):
             s["runtime"] = runtime
     else:
         require(not b.get("runtime"), "预置组件无法导出为自主 Agent")
+    return s
+
+
+def create(db, b, actor, lab):
+    s = new_draft(b, actor, lab)
     save(db, s, actor, "创建空白 Agent")
     return s
 

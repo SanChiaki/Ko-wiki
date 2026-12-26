@@ -29,7 +29,7 @@ class Download:
     filename: str | None = None
 
 
-def directory(listing, actor, *, demo=False, render_local=False):
+def directory(listing, actor, *, demo=False, render_local=False, store=None, lab=False):
     from ..quality import vision_model
 
     visible = []
@@ -45,7 +45,14 @@ def directory(listing, actor, *, demo=False, render_local=False):
             visible.append(row)
         else:
             unavailable += 1
+    entry = {}
+    if store is not None and not demo:
+        from ..builder import study_entry
+
+        if target := study_entry.landing(store, actor, lab):
+            entry["learningAgent"] = target
     return {
+        **entry,
         "projects": visible,
         "builder": not demo
         and any(k.startswith("team-") and len(k) > 5 for k in actor.projects),

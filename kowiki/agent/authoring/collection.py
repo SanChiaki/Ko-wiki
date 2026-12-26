@@ -6,18 +6,25 @@ from collections import Counter
 from copy import deepcopy
 from itertools import chain
 
-from ... import _files, learning, sources
+from ... import learning, sources
 from ...ontology import require
-from . import intake, pipeline, reading, selection, vision
-from .session import ACTION_STYLE, DECISION_STUDY, Session, load, save, staging
+from . import checkpoint_drafts, checkpoint_store, checkpoints, intake, pipeline, reading, selection, streaming, vision
+from .session import ACTION_STYLE, DECISION_STUDY, Session, load, new_agent, save, staging
 
 
-def register(folder, paths, *, goal=None, mode="auto", base_wiki=None, wiki_refs=()):
+def register(folder, paths, *, goal=None, mode="auto", base_wiki=None, wiki_refs=(), agent_name=None):
     require(mode in {"auto", "knowledge", "ability"}, "学习模式无效")
     require(not wiki_refs or base_wiki is not None, "选择 Wiki 页面请同时指定 --base-wiki")
+    require(mode != "knowledge" or agent_name is None, "仅知识学习不能同时指定 Agent")
     files = intake.materials(paths, folder)
     options = {"mode": mode, "goal": (goal or "").strip()}
     require(len(options["goal"]) <= 4000, "学习目标过长")
+    identity = {}
+    if mode != "knowledge" and (agent_name is not None or mode == "ability" or options["goal"]):
+        default = " ".join(options["goal"].split())[:64] or "新建 Agent"
+        identity["agent"] = new_agent(default if agent_name is None else agent_name)
+        if agent_name is not None and not options["goal"]:
+            options["mode"] = "ability"
     purpose = options["goal"] or selection.DEFAULT_GOAL
     with staging(folder) as dest:
         learning.init(dest, "collection", purpose)
@@ -47,21 +54,17 @@ def register(folder, paths, *, goal=None, mode="auto", base_wiki=None, wiki_refs
             manifest.append({**meta, "name": path.name})
         if len(manifest) >= 4:
             options["projects"] = True
-        save(dest / "intake.json", {"goal": purpose, "files": manifest, "hold": [], "collection": options})
+        save(dest / "intake.json", {"goal": purpose, "files": manifest, "hold": [], "collection": options, **identity})
 
 
-def _read(s, allow_images):
+def _read(s, allow_images, *, incremental=True):
     state = s.get("batch") if (s.path / "batch.json").exists() else None
     if state is None:
         state = s.put("batch", {"scope": sources.fingerprint(s.manifest), "images": allow_images})
     require(state["images"] == allow_images, "图文授权范围已改变，请新开学习目录或按原授权继续")
     plan = _restore(s, state)
-    if allow_images and not s.visual:
-        vision.prepare(s, authorized=True)
-        state["vision"] = s.visual["digest"]
-        s.put("batch", state)
     if not s.reading:
-        reading.prepare(s)
+        streaming.prepare(s, state, incremental=incremental)
         require(any(f["blocks"] for f in s.reading["files"]), "资料没有可读内容，无法判断学习方式")
         state["reading"] = s.reading["digest"]
         s.put("batch", state)
@@ -87,7 +90,7 @@ def _restore(s, state):
 
 
 def _binding(s, state):
-    return {k: state[k] for k in ("scope", "reading", "route", "wiki")}
+    return {k: state[k] for k in ("scope", "reading", "route", "wiki", "context") if k in state}
 
 
 def _groups(plan):
@@ -105,6 +108,8 @@ def ability(s):
     child = Session(s.path / "ability", invoke=s.invoke)
     plan = s.get("route")
     require(child.manifest.get("batch") == _binding(s, state)
+            and ("context" not in state or state["context"] == sources.fingerprint(
+                child.manifest.get("checkpointKnowledge", [])))
             and child.goal == plan["goal"]
             and child.manifest.get("groups", {}) == _groups(plan)
             and child.manifest["files"] == [
@@ -114,10 +119,10 @@ def ability(s):
     return child
 
 
-def _project(s, state, plan):
+def _project(s, state, plan, *, folder=None, knowledge=()):
     """Rebind only checked roles. No second model reading, no Wiki or history in the blind trial."""
     roles = plan["roles"]
-    with staging(s.path / "ability") as dest:
+    with staging(folder or s.path / "ability") as dest:
         learning.init(dest, "build", plan["goal"])
         target = sources.Sources(dest)
         files = []
@@ -128,18 +133,28 @@ def _project(s, state, plan):
                 meta["wikiPage"] = info["wikiPage"]
             files.append({**meta, "name": info["name"]})
         manifest = {
-            "goal": plan["goal"], "files": files, "hold": [], "preset": 0,
+            "goal": plan["goal"], "files": files, "hold": s.manifest["hold"], "preset": 0,
             "actionStyle": ACTION_STYLE, "decisionStudy": DECISION_STUDY,
             "contract": {"deliver": plan["goal"], "criteria": "", "formats": []},
             "batch": _binding(s, state),
         }
         if groups := _groups(plan):
             manifest["groups"] = groups
+        if knowledge:
+            manifest["checkpointKnowledge"] = list(knowledge)
+        if not s.manifest.get("collection"):
+            for key in ("contract", "elementRefs", "groups"):
+                if key in s.manifest:
+                    manifest[key] = s.manifest[key]
         progress = {"done": []}
         if s.visual:
-            shutil.copytree(s.path / "vision", dest / "vision")
+            if folder is None:
+                shutil.copytree(s.path / "vision", dest / "vision")
+            else:
+                vision.copy_evidence(s.path / "vision", dest / "vision", s.visual["rows"])
             rows = [{**row, "role": roles[row["ref"]]} for row in s.visual["rows"]]
-            manifest["originalVision"] = s.visual["digest"]
+            if s.manifest.get("collection"):
+                manifest["originalVision"] = s.visual["digest"]
             progress["visualDigest"] = vision.persist(dest / "vision", rows)["digest"]
         save(dest / "intake.json", manifest)
         save(dest / "progress.json", progress)
@@ -148,6 +163,7 @@ def _project(s, state, plan):
 def _seed(child, s, plan):
     # Commit the project *before* reducing large note sets. Valid merge turns must
     # survive a later interrupted merge just as the original block receipts do.
+    child.share_blind_attempts(s.path / checkpoint_store.ROOT / "blind")
     progress = child.get("progress")
     if progress.get("readingDigest"):
         return
@@ -156,7 +172,7 @@ def _seed(child, s, plan):
         child.visual = vision.restore(child.path, progress["visualDigest"])
     roles = plan["roles"]
     notes = [
-        {**{k: n[k] for k in ("part", "summary", "evidence")}, "role": roles[n["ref"]]}
+        {**{k: n[k] for k in ("part", "summary", "evidence")}, "role": roles[n["ref"]] if "ref" in n else n["role"]}
         for n in s.reading["notes"]
     ]
     counts = [{**f, "role": roles[f["ref"]]} for f in s.reading["files"]]
@@ -246,6 +262,8 @@ def impact(s, wiki=None):
 
 def _report(s, state, plan, result=None):
     report = {"status": "incomplete", "next": "read", "done": []}
+    if snapshot := checkpoint_store.latest(s):
+        report["checkpoint"] = snapshot
     if s.visual:
         report["vision"] = vision.public(s.visual)
     if s.reading:
@@ -263,8 +281,13 @@ def _report(s, state, plan, result=None):
         if result.get("evidence"):
             report["knowledgeTrace"] = _trace(s, result)
         report["status"] = "waiting" if result.get("waiting") else "learning" if result["next"] else "complete"
-    if report["status"] == "incomplete" and (s.path / "reading-progress.json").exists():
-        report["activity"] = s.get("reading-progress")
+    if not state.get("wiki") and (s.path / "reading-progress.json").exists():
+        activity = s.get("reading-progress")
+        if activity.get("phase") == "images":
+            activity["unit"] = "images"  # Legacy runs had no denominator or document checkpoint.
+        elif activity.get("phase") == "reading":
+            activity["unit"] = "blocks"
+        report["activity"] = activity
     if report["status"] == "complete" and (state["wiki"]["unread"] or report.get("vision", {}).get("unread")):
         report["status"] = "complete_with_gaps"
     return report
@@ -287,26 +310,31 @@ def describe(s):
 
 
 def advance(s, *, allow_images, once=False):
-    with _files.exclusive_marker(s.path / ".learning"):
+    with checkpoint_store.writer(s):
         before = (s.path / "batch.json").exists() and s.get("batch").get("route")
-        state, plan = _read(s, allow_images)
+        state, plan = _read(s, allow_images, incremental=not once)
         if once and not before:
             return _report(s, state, plan)
         if not state.get("wiki"):
             from ...wiki import compilation
-            from . import synthesis
-
-            state["wiki"] = compilation.compile_batch(s, plan, connect=synthesis.connect)
+            state["wiki"] = compilation.compile_batch(s, plan, connect=checkpoints.connect)
             s.put("batch", state)
+            checkpoints.finish(s, plan)
             if once:
                 return _report(s, state, plan)
+        else:
+            checkpoints.finish(s, plan)
         result = None
         if plan["mode"] == "ability":
             if not (s.path / "ability").exists():
-                _project(s, state, plan)
+                context = checkpoint_drafts.for_goal(s, checkpoint_store.Archive(s), plan)
+                state["context"] = sources.fingerprint(context)
+                s.put("batch", state)
+                _project(s, state, plan, knowledge=context)
             child = ability(s)
             _seed(child, s, plan)
             result = pipeline.advance(child, once=once, allow_images=allow_images)
+            checkpoints.finish(s, plan, child)
         return _report(s, state, plan, result)
 
 

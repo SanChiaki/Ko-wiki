@@ -18,6 +18,7 @@ def configure(sub):
     cmd = root.add_subparsers(dest="studio", required=True)
     for name, label in [
         ("serve", "启动本机服务"),
+        ("link-study", "将 Harness 新建 Agent 登记到获准的工作区，供团队开发者登录后接续"),
         ("create", "初始化新项目"),
         ("import", "从已有项目导入"),
         ("bind", "按范围导入和绑定多表"),
@@ -29,6 +30,10 @@ def configure(sub):
         p = cmd.add_parser(name, help=label, allow_abbrev=name != "account")
         p.add_argument("--dir", type=Path, required=True, help="Studio 工作区")
         p.set_defaults(func=command)
+        if name in ("serve", "link-study"):
+            p.add_argument("--from-study", type=Path, help="从 Harness 学习根目录接续 Agent 草稿，含获准共享的原件和访谈")
+            p.add_argument("--team", help="接收学习资料的团队标识，需该团队开发者登录")
+            p.add_argument("--name", help="旧学习记录必填。新建 Agent 默认沿用 Harness 登记的名称")
         if name == "serve":
             p.add_argument("--port", type=int, default=8765)
             p.add_argument("--demo", action="store_true", help="启用独立的合成体验项目")
@@ -37,7 +42,7 @@ def configure(sub):
             )
             p.add_argument("--builder-lab", action="store_true", help="在独立空目录启动仅限本机构建演练")
             p.add_argument("--origin", help="可信反向代理的 HTTPS 源")
-        if name not in ("serve", "account"):
+        if name not in ("serve", "account", "link-study"):
             p.add_argument("--id", required=True, help="项目标识。新建和导入时不能以 team- 开头")
         if name in ("create", "import"):
             p.add_argument("--name", required=True)
@@ -95,10 +100,15 @@ def command(args):
     from ..workspace.store import Store
     from .server import Server
 
-    store = Store(args.dir)
     op = args.studio
+    study = projects_cli.startup_study(args) if op in ("serve", "link-study") else None
+    if op == "link-study":
+        require(study and study.live, "请用 --from-study 和 --team 接入已登记 Agent 的学习目录")
+    store = Store(args.dir)
     if (store.root / ".builder-lab").exists():
         require(op == "serve" and args.builder_lab, "演练工作区只用于本机构建演练，请使用独立目录")
+    if op == "link-study":
+        return projects_cli.link_study(store, study)
     if op == "serve":
         require(not args.builder_lab or not (args.demo or args.origin), "构建演练请使用单独的本机服务")
         if args.origin:
@@ -118,8 +128,9 @@ def command(args):
             origin=args.origin,
             render_local=args.render_local,
             builder_lab=args.builder_lab,
+            study=study,
         ) as http:
-            landing = "builder.html" if args.builder_lab else ""
+            landing = "builder.html" if args.builder_lab and not study else ""
             print(f"Ko-wiki Studio  http://127.0.0.1:{http.server_port}/{landing}", flush=True)
             try:
                 http.serve_forever()

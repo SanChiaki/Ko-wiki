@@ -205,7 +205,7 @@ def _investigate(args, bundle):
             "findings": len(audit["findings"]), "summary": audit["summary"]}
 
 
-def execute(args):
+def execute(args, *, blocked=()):
     bundle = _json(args.agent, 4_000_000)
     definition.verify(
         bundle, pin=args.pin, allow_trial=args.trial or args.action == "inspect"
@@ -268,6 +268,8 @@ def execute(args):
         render_check=args.render_check,
         **options,
     )
+    if blocked:
+        definition.briefing.isolated(run.files, blocked)
     if args.from_run:
         require(
             run.files.docs == options["current"]["docs"],

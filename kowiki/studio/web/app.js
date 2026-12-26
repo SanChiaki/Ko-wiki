@@ -167,6 +167,16 @@ async function boot(reset = false) {
     U.info = await accountInfo();
     if (!U.info) return;
     const project = destination('project');
+    if (U.info.study && !U.s && !project && !location.hash && location.pathname === '/') {
+      $('#root').innerHTML = '<div class="splash"><img src="/mark.svg" alt="" />正在打开 Agent 草稿…</div>';
+      const { id } = await studioRequest('/api/studio/open-study', { key: U.info.study });
+      location.replace('/?agent=' + encodeURIComponent(id) + '#work');
+      return;
+    }
+    if (U.info.learningAgent && !U.s && !project && !location.hash && location.pathname === '/') {
+      location.replace('/?agent=' + encodeURIComponent(U.info.learningAgent) + '#work');
+      return;
+    }
     if (project) {
       if (!U.info.projects.some((item) => item.project === project)) {
         close();

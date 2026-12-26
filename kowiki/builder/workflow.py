@@ -24,6 +24,7 @@ def _own(condition, message):
 
 def _role(s, b, actor):
     actor.check("developer")
+    require("learning" not in s, "Harness 正在学习，请从已提交的能力检查点试用")
     op = b["op"]
     if op == "upload":
         require(b.get("use") != "knowledge", "请从新增知识入口授权学习")

@@ -28,8 +28,10 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, store, port=0, *, demo=False, origin=None, render_local=False, builder_lab=False):
+    def __init__(self, store, port=0, *, demo=False, origin=None, render_local=False, builder_lab=False, study=None):
         require(not builder_lab or (not demo and not origin), "构建演练只能在独立的本机服务上运行")
+        require(not (demo and study), "演示项目不能接收学习资料")
+        self.study = study
         self.lab_actors = builder.laboratory(store, builder_lab)
         self.registry = applications.current()
         self.store = store
@@ -214,6 +216,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._account(url.path, body)
         listing = store.projects()
         actor = self._actor(listing)
+        study = self.server.study
+        if url.path == "/api/studio/open-study":
+            if not study or not study.permitted(actor):
+                raise Forbidden("当前账号没有待接续的学习记录")
+            require(write and not url.query and body == {"key": study.key}, "请刷新后打开本次学习记录")
+            key = study.open(store, actor, bool(self.server.lab_actors), lambda: self._actor([]))
+            return self._json({"id": key})
         if url.path == "/api/studio/directory-trace":
             require(write and not url.query, "只接受本次选择的作业文件")
             if self.server.demo:
@@ -235,10 +244,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(building.get(store, body, actor, lab, render_local=self.server.render_local))
         if not write and url.path == "/api/info":
             result = commands.directory(
-                listing, actor, demo=self.server.demo, render_local=self.server.render_local
+                listing, actor, demo=self.server.demo, render_local=self.server.render_local,
+                store=store, lab=bool(self.server.lab_actors),
             )
             return self._json({
                 **result,
+                **({"study": study.key} if study and study.permitted(actor) else {}),
                 "demoUser": self.server.demo and not self._session(),
                 "lab": bool(self.server.lab_actors),
             })

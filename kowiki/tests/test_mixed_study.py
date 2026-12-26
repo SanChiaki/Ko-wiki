@@ -160,3 +160,23 @@ class Archive(unittest.TestCase):
         self.assertCountEqual(cases, expected)
         for key, value in {"read": 230, "zoomed": 230, "uncertain": 230, "unread": 20}.items():
             self.assertEqual(result["vision"][key], value)
+
+        # Opening the archive as a draft must preserve every source, including distinct
+        # registered copies of a common form. No model or Studio server is needed here.
+        from kowiki.builder import bridge, handoff, repository
+        from kowiki.workspace.store import Actor, Store
+
+        store = Store(root / "work")
+        actor = Actor("开发", "developer", ("team-archive",))
+        with patch.object(dsh, "run", side_effect=AssertionError("unexpected inference")):
+            plan = handoff.Study(session, "team-archive", "借还凭证")
+            key = plan.open(store, actor, False, lambda: actor)
+        with store.connection() as db:
+            draft = repository.load(db, key, actor, False)
+        self.assertFalse(store.projects())
+        self.assertEqual(len(draft["docs"]), 300)
+        self.assertEqual(set(draft["growth"]["references"].values()), set(draft["docs"]))
+        for field in ("coverage", "vision"):
+            self.assertEqual(draft["growth"][field], result[field])
+        last = draft["growth"]["references"]["ref200@1"]
+        self.assertGreater(bridge.study_findings(store, draft, last, 0)["total"], 0)

@@ -2,6 +2,8 @@
 
 请在 Ko-wiki 源码仓根目录打开新的 dsh 会话。下方 `python3` 使用已安装仓库依赖的 Python，已有项目环境时优先使用 `.venv/bin/python`。用 `/kowiki-learn` 学习后，先看 `status --summary` 中的 `route.mode`。只有知识库时，可直接查看 `knowledge/wiki/overview.md` 或用 `kowiki wiki --root` 查询。要试做新任务，需要对应的能力候选或已发布的 Agent。
 
+若要在网页上继续构建、访谈或验证，请[从原学习目录打开 Studio 草稿](full-study.md#在-studio-接着构建-agent)。以下导出步骤适用于把 Agent 交给独立宿主试做。
+
 ## 1　从能力学习导出试做目录
 
 > /kowiki-learn 从 .kowiki-study/盘点 导出盘点助手试做目录到 ./试做包，标识 stock。请返回定义摘要，不要发布。

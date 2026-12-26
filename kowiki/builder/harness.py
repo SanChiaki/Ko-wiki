@@ -20,6 +20,7 @@ from . import (
     gates,
     harness_changes,
     interview_chat,
+    live_study,
     materials,
     preview_access,
     runs,
@@ -30,6 +31,8 @@ from . import repository as repo
 def available(s, *, released=False):
     if s.get("runtime") != definition.FORMAT or s.get("mode") != "grow":
         return False
+    if s.get("checkpoint"):
+        return bool(s["currentTrial"] and bridge.enabled(s))
     if s.get("previewRev"):
         return True  # resolve() has rechecked the named grant, version, role and current team.
     if released:
@@ -42,6 +45,8 @@ def available(s, *, released=False):
 def _scope(store, db, body, actor, lab):
     version = body.get("version") or ""
     require(type(version) is str, "请选择 Agent 版本")
+    if version.startswith("checkpoint-"):
+        return live_study.resolve(store, db, body, actor, lab)
     if version.startswith("preview-"):
         return preview_access.resolve(store, db, body, actor, lab)
     if version:
@@ -213,21 +218,27 @@ def _generate(store, s, snapshot, t, actor, inputs, request, *, case=None, on_st
         t["sourceCase"] = case
         t["sourceScene"] = store.put(t["id"], encode(scene).encode())
 
-    p = runs.generate(
-        store,
-        snapshot,
-        t["name"],
-        inputs,
-        actor,
-        name=t["name"],
-        instructions=request,
-        on_step=on_step,
-        on_scene=keep_scene if case and not t["version"] and not request.get("history") else None,
-        keep_files=True,
-    )
-    if snapshot.get("ontologyLock"):
-        p["selection"]["releaseHash"] = fingerprint(snapshot)
-    spec = agent_host.bundle(snapshot, p)
+    if s.get("checkpoint"):
+        with store.connection() as db:
+            live_study.check_inputs(db, s, inputs)
+        spec = snapshot["checkpointTrial"]
+        p = agent_host.checkpoint_trial(store, snapshot, inputs, t["name"], request, on_step)
+    else:
+        p = runs.generate(
+            store,
+            snapshot,
+            t["name"],
+            inputs,
+            actor,
+            name=t["name"],
+            instructions=request,
+            on_step=on_step,
+            on_scene=keep_scene if case and not t["version"] and not request.get("history") else None,
+            keep_files=True,
+        )
+        if snapshot.get("ontologyLock"):
+            p["selection"]["releaseHash"] = fingerprint(snapshot)
+        spec = agent_host.bundle(snapshot, p)
     require(
         spec["digest"] == p["selection"]["agentDigest"]
         and spec["status"] == ("released" if snapshot.get("ontologyLock") else "trial"),
@@ -277,6 +288,8 @@ def _adopt(store, t, b, actor):
 
 
 def _collect(s, t, *, reply=False):
+    if s.get("checkpoint"):
+        return  # No mutable definition or team suggestions before the full handoff.
     harness_changes.summarize(s, t, has_artifact=bool(t.get("project")))
     if reply and not t["problem"]:
         t["messages"].append(
@@ -351,7 +364,7 @@ def _public(store, db, t, s, snapshot, enabled):
             ]
         stale = not interview_chat.current(s, t)
     else:
-        stale = t["basis"] != fingerprint(snapshot)
+        stale = not s.get("currentTrial", True) or t["basis"] != fingerprint(snapshot)
     result.update(
         stale=stale,
         canWrite=enabled and not stale and not t["merged"] and not t.get("saved"),
@@ -434,12 +447,14 @@ def read(store, db, body, actor, lab):
         "previewRev": s.get("previewRev"),
         "previewAccess": preview_access.controls(db, s) if not version else None,
         "canMerge": not version and enabled,
-        "canShare": bool(version),
+        "canShare": bool(version) and not s.get("checkpoint"),
+        "checkpoint": s.get("checkpoint"),
         "waiting": len({k for k, _ in (s.get("growth") or {}).get("waiting", [])}),
         "cases": [{"id": k, "files": v} for k, v in cases.items()],
-        "topics": interview_chat.topics(s) if enabled else [],
+        "topics": interview_chat.topics(s) if enabled and not s.get("checkpoint") else [],
         "myTalks": interview_chat.listing(db, s, actor, version),
         "threads": _listing(db, s, version, actor),
+        "previousTrials": live_study.private_trials(db, s, actor, version) if not version or s.get("checkpoint") else [],
         "trialOf": trial,
         "thread": _public(store, db, t, s, snapshot, enabled) if t else None,
     }
@@ -488,6 +503,9 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
             "当前版本未开放对话，请检查团队授权和候选",
         )
         old = _load(store, db, s, version, actor, key) if key else None
+        if s.get("checkpoint"):
+            require(action in ("send", "repeat", "accept") and not b.get("case") and not b.get("trialOf")
+                    and (old or (action == "send" and b.get("inputs"))), "阶段试做请提供新输入，不可合入或发布")
         trial = None
         if b.get("trialOf"):
             require(
@@ -625,7 +643,11 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
         changed = live.get("rev") != s.get("rev") or current != snapshot
         if changed and t.get("dora") and not pin:
             changed = not interview_chat.current(live, t)
-        if not available(live, released=bool(pin)) or changed:
+        # An already authorized private trial may finish against its exact pinned version
+        # during a correction. The superseded thread is then read-only, even for its owner.
+        finished_trial = bool(s.get("checkpoint") and not live["currentTrial"] and t.get("project")
+                              and bridge.enabled(live))
+        if changed or not (finished_trial or available(live, released=bool(pin))):
             raise Conflict("处理期间版本已变更，未写入，请重新读取")
         if key and _latest(db, live, pin, actor, key)["serial"] != b["serial"]:
             raise Conflict("对话已从其他窗口更新，未写入")

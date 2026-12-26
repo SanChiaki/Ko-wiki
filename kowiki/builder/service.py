@@ -260,7 +260,10 @@ def get(store, b, actor, lab, *, render_local=False):
             return harness.read(store, db, b, actor, lab)
         if op == "list":
             actor.check(*repo.ROLES)
+            from . import study_entry
+
             listing = repo.directory(db, actor, lab)
+            listing["agents"][:0] = study_entry.cards(db, actor, lab)
             listing['previews'] = preview_access.listing(db, actor, lab)
             for draft in listing["agents"]:
                 draft["canConverse"] = harness.available(draft)
@@ -285,6 +288,10 @@ def get(store, b, actor, lab, *, render_local=False):
         if op == "edition":
             return _public_cards(repo.published_record(db, actor, lab, b["id"], b["version"]))
         if op == "detail":
+            if "learning" in s:
+                from . import live_study
+
+                return live_study.current(db, s, actor)
             result = detail(db, s, actor, validation=b.get("section") == "validation")
             if result["validationView"]:
                 _replay_overview(store, s, result)
@@ -490,6 +497,12 @@ def download(store, b, actor, lab):
 def write(store, b, actor, lab, reauthorize, *, render_local=False):
     repo.initialize(store)
     op = b["op"]
+    if op == "syncStudy" or (op == "conversation" and str(b.get("version")).startswith("checkpoint-")):
+        from . import live_study
+
+        result = live_study.sync(store, b["id"], actor, lab, reauthorize)
+        if op == "syncStudy":
+            return result
     if op in ("trialVision", "trialRender"):
         from . import trial_view
 

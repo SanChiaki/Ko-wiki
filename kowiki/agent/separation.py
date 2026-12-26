@@ -47,6 +47,9 @@ def input_signature(data):
     """Compatibility digest plus content-only digests. No text, file names or answers are stored."""
     if not isinstance(data, dict):
         return {"content": fingerprint(data), "equivalents": []}
+    if "image" in data:
+        # The decoder already supplies the original byte digest for a standalone picture.
+        return {"content": fingerprint(["visual", data["image"]]), "equivalents": []}
     # Legacy PPTX snapshots contained only slide text. Keep this digest layout-independent.
     original = ({"slides": data["slides"]} if "slides" in data else
                 {"pages": data["pages"]} if "pages" in data else data)
