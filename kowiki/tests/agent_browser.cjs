@@ -1,6 +1,6 @@
 /* Desktop-only dual-entry test. Simulated model and isolated accounts, real HTTP and Office files. */
 const { chromium } = require('playwright');
-const { signIn, checkResponses } = require('./browser_accounts.cjs');
+const { signIn, checkResponses, navigationWait } = require('./browser_accounts.cjs');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { createInterface } = require('node:readline');
@@ -193,7 +193,8 @@ async function authorFromBlank(table, history) {
   await p.locator('.h-turn:not(.h-mine)').filter({ hasText: '「按归还时间核对」没有凭证' }).waitFor();
   await shot('dynamic-question');
   await p.reload();
-  await p.locator('.h-turn:not(.h-mine)').filter({ hasText: '「按归还时间核对」没有凭证' }).waitFor();
+  await p.locator('.h-turn:not(.h-mine)').filter({ hasText: '「按归还时间核对」没有凭证' }).waitFor(navigationWait);
+  await ready();
   await click('hDoraReview');
   await field('finding').waitFor();
   assert.equal(await p.locator('form[data-form=hrReview]').count(), 0);
@@ -211,7 +212,7 @@ async function authorFromBlank(table, history) {
   await click('hTrial');
   await p.locator('.h-trial').waitFor();
   await p.reload();
-  await p.locator('.h-trial').waitFor();
+  await p.locator('.h-trial').waitFor(navigationWait);
   assert.equal(await p.locator('.h-interview').count(), 0);
   await click('hCase');
   await click('hSelect');
@@ -406,11 +407,11 @@ async function authorFromBlank(table, history) {
   pinned.searchParams.set('trial', 'trial-fffffffffe');
   pinned.hash='#work/review';
   await p.goto(pinned.href);
-  await execution.locator('[data-latest]').waitFor();
+  await execution.locator('[data-latest]').waitFor(navigationWait);
   assert.equal(await execution.locator('.xr-row').count(),0);
   pinned.searchParams.set('trial', receiptKey.split('|')[1]);
   await p.goto(pinned.href);
-  await execution.locator('.xr-row').first().waitFor();
+  await execution.locator('.xr-row').first().waitFor(navigationWait);
   assert.equal(await execution.locator('[data-trial]').inputValue(),receiptKey.split('|')[1]);
   await click('step', '5');
   await intention('proof', '在发布检查中核对本版试做记录');

@@ -1,6 +1,6 @@
 /* Only synthetic inputs and model outputs. The browser uses real login, storage and files. */
 const { chromium } = require('playwright');
-const { signIn, checkResponses } = require('./browser_accounts.cjs');
+const { signIn, checkResponses, navigationWait } = require('./browser_accounts.cjs');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { createInterface } = require('node:readline');
@@ -285,7 +285,7 @@ async function main() {
   await click('hSave');
   assert(await p.locator('#project-investigate').isChecked());
   await click('hProject');
-  await p.locator('.chat-side').waitFor();
+  await p.locator('.chat-side').waitFor(navigationWait);
   await click('observeShow');
   await p.locator('dialog .disc-finding').filter({hasText:'签收范围'}).waitFor();
   await click('close');
