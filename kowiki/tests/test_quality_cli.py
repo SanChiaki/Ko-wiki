@@ -129,6 +129,41 @@ class OfflineQuality(unittest.TestCase):
         ]
         return cli.execute(cli.arguments().parse_args(args))
 
+    def test_visual_quality_needs_no_reference_but_requires_explicit_remote_consent(self):
+        from PIL import Image
+        from kowiki.agent import dsh
+        from kowiki.tests.test_visual_quality import flash
+
+        self.run_agent()
+        folder = self.root / "pages"
+        folder.mkdir()
+        Image.new("RGB", (320, 180), "black").save(folder / "page1.png")
+        args = ["run", *self.options, "--dir", str(self.dest), "--actual-images", str(folder),
+                "--visual-profile", "briefing", "--visual-quality", "--cache-dir", str(self.root / "cache")]
+        with patch.dict(os.environ, KOWIKI_VISION_PROVIDER="dsh"), patch.object(dsh, "run", side_effect=flash) as reader:
+            with self.assertRaisesRegex(ValueError, "发送"):
+                cli.execute(cli.arguments().parse_args(args))
+            reader.assert_not_called()
+            self.assertFalse(self.out.exists())
+            with self.assertRaisesRegex(ValueError, "双图"):
+                cli.execute(cli.arguments().parse_args([*args, "--multimodal", "--allow-dsh"]))
+            for _ in range(2):
+                cli.execute(cli.arguments().parse_args([*args, "--allow-dsh"]))
+                result = json.loads(self.out.read_bytes())
+                self.assertFalse(result["businessAccepted"])
+                delivery = result["delivery"]
+                self.assertEqual(delivery["deliveryMode"], "autonomous")
+                self.assertEqual([x["key"] for x in delivery["dimensions"]],
+                                 ["elements", "decisions", "evidence", "visual", "fidelity"])
+                self.assertIsNone(delivery["factors"]["fidelity"])
+                quality = delivery["visualQuality"]
+                self.assertEqual(quality["task"]["profile"], "briefing")
+                self.assertEqual(quality["modelReview"]["pageMean"], 100)
+                self.assertIsNone(quality["score"])
+                self.assertNotEqual(delivery["state"], "pass")
+                self.out.unlink()
+            reader.assert_called_once()
+
     def test_host_comparison_checks_receipts_not_only_output_text(self):
         self.run_agent()
         initial = len(self.x.runner.prompts)
@@ -255,6 +290,38 @@ class OfflineQuality(unittest.TestCase):
         self.assertEqual(result["receipts"][0]["image_sha256"], images)
         self.assertEqual(result["verdict"], "different")
         self.assertFalse(report["businessAccepted"])
+
+    def test_trusted_render_and_reusable_cache_never_open_or_copy_the_reference(self):
+        from kowiki.quality import visual
+        from kowiki.registry import digest
+        from kowiki.tests.test_page_vision import export
+
+        self.run_agent()
+        raw = (self.dest / "delivery.pptx").read_bytes()
+        gold = self.root / "reference.pptx"
+        gold.write_bytes(fixture.reference())
+        cache = self.root / "images"
+        args = ["run", *self.options, "--dir", str(self.dest), "--gold", str(gold),
+                "--trusted-local", "--cache-dir", str(cache)]
+        opened = []
+
+        def render(root):
+            opened.append((root / "draft.pptx").read_bytes())
+            export(root)
+
+        with patch.object(visual, "_renderers", return_value=[("合成渲染", render)]):
+            for mode in ("autonomous", "template"):
+                cli.execute(cli.arguments().parse_args([*args, "--delivery-mode", mode]))
+                d = json.loads(self.out.read_bytes())["delivery"]
+                self.assertEqual(d["deliveryMode"], mode)
+                self.assertEqual(d["visualQuality"]["renderer"], "合成渲染")
+                self.assertFalse(d["rendering"]["combined"])
+                self.assertIsNotNone(d["factors"]["fidelity"])
+                self.assertEqual("fidelity" in d["weights"], mode == "template")
+                self.out.unlink()
+        self.assertEqual(opened, [raw])
+        self.assertFalse(list(cache.rglob(digest(gold.read_bytes()))))
+        self.assertFalse(list(cache.rglob(digest(raw))))
 
     def test_actual_bytes_and_coverage(self):
         self.run_agent()

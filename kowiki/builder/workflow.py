@@ -146,7 +146,7 @@ def check_revision(prior, s, b):
         repo.changed()
 
 
-def prepare(store, s, b, actor, reusable=None):
+def prepare(store, s, b, actor, reusable=None, *, render_local=False):
     """Run long tasks against an isolated read snapshot, outside the SQLite writer lock."""
     _role(s, b, actor)
     op = b["op"]
@@ -268,7 +268,7 @@ def prepare(store, s, b, actor, reusable=None):
         return runs.incident(store, s, b, actor)
     if op == "validate":
         gates.exercise(s, independent=True)
-        return runs.validate(store, s, b, actor)
+        return runs.validate(store, s, b, actor, render_local=render_local)
     return None
 
 

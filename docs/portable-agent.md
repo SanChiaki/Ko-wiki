@@ -207,9 +207,13 @@ python -m kowiki.agent.authoring --dir learning export \
 以下命令在完整源码目录运行。执行包本身只含运行、导出与技术复核。执行端不持有验收方的参考稿、用例预期或评分脚本。用可信渠道取得的定义摘要设置 `PIN`，不要用待检查文件自行宣称的值作信任依据。
 
 ```sh
-# 从一份不可再编辑的运行结果出发，读取实际成品、记录和血缘。
+# 直接检查一份可信的 PPTX，无需 Agent 和参考稿。也可以只读原生对象，省略 --trusted-local。
+python -m kowiki quality visual --pptx delivery.pptx --trusted-local \
+  --visual-profile briefing --out visual.json
+
+# 从冻结的运行结果出发，读取实际成品、记录和血缘。
 python -m kowiki quality run --agent agent.json --pin "$PIN" \
-  --dir result --rubric acceptance.xlsx --gold reference.pptx --out comparison.json
+  --dir result --delivery-mode autonomous --rubric acceptance.xlsx --actual-images pages --out comparison.json
 
 # 按独立准备的行为用例验证规则。只把必要定义及用例的输入交给模型。
 KOWIKI_MODEL_PROVIDER=dsh python -m kowiki quality exercise \
@@ -221,7 +225,8 @@ python -m kowiki quality project --dir "$WORK" --id "$PROJECT" \
 ```
 
 - `run` 和 `exercise` 接受已发布定义。隔离试做时显式追加 `--trial`。报告文件须为新路径。命令执行成功代表完成复核，查看 `technical`、`incomplete`、`delivery.state` 或 `exercises.rows` 判断具体结果。两条命令都不能替代团队的发布审批。
-- `run` 至少提供独立要素表或参考 PPT 之一。要比较实际渲染，随参考稿传入 `--gold-images` 和 `--actual-images` 两个逐页图片目录。没有渲染证据就保留未测状态。旧要素表如直接引用页或图元标识，换版后可能找不到目标。保留原始失败和映射变更记录，再复核含义、单位和出处。
+- `run` 默认按自主出稿检查。提供独立要素表、原稿、成品页图或明确选择 `--delivery-mode autonomous`。传入 `--gold` 仅增加对照。明确要求复刻时用 `--delivery-mode template --gold reference.pptx`，缺页会阻断。按页码对齐只作诊断。旧要素表如直接引用页或图元标识，换版后可能找不到目标。保留原始失败和映射变更记录，再复核含义、单位和出处。
+- `visual` 和 `run` 都接受 `--actual-images` 或 `--trusted-local`。模型单稿检查用 `--visual-quality`，可用 `--visual-profile general|briefing|technical` 和 `--visual-goal` 指定用途。双图判读用 `run --multimodal`，另需原稿和 `--gold-images`。调用 dsh 时还需 `--allow-dsh`。默认不跨命令缓存，可用项目专属的 `--cache-dir` 复用实图及判读。见[视觉质量与判读边界](studio-assessment.md#单独检查成品的视觉质量)。
 - `exercise` 只接受 `behavior` 用例。对照[本体验收用例](studio-assessment.md)填写决策、结果属性、输入、预期和关键性。输入须包含判断依赖的上下文。预期未知用 JSON 的 `null`，勿把待核当作 0。
 - `project` 使用本地工作区权限，适用于可信的本地运维环境，禁止将目录访问作为远程多用户接口。运行前备份或使用副本。业务对照、独立性和人工判读的具体含义见[评测说明](studio-assessment.md)。
 

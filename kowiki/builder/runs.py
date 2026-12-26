@@ -6,12 +6,12 @@ import json
 from copy import deepcopy
 
 from ..ontology import require
-from ..quality import assessment, composition
+from ..quality import assessment, composition, policy, vision_model, visual, visual_quality, visual_reading
 from ..quality.policy import review_percent
 from ..quality.probes import probe_from_sheet
 from ..quality.probes import probe_template as probe_template  # noqa: PLC0414 - public builder export
 from ..sources import fingerprint
-from ..workspace import applications, bindings, deck, files, model, publication
+from ..workspace import applications, bindings, deck, files, model, providers, publication
 from ..workspace.store import encode, now, short, uid
 from . import definitions as defs
 from . import materials as docs
@@ -530,11 +530,49 @@ def _sealed_inputs(store, s, scope, actor, *, allow_images=False):
                     instructions={"allowImages": allow_images}, sealed_id=sealed_id)
 
 
-def validate(store, s, b, actor):
+def _visual_options(store, s, b, actor, render_local):
+    """An existing report can only be regraded against its original mode and evidence."""
+    if any(d["ext"] != ".pptx" for d in docs.pick(s, {"gold"})):
+        require(not any(b.get(k) for k in ("deliveryMode", "visualReview", "visualQuality", "render")),
+                "Word 和 Excel 使用同格式文件对照")
+        return {}
+    previous = None
+    if b.get("validation"):
+        current = verified(s)
+        require(current and b["validation"] == current["id"] and b["scope"].strip() == current["scope"],
+                "请重新打开最新验收报告")
+        report = get_json(store, s, current["report"])
+        require(report["engine"] == assessment.VERSION and not b.get("render") and not b.get("visualQuality"),
+                "评测引擎或图片条件已变化，请另行评测")
+        previous = report["delivery"]
+    frozen = previous.get("visualQuality") if previous else None
+    task = frozen["task"] if frozen else {}
+    # Pre-existing four-file callers explicitly used page reproduction as the acceptance contract.
+    mode = b.get("deliveryMode", previous["deliveryMode"] if previous else "template")
+    require(mode in tuple(policy.DELIVERY_MODES), "请核对 PPT 验收模式")
+    goal = b.get("visualGoal", task.get("goal", ""))
+    profile = b.get("visualProfile", task.get("profile", "general"))
+    chosen = visual_reading.purpose(profile, goal)
+    require(not previous or (mode == previous["deliveryMode"] and chosen == task),
+            "判读不能更换验收模式或视觉场景，请重新评测")
+    require(not b.get("render") or render_local, "未启用本机渲染，请由宿主开启 --render-local")
+    run = b.get("visualQuality") is True
+    if run:
+        vision_model.authorize(vision_model.status(providers.builder_allowed(s["team"])), b.get("allowDsh"))
+    vote = None
+    if "visualReview" in b:
+        require(mode == "autonomous" and frozen, "请先查看自主出稿的验收报告")
+        vote = visual_quality.vote(frozen, b["visualReview"], actor)
+    return {"delivery_mode": mode, "visual_goal": goal, "visual_profile": profile,
+            "visual_pid": s["id"], "run_visual": run, "frozen_visual": frozen, "visual_review": vote}
+
+
+def validate(store, s, b, actor, *, render_local=False):
     """Build independently, then attach sealed references. The generator never receives answers."""
     scope = short(b.get("scope"), 120)
     require(b.get("independent") is True, "请核实此案例未参与学习或试做")
     require({v["use"] for v in docs.pick(s, docs.SEALED)} == set(docs.SEALED), "独立验收的四类资料尚未备齐")
+    visual_options = _visual_options(store, s, b, actor, render_local)
     learned = s.get("mode") == "grow"
     if learned:
         require(b.get("consent") is True, "请允许本次独立输入和回放用例的输入项交由模型处理")
@@ -600,6 +638,9 @@ def validate(store, s, b, actor):
         sources = validation.support(p)
         evidence = validation.sign(store, s, b, actor, generated, sources, current=verified(s))
         replays = validation.replay(store, s, p, p["checks"]["probes"]["rows"])
+    if b.get("render") is True:
+        # Only this service-generated sealed deck, never a user-supplied reference.
+        visual.render_trusted(store, s["id"], generated)
     report = assessment.score(
         store,
         p,
@@ -608,6 +649,7 @@ def validate(store, s, b, actor):
         replays=replays,
         evidence_reviews=evidence,
         document_comparison=comparison,
+        **visual_options,
     )
     if learned:
         report["sourceReview"] = sources
@@ -626,6 +668,8 @@ def validate(store, s, b, actor):
     report.update(id=uid("report"), rev=s["rev"], actor=actor.name, time=now())
     report["provenance"] = {d["use"] + "-" + d["id"]: d["sha"] for d in docs.pick(s, docs.SEALED)}
     delivery, onto = report["delivery"], report["ontology"]
+    quality = delivery.get("visualQuality")
+    needs_visual = delivery["deliveryMode"] == "autonomous" and quality["score"] is None
     return {
         "id": report["id"],
         "basis": validation_key(s),
@@ -648,7 +692,11 @@ def validate(store, s, b, actor):
             "total": delivery["elements"]["total"],
             "passed": delivery["elements"]["passed"],
             "factors": delivery["factors"],
-            "awaiting": delivery["elements"]["awaiting"] + (comparison["awaiting"] if comparison else 0),
+            "deliveryMode": delivery["deliveryMode"],
+            "needsVisual": needs_visual,
+            "visualState": quality and quality["state"],
+            "awaiting": delivery["elements"]["awaiting"] + (comparison["awaiting"] if comparison else 0)
+                        + int(needs_visual and bool(quality["images"])),
             **({"referenceFormat": comparison["format"]} if comparison else {}),
             **({"unreviewed": sum("review" not in v for v in sources.values())} if learned else {}),
         },

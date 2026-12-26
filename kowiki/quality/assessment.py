@@ -11,10 +11,10 @@ from ..registry import digest
 from ..sources import fingerprint
 from ..workspace import applications, deck, files, model
 from ..workspace.store import encode, short
-from . import capability, composition, element_review, page_review, rubric, visual
-from .policy import GROUPS, THRESHOLD, WEIGHTS, describe, review_percent
+from . import capability, composition, element_review, page_review, policy, rubric, visual, visual_quality
+from .policy import GROUPS, THRESHOLD, describe, review_percent
 
-VERSION = "ko-quality/2"
+VERSION = "ko-quality/3"
 
 
 def install(store, s, doc):
@@ -89,9 +89,81 @@ def _guard_match(store, s, gold):
     return next((k for k in ("study", "unknown", "sealed") if k in purposes), None)
 
 
+def dimensions(delivery, threshold=THRESHOLD, *, execution=None, capability_card=None):
+    """Include diagnostic measures without adding extra votes or inferring business success."""
+    result = []
+
+    def add(key, label, score, detail, state=None):
+        if state is None:
+            state = "unmeasured" if score is None else "pass" if score >= threshold else "failed"
+        name = {"unmeasured": "未测", "review": "待核", "failed": "未通过", "pass": "达标",
+                "diagnostic": "仅参考"}[state]
+        result.append({"key": key, "label": label, "state": state, "status": name, "score": score, "detail": detail})
+
+    elements = delivery["elements"]
+    detail = (f"通过 {elements['passed']} / {elements['total']} 项，待判读 {elements['awaiting']} 项"
+              if elements["total"] else "缺少独立验收要素表")
+    if delivery.get("quantityReview"):
+        detail += "，存在数字与对象对应关系变化"
+    failed = elements["critical"] or "elements" in delivery["below"]
+    waiting = elements["awaiting"] or delivery.get("quantityReview")
+    add("elements", "业务要素与数值", elements["score"], detail,
+        "failed" if failed else "review" if waiting and elements["total"] else None)
+    cases = (capability_card or {}).get("decisions", {})
+    counts = (execution or {}).get("counts", {})
+    status = None
+    if cases.get("required"):
+        detail = f"独立用例通过 {cases['passed']} / {cases['required']} 项"
+        if cases["covered"] < cases["required"]:
+            status = "review"
+    else:
+        detail = "缺少独立决策行为用例"
+    if counts.get("pending"):
+        detail += f"，本稿另有 {counts['pending']} 项决策待核"
+        status = "review"
+    if cases.get("accuracy") is not None and cases["accuracy"] < threshold:
+        status = "failed"
+    add("decisions", "决策合理性", cases.get("accuracy"), detail, status)
+    evidence = delivery["evidence"]
+    missing = sum(not r["pass"] and r["actual"] == "unbound" for r in evidence["rows"])
+    pending = evidence["total"] - evidence["passed"] - missing
+    add("evidence", "依据可信度", evidence["score"],
+        f"通过 {evidence['passed']} / {evidence['total']} 项，待核 {pending} 项，缺依据 {missing} 项"
+        if evidence["total"] else "缺少可确认的来源记录",
+        "failed" if missing else "review" if pending else None)
+    if quality := delivery.get("visualQuality"):
+        add("visual", "视觉质量", quality["score"], quality["note"], quality["state"])
+    mode = delivery["deliveryMode"]
+    score = delivery["factors"]["fidelity"]
+    detail, status = "按交付约定核对", None
+    if mode == "autonomous":
+        if score is not None:
+            detail, status = "差异仅供排查，不参与自主出稿评分", "diagnostic"
+        else:
+            detail = "未提供参考稿，自主出稿可单独检查视觉质量"
+    elif mode == "template":
+        # A high mean cannot clear a missing page or an unresolved comparison.
+        pages = delivery["pages"]
+        missing = sum(not row["actual"] for row in pages)
+        if score is None:
+            detail = "缺少指定模板的独立参考稿"
+        elif missing:
+            detail, status = f"缺少与原稿对应的 {missing} 页", "failed"
+        elif any(row.get("semantic") == "different" for row in pages):
+            detail, status = "存在页面语义差异，请核对原稿", "failed"
+        elif any(row.get("semantic") == "review" for row in pages):
+            detail, status = "页面判读不确定，请核对原稿", "review"
+        elif delivery["alignment"] == "index":
+            detail, status = "按页码对齐仅供诊断，请按内容重新核对", "diagnostic"
+    add("fidelity", {"definition": "编排与样式", "document": "文件对照"}.get(mode, "原稿还原度"), score,
+        detail, status)
+    return result
+
+
 def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="content",
                    threshold=THRESHOLD, reviews=None, evidence_reviews=None, document_comparison=None,
-                   multimodal=False):
+                   multimodal=False, delivery_mode=None, visual_profile="general", visual_goal="",
+                   run_visual=False, frozen_visual=None, visual_review=None, visual_pid=None, image_store=None):
     """Measure only the submitted bytes and their associated, verified trace."""
     require(type(threshold) in (int, float) and 0 < threshold <= 100, "验收阈值应在 0 到 100 之间")
     checks = s["checks"]
@@ -137,6 +209,8 @@ def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="
             group["anchors"].append(item["expected"])
     elements["scenes"] = list(scenes.values())
     require(alignment in ("content", "index", "definition"), "请选择核对方式")
+    mode = policy.mode_for(delivery_mode, alignment, bool(document_comparison))
+    independent = mode == "autonomous"
     by_definition = alignment == "definition"
     require(
         not by_definition or (trusted and s.get("presentation")),
@@ -145,11 +219,19 @@ def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="
     gold = None if by_definition else checks.get("gold")
     reference = fidelity.extract(store.blob(s["id"], gold["sha"])) if gold else []
     comparison = fidelity.compare(reference, pages, alignment) if gold else []
-    rendering = visual.enrich(store, s["id"], comparison, gold and gold["sha"], digest(raw))
+    image_store, visual_pid = image_store or store, visual_pid or s["id"]
+    rendering = visual.enrich(image_store, visual_pid, comparison, gold and gold["sha"], digest(raw))
+    quality = None
+    if not document_comparison:
+        quality = visual_quality.inspect(
+            image_store, visual_pid, raw, pages=pages, data=data if trusted else None,
+            profile=visual_profile, goal=visual_goal, run=run_visual, frozen=frozen_visual,
+            review=visual_review, threshold=threshold,
+        )
     if multimodal:
         require(gold and rendering["combined"], "多模态评测需要参考稿和两侧实际渲染的页面")
     if gold:
-        rendering.update(page_review.review_pairs(store, s["id"], comparison, reference, pages, run=multimodal))
+        rendering.update(page_review.review_pairs(image_store, visual_pid, comparison, reference, pages, run=multimodal))
     layout = composition.inspect(s, data, raw, pages) if trusted and s.get("presentation") else None
     if by_definition:
         comparison = [
@@ -201,9 +283,12 @@ def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="
         ]
     )
     factors = {"elements": elements["score"], "fidelity": fidelity_score, "evidence": evidence["score"]}
-    used = sum(w for k, w in WEIGHTS.items() if factors[k] is not None)
+    weights = policy.weights(mode)
+    if independent:
+        factors["visual"] = quality["score"]
+    used = sum(w for k, w in weights.items() if factors[k] is not None)
     total = (
-        round(sum(WEIGHTS[k] * v for k, v in factors.items() if v is not None) / used, 2) if used else None
+        round(sum(w * factors[k] for k, w in weights.items() if factors[k] is not None) / used, 2) if used else None
     )
     blockers = list(elements["critical"])
     if layout:
@@ -225,13 +310,28 @@ def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="
             for it in p["items"]
             if it.get("overflow")
         )
+    differences, quantity_review = [], []
     if any(not r["actual"] for r in comparison):
-        blockers.append("存在缺失的参考页")
+        if independent:
+            differences.append("原稿有未配对页，请按验收要素核查内容覆盖。")
+        else:
+            blockers.append("存在缺失的参考页")
     for row in comparison:
-        if row.get("semantic") in ("different", "review"):
-            blockers.append(f"第 {row['actual']['number']} 页有语义差异或判读不确定，需核对原件")
+        if independent and any(c["kind"] == "quantity" for c in row.get("localChecks", [])):
+            # The same set of numbers in the same layout can hide swapped labels.
+            # Keep this as an unresolved business check, independent of the layout score.
+            number = row["actual"]["number"]
+            quantity_review.append(number)
+            differences.append(f"第 {number} 页数字总量相同，但对应文字或行发生变化，请逐项核实数量归属。")
+        elif row.get("semantic") in ("different", "review"):
+            differences.append(f"第 {row['actual']['number']} 页有语义差异或判读不确定，需核对原件")
+    if not independent:
+        blockers.extend(differences)
+    index_only = bool(gold and alignment == "index")
+    if index_only:
+        differences.append("按页码对齐仅供诊断，请按内容重新核对后验收。")
     # A score is a measurement; a verdict also needs coverage and critical checks.
-    substandard = [key for key, v in factors.items() if v is not None and v < threshold]
+    substandard = [key for key in weights if factors[key] is not None and factors[key] < threshold]
     overlap = bool(
         gold
         and any(
@@ -251,17 +351,26 @@ def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="
     guard_match = _guard_match(store, s, gold)
     overlap = overlap or guard_match == "study"
     uncertain = guard_match == "unknown" and not overlap
-    state = (
-        "blocked"
-        if blockers
-        else ("incomplete" if used < 100 or overlap or uncertain else "failed" if substandard else "pass")
-    )
+    if blockers:
+        state = "blocked"
+    elif used < 100 or overlap or uncertain or index_only:
+        state = "incomplete"
+    elif substandard:
+        state = "failed"
+    elif quantity_review:
+        state = "incomplete"
+    else:
+        state = "pass"
     return {
         **({"composition": layout} if layout else {}),
         "score": total,
         "coverage": used,
         "factors": factors,
-        "weights": WEIGHTS,
+        "weights": weights,
+        "deliveryMode": mode,
+        "referenceNotes": differences,
+        "quantityReview": quantity_review,
+        **({"visualQuality": quality} if quality else {}),
         "state": state,
         "blockers": blockers,
         "elements": elements,
@@ -297,6 +406,13 @@ def score(
     document_comparison=None,
     probe_schema=2,
     multimodal=False,
+    delivery_mode=None,
+    visual_profile="general",
+    visual_goal="",
+    run_visual=False,
+    frozen_visual=None,
+    visual_review=None,
+    visual_pid=None,
 ):
     """Use v2 in Studio. Offline SDK callers can replay a frozen v1 acceptance contract."""
     require(type(probe_schema) is int and probe_schema in (1, 2), "不支持的本体验收格式")
@@ -316,7 +432,9 @@ def score(
     delivery, pages, traces = delivery_score(store, s, data, raw, trusted=trusted, submission=submission,
                               alignment=alignment, threshold=threshold, reviews=reviews,
                               evidence_reviews=evidence_reviews, document_comparison=document_comparison,
-                              multimodal=multimodal)
+                              multimodal=multimodal, delivery_mode=delivery_mode,
+                              visual_profile=visual_profile, visual_goal=visual_goal, run_visual=run_visual,
+                              frozen_visual=frozen_visual, visual_review=visual_review, visual_pid=visual_pid)
     by_definition = alignment == "definition"
     layout = delivery.get("composition")
     rendering, elements = delivery["rendering"], delivery["elements"]
@@ -344,7 +462,12 @@ def score(
         contract["methodReplay"] = fingerprint(replays)
     if signed:
         contract["sourceReview"] = fingerprint(signed)
-    basis = fingerprint([VERSION, capability.VERSION, contract, describe(threshold), alignment, rendering, pin])
+    mode = delivery["deliveryMode"]
+    parameters = describe(threshold, mode)
+    if quality := delivery.get("visualQuality"):
+        parameters["visualTask"] = quality["task"]
+        parameters["visualVersion"] = quality["schema"]
+    basis = fingerprint([VERSION, capability.VERSION, contract, parameters, alignment, rendering, pin])
     report = {
         "application": pin,
         "engine": VERSION,
@@ -356,7 +479,7 @@ def score(
         "selection": s["selection"],
         "ontologyDigest": fingerprint([model.reference_modules(s), s["methods"]]),
         "threshold": threshold,
-        "policy": describe(threshold),
+        "policy": parameters,
         "sources": contract,
         "demo": s["demo"],
         "ontology": onto,
@@ -371,6 +494,8 @@ def score(
             {**objects, "decisions": agent["decisions"]}, data,
             run=s["agentRun"]["id"], scope=s["agentRun"].get("scope", "")
         )
+    delivery["dimensions"] = dimensions(delivery, threshold, execution=report.get("execution"),
+                                        capability_card=onto.get("capability"))
     if app and app.delivery.evaluate:
         # No files, credentials, history, reference answers or mutable base scores cross this boundary.
         graph, agent = model.definition_views(s)

@@ -258,6 +258,68 @@ async function main() {
   await nav('report');
   await page.locator('.score-hero').waitFor();
   assert.match(await page.locator('.score-hero').innerText(), /覆盖不完整/);
+  const shots = async name => {
+    if (process.env.KO_TEST_SHOTS) await page.screenshot({path:path.join(process.env.KO_TEST_SHOTS, name+'.png')});
+  };
+  const attach = spawnSync(python, ['-c', `
+import sys
+from kowiki.workspace import deck
+from kowiki.workspace.store import Store
+from kowiki.agent.artifacts import fidelity
+from kowiki.tests.test_visual_quality import attach
+db=Store(sys.argv[1])
+s=db.get("stock")
+raw=deck.powerpoint(s)
+attach(db,s["id"],raw,[(20,n,90) for n in range(len(fidelity.extract(raw)))])
+`, dir], {encoding:'utf8',env:rawEnv});
+  assert.equal(attach.status,0,attach.stderr);
+  await click('assessStart');
+  const settings = page.locator('form[data-form=assess]');
+  assert.equal(await settings.locator('[name=deliveryMode]').inputValue(), 'autonomous');
+  await settings.locator('[name=visualProfile]').selectOption('briefing');
+  await settings.locator('[name=visualGoal]').fill('现场向业务团队说明差异');
+  await shots('visual-settings');
+  const firstReview = await save(()=>submit('assess'),'assess');
+  assert.equal(firstReview.delivery.visualQuality.state,'review');
+  assert.equal(firstReview.delivery.factors.visual,null);
+  assert.equal(firstReview.delivery.weights.fidelity,undefined);
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
+  const dimensions = page.locator('.vq-dimensions > div');
+  assert.equal(await dimensions.count(), 5);
+  await dimensions.last().scrollIntoViewIfNeeded();
+  await shots('visual-assessment');
+  await click('rSection','visual');
+  await page.locator('.vq-viewer img[src]').waitFor();
+  assert.match(await page.locator('.vq-panel').innerText(), /投屏汇报[\s\S]*现场向业务团队说明差异/);
+  await page.getByRole('button',{name:'放大成品页图'}).click();
+  await page.locator('dialog.xr-dialog img').waitFor();
+  await page.keyboard.press('Escape');
+  const visualVote = page.locator('form[data-form=judgeVisual]');
+  assert.equal(await visualVote.locator('[name=percent]').inputValue(), '');
+  await visualVote.locator('[name=percent]').selectOption('0');
+  await visualVote.locator('[name=reason]').fill('第 1 页没有可辨识的内容');
+  await shots('visual-vote');
+  const failed = await save(()=>submit('judgeVisual'), 'assess');
+  assert.equal(failed.reviewParent,firstReview.id);
+  assert.equal(failed.delivery.factors.visual,0);
+  await page.locator('.vq-panel').filter({hasText:'人工判读 0 分'}).waitFor();
+  await click('assessStart');
+  await settings.locator('[name=deliveryMode]').selectOption('template');
+  const strict = await save(()=>submit('assess'),'assess');
+  assert.equal(strict.delivery.deliveryMode,'template');
+  assert.equal(strict.delivery.state,'incomplete');
+  assert.equal(strict.delivery.factors.fidelity,null);
+  assert.notEqual(strict.basis,firstReview.basis);
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
+  await click('rSection','fidelity');
+  await page.getByText('未登记参考原稿', {exact:true}).waitFor();
+  await page.locator('#run-id').selectOption(failed.id);
+  await page.locator('.score-hero [data-arg=visual] strong').filter({hasText:/^0$/}).waitFor();
+  await click('rSection','visual');
+  await page.locator('.vq-panel').filter({hasText:'第 1 页没有可辨识的内容'}).waitFor();
+  await page.locator('#run-id').selectOption(firstReview.id);
+  await page.locator('.score-hero [data-arg=visual] strong').filter({hasText:'待核'}).waitFor();
+  assert.deepEqual(errors, []);
   await nav('dora');
   await click('doraNew');
   await save(() => submit('beginInterview'));

@@ -10,7 +10,7 @@ from ..adaptive import assistant
 from ..agent.artifacts import design
 from ..agent.provenance import tag
 from ..ontology import require
-from ..quality import assessment, composition, rubric, vision_model
+from ..quality import assessment, composition, policy, rubric, vision_model, visual_quality
 from ..quality.policy import review_percent
 from ..source_catalog import Attachment
 from ..sources import column
@@ -411,7 +411,7 @@ def assess(store, s, body, actor):
         raise Conflict("版本已更新，请重新读取")
     if "adjudicate" in body:
         return _adjudicate(store, s, body["adjudicate"], actor)
-    if body.get("multimodal") is True:
+    if body.get("multimodal") is True or body.get("visualQuality") is True:
         vision_model.authorize(vision_model.status(providers.available(s)), body.get("allowDsh"))
     report = assessment.score(
         store,
@@ -420,6 +420,10 @@ def assess(store, s, body, actor):
         alignment=body.get("alignment", "content"),
         threshold=body.get("threshold", assessment.THRESHOLD),
         multimodal=body.get("multimodal") is True,
+        delivery_mode=body.get("deliveryMode"),
+        visual_profile=body.get("visualProfile", "general"),
+        visual_goal=body.get("visualGoal", ""),
+        run_visual=body.get("visualQuality") is True,
     )
     return store.save_report(s["id"], s["rev"], actor, report)
 
@@ -432,23 +436,36 @@ def _adjudicate(store, s, request, actor):
         previous["rev"] == s["rev"] and previous["engine"] == assessment.VERSION,
         "评测版本已变，请重新运行评测",
     )
-    pos = request.get("row")
-    require(type(pos) is int, "请指定要素表的行号")
-    items = previous["delivery"]["elements"]["rows"]
-    target = next((x for x in items if x["row"] == pos), None)
-    require(
-        target and target["op"] == "judge" and (target["pass"] is None or target.get("review")),
-        "仅可判读已定位且由要素表指定的条目",
-    )
-    percent = review_percent(request.get("percent"))
-    reason = short(request.get("reason"), 900)
+    delivery = previous["delivery"]
+    mode = delivery["deliveryMode"]
+    frozen = delivery.get("visualQuality")
+    task = frozen["task"] if frozen else {}
+    items = delivery["elements"]["rows"]
     reviews = {str(x["row"]): x["review"] for x in items if x.get("review")}
-    reviews[str(pos)] = {"actor": actor.name, "time": now(), "percent": percent, "reason": reason}
+    vote = None
+    if "visual" in request:
+        require(mode == "autonomous" and "row" not in request, "请单独判读自主出稿的视觉质量")
+        pos = "visual"
+        vote = visual_quality.vote(frozen, request["visual"], actor)
+    else:
+        pos = request.get("row")
+        require(type(pos) is int, "请指定要素表的行号")
+        target = next((x for x in items if x["row"] == pos), None)
+        require(
+            target and target["op"] == "judge" and (target["pass"] is None or target.get("review")),
+            "仅可判读已定位且由要素表指定的条目",
+        )
+        percent = review_percent(request.get("percent"))
+        reason = short(request.get("reason"), 900)
+        reviews[str(pos)] = {"actor": actor.name, "time": now(), "percent": percent, "reason": reason}
     report = assessment.score(
         store,
         s,
         submission=previous.get("targetRef"),
-        alignment=previous["delivery"]["alignment"],
+        alignment=delivery["alignment"],
+        delivery_mode=mode if mode in policy.DELIVERY_MODES else None,
+        visual_profile=task.get("profile", "general"), visual_goal=task.get("goal", ""),
+        frozen_visual=frozen, visual_review=vote,
         threshold=previous["threshold"],
         reviews=reviews,
     )

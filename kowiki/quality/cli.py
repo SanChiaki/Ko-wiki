@@ -23,7 +23,15 @@ from . import (
     validation,
     vision_model,
     visual,
+    visual_quality,
 )
+
+
+def _image_options(parser):
+    parser.add_argument("--cache-dir", type=Path, help="当前项目专用的本地页图和判读缓存目录")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--actual-images", type=Path, help="成品逐页 PNG 或 JPEG")
+    source.add_argument("--trusted-local", action="store_true", help="仅对已核实可信的成品 PPTX 启动本机渲染器")
 
 
 def arguments():
@@ -31,6 +39,11 @@ def arguments():
         prog="kowiki quality", description="离线复核已冻结的运行记录、项目或规则"
     )
     modes = p.add_subparsers(dest="action", required=True)
+    check = modes.add_parser("visual", help="单独检查成品 PPT 排版和视觉质量，不能代替业务验收")
+    check.add_argument("--pptx", required=True, type=Path, help="待评测的 PPTX")
+    check.add_argument("--out", required=True, type=Path)
+    _image_options(check)
+    projects_cli.evaluation_options(check, standalone=True)
     trace = modes.add_parser("trace-directory", help="只读核对作业目录中的 PPT、判断与原表")
     trace.add_argument("--dir", required=True, type=Path, help="作业根目录")
     trace.add_argument("--pptx", required=True, help="相对作业目录的 PPTX 路径")
@@ -80,6 +93,7 @@ def arguments():
                              help="授权本机 dsh Flash 分别提取原件基准和回放历史输入")
             continue
         if action != "exercise":
+            projects_cli.evaluation_options(sub)
             sub.add_argument("--dir", type=Path, required=True)
             sub.add_argument("--gold", type=Path)
             sub.add_argument("--rubric", type=Path)
@@ -93,10 +107,9 @@ def arguments():
             sub.add_argument("--submission", type=Path)
             sub.set_defaults(studio="evaluate")
         elif action == "run":
-            sub.add_argument("--multimodal", action="store_true", help="使用已配置的视觉模型逐页核查实际画面")
-            sub.add_argument("--allow-dsh", action="store_true", help="允许将评测页图交给 dsh Flash 判读")
+            sub.add_argument("--multimodal", action="store_true", help="双图核对参考稿与成品，单稿质量请用 --visual-quality")
+            _image_options(sub)
             sub.add_argument("--gold-images", type=Path, help="参考稿逐页 PNG 或 JPEG")
-            sub.add_argument("--actual-images", type=Path, help="成品逐页 PNG 或 JPEG")
         else:
             sub.add_argument("--cases", type=Path, required=True)
             sub.add_argument(
@@ -113,13 +126,22 @@ def read_file(path):
     return path.read_bytes()
 
 
+def _prepare_images(store, pid, raw, args):
+    if args.visual_quality or getattr(args, "multimodal", False):
+        vision_model.authorize(vision_model.status(True), args.allow_dsh)
+    if args.actual_images:
+        visual.attach(store, pid, raw, args.actual_images)
+    elif args.trusted_local:
+        visual.render_trusted(store, pid, raw)
+
+
 def compare(bundle, args, store):
-    require(args.gold or args.rubric, "请提供独立参考稿或要素表")
-    require(
-        bool(args.actual_images) == bool(args.gold_images)
-        and (not args.actual_images or args.gold),
-        "请一起提供两组逐页图片及参考稿",
-    )
+    actual = args.actual_images or args.trusted_local
+    require(args.gold or args.rubric or actual or args.visual_quality or args.delivery_mode == "autonomous",
+            "请提供独立参考稿、要素表或成品页图。仅检查自主出稿可用 --delivery-mode autonomous")
+    require(not args.gold_images or (args.gold and actual), "双图对照请提供两组逐页图片及参考稿")
+    require(not args.multimodal or (args.gold and args.gold_images and actual),
+            "双图判读需要参考稿和两侧页图。单稿请用 --visual-quality")
     state, run, saved, native, reread, changed = cli.read_result(args.dir, bundle)
     require(not changed, "成品与冻结评测记录不符，请核对版本")
     require("pptx" in native, "本轮未交付 PPT")
@@ -146,21 +168,24 @@ def compare(bundle, args, store):
             assessment.install(
                 store, s, files.register(store, s, path.name, content, name)
             )
+    # Keep the sealed rubric and PPTX bytes in the temporary store, even with a persistent image cache.
+    cache = Store(args.cache_dir) if args.cache_dir else store
+    _prepare_images(cache, "visual", raw, args)
     if args.gold_images:
         visual.attach(
-            store,
-            s["id"],
+            cache,
+            "visual",
             store.blob(s["id"], s["checks"]["gold"]["sha"]),
             args.gold_images,
         )
-        visual.attach(store, s["id"], raw, args.actual_images)
-    if getattr(args, "multimodal", False):
-        vision_model.authorize(vision_model.status(True), getattr(args, "allow_dsh", False))
     delivery, _, _ = assessment.delivery_score(
         store, s, data, raw, trusted=True, alignment=args.alignment,
-        multimodal=getattr(args, "multimodal", False)
+        multimodal=args.multimodal, delivery_mode=args.delivery_mode, run_visual=args.visual_quality,
+        visual_profile=args.visual_profile, visual_goal=args.visual_goal, image_store=cache, visual_pid="visual",
     )
     sources = {k: v["sha"] for k, v in s["checks"].items()}
+    execution = element_review.report(bundle["graph"], data, run=run["id"], scope=run["scope"])
+    delivery["dimensions"] = assessment.dimensions(delivery, execution=execution)
     return {
         "engine": assessment.VERSION,
         "agent": bundle["digest"],
@@ -169,11 +194,11 @@ def compare(bundle, args, store):
         "inputDigest": run["inputDigest"],
         "fileDigest": digest(raw),
         "sources": sources,
-        "policy": policy.describe(),
+        "policy": policy.describe(mode=delivery["deliveryMode"]),
         "recordedStatus": saved["status"],
         "technical": review.summary(reread),
         "incomplete": run["incomplete"],
-        "execution": element_review.report(bundle["graph"], data, run=run["id"], scope=run["scope"]),
+        "execution": execution,
         "delivery": delivery,
         "businessAccepted": False,
         "ontology": {"state": "unmeasured"},
@@ -226,6 +251,21 @@ def execute(args):
         saved = visual.attach(store, args.id, store.blob(args.id, sha), args.images)
         return {"document": sha, "pages": len(saved["pages"]), "engine": saved["engine"]}
     require(not args.out.exists() and not args.out.is_symlink(), "报告路径已存在")
+    if args.action == "visual":
+        with TemporaryDirectory() as tmp:
+            store, pid = Store(args.cache_dir or tmp), "visual"
+            raw = read_file(args.pptx)
+            from ..sources import inspect_package
+
+            inspect_package(raw, ".pptx")
+            _prepare_images(store, pid, raw, args)
+            quality = visual_quality.inspect(store, pid, raw, run=args.visual_quality,
+                                             profile=args.visual_profile, goal=args.visual_goal)
+            report = {"engine": assessment.VERSION, "visualQuality": quality, "businessAccepted": False}
+            write_once(args.out, json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
+            return {"written": True, "report": str(args.out), "businessAccepted": False,
+                    "pages": quality["total"], "nativeFindings": quality["native"]["total"],
+                    "modelPages": quality["modelReview"]["read"], "state": quality["state"]}
     if args.action == "project":
         require((args.dir / "studio.sqlite").is_file(), "未找到本地工作区")
         return projects_cli.command(Store(args.dir), args)

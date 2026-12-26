@@ -57,6 +57,21 @@ def _color(shape):
     return ""
 
 
+def _typography(shape):
+    """Keep explicit typesetting separate from the features used for page matching."""
+    xml = shape._element
+    sizes = [int(v) / 100 for v in xml.xpath(".//a:rPr/@sz")
+             if re.fullmatch(r"[0-9]{1,6}", v) and int(v)]
+    # Theme, gradient, inherited and translucent colours need the rendered image.
+    bg = xml.xpath("./p:spPr/a:solidFill/a:srgbClr[not(*)]/@val")
+    inks = xml.xpath(".//a:rPr/a:solidFill/a:srgbClr[not(*)]/@val") if bg else []
+    result = {"minFontPt": min(sizes)} if sizes else {}
+    if inks and re.fullmatch(r"[0-9a-fA-F]{6}", bg[0]):
+        result["backgroundRGB"] = "#" + bg[0]
+        result["textRGB"] = sorted({"#" + c for c in inks if re.fullmatch(r"[0-9a-fA-F]{6}", c)})
+    return result
+
+
 @lru_cache(maxsize=4)
 def extract(data):
     from pptx import Presentation
@@ -197,6 +212,7 @@ def extract(data):
                         ),
                         "graphic": graphic,
                         "cells": cells,
+                        **(_typography(shape) if title else {}),
                         **grid,
                     }
                 )

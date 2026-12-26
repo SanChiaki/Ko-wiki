@@ -7,7 +7,7 @@ from copy import deepcopy
 from ..agent.artifacts import fidelity
 from ..agent.reading import action_text, field_labels, prose
 from ..ontology import require
-from ..quality import capability, policy, reports, rubric
+from ..quality import capability, policy, reports, rubric, vision_model, visual
 from ..quality import validation as evidence_review
 from ..tasks import catalog as capabilities
 from ..workspace import providers as assistant
@@ -191,13 +191,17 @@ def detail(db, s, actor, *, validation=False):
         }
         for key, group in docs.groups(s).items()
     ]
-    if s.get("validation"):
+    if validation or s.get("validation"):
         public["scoringPolicy"] = policy.describe()
+    if s.get("validation"):
         public["validation"] = {
             k: v
             for k, v in s["validation"].items()
             if k not in ("scope", "deck", "report", "exports") or validation
         }
+        if not validation and public["validation"].get("policy"):
+            public["validation"]["policy"] = {k: v for k, v in public["validation"]["policy"].items()
+                                              if k != "visualTask"}
     progress = gates.statuses(s)
     # Only expose counts, never the held-out cases, on the authoring dashboard.
     card = s["validation"]["ontology"].get("capability") if progress["validation"] else None
@@ -297,6 +301,9 @@ def get(store, b, actor, lab, *, render_local=False):
                 return live_study.current(db, s, actor)
             result = detail(db, s, actor, validation=b.get("section") == "validation")
             if result["validationView"]:
+                result["pptEvaluation"] = not any(d["ext"] != ".pptx" for d in docs.pick(s, {"gold"}))
+                result["visualRenderer"] = render_local and visual.available()
+                result["vision"] = vision_model.status(assistant.builder_allowed(s["team"]))
                 _replay_overview(store, s, result)
             if "submit" in result["releaseActions"]:
                 preview = defs.assemble(store, s, s["id"], s["name"])
@@ -484,8 +491,12 @@ def download(store, b, actor, lab):
         return "验收要素表.xlsx", rubric.workbook([], pages)
     if what == "probes":
         return "本体验收用例.xlsx", runs.probe_template(defs.assemble(store, s, s["id"], s["name"]))
-    if what in ("report", "checked"):
+    if what in ("report", "checked", "visualPage"):
         _report_version(s, b.get("reportId"))
+    if what == "visualPage":
+        require(b.get("section") == "validation", "请在独立验收中查看确认的成品页图")
+        report = runs.get_json(store, s, s["validation"]["report"])
+        return "验收成品页.png", visual.image(store, s["id"], report, int(b["index"]), "visual")
     if what == "report":
         return "独立验收报告.html", reports.readable(runs.get_json(store, s, s["validation"]["report"]))
     if what == "checked":
@@ -506,7 +517,7 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         result = live_study.sync(store, b["id"], actor, lab, reauthorize)
         if op == "syncStudy":
             return result
-    if op in ("trialVision", "trialRender"):
+    if op in ("trialVision", "trialRender", "trialQuality"):
         from . import trial_view
 
         actor.check("developer")
@@ -514,7 +525,7 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         with store.connection() as db:
             s = repo.load(db, b["id"], actor, lab)
         require(b.get("rev") == s["rev"] and b.get("key"), "请重新选择试做稿")
-        result = trial_view.pages(store, s, b, actor, lab, run=op == "trialVision",
+        result = trial_view.pages(store, s, b, actor, lab, run=op == "trialVision", quality=op == "trialQuality",
                                   render=op == "trialRender", render_local=render_local)
         if reauthorize() != actor:
             raise Forbidden("身份已改变，请重新打开")
@@ -617,7 +628,8 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
                 None,
             )
         workflow.check_revision(prior, repo.load(db, b["id"], actor, lab), b)
-    prepared = workflow.prepare(store, prior, b, actor, ref)
+    options = {"render_local": render_local} if op == "validate" else {}
+    prepared = workflow.prepare(store, prior, b, actor, ref, **options)
     with store.connection(write=True) as db:
         if reauthorize() != actor:
             raise Forbidden("登录状态或团队授权已变化，请重新登录")
