@@ -90,6 +90,8 @@ python3 -m kowiki studio account --dir "$W" --user editor --role developer --kee
 
 ### 使用既有候选或已发布版本
 
+从 Harness 继续构建 Agent 时，可在登记后用 [`studio link-study`](full-study.md#在-studio-接着构建-agent) 关联工作区，或在启动时用 `studio serve --from-study` 打开原学习批次。以下两条 `studio import` 命令都会新建交付项目，适用于核查候选或使用指定版本。
+
 ```sh
 python3 -m kowiki studio import --dir "$W" --id study --name '候选核查' \
   --from-project "$PROJECT" --candidate "$CANDIDATE" --case "$CASE"

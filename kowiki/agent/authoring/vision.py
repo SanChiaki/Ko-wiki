@@ -265,24 +265,28 @@ def public(data):
     }
 
 
-def prepare(session, *, authorized):
+def reader_for(session, *, authorized, reader_type=Study):
     purpose = "核对图示原意及其限制，材料角色待定" if session.manifest.get("collection") else session.goal
-    reader = Study(session.path / "vision", purpose, authorized=authorized, invoke=session.invoke)
+    return reader_type(session.path / "vision", purpose, authorized=authorized, invoke=session.invoke)
+
+
+def jobs_for(session, reader, info):
+    ref = info["ref"]
+    parsed = session.source.get(ref)[1]
+    ext = parsed.get("readAs", info["format"])
+    if ext not in figures.SUPPORTED or "unreadable" in parsed:
+        return
+    held = [key.split("/", 1)[1] for key in session.manifest.get("hold", []) if key.startswith(ref + "/")]
+    _, raw = session.source.blob(ref)
+    yield from reader.tasks(ref, info["role"], raw, ext, parsed, held=held)
+
+
+def prepare(session, *, authorized):
+    reader = reader_for(session, authorized=authorized)
 
     def jobs():
         for info in session.manifest["files"]:
-            ref = info["ref"]
-            parsed = session.source.get(ref)[1]
-            ext = parsed.get("readAs", info["format"])
-            if ext not in figures.SUPPORTED or "unreadable" in parsed:
-                continue
-            held = [
-                key.split("/", 1)[1] for key in session.manifest.get("hold", []) if key.startswith(ref + "/")
-            ]
-            _, raw = session.source.blob(ref)
-            yield from reader.tasks(
-                ref, info["role"], raw, ext, parsed, held=held
-            )
+            yield from jobs_for(session, reader, info)
 
     session.progress("images")
     rows = parallel.ordered(reader.read, jobs(), progress=lambda n: session.progress("images", n))
@@ -294,6 +298,20 @@ def persist(root, rows):
     data = report(rows)
     save(_file(root, data["digest"], ".report.json"), data)
     return data
+
+
+def copy_evidence(root, dest, rows):
+    """A provisional project must never copy a concurrently growing vision directory."""
+    import shutil
+
+    dest.mkdir(parents=True, exist_ok=True, mode=0o700)
+    names = set()
+    for row in rows:
+        names.update(_file(root, key, ".json") for key in row.get("calls", ()))
+        names.update(_file(root, row[k], ".png") for k in ("image", "crop") if k in row)
+    for path in names:
+        shutil.copyfile(path, dest / path.name)
+    persist(dest, rows)
 
 
 def restore(path, pin):
@@ -354,6 +372,14 @@ def verify(sources, item, data):
         prior = restore(root.parent, intake["originalVision"])
         require({**row, "role": "reference"} in prior["rows"], "分流前后的图像观察不符")
         original_role = "reference"
+    verify_calls(root, row, original_role, held)
+    return {**meta, **item, "kind": "visual", "original": row["where"], "image": row["image"]}
+
+
+def verify_calls(root, row, original_role, held):
+    """Validate a pinned observation without rendering the original a second time."""
+    ref = row["ref"]
+    require(len(row["calls"]) == 1 + int("crop" in row), "视觉证据记录不完整")
     for i, key in enumerate(row["calls"]):
         event = load(_file(root, key, ".json"))
         pages = [image(root, row["image"])]
@@ -376,4 +402,3 @@ def verify(sources, item, data):
         checked["observation"] == row["observation"] and checked["uncertain"] == row["uncertain"],
         "视觉观察与记录不符",
     )
-    return {**meta, **item, "kind": "visual", "original": row["where"], "image": row["image"]}

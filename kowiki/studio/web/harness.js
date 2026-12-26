@@ -1,4 +1,5 @@
 // One conversation surface for a draft or a published edition. All decisions belong to the host.
+import { trialHistory } from './live-study.js';
 import {
   B,
   $,
@@ -182,10 +183,10 @@ function historyPanel() {
         .map(
           (s) =>
             `<button type="button" data-act="hHistoryGo" data-arg="${e(s.id)}">${ic('chat')}<span>${e(s.name)}</span>
-      <small>${data.previewRev ? '受邀试用 r' + data.previewRev : data.version ? 'v' + e(data.version) : '草稿 r' + e(s.base)} · ${date(s.updated)}</small></button>`
+      <small>${data.checkpoint ? e(data.checkpoint) + ' · 阶段试用' : data.previewRev ? '受邀试用 r' + data.previewRev : data.version ? 'v' + e(data.version) : '草稿 r' + e(s.base)} · ${date(s.updated)}</small></button>`
         )
         .join('') || '还没有对话。'
-    }</div>`,
+    }</div>${trialHistory(data.id,data.previousTrials)}`,
     'small-dialog'
   );
 }
@@ -224,7 +225,7 @@ function compose(d, t) {
     ${first ? `<div class="h-selected" id="h-selected">${selections()}</div>` : ''}
     <div class="h-textbox">
       <textarea aria-label="与 Agent 对话" name="text" rows="3" maxlength="${first ? 1600 : 2400}" required
-        placeholder="${first ? '直接提问，或添加资料并说明交付要求…' : '指出哪里需要改，告诉我以后应该怎样处理…'}">${e(state().input)}</textarea>
+        placeholder="${first ? d.checkpoint ? '添加新输入并说明交付要求…' : '直接提问，或添加资料并说明交付要求…' : d.checkpoint ? '说明本次工作稿需要调整的地方…' : '指出哪里需要改，告诉我以后应该怎样处理…'}">${e(state().input)}</textarea>
       <div class="h-tools">${
         first
           ? `<button type="button" class="h-plus" data-act="hPick" aria-label="添加输入资料">${ic('add', 16)}添加资料</button>
@@ -238,7 +239,7 @@ function compose(d, t) {
       </div>
     </div>
     <div class="h-image-option">${check('allowImages', '允许本次按需识别图片和扫描页', false)}</div>
-    <small>发送即允许 dsh Flash 读取所选资料与对话、整理建议。输入保留在本次作业，建议需确认才会合入草稿。</small>
+    <small>发送即允许 dsh Flash 读取所选资料与对话，输入保留在本次作业。${d.checkpoint ? '本次仅供试用。' : '自动整理的建议需确认才会合入草稿。'}</small>
   </form>`;
 }
 function selections() {
@@ -260,8 +261,8 @@ function welcome(d) {
   if (state().desk && !trial) return deskStart(d);
   return `<div class="h-welcome">
     <div class="h-sample">${ic('chat', 28)}<span>${ic('spark', 16)}</span></div>
-    <h2>${trial ? '用草稿 r' + d.rev + ' 验证修改' : '从一句话或一份输入开始'}</h2>
-    <p>${trial ? '选择输入并说明交付要求。只使用当前草稿，不把访谈原话或旧稿带入本次生成。'
+    <h2>${d.checkpoint ? '用新输入试做' : trial ? '用草稿 r' + d.rev + ' 验证修改' : '从一句话或一份输入开始'}</h2>
+    <p>${d.checkpoint ? '本次试做使用 ' + e(d.checkpoint) + '。学习会继续，当前工作稿保留原版本。' : trial ? '选择输入并说明交付要求。只使用当前草稿，不把访谈原话或旧稿带入本次生成。'
       : '可以先讨论 Agent 该怎么做，也可以提供项目资料，让它交一份工作稿。'}</p>
     <div class="h-quick">
       ${trial && d.threads.some(row => row.hasOutput) ? `<button type="button" data-act="hPrior">${ic('refresh', 21)}
@@ -274,7 +275,7 @@ function welcome(d) {
         <span><b>沿用历史输入</b><small>只使用原输入，不读取历史交付件</small></span>${ic('right')}</button>`
           : ''
       }
-      ${trial ? '' : `<button type="button" data-act="hFocus">${ic('edit', 21)}
+      ${trial || d.checkpoint ? '' : `<button type="button" data-act="hFocus">${ic('edit', 21)}
         <span><b>讨论 Agent 的做法</b><small>说清适用条件和例外，查看可复用的修改建议</small></span>${ic('right')}</button>`}
       ${!trial && d.topics?.length ? `<button type="button" data-act="hDoraStart">${ic('interview', 21)}
         <span><b>发起 DORA 访谈</b><small>选中一个决策或动作，让 Agent 根据回答追问</small></span>${ic('right')}</button>` : ''}
@@ -358,7 +359,7 @@ function tabs() {
     t = thread();
   const names = [
     ['work', h.desk ? '预览' : '工作稿', 'ppt'],
-    ['review', 'Agent 修改建议', 'edit'],
+    ...(h.data.checkpoint ? [] : [['review', 'Agent 修改建议', 'edit']]),
     ...(t?.project ? [['evidence', '检查与依据', 'flow']] : []),
   ];
   return `<div class="h-tabs">${names
@@ -410,7 +411,7 @@ function render() {
   const h = state(),
     d = h.data,
     t = thread();
-  const label = d.previewRev
+  const label = d.checkpoint ? d.checkpoint + ' · 阶段试用 · 未发布' : d.previewRev
     ? '受邀试用 r' + d.previewRev + ' · 未发布'
     : d.version
       ? '已发布 v' + d.version
@@ -422,9 +423,9 @@ function render() {
   const path = route(d.id, d.version, t?.id || (d.trialOf ? 'try/' + d.trialOf.id : ''));
   const selected = B.exploration ? '/' + encodeURIComponent(B.exploration) : '';
   history.replaceState(null, '', h.desk?.pane==='discoveries' ? '/?agent='+encodeURIComponent(d.id)+'#work/discoveries'+selected : path);
-  const released = !h.desk && d.version && !d.previewRev && d.canStart;
-  const top = h.desk || released ? '' : `<div class="h-title"><div><h1>${interview ? 'DORA 访谈 · ' + e(interview.title) : e(d.name)}</h1>${pill(label, d.version && !d.previewRev ? 'green' : 'amber')}${badge}</div>
-    <div class="actions">${btn('home', 'Agent 中心', 'cube', 'slim')}</div></div>`;
+  const released = !h.desk && d.version && !d.previewRev && !d.checkpoint && d.canStart;
+  const top = h.desk || released ? '' : `<div class="h-title"><div><h1>${interview ? 'DORA 访谈 · ' + e(interview.title) : e(d.name)}</h1>${pill(label, d.version && !d.previewRev && !d.checkpoint ? 'green' : 'amber')}${badge}</div>
+    <div class="actions">${d.checkpoint ? `<a class="btn slim" href="/?agent=${e(d.id)}#work">查看 Agent</a>` : ''}${btn('home', 'Agent 中心', 'cube', 'slim')}</div></div>`;
   const context = released && interview ? `<div class="desk-context"><b>${e(interview.title)}</b>${btn('releaseView','查看本体','graph','slim','graph')}</div>`
     : h.desk && from ? `<div class="desk-context"><b>${e(from.title)}</b>
       ${interview && !interview.confirmed ? btn('hPauseDora', h.lastWork?.id ? '返回工作稿' : '先试做', 'ppt', 'slim') : ''}
@@ -447,7 +448,7 @@ function render() {
         ${
           t
             ? t.messages.map(turn).join('')
-            : `<p class="h-info">改稿只影响本次结果。${d.canShare ? '你可以选择将可复用的做法提交给专家。' : '你可以核对并合入可复用的做法。'}</p>`
+            : `<p class="h-info">改稿只影响本次结果。${d.checkpoint ? '阶段试用不会修改学习资料或发布 Agent。' : d.canShare ? '你可以选择将可复用的做法提交给专家。' : '你可以核对并合入可复用的做法。'}</p>`
         }
         ${
           review
@@ -723,6 +724,8 @@ forms({
     const h = state();
     h.input = data.text;
     if (thread()?.dora) return submit('send', { text: data.text, authorized: true });
+    if (!thread() && h.data.checkpoint && !h.files.length)
+      return toast('请先添加本次试做的新输入。', true);
     if (!thread() && h.data.trialOf && !h.files.length && !h.selection)
       return toast('请先添加试做资料，或选用原输入。', true);
     if (h.files.length) progress(`正在登记 ${h.files.length} 份输入…`);

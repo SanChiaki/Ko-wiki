@@ -201,27 +201,26 @@ def _pairing(s, candidates):
     return details
 
 
+def file_role(meta, parts):
+    signals = {p["role"] for p in parts}
+    require("holdout" not in signals, f"{meta['ref']} 疑似含独立验收答案，请隔离后重新登记")
+    if meta.get("wikiPage"):
+        return "reference"
+    concrete = signals & {"input", "history"}
+    if len(concrete) == 1 and "unclear" not in signals and not ("input" in signals and "reference" in signals):
+        return next(iter(concrete))
+    return "reference" if signals == {"reference"} else "unclear"
+
+
 def classify(s):
     by_file = defaultdict(list)
     for block in s.reading["notes"]:
         by_file[block["ref"]].append(block)
     roles, candidates, reasons = {}, {}, {}
-    blocked = []
     for meta in s.manifest["files"]:
         key = meta["ref"]
         parts = by_file[key]
-        signals = {p["role"] for p in parts}
-        if "holdout" in signals:
-            blocked.append(key)
-        concrete = signals & {"input", "history"}
-        # A partial role never exposes an unidentified section to a blind attempt.
-        if len(concrete) == 1 and "unclear" not in signals and not ("input" in signals and "reference" in signals):
-            role = next(iter(concrete))
-        else:
-            role = "reference" if signals == {"reference"} else "unclear"
-        # A selected or copied Wiki note is secondary evidence, even if it quotes a completed report.
-        if meta.get("wikiPage"):
-            role = "reference"
+        role = file_role(meta, parts)
         roles[key] = role
         reasons[key] = []
         for p in parts:
@@ -234,7 +233,6 @@ def classify(s):
                 candidates[p["part"]] = {"ref": key, "role": role, "summary": p["summary"],
                                           "basis": point, "reason": p["reason"],
                                           **({"project": p["project"]} if p.get("project") else {})}
-    require(not blocked, "资料中疑似含独立验收答案，请隔离后重新登记。已停止写入 Wiki 与能力学习 " + "、".join(blocked))
     mode = s.manifest["collection"]["mode"]
     plan = {"mode": "knowledge", "roles": roles, "evidence": reasons, "goal": "", "support": []}
     if refs := {m["ref"]: m["wikiPage"] for m in s.manifest["files"] if "wikiPage" in m}:

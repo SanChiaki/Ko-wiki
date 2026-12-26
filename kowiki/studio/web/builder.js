@@ -1,3 +1,4 @@
+import { followStudy, stopStudy } from './live-study.js';
 import { projectChoices, scopeButton, switchContext } from './workspace-shell.js';
 import { openDirectoryTrace } from './directory-trace.js';
 import { knowledgeLibrary, mountInventory } from './discoveries.js';
@@ -93,7 +94,7 @@ async function loadIndex() {
   B.index = await fetchData('list');
 }
 const caption = (s) =>
-  ({ review: '审核中', draft: '构建中', published: '已发布', approved: '待发布' })[s.status];
+  s.learning ? '学习中' : ({ review: '审核中', draft: '构建中', published: '已发布', approved: '待发布' })[s.status];
 function creationTeams() {
   const s = B.index;
   if (s.role !== 'developer') return [];
@@ -123,7 +124,7 @@ function showHome() {
   const card = (
     a
   ) => `<article class="card agent-card"><div class="headrow">${iconTile('cube')}${pill(caption(a), a.status === 'published' ? 'green' : 'blue')}</div><h2>${e(a.name)}</h2>
- ${agentLabel(a)}<small>${e(a.team)}　·　v${e(a.version)}　·　r${a.rev}</small><div class="actions between"><small>${e(a.actor)} 更新于 ${date(a.time)}</small><div class="actions">${link('open', a.status === 'published' ? '查看发布' : '打开工作台', a.id, 'arrow')}</div></div></article>`;
+ ${agentLabel(a)}<small>${e(a.team)}　·　${a.learning ? 'Harness 学习' : 'v' + e(a.version)}${a.rev ? '　·　r' + a.rev : ''}</small><div class="actions between"><small>${e(a.actor)} 更新于 ${date(a.time)}</small><div class="actions">${link('open', a.status === 'published' ? '查看发布' : '打开工作台', a.id, 'arrow')}</div></div></article>`;
   const releaseCard = (
     a
   ) => `<article class="card agent-card"><div class="headrow">${iconTile('play', 'green')}${pill('v' + a.version, 'green')}</div><h2>${e(a.name)}</h2><p>${e(a.contract.deliver)}</p>
@@ -133,7 +134,7 @@ function showHome() {
     `<main class="center">
  <div class="welcome"><div><div class="eyebrow">KO-WIKI STUDIO</div><h1>${use && !previews.length ? '选择已发布的版本' : 'Agent 中心'}</h1>
  <p>${use ? '可以直接对话、提供新输入、生成工作稿，再把可复用的修改建议提交给专家。' : '从交付目标出发，整理知识、验证结果、发布版本。你也可以和其他开发者协作。'}</p></div>
- <div class="actions">${B.hasProjects ? '<a class="btn" href="/">已有项目</a>' : ''}${btn('directoryTrace', '打开作业目录', 'ppt')}${create}${ico('home', 'refresh', '刷新')}</div></div>
+ <div class="actions">${B.hasProjects ? '<a class="btn" href="/#work">已有项目</a>' : ''}${btn('directoryTrace', '打开作业目录', 'ppt')}${create}${ico('home', 'refresh', '刷新')}</div></div>
  ${B.projects?.length ? '<div class="section-title"><h2>我的项目</h2></div><div class="ws-projects">'+projectChoices(B.projects)+'</div>' : ''}
  ${unavailable ? notice(unavailable, 'amber') : ''}
  ${s.lab ? notice('本机演练与正式版本分开保存。要体验多人协作，请分别在不同浏览器或浏览器个人资料中选择身份。', 'blue', 'info') : ''}
@@ -147,6 +148,7 @@ function showHome() {
  </main>`;
 }
 function resetDesk() {
+  stopStudy();
   B.harness = B.parked = B.nextConversation = null;
   B.workPane = 'draft';
   B.exploration = '';
@@ -174,6 +176,11 @@ async function open(id, n) {
   resetDesk();
   B.brief = null;
   resetGraph();
+  const row = B.index.agents.find(a => a.id === id);
+  if (row?.tracking || row?.learning) {
+    B.s = null;
+    if (await followStudy(row, logoHead('Agent 学习'), () => run(() => open(id, n)))) return;
+  }
   B.s = await fetchData('detail', { id });
   const route = location.hash.match(/^#(?:chat\/draft|work\/chat)(?:\/(.*))?$/);
   if (route && B.s.canConverse) {
@@ -219,7 +226,7 @@ async function open(id, n) {
 function conversationRoute(target) {
   if (!target || !location.hash.startsWith('#chat/')) return false;
   const version = location.hash.split('/')[1];
-  return version === 'draft' ? B.index.agents.some(a => a.id === target) :
+  return version === 'draft' || version.startsWith('checkpoint-') ? B.index.agents.some(a => a.id === target) :
     [...B.index.releases,...(B.index.previews||[])].some(a => a.id === target && a.version === version);
 }
 function chat(target) {

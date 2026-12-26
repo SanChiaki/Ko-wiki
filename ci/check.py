@@ -75,17 +75,19 @@ elif suite == "archive":
     from kowiki.tests import test_mixed_study
     modules = (test_mixed_study,)
 elif suite == "study":
-    from kowiki.tests import test_complete_study, test_multimodal_study, test_unified_study
-    modules = (test_complete_study, test_multimodal_study, test_unified_study)
+    from kowiki.tests import test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study
+    from kowiki.tests import test_study_checkpoints, test_verify_resume
+    modules = (test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study,
+               test_study_checkpoints, test_verify_resume)
 else:
     assert suite == "contract"
     from kowiki.tests import (
-        test_decision_cases, test_discovery, test_knowledge,
+        test_decision_cases, test_discovery, test_knowledge, test_live_study,
         test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
         test_reading, test_study_references, test_delivery_budget,
     )
     modules = (
-        test_decision_cases, test_discovery, test_knowledge,
+        test_decision_cases, test_discovery, test_knowledge, test_live_study,
         test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
         test_reading, test_study_references, test_delivery_budget,
     )
@@ -225,6 +227,18 @@ def main():
             marker="0 项违规",
         ),
         *isolated(),
+        run(
+            "Harness 一键学习后登录 Studio 接续 Agent 草稿",
+            ["node", "kowiki/tests/study_handoff_browser.cjs"],
+            marker="OK Harness study to one editable Agent",
+            timeout=90,
+        ),
+        run(
+            "Harness 登记 Agent、学习中试用、证据修正与接续访谈",
+            ["node", "kowiki/tests/live_study_browser.cjs"],
+            marker="OK live Harness registration",
+            timeout=100,
+        ),
         run(
             "批量全量学习、图像授权、原图与局部回查",
             ["node", "kowiki/tests/study_browser.cjs"],

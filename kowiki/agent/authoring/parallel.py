@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextvars import copy_context
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from functools import lru_cache
 from threading import BoundedSemaphore, Lock
 
@@ -23,6 +24,17 @@ def _gate(size, pool):
 
 
 _lock = Lock()
+_single = ContextVar("study_single_lane", default=False)
+
+
+@contextmanager
+def single_lane():
+    """Checkpoint work occupies one slot even if a nested step usually fans out."""
+    token = _single.set(True)
+    try:
+        yield
+    finally:
+        _single.reset(token)
 
 
 def slot(pool="model"):
@@ -33,7 +45,7 @@ def slot(pool="model"):
 
 def ordered(fn, tasks, *, progress=None):
     """Keep at most N pending jobs and join started work on error before releasing the build."""
-    it, size = iter(tasks), workers()
+    it, size = iter(tasks), 1 if _single.get() else workers()
     results, queued = [], {}
     completed = 0
     if size == 1:

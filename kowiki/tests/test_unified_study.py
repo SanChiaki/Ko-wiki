@@ -95,8 +95,16 @@ class Transcript(Reader):
             if self.fail_links:
                 raise ValueError("模拟 dsh 不可用")
             self.wikis.append(payload["items"])
-            return answer(prompt, {"summary": "对照各份资料的限制。", "links": [],
-                                   "covered": list(map(int, payload["items"]))})
+            result = {"summary": "对照各份资料的限制。", "links": [], "covered": list(map(int, payload["items"]))}
+            if synthesis.DELTA in head:
+                by_topic = {}
+                for i, item in payload["items"].items():
+                    by_topic.setdefault(item["topic"], []).append(int(i))
+                result["updates"] = [
+                    {"topic": key, "support": ids, "reason": "逐份核对。", "claim": "依据原件逐项复核。",
+                     "change": "confirm" if key in payload["prior"] else "new"} for key, ids in by_topic.items()
+                ]
+            return answer(prompt, result)
         return super().__call__(prompt, **kwargs)
 
     def answer(self, directive):

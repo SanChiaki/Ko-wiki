@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -19,10 +20,18 @@ def _retry(operation, *args, **kwargs):
         try:
             return operation(*args, **kwargs)
         except OSError as exc:
-            if getattr(exc, "winerror", None) not in (5, 32, 33):
+            code = getattr(exc, "winerror", None)
+            # The Windows CRT may report sharing conflicts from open() as
+            # EACCES without a native winerror. Never retry POSIX EACCES.
+            if code not in (5, 32, 33) and not (_WINDOWS and code is None and exc.errno == errno.EACCES):
                 raise
             sleep(delay)
     return operation(*args, **kwargs)
+
+
+def read_bytes(path: Path):
+    """An atomic replacement may briefly deny a Windows reader access to the record."""
+    return _retry(path.read_bytes)
 
 
 @contextmanager

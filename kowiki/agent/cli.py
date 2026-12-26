@@ -212,7 +212,7 @@ def _investigate(args, bundle):
             "findings": len(audit["findings"]), "summary": audit["summary"]}
 
 
-def execute(args):
+def execute(args, *, blocked=()):
     bundle = _json(args.agent, 4_000_000)
     definition.verify(
         bundle, pin=args.pin, allow_trial=args.trial or args.action == "inspect"
@@ -267,6 +267,7 @@ def execute(args):
         max_turns=args.turns,
         render_check=args.render_check,
         allow_images=args.allow_images,
+        extra_guards=blocked,
         image_reader=_host_images if args.stdio and args.allow_images else None,
         **options,
     )

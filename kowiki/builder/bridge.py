@@ -36,8 +36,12 @@ def source_key(s):
 
 
 def validate_sources(s):
-    groups = docs.groups(s)
     require(not study.outstanding(s), "先说明冲突版本的适用范围")
+    return validate_cases(s)
+
+
+def validate_cases(s):
+    groups = docs.groups(s)
     cases = [g for key, g in groups.items() if key.startswith("case-")]
     require(
         cases and all(docs.complete(g) for g in cases),
@@ -196,12 +200,13 @@ def package(s, session, status, actor):
     """Only the projection goes into an edition. Historical examples stay in the build revision."""
     pending = status["next"] is not None
     status["references"] = {}
+    remaining = {doc["id"]: doc for doc in docs.pick(s, docs.TRAIN)}
     for entry in session.manifest["files"]:
         scope = session.manifest.get("groups", {}).get(entry["ref"], {})
         doc = next(
             (
                 v
-                for v in docs.pick(s, docs.TRAIN)
+                for v in remaining.values()
                 if v["sha"] == entry["sha256"]
                 and all(k not in scope or scope[k] == v[k] for k in ("case", "use", "edition", "scope"))
                 and v["name"] == entry["name"]
@@ -210,6 +215,7 @@ def package(s, session, status, actor):
         )
         if doc:
             status["references"][entry["ref"]] = doc["id"]
+            del remaining[doc["id"]]
     result = {"growth": status}
     version = status["version"]
     if not version:
@@ -316,7 +322,7 @@ def build(store, s, actor, *, allow_images=False):
             require(allow_images is True or not any(d.get("visualOnly") for d in docs.pick(s, docs.TRAIN)),
                     "纯图像资料需另行授权 dsh Flash 读图")
             if allow_images is True:
-                vision.prepare(session, authorized=True)
+                pipeline.prepare_images(session)
         if stage == "distill":
             session.put("responses", previous.get("answers", []))
         pipeline.step(session, stage)

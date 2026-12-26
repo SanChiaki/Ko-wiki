@@ -10,6 +10,8 @@
 
 在 DeepSeek Harness 中打开本仓库，输入 `/kowiki-learn 学习「资料」目录`。授权后，dsh Flash 并发通读图文，提炼带出处的 Markdown 知识。找到同一项目的输入和交付件并核实对应关系后，再继续试做与能力学习。只有书籍、手册或规范也可以学。见[自动判断与续学](docs/full-study.md)和[用候选出稿及独立评测](docs/skill-handoff.md)。
 
+在 Harness [一键构建 Agent](docs/full-study.md#在-studio-接着构建-agent) 时即可登记固定 ID。在获准的工作区执行 `studio link-study` 后，启动 Studio 即可查看学习进度、试用首个能力检查点。更新和后续访谈沿用同一个 Agent。`studio import --from-project` 仍用于创建交付项目。
+
 已有 Agent 时，用 `/kowiki-apply 用 ./试做包 和已确认摘要，按 ./本期输入 目录出稿，另存 ./本期结果`。Agent 可以查目录、搜索并按需打开文件。普通运行保留本次作业记录，不增加已学习资料。要测新项目表现，请把参考稿和评分依据单独保管，冻结结果后再用 `/kowiki-evaluate` 对照。见[三个入口的资料范围](docs/skill-handoff.md)。
 
 [在统一工作台核对 Agent 的调查与修改建议](docs/discovery.md)。从 Agent 中心进入草稿、已发布版本或项目。打开「调查发现」可查看模型自己选取的证据，补充复核意见或进入 DORA 访谈。确认修改后，可沿用原输入和原要求复验。

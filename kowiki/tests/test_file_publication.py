@@ -1,10 +1,12 @@
 """Exercise real filesystem semantics on each runner using synthetic data only."""
 
+import errno
+import io
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
 
@@ -100,6 +102,53 @@ class Publication(unittest.TestCase):
         self.assertLess(sum(call.args[0] for call in pause.call_args_list), 2)
         self.assertEqual(load(path), {"original": 1})
         self.assertEqual(list(self.root.iterdir()), [path])
+
+    def test_read_progress_during_replace_retries_only_the_read(self):
+        path = self.root / "reading-progress.json"
+        # Windows open() may surface only errno 13, with no native winerror.
+        for error in (PermissionError(errno.EACCES, "busy"), denial(5), denial(32), denial(33)):
+            with (
+                self.subTest(error=error),
+                patch.object(_files, "_WINDOWS", True),
+                patch.object(Path, "open", side_effect=[error, io.BytesIO(b'{"completed": 1}')]) as opened,
+                patch.object(_files, "sleep") as pause,
+            ):
+                self.assertEqual(load(path), {"completed": 1})
+                pause.assert_called_once()
+                self.assertEqual(opened.call_count, 2)
+
+    def test_read_failure_is_bounded_and_unrelated_errors_are_not_retried(self):
+        path = self.root / "reading-progress.json"
+        error = PermissionError(errno.EACCES, "denied")
+        for windows, exc, transient in (
+            (True, error, True), (False, error, False),
+            (True, FileNotFoundError(), False), (True, denial(17), False),
+        ):
+            with (
+                self.subTest(windows=windows, exc=exc),
+                patch.object(_files, "_WINDOWS", windows),
+                patch.object(Path, "open", side_effect=exc),
+                patch.object(_files, "sleep") as pause,
+            ):
+                with self.assertRaises(type(exc)) as raised:
+                    load(path)
+                self.assertIs(raised.exception, exc)
+                self.assertEqual(pause.called, transient)
+                self.assertLess(sum(call.args[0] for call in pause.call_args_list), 2)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows file sharing")
+    def test_windows_read_waits_for_release_then_reads_the_new_record(self):
+        # The default delete-on-close Windows handle prevents an ordinary open.
+        with NamedTemporaryFile(dir=self.root) as held:
+            path = Path(held.name)
+
+            def release(_):
+                held.close()
+                save(path, {"completed": 2})
+
+            with patch.object(_files, "sleep", side_effect=release) as pause:
+                self.assertEqual(load(path), {"completed": 2})
+                pause.assert_called_once()
 
     def test_retry_only_the_final_rename_on_windows_sharing_errors(self):
         rename = Path.rename

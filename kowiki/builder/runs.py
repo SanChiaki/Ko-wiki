@@ -142,6 +142,8 @@ def snapshot(s):
                 }
                 for d in list(s["docs"].values()) + s.get("retired", [])
                 if d["use"] in ("pastOut", "template", "gold", "rubric", "probes")
+                # Harness excludes all registered references from new project inputs.
+                or (d.get("studyRef") and d["use"] in docs.GENERAL)
                 or d["id"] in accepted
             ],
             mode="grow",

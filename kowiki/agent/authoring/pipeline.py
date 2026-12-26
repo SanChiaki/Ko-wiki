@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+from ... import sources
 from ...ontology import require
 from . import decisions, families, induction, interview, reading, trial, vision
 from .session import discover
@@ -53,13 +54,23 @@ def step(s, stage):
     return stage
 
 
+def prepare_images(s, *, incremental=True):
+    """A small paired project can still use its original, single discovery prompt."""
+    if len(s.manifest["files"]) <= reading.INLINE_FILES or s.reading:
+        vision.prepare(s, authorized=True)
+    else:
+        from . import streaming
+
+        streaming.prepare(s, {"scope": sources.fingerprint(s.manifest), "images": True}, incremental=incremental)
+
+
 def advance(s, *, once=False, allow_images=False):
     progress = s.get("progress") if (s.path / "progress.json").is_file() else {"done": []}
     require(progress["done"] == list(STAGES)[: len(progress["done"])], "学习进度异常")
     if progress.get("visualDigest"):
         s.visual = vision.restore(s.path, progress["visualDigest"])
     elif not progress["done"] and allow_images is True:
-        vision.prepare(s, authorized=True)
+        prepare_images(s, incremental=not once)
         progress["visualDigest"] = s.visual["digest"]
     else:
         require(not allow_images, "已按纯文本开始学习。请在新的学习目录中授权读图。")

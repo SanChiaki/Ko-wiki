@@ -21,8 +21,11 @@ from kowiki.builder import service
 from unittest.mock import patch
 
 os.environ.update(KOWIKI_MODEL_PROVIDER="dsh",KOWIKI_BUILDER_MODEL_TEAMS=TEAM,KOWIKI_STUDY_WORKERS="3")
+allow_zoom = threading.Event()
 class StudyReader(Reader):
     def __call__(self,prompt,**kw):
+        if len(kw.get("images", ())) == 2:
+            assert allow_zoom.wait(25), "expected in-progress reading coverage"
         if reading.READ in prompt:
             entries=json.loads(prompt.split("\\n材料\\n")[1])["passages"]
             last=next(reversed(entries))
@@ -41,12 +44,15 @@ with tempfile.TemporaryDirectory() as td, applications.Registry(examples=False).
     meta=post('create',mode='grow',name='凭证核对',team=TEAM)
     meta=post('contract',**meta,deliver='逐笔核对凭证')
     text="签收后归还。"*9000+"遇到冻结时暂停登记。"
-    post('upload',**meta,use='guide',name='核对手册.txt',scope='借还',edition='1',authorized=True,
-         data=base64.b64encode(text.encode()).decode())
+    for name, body in [('核对手册',text),('分支规则','分批借出需按批次核实'),('通用规则','缺失签收记录需补核')]:
+        meta=post('upload',**meta,use='guide',name=name+'.txt',scope='借还',edition='1',authorized=True,
+                  data=base64.b64encode(body.encode()).decode())
     with Server(store) as http:
         payload=[base64.b64encode(bitmap(color=c)).decode() for c in ('blue','green')]
         print(json.dumps([http.server_port,user,meta["id"],TABLE,*payload]))
         threading.Thread(target=http.serve_forever,daemon=True).start()
+        sys.stdin.readline()
+        allow_zoom.set()
         sys.stdin.readline()
         http.shutdown()
 `], {stdio:['pipe','pipe','inherit']});
@@ -82,10 +88,16 @@ async function main() {
   assert.equal(await field('allowImages').isChecked(),false);
   assert.notEqual(await field('allowImages').getAttribute('required'),null);
   await field('allowImages').check();
-  await submit('continueGrowth');
+  const learning = submit('continueGrowth');
+  try {
+    await page.locator('#progress span').filter({hasText:'已通读 4 / 5 份 · 已检查 0 / 1 图 · 当前并发 1 / 3'}).waitFor();
+  } finally {
+    server.stdin.write('continue\n');
+  }
+  await learning;
   const coverage = page.locator('.study-coverage');
   await coverage.locator(':scope > summary').click();
-  assert.match(await coverage.innerText(),/3 \/ 3 份/);
+  assert.match(await coverage.innerText(),/5 \/ 5 份/);
   await coverage.locator('.study-file').filter({hasText:'核对手册.txt'}).locator('[data-act=studyFindings]').click();
   const note = page.locator('dialog[open] .study-figure').first();
   assert.match(await note.innerText(),/遇到冻结时暂停登记/);
