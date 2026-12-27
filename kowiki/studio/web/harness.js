@@ -209,6 +209,11 @@ function turn(m) {
 }
 function compose(d, t) {
   if (t?.dora) return composeInterview(t, state().input, d);
+  if (t?.rowStudy) return `<div class="h-locked">
+    <p>逐行试算 · ${t.rowStudy.version === 'revised' ? '访谈后' : '原件对照'}快照。工作表已锁定，口径仍需复核。
+       ${t.stale ? '快照或草稿已更新，请新建对话。' : '本次试算不会合入草稿。'}</p>
+    ${t.canRepeat ? primary('hRepeat', '用原输入重跑', '', 'refresh') : ''}
+    ${d.canStart ? btn('hNew', '新对话', 'add', 'slim') : ''}</div>`;
   if (t?.saved) return `<a class="btn primary" href="/?project=${e(t.saved)}#work">进入项目继续对话</a>`;
   if (!d.canStart || (t && !t.canWrite))
     return `<div class="h-locked">
@@ -239,6 +244,12 @@ function compose(d, t) {
       </div>
     </div>
     <div class="h-image-option">${check('allowImages', '允许本次按需识别图片和扫描页', false)}</div>
+    ${first && d.rowStudy ? `<div class="h-image-option h-row-option">
+      ${check('rowStudy', '用' + (d.rowStudy.version === 'revised' ? '访谈后' : '原件对照') +
+          '快照逐行试算 XLSX，仅用新输入，不含后续手工改稿', false)}
+      <input type="text" name="columns" maxlength="900" aria-label="工作表列头"
+             placeholder="可选，按顺序填写表头，用顿号分隔">
+    </div>` : ''}
     <small>发送即允许 dsh Flash 读取所选资料与对话，输入保留在本次作业。${d.checkpoint ? '本次仅供试用。' : '自动整理的建议需确认才会合入草稿。'}</small>
   </form>`;
 }
@@ -724,6 +735,8 @@ forms({
     const h = state();
     h.input = data.text;
     if (thread()?.dora) return submit('send', { text: data.text, authorized: true });
+    if (data.rowStudy && (!h.files.length || h.selection))
+      return toast('逐行试算请添加本次新输入。', true);
     if (!thread() && h.data.checkpoint && !h.files.length)
       return toast('请先添加本次试做的新输入。', true);
     if (!thread() && h.data.trialOf && !h.files.length && !h.selection)
@@ -736,6 +749,10 @@ forms({
         text: data.text,
         inputs,
         allowImages: !!data.allowImages,
+        ...(data.rowStudy ? {
+          rowStudy: h.data.rowStudy.pin, formats: ['xlsx'],
+          columns: data.columns?.trim() ? data.columns.split('、').map(s => s.trim()) : []
+        } : {}),
         case: h.selection,
         name: data.scope?.trim() || (inputs.length || h.selection ? '本次输入的全部范围' : '业务讨论'),
         page: chatPage() + 1,

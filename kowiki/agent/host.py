@@ -53,11 +53,8 @@ def select(args):
     return None if mode == "--allow-dsh" else Host(mode[2:])
 
 
-def _stdio(prompt, images):
-    request = {"done": False, "prompt": prompt}
-    if images:
-        request["images"] = [base64.b64encode(p).decode("ascii") for p in images]
-    emit(request)
+def _stdio(request):
+    emit({"done": False, **request})
     line = getattr(sys.stdin, "buffer", sys.stdin).readline(LIMIT + 2)
     if isinstance(line, str):
         line = line.encode()
@@ -98,19 +95,33 @@ class Host:
         self._lock = Lock()
         self._closed = False
 
-    def __call__(self, prompt, *, images=(), timeout=1200):
+    def _exchange(self, transport, *args):
         # One outstanding turn, even if the caller uses an independent worker pool.
         with self._lock:
             if self._closed:
                 raise ChannelError("宿主连接已关闭")
             try:
-                raw = _stdio(prompt, images) if self.driver == "stdio" else _files(prompt, images, timeout)
+                raw = transport(*args)
                 require(raw.strip() and len(raw) <= LIMIT, "宿主答复为空或过长")
-                answer = raw.decode()
+                return raw.decode()
             except (OSError, ValueError) as exc:
                 self._closed = True
                 raise ChannelError(str(exc)) from exc
-        receipt = {"driver": self.driver, "input_sha256": digest(prompt.encode()), "output_sha256": digest(raw)}
+
+    def operation(self, call, request):
+        """A pinned read-only tool frame is never a model prompt or a file handoff."""
+        require(self.driver == "stdio", "只读业务工具需要已获授权的 JSONL 宿主")
+        return self._exchange(_stdio, {"operation": call, "request": request})
+
+    def __call__(self, prompt, *, images=(), timeout=1200):
+        if self.driver == "stdio":
+            frame = {"prompt": prompt}
+            if images:
+                frame["images"] = [base64.b64encode(p).decode("ascii") for p in images]
+            answer = self._exchange(_stdio, frame)
+        else:
+            answer = self._exchange(_files, prompt, images, timeout)
+        receipt = {"driver": self.driver, "input_sha256": digest(prompt.encode()), "output_sha256": digest(answer.encode())}
         if images:
             receipt["image_sha256"] = [digest(page) for page in images]
         return answer, receipt

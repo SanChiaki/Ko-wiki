@@ -12,7 +12,7 @@ from pathlib import Path
 from .. import source_catalog, sources
 from ..ontology import require
 from ..registry import digest, identifier, version
-from . import briefing
+from . import briefing, row_plan
 from .artifacts import design
 from .artifacts.scene import short
 from .decision_review import verify_review
@@ -29,6 +29,7 @@ _GRAPH = (
     "guidance",
     "requirements",
     "capabilities",
+    "rowPlan",
 )
 _KEYS = {
     "format",
@@ -136,15 +137,24 @@ def verify(bundle, *, pin=None, allow_trial=False):
         and isinstance(graph.get("guidance", []), (list, str)),
         "本体投影无效",
     )
+    if "rowPlan" in graph:
+        require(body["status"] == "trial", "逐行试算仅限候选试做，不能随版本发布")
+        row_plan.check(graph["rowPlan"])
     check_prerequisites(graph["decisions"])
     verify_review(graph)
     settings = body["delivery"]
     require(
         isinstance(settings, dict)
-        and settings.keys() <= {"requirements", "units", "formats", "reference"},
+        and settings.keys() <= {"requirements", "units", "formats", "reference", "binding"},
         "交付定义只接受版本内的要求和样式",
     )
     briefing.formats(settings.get("formats", []))
+    if "binding" in settings:
+        from . import bindings
+
+        require(not ({"units", "reference"} & settings.keys()) and "rowPlan" not in graph,
+                "多件引用不能混用其他版式或逐行规则")
+        bindings.schema(settings["binding"], settings.get("formats", []))
     if "reference" in settings:
         ref = settings["reference"]
         require(
@@ -197,8 +207,9 @@ def preferences(bundle, *, instruction="", formats=(), style=None):
 class Files:
     """An ordered input manifest, independent of the bounded decoded-document cache."""
 
-    def __init__(self, attachments, blocked):
+    def __init__(self, attachments, blocked, *, literal_tables=False):
         self.docs, self.items = {}, {}
+        self.literal_tables = literal_tables
         self._cache = OrderedDict()
         self.checked, self.errors = set(), {}
         self._guards = tuple(blocked)
@@ -237,9 +248,16 @@ class Files:
         meta = self.metadata(ref)
         self.items[ref].verify()
         if ref not in self._cache:
-            data = sources.read_document(self.items[ref], meta["format"])
+            data = sources.read_document(self.items[ref], meta["format"], literal_tables=self.literal_tables)
+            if self.literal_tables and data.get("unreadable"):
+                raise ValueError(data["unreadable"])
             if self._guards and ref not in self.checked:
                 briefing.check_input(meta, data, self._guards)
+                if self.literal_tables and data.get("readAs", meta["format"]) == ".xlsx":
+                    # Existing learning guards include native dates with midnight timestamps
+                    # and may include the workbook's original padding. Check that form too.
+                    original = sources.read_document(self.items[ref], meta["format"])
+                    briefing.check_input(meta, original, self._guards)
             self.checked.add(ref)
             if reason := data.get("unreadable"):
                 self.errors[ref] = reason

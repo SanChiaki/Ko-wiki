@@ -156,6 +156,73 @@ class CurrentHost(unittest.TestCase):
             with self.assertRaisesRegex(host.ChannelError, "断开"):
                 channel("next")
 
+    def test_host_drives_row_calculation_and_bound_outputs(self):
+        from kowiki.agent import cli, definition
+        from kowiki.tests import test_bound_delivery as bound, test_tabular_delivery as rows
+
+        def deliver(bundle, source, scope, replies, options):
+            name, data = source
+            path = self.root / name
+            path.write_bytes(data)
+            folder = self.root / bundle["id"]
+            agent = folder.with_suffix(".json")
+            agent.write_text(definition.encode(bundle), encoding="utf-8")
+            args = cli.parser().parse_args([
+                "run", "--agent", str(agent), "--pin", bundle["digest"], "--input", str(path),
+                "--scope", scope, "--out", str(folder), "--trial", "--host", *options,
+            ])
+            messages = iter(replies)
+
+            def respond(event):
+                self.assertFalse(event["done"])
+                self.assertNotIn("operation", event)
+                self.assertTrue(Path(event["promptFile"]).read_text(encoding="utf-8"))
+                reply = Path(event["replyFile"])
+                tmp = reply.with_suffix(".tmp")
+                tmp.write_text(definition.encode(next(messages)), encoding="utf-8")
+                tmp.rename(reply)
+
+            with patch.object(dsh, "run", side_effect=AssertionError), patch.object(host, "emit", respond):
+                result = cli.execute(args)
+            self.assertTrue(result["done"] and result["ok"])
+            _, run, _, files, checked, changed = cli.read_result(folder, bundle)
+            self.assertFalse(changed or run["incomplete"])
+            self.assertEqual([s["receipt"]["driver"] for s in run["steps"]], ["host"] * len(replies))
+            return set(files), checked
+
+        columns = [x for name in rows.COLUMNS for x in ("--column", name)]
+        files, _ = deliver(rows.bundle(), rows.inputs()[0], "核对范围",
+                           [rows.SOURCE, rows.TRIAL, rows.DRAFT, rows.DONE], ["--tabular", *columns])
+        self.assertEqual(files, {"xlsx"})
+        files, checked = deliver(bound.bundle(), bound.INPUT[0], "试做",
+                                 [bound.RECORD, bound.COMPUTE, bound.draft(bound.runner()), *bound.INSPECT, bound.DONE], [])
+        self.assertEqual(files, {"xlsx", "docx", "pptx"})
+        self.assertTrue(checked["fileCheck"]["alignment"]["matchesResult"])
+
+    def test_pinned_operation_never_becomes_a_model_prompt(self):
+        from kowiki.agent import cli, package
+        from kowiki.tests import test_bound_delivery as bound
+
+        spec = bound.bundle(bound.host_spec())
+        manifest = json.loads(package.entries(spec)["manifest.json"])
+        self.assertNotIn("host", manifest)
+        self.assertNotIn("dsh", manifest)
+        self.assertEqual(manifest["requiredOperation"]["id"], bound.TOOLS[0])
+        pin = "@".join(bound.TOOLS)
+        channel = host.Host("stdio")
+        for invoke, key in ((host.Host("host"), pin), (None, pin), (channel, pin + "0")):
+            with self.assertRaisesRegex(ValueError, "只读工具"):
+                cli._result_tools(spec, key, invoke)
+        operation = cli._result_tools(spec, pin, channel)[bound.TOOLS]
+        with redirect_stdout(io.StringIO()) as output, patch.object(sys, "stdin", io.StringIO("")):
+            with self.assertRaisesRegex(host.ChannelError, "断开"):
+                operation({"inputs": {}, "options": {}})
+            with self.assertRaisesRegex(host.ChannelError, "关闭"):
+                channel("next")
+        frame = json.loads(output.getvalue())
+        self.assertEqual(set(frame), {"done", "operation", "request"})
+        self.assertEqual(frame["operation"]["id"], bound.TOOLS[0])
+
     def test_one_exchange_at_a_time_even_across_worker_pools(self):
         first_sent, second_started, second_sent, release = Event(), Event(), Event(), Event()
         channel = host.Host("host")

@@ -6,7 +6,7 @@ import math
 from collections import defaultdict
 from contextlib import closing
 from io import BytesIO
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
@@ -17,12 +17,12 @@ from pptx.exc import PythonPptxError
 
 from ... import registry, sources
 from ...ontology import require
-from . import companion, fidelity, layout, native
+from . import companion, fidelity, layout, native, worksheet
 from . import formats as briefing
 
 _LIMITS = [
     "核对的是本次可见工作稿、登记记录和导出文件之间的一致性。不能据此判定来源真实、计算口径正确或业务方案可执行。",
-    "版式仅作结构检查，字体替换、图片内容和最终投影效果仍需目视检查。表头措辞变化本身不作为业务错误。",
+    "版式仅作结构检查，字体替换、图片内容和最终投影效果仍需目视检查。逐格导出的表格按列名与顺序核对。",
     "原始位置按登记的文档和地址核对，不代替回到原件重新取数。逐项清单只在已选择 XLSX 时核对全量。",
 ]
 
@@ -33,7 +33,9 @@ def _error(out, problem):
         out["errors"].append(problem)
 
 
-def _equal(actual, expected):
+def _equal(actual, expected, *, exact=False):
+    if exact and expected is None:
+        return actual is None
     if expected in ("", None):
         return actual in ("", None)
     if type(expected) is int and abs(expected) >= 10**15 and isinstance(actual, str):
@@ -42,13 +44,13 @@ def _equal(actual, expected):
         # Excel serializes ordinary numeric cells with finite decimal precision.
         return (
             actual == expected
-            if type(expected) is int
+            if exact or type(expected) is int
             else math.isclose(actual, expected, rel_tol=1e-14)
         )
     return type(actual) is type(expected) and actual == expected
 
 
-def _matrix(out, name, actual, expected):
+def _matrix(out, name, actual, expected, *, exact=False):
     """Compare values and dimensions by stable field order. Ignore localized display headings."""
     count = 0
     for i, (observed, target) in enumerate(zip_longest(actual, expected), 1):
@@ -58,7 +60,7 @@ def _matrix(out, name, actual, expected):
         if len(observed) != len(target):
             _error(out, f"{name} 第 {i} 条列数不一致")
         for j, (value, expected_value) in enumerate(zip(observed, target), 1):
-            if not _equal(value, expected_value):
+            if not _equal(value, expected_value, exact=exact):
                 _error(out, f"{name} 第 {i} 条第 {j} 列与工作稿不一致")
         count += 1
     out["rowsChecked"] = out.get("rowsChecked", 0) + count
@@ -174,12 +176,36 @@ def _records(project, view, out):
     out.update(records=len(entries), sourcePositions=len(positions), edits=edits)
 
 
-def _sheet_rows(sheet, long_text=None):
+def _visible_grid(sheet, size):
+    """Read-only worksheets omit dimensions and merged ranges from their cell API."""
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    problem = f"工作表 {sheet.title} 的行列有隐藏、合并、过滤或越界"
+    require(sheet.sheet_state == "visible", f"工作表 {sheet.title} 不可见")
+    require((sheet.max_row, sheet.max_column) == size, problem)
+    with sheet._get_source() as stream:
+        for _, node in etree.iterparse(stream, events=("end",), load_dtd=False,
+                                       no_network=True, resolve_entities=False):
+            if node.tag in (ns + "row", ns + "col"):
+                require(node.get("hidden", "0") in ("0", "false")
+                        and float(node.get("ht", 1)) > 0 and float(node.get("width", 1)) > 0, problem)
+                if node.tag == ns + "row":
+                    require(1 <= int(node.get("r", "0")) <= size[0], problem)
+            elif node.tag == ns + "sheetFormatPr":
+                require(node.get("zeroHeight", "0") in ("0", "false"), problem)
+            elif node.tag in (ns + "mergeCell", ns + "filterColumn", ns + "conditionalFormatting"):
+                raise ValueError(problem)
+            node.clear()
+
+
+def _sheet_rows(sheet, long_text=None, *, grid=False):
     """Read data-only cells without trusting formula caches or worksheet hyperlinks."""
     for cells in sheet:
         row = []
         for cell in cells:
             require(cell.data_type != "f", f"{sheet.title} 含未声明的公式")
+            if grid and cell.value is not None:
+                require(cell.data_type != "e" and cell.number_format == "General",
+                        f"{sheet.title} 含错误值或改变显示值的格式")
             value = cell.value
             if (
                 long_text
@@ -194,6 +220,30 @@ def _sheet_rows(sheet, long_text=None):
         yield row
 
 
+def worksheet_page(raw, checked, offset):
+    """Read a bounded page from the verified grid, never from an earlier scene or a second file."""
+    require(checked and checked["status"] != "blocked" and raw
+            and registry.digest(raw) == checked["artifacts"]["xlsx"]["sha256"],
+            "请先生成并核对当前工作表，文件变化后不能继续查看原版")
+    table, = checked["fileCheck"]["files"]["xlsx"]["tables"]
+    total = table["checked"]
+    require(type(offset) is int and 0 <= offset < total == table["expected"],
+            "offset 是从零开始的数据行偏移，须在已核对范围内")
+    with closing(load_workbook(BytesIO(raw), read_only=True, data_only=False, keep_links=False)) as book:
+        data = _sheet_rows(book[table["sheet"]], grid=True)
+        require(next(data, None) == table["columns"], "核对表头已改变")
+        rows, size = [], 0
+        for row in islice(data, offset, offset + 12):
+            size += sum(len(str(v)) for v in row)
+            if rows and size > 12000:
+                break
+            rows.append(row)
+    require(rows, "没有读到当前数据行")
+    return {"worksheet": table["sheet"], "columns": table["columns"], "offset": offset,
+            "rows": rows, "total": total, "firstExcelRow": offset + 2,
+            "xlsxDigest": checked["artifacts"]["xlsx"]["sha256"]}
+
+
 def _spreadsheet(project, view, pages, out, raw):
     with closing(
         load_workbook(BytesIO(raw), read_only=True, data_only=False, keep_links=False)
@@ -203,10 +253,12 @@ def _spreadsheet(project, view, pages, out, raw):
         known = set()
         long_text = defaultdict(list)
 
-        def read(name, skip=1):
+        def read(name, skip=1, *, grid=None):
             require(name in book.sheetnames, f"缺少工作表 {name}")
             known.add(name)
-            data = _sheet_rows(book[name], long_text)
+            if grid:
+                _visible_grid(book[name], grid)
+            data = _sheet_rows(book[name], long_text, grid=bool(grid))
             for _ in range(skip):
                 require(next(data, None) is not None, f"工作表 {name} 缺少表头或内容")
             return data
@@ -218,6 +270,22 @@ def _spreadsheet(project, view, pages, out, raw):
                     "长文本分段顺序异常",
                 )
                 long_text[address].append(value)
+        out["tables"] = []
+        for name, labels, rows in worksheet.tables(project, view):
+            data = read(name, 0, grid=(len(rows) + 1, len(labels)))
+            require(next(data, None) == labels, f"工作表 {name} 的表头或列序不同")
+            sample = []
+
+            def observed():
+                for position, row in enumerate(data):
+                    # Offsets in later inspect calls refer to a contiguous prefix.
+                    if position == len(sample) < 12 and sum(len(str(v)) for v in row) <= 2000:
+                        sample.append(row)
+                    yield row
+
+            count = _matrix(out, name, observed(), rows, exact=True)
+            out["tables"].append({"sheet": name, "columns": labels, "checked": count, "expected": len(rows),
+                                  "rows": sample, "partial": count != len(sample)})
         registers = project.get("registers", [])
         if registers:
             index = list(read("清单来源"))
@@ -467,7 +535,7 @@ def _pptx(project, view, pages, out, raw):
     )
     out["warnings"].extend(review["warnings"])
     for issue in review["errors"]:
-        if any(
+        if "binding" not in (project.get("deliveryPlan") or {}) and any(
             t in issue for t in ("文本溢出", "越界", "内容重叠", "要素位置发生变化")
         ):
             out["warnings"].append(issue)
@@ -559,17 +627,30 @@ def inspect_files(project, rendered, exports):
         "limitations": list(_LIMITS),
     }
     _records(project, rendered, result)
+    plan = project.get("deliveryPlan") or {}
+    bound = "binding" in plan or "snapshot" in plan
+    model = None
+    if bound:
+        from .. import bindings
+        from . import readback
+
+        try:
+            model = bindings.validate(project)
+        except (ValueError, TypeError, LookupError, AttributeError, ArithmeticError) as exc:
+            _error(result, "交付绑定或结果不符 · " + str(exc)[:180])
     pages = [companion._page(pg) for pg in rendered["pages"]]
     files = {}
     for key, raw in exports.items():
         fmt = str(key).rsplit(".", 1)[-1].lower()
         if fmt not in briefing.FORMATS:
+            if bound:
+                _error(result, "存在未声明文件")
             continue
         if fmt in files:
             _error(result, f"收到重复的 {fmt.upper()} 文件")
         files[fmt] = raw
         if fmt not in expected:
-            result["warnings"].append(f"未选择 {fmt.upper()}，未核对该文件。")
+            result["errors" if bound else "warnings"].append(f"未选择 {fmt.upper()}，未核对该文件。")
     for fmt in expected:
         out = result["files"][fmt] = {"errors": [], "warnings": []}
         raw = files.get(fmt)
@@ -577,9 +658,15 @@ def inspect_files(project, rendered, exports):
             require(isinstance(raw, bytes) and raw, "缺少已选文件或文件为空")
             out.update(sha256=registry.digest(raw), bytes=len(raw))
             sources.inspect_package(raw, "." + fmt)
-            {"pptx": _pptx, "docx": _word, "xlsx": _spreadsheet}[fmt](
-                project, rendered, pages, out, raw
-            )
+            if bound:
+                require(model, "缺少可信的结果版本")
+                readback.inspect(raw, fmt, plan, model, out)
+                if fmt == "pptx":
+                    _pptx(project, rendered, pages, out, raw)
+            else:
+                {"pptx": _pptx, "docx": _word, "xlsx": _spreadsheet}[fmt](
+                    project, rendered, pages, out, raw
+                )
         except (
             ValueError,
             TypeError,
@@ -604,6 +691,8 @@ def inspect_files(project, rendered, exports):
             result[bucket].extend(fmt.upper() + " · " + msg for msg in out[bucket])
     # The package may be internally consistent even when the model omitted
     # something the reader needs. Check the pre-existing definition separately.
+    if model:
+        readback.compare(plan, result, model)
     result["fileConsistent"] = not result["errors"]
     rules = (project.get("deliveryPlan") or {}).get("units")
     if rules:

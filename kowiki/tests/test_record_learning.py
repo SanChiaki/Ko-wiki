@@ -88,6 +88,13 @@ def builder():
     return b
 
 
+def row_calls():
+    from kowiki.tests.test_tabular_delivery import DONE, SOURCE, host
+
+    return host([SOURCE, {"tool": "derive", "use": "trial", "key": "租约", "table": "T1"},
+                 {"tool": "draft", "sheet": {"title": "交接复核"}}, DONE])
+
+
 class Records(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
@@ -311,6 +318,64 @@ class Records(unittest.TestCase):
             b.load()["learned"]["guidance"],
             bridge._session(b.store, b.load()).get("revised")["guidance"],
         )
+
+    def test_row_study_is_opt_in_pinned_and_private(self):
+        from base64 import b64encode
+        from kowiki.agent import dsh
+        from kowiki.agent.runtime import Run
+        from kowiki.builder import bridge, harness, service
+
+        x = builder()
+        self.addCleanup(x.doCleanups)
+        draft = x.load()
+        offer = bridge.row_offer(draft)
+        study = bridge._session(x.store, draft)
+        args = dict(name=draft["name"], agent_id=draft["id"], version=draft["version"], preview=True)
+        self.assertNotIn("rowPlan", candidate(study, **args)["graph"])
+        trial = candidate(study, bind_rows=True, **args)
+        self.assertEqual(trial, bridge.row_trial(x.store, draft, offer["pin"]))
+        plan = trial["graph"]["rowPlan"]
+        self.assertEqual(plan["steps"], FORMULA["steps"])
+        self.assertEqual(plan["study"], record_check.spec(study, "contrasted")["pin"])
+        self.assertNotIn("R01", str(plan))
+        data = "租约,借出,归还,轮次\nP91,9,2,乙\nP92,7,7,甲".encode()
+        params = dict(id=draft["id"], op="conversation", rev=draft["rev"], authorized=True,
+                      action="send", rowStudy=offer["pin"], text="按约计算", name="试算",
+                      inputs=[{"name": "当期.csv", "data": b64encode(data).decode()}], columns=["租约", "缺口"])
+
+        def send(**changes):
+            return service.write(x.store, {**params, **changes}, x.actor, False, lambda: x.actor)
+
+        for invalid in ({"rowStudy": "0" * 64}, {"case": "S1"}, {"inputs": []},
+                        {"inputs": [{"name": "旧.txt", "data": b64encode(HISTORY.encode()).decode()}]}):
+            with patch.object(dsh, "run", side_effect=AssertionError("invalid")), self.assertRaises(ValueError):
+                send(**invalid)
+        with patch.object(dsh, "run", side_effect=ValueError("服务不可用")), self.assertRaisesRegex(ValueError, "服务不可用"):
+            send()
+        with patch.object(dsh, "run", row_calls()):
+            result = send()
+        self.assertEqual(x.load(), draft)
+        scope = {"id": draft["id"], "op": "conversation", "thread": result["thread"]}
+        t = service.get(x.store, scope, x.actor, False)["thread"]
+        self.assertFalse(t["canWrite"])
+        self.assertTrue(t["canRepeat"])
+        self.assertNotIn("trialOffer", t)
+        self.assertEqual(t["rowStudy"], offer)
+        with x.store.connection() as db:
+            _, downloaded = harness.download(x.store, db, {**scope, "serial": t["serial"], "format": "xlsx"},
+                                             x.actor, False)
+        same = Run(trial, [("当期.csv", data)], "试算", pin=trial["digest"], allow_trial=True, instruction="按约计算",
+                   columns=params["columns"]).drive(row_calls())
+        self.assertEqual(downloaded, same["files"]["xlsx"])
+        self.assertEqual(same["review"]["fileCheck"]["files"]["xlsx"]["tables"][0]["rows"], [["P91", 7], ["P92", 0]])
+        x.answer(trial=True)
+        x.edit("grow", authorized=True)
+        self.assertFalse(service.get(x.store, scope, x.actor, False)["thread"]["canRepeat"])
+        with self.assertRaisesRegex(ValueError, "更新"):
+            send(rev=x.load()["rev"])
+        with self.assertRaisesRegex(ValueError, "锁定"):
+            service.write(x.store, {**scope, "rev": x.load()["rev"], "action": "repeat", "authorized": True,
+                                    "serial": t["serial"]}, x.actor, False, lambda: x.actor)
 
     def test_expanded_table_preserves_every_computed_output_and_null(self):
         data = {

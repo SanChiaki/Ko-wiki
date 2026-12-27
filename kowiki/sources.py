@@ -104,7 +104,31 @@ def _as_text(data):
     return source_text.checked(data.decode(source_text.encoding(data)))
 
 
-def _decode(data, suffix):
+def _literal_rows(sheet):
+    """Read source values, never an Excel formula cache. Do not trust stored dimensions."""
+    from datetime import datetime, time
+
+    sheet.reset_dimensions()
+    rows = []
+    width = 0
+    for i, cells in enumerate(sheet.iter_rows(), 1):
+        width = max(width, len(cells))
+        require(width <= 1600 and i <= 200000 and width * i <= 3000000, "原表实际范围过大")
+        row = []
+        for j, cell in enumerate(cells, 1):
+            require(cell.data_type not in ("f", "e"),
+                    f"{sheet.title}!{column(j)}{i} 含公式或错误值，请先核验并提供只含值的原表副本")
+            value = cell.value
+            if isinstance(value, datetime) and value.time() == time.min:
+                value = value.date().isoformat()
+            row.append(plain(value))
+        rows.append(row)
+    for row in rows:
+        row.extend([None] * (width - len(row)))
+    return rows
+
+
+def _decode(data, suffix, *, literal_tables=False):
     if suffix in STUDY_IMAGES:
         from PIL import Image
 
@@ -124,8 +148,10 @@ def _decode(data, suffix):
     if suffix == ".xlsx":
         from openpyxl import load_workbook
 
-        book = load_workbook(BytesIO(data), read_only=True, data_only=True, keep_links=False)
+        book = load_workbook(BytesIO(data), read_only=True, data_only=not literal_tables, keep_links=False)
         try:
+            if literal_tables:
+                return {"tables": {sheet.title: _literal_rows(sheet) for sheet in book.worksheets}}
             return {"tables": {sheet.title: [[plain(v) for v in row] for row in sheet.values]
                                for sheet in book.worksheets}}
         finally:
@@ -137,7 +163,7 @@ def _decode(data, suffix):
     return {"lines": _as_text(data).splitlines()}
 
 
-def _document(data, suffix):
+def _document(data, suffix, *, literal_tables=False):
     """Shared non-executing reader. An opaque or corrupt input never becomes evidence."""
     if not data:
         return {"unreadable": "空文件", "sha256": registry.digest(data)}
@@ -145,7 +171,7 @@ def _document(data, suffix):
         return {"unreadable": "已登记原件，不读取可能包含宏的文档", "sha256": registry.digest(data)}
     try:
         inspect_package(data, suffix)
-        return _decode(data, suffix)
+        return _decode(data, suffix, literal_tables=literal_tables)
     except (BadZipFile, KeyError, csv.Error, ValueError, SyntaxError, OSError,
             RuntimeError, TypeError, OverflowError, IndexError, AttributeError) as exc:
         reason = ("没有可用的只读解析器，或文本编码不受支持" if isinstance(exc, UnicodeError)
@@ -183,7 +209,7 @@ def _format(item, suffix):
     return suffix
 
 
-def read_document(item, suffix):
+def read_document(item, suffix, *, literal_tables=False):
     """Use a sparse line index for large text. The threshold only changes how data is stored."""
     actual = _format(item, suffix)
     if item.size > 1024**2 and actual not in (
@@ -196,7 +222,7 @@ def read_document(item, suffix):
         except ValueError as exc:
             item.verify()
             return {"unreadable": str(exc)[:160], "sha256": item.sha}
-    result = _document(item.read(), actual)
+    result = _document(item.read(), actual, literal_tables=literal_tables)
     if suffix != actual and "unreadable" not in result:
         result["readAs"] = actual
     return result

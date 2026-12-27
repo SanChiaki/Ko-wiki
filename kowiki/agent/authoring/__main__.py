@@ -200,6 +200,9 @@ def main():
     target = export.add_mutually_exclusive_group(required=True)
     target.add_argument("--out", type=Path, help="单独保存试做定义 JSON")
     target.add_argument("--out-dir", type=Path, help="另存完整试做目录，包括定义、作业说明、运行时和清单")
+    delivery = export.add_mutually_exclusive_group()
+    delivery.add_argument("--bind-rows", action="store_true", help="将本版已复算推导绑定到逐行 XLSX 试做，保留待核限制")
+    delivery.add_argument("--binding", type=Path, help="审核过的结果来源和交付视图 JSON，不能含程序")
     export.add_argument("--preview", action="store_true", help="允许试评已对照、尚未完成访谈的草稿")
     inspect = sub.add_parser("check-records", help="离线核对一次成品与学习快照的一致性，不写入候选")
     inspect.add_argument("--version", choices=("contrasted", "revised"), required=True)
@@ -290,7 +293,15 @@ def main():
                                     delivery=a.delivery.read_text(encoding="utf-8-sig"),
                                     mapping=a.mapping.read_text(encoding="utf-8-sig"))
     if a.action == "export":
-        result = candidate(session, name=a.name, agent_id=a.id, version=a.version, preview=a.preview)
+        binding = None
+        if a.binding:
+            from .session import load
+
+            require(a.binding.is_file() and a.binding.stat().st_size <= 256_000, "交付定义不存在或过大")
+            binding = load(a.binding)
+            require(type(binding) is dict, "请使用 JSON 对象定义交付视图")
+        result = candidate(session, name=a.name, agent_id=a.id, version=a.version, preview=a.preview,
+                           bind_rows=a.bind_rows, binding=binding)
         if a.out_dir:
             from .. import package
             from .session import staging

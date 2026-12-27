@@ -6,10 +6,11 @@ model-written lookups or access to a current project's answers.
 
 from __future__ import annotations
 
-from decimal import Decimal, localcontext
+from decimal import Decimal
 
 from ...ontology import require
-from .record_targets import numeric, pending, plain
+from .. import algebra
+from .record_targets import pending, plain
 
 INFER = """依据一一对应的历史输入和成品，提出尽量简单的、可逐项复算的试用假设。只用下列数据结构，不得给代码。
 从输入 x 推导全部 y。context 是同一条成品，解释各类证据和缺口。识别有决定作用的约束、边界、先后次序、数值与结论状态的联动。若不同约束同时出现，先判断未知项能否改变结果；不要因无影响的缺口阻断。勿把未知当零，勿为个例设例外，勿用序号、特定数值、逐行枚举、专名或身份记忆结果。不假设输入外的事实。对未覆盖组合只延用最简一致逻辑，不能声称是已确认政策。
@@ -18,81 +19,6 @@ INFER = """依据一一对应的历史输入和成品，提出尽量简单的、
 ["if",条件,真时的值,假时的值]；["isNull",值]；["not",条件]；["and" 或 "or",条件,条件,...]；
 ["=" 或 "!=" 或 "<" 或 "<=" 或 ">" 或 ">=",左,右]；["+" 或 "-" 或 "*" 或 "min" 或 "max",数值,数值]。不要使用除法、字符串拼接和其余函数。
 先检查每一行，包括边界、明确结果及缺值。若无统一关系、依据不足、同输入不同结果或必须引入未提供的前提，返回 {"pending":"具体分歧"}。"""
-
-NUM = {"+", "-", "*", "min", "max"}
-ORDER = {"<", "<=", ">", ">="}
-EQUAL = {"=", "!="}
-LOGIC = {"and", "or"}
-OPS = NUM | ORDER | EQUAL | LOGIC | {"if", "not", "isNull"}
-
-
-def _kind(value):
-    if value is None:
-        return None
-    if type(value) is bool:
-        return "bool"
-    return "number" if isinstance(value, Decimal) else "text"
-
-
-def _compute(op, args):
-    a, b = args[0], args[-1]
-    kinds = {_kind(v) for v in args if v is not None}
-    if op == "if":
-        require(a is None or type(a) is bool, "if 的首项应为条件")
-        require(None in args[1:] or _kind(args[1]) == _kind(b), "同一条件的两支须同类型")
-        return None if a is None else args[1] if a else b
-    if op == "isNull":
-        return a is None
-    if op in LOGIC or op == "not":
-        require(kinds <= {"bool"}, "逻辑运算只接受条件")
-        if op == "and" and False in args:
-            return False
-        if op == "or" and True in args:
-            return True
-        if None in args:
-            return None
-        return (not a) if op == "not" else op == "and"
-    if op in EQUAL:
-        require(len(kinds) <= 1, "比较类型不一致")
-    else:
-        require(kinds <= {"number"}, "大小与算术运算只接受数值")
-    if None in args:
-        return None
-    if op in EQUAL:
-        return (a == b) == (op == "=")
-    if op in ORDER:
-        return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
-    v = {"+": a + b, "-": a - b, "*": a * b, "max": max(a, b), "min": min(a, b)}[op]
-    require(abs(v) < 10**30, "复算数值过大")
-    return v
-
-
-def _evaluate(expr, env, vocab, budget, depth=0):
-    budget[0] -= 1
-    require(depth <= 12 and budget[0] >= 0, "请简化推导，避免嵌套和枚举")
-    if isinstance(expr, str):
-        if expr.startswith("$"):
-            name = expr[1:]
-            require(name in env, "仅可引用输入或已定义的量，请检查 " + name[:42])
-            return env[name]
-        require(expr in vocab, "类别常量须为原件中出现的短类别原词")
-        return expr
-    if expr is None or type(expr) is bool:
-        return expr
-    if numeric(expr):
-        require(expr in (0, 1), "不允许推导中直接嵌入样本数值")
-        return Decimal(str(expr))
-    require(
-        type(expr) is list and expr and type(expr[0]) is str and expr[0] in OPS, "请检查操作符，引用名以 $ 开头"
-    )
-    op, *args = expr
-    size = 3 if op == "if" else 1 if op in ("not", "isNull") else 2
-    require(len(args) == size or (op in LOGIC and 2 <= len(args) <= 8), f"{op} 参数数量错误")
-    return _compute(op, [_evaluate(v, env, vocab, budget, depth + 1) for v in args])
-
-
-def _convert(v):
-    return Decimal(str(v)) if numeric(v) else v
 
 
 def replay(data, proposal):
@@ -109,39 +35,27 @@ def replay(data, proposal):
         actual = _predict(data, proposal, row["x"])
         for name, kind in outputs.items():
             value = actual[name]
-            expected = _convert(row["y"][name])
+            expected = algebra.convert(row["y"][name])
             require(
-                value == expected and _kind(value) == _kind(expected) and (value is None or _kind(value) == kind),
+                value == expected and algebra.kind(value) == algebra.kind(expected) and (value is None or algebra.kind(value) == kind),
                 f"第 {i} 条的 {name} 算出 {value}，原件为 {expected}。请沿中间量修正成因，复核全部记录",
             )
     return {"matchedRows": len(rows), "matchedCells": len(rows) * len(outputs)}
 
 
-def _predict(data, proposal, x):
+def vocabulary(data):
     rows = data["records"]
-    vocab = {
+    return {
         v
         for row in rows
         for area in ("x", "y")
         for v in row[area].values()
         if isinstance(v, str) and plain(v) and not any(ch.isdigit() for ch in v)
     }
-    env = {k: _convert(v) for k, v in x.items()}
-    budget = [180]
-    with localcontext() as ctx:
-        ctx.prec = 60
-        for step in proposal["steps"]:
-            require(
-                type(step) is dict
-                and set(step) == {"name", "expr"}
-                and plain(step["name"])
-                and step["name"] not in env,
-                "结果名和中间量须唯一，不得覆盖输入",
-            )
-            env[step["name"]] = _evaluate(step["expr"], env, vocab, budget)
-    missing = [k for k in data["outputs"] if k not in env]
-    require(not missing, "必须按原名定义结果列 " + "、".join(missing))
-    return {k: env[k] for k in data["outputs"]}
+
+
+def _predict(data, proposal, x):
+    return algebra.execute(proposal["steps"], x, data["outputs"], vocabulary(data))
 
 
 def predict(data, proposal, x):
