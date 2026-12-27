@@ -81,19 +81,24 @@ elif suite == "study":
     modules = (test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study,
                test_study_checkpoints, test_verify_resume, test_ontology_study, test_record_learning,
                test_study_pilots, test_pilot_host, test_study_inquiry, test_current_host)
-else:
-    assert suite == "contract"
+elif suite == "knowledge":
     from kowiki.tests import (
-        test_decision_cases, test_discovery, test_knowledge, test_live_study,
-        test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
-        test_reading, test_study_references, test_delivery_budget, test_visual_quality,
+        test_decision_cases, test_knowledge, test_live_study, test_reading, test_study_references,
         test_evolution, test_evolution_learning, test_evolution_builder,
     )
     modules = (
-        test_decision_cases, test_discovery, test_knowledge, test_live_study,
-        test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
-        test_reading, test_study_references, test_delivery_budget, test_visual_quality,
+        test_decision_cases, test_knowledge, test_live_study, test_reading, test_study_references,
         test_evolution, test_evolution_learning, test_evolution_builder,
+    )
+else:
+    assert suite == "contract"
+    from kowiki.tests import (
+        test_discovery, test_host_contract, test_portable_agent, test_trial_project,
+        test_quality_cli, test_delivery_budget, test_visual_quality,
+    )
+    modules = (
+        test_discovery, test_host_contract, test_portable_agent, test_trial_project,
+        test_quality_cli, test_delivery_budget, test_visual_quality,
     )
 loader = unittest.defaultTestLoader
 tests = [loader.loadTestsFromModule(module) for module in modules]
@@ -176,12 +181,13 @@ def isolated():
             )
         shutil.rmtree(root / "kowiki/studio")
         shutil.rmtree(root / "kowiki/viewer")
-        # Each suite keeps its own 200 s deadline. On Windows the conversation and
-        # contract tests together can exceed it, even when both suites pass.
+        # Keep the 200 s deadline per process. Knowledge and ontology tests together
+        # with the execution contract can exceed it on Windows.
         checks = [
             run(label, [*PYTHON, "-I", "-c", HEADLESS, suite], cwd=root, marker=marker)
             for suite, label, marker in (
                 ("contract", "移除 Studio 后构建、回放、运行、双入口逐项对照和独立评测", "逐项一致"),
+                ("knowledge", "移除 Studio 后验证知识引用、决策回放、学习进度和本体演进", "完全移除 Studio 目录后通过"),
                 ("conversation", "移除 Studio 后验证对话、访谈与画布反馈", "完全移除 Studio 目录后通过"),
                 ("study", "移除 Studio 后图文通读、知识建库和能力分流", "完全移除 Studio 目录后通过"),
                 ("archive", "移除 Studio 后 300 份混合资料学习至人工复核", "完全移除 Studio 目录后通过"),
