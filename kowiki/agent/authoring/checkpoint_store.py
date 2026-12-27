@@ -273,6 +273,10 @@ class Archive:
         pin = _store(self.root, "versions", body)
         self._apply(pin, body)
         save(self.root / "head.json", {"digest": pin})
+        if self.s.manifest.get("pilot"):
+            from . import study_inbox
+
+            study_inbox.reconcile(self)
 
 
 def apply_section(current, edges, section, version):

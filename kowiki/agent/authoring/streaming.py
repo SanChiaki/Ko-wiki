@@ -10,7 +10,8 @@ from heapq import heappop, heappush
 
 from ...ontology import require
 from ...sources import FORMATS
-from . import checkpoints, figures, pages, parallel, reading, vision
+from . import checkpoints, figures, pages, parallel, pilot_reading, pilots, reading, vision
+from .session import InvalidTurn
 from .study_progress import Progress
 
 
@@ -25,6 +26,10 @@ class Document:
     blocks: object = None
     next_block: object = None
     pending: int = 0
+    fragments: dict = field(default_factory=dict)
+    withheld: bool = False
+    investigate: bool = False
+    invalid: bool = False
 
     @property
     def ref(self):
@@ -35,6 +40,7 @@ class Stream:
     def __init__(self, s, state, *, incremental=True):
         self.s, self.state = s, state
         self.limit = parallel.workers()
+        self.rotation = pilot_reading.Rotation(s, self.limit) if pilots.active(s, "reading") else None
         self.docs = [Document(i, meta) for i, meta in enumerate(s.manifest["files"], 1)]
         self.scan, self.ready, self.illustrated, self.opened = deque(), deque(), deque(), deque()
         self.pictures = []
@@ -43,6 +49,7 @@ class Stream:
         self.previous = "image"
         self.prefer_visual = True
         self.paused = None
+        self.invalid = None
         self.unreadable = None
         # Only bounded active source bytes are retained. The inventory contains descriptions, not images.
         self.blob = lru_cache(maxsize=self.limit)(s.source.blob)
@@ -94,7 +101,9 @@ class Stream:
 
     def _block(self):
         while self.ready or self.illustrated or self.opened:
-            if (self.ready or self.illustrated) and len(self.opened) < self.limit:
+            if (self.ready or self.illustrated) and (
+                self.rotation.new(self.opened) if self.rotation else len(self.opened) < self.limit
+            ):
                 # Alternate between newly completed image files and text, even with just one worker.
                 use_visual = self.illustrated and (self.prefer_visual or not self.ready)
                 doc = (self.illustrated if use_visual else self.ready).popleft()
@@ -108,23 +117,36 @@ class Stream:
                     self.progress.documents["processed"] += 1
                     self.s.source.cache.pop(doc.ref, None)
                     continue
+                if self.rotation:
+                    self.rotation.admit(doc)
                 doc.counts = reading.file_counts(doc.meta, doc.visuals)
                 doc.blocks = reading.jobs_for(self.s, doc.number, doc.meta, doc.visuals, doc.counts)
                 doc.next_block = next(doc.blocks, None)
                 if doc.next_block is None:
+                    if self.rotation:
+                        self.rotation.release(doc)
                     self._finish(doc)
                     continue
             else:
                 doc = self.opened.popleft()
+                if doc.next_block is True:
+                    doc.next_block = next(doc.blocks)
             job = doc.next_block
             doc.next_block = next(doc.blocks, None)
             if doc.next_block is not None:
                 self.opened.append(doc)
+            elif self.rotation:
+                self.rotation.release(doc)
             index = len(doc.notes)
             doc.notes.append(None)
             return doc, index, (reading._read, self.s, job)
 
     def _finish(self, doc, *, restored=False):
+        if doc.invalid:
+            self.progress.documents["blocked"] += 1
+            self.progress.documents["processed"] += 1
+            self.s.source.cache.pop(doc.ref, None)
+            return
         require(len(doc.notes) == doc.counts["blocks"] and all(doc.notes), "资料尚未全部通读")
         docs = self.progress.documents
         if doc.notes:
@@ -182,7 +204,15 @@ class Stream:
         kind, doc, index = self.futures.pop(future)
         self.active[kind] -= 1
         if kind == "integration":
-            future.result()
+            try:
+                future.result()
+            except InvalidTurn as exc:
+                if not self.s.manifest.get("pilot"):
+                    raise
+                # A rejected preview or synthesis cannot advance the ordered checkpoint.
+                # Leave its recovery record intact and drain the independent reading queue.
+                self.checkpoints.enabled = False
+                self.invalid = self.invalid or exc
             return
         if kind == "scan":
             self._scanned(doc, future.result())
@@ -190,6 +220,16 @@ class Stream:
         doc.pending -= 1
         try:
             result, fresh = future.result()
+        except InvalidTurn as exc:
+            # A bad block cannot publish a page or pass coverage. Keep the other validated
+            # receipts and continue independent work. Transport, scope and integrity errors propagate.
+            if kind != "block" or not self.s.manifest.get("pilot"):
+                raise
+            self.invalid = self.invalid or exc
+            doc.invalid = True
+            if doc.next_block is None and not doc.pending:
+                self._finish(doc)
+            return
         except vision.BudgetReached as exc:
             # Pause only this lane. Finish all ready text and keep the batch incomplete.
             self.paused = exc
@@ -203,6 +243,17 @@ class Stream:
             doc.notes[index] = result
             self.progress.blocks["completed"] += 1
             self.progress.blocks["cached"] += int(not fresh)
+            if self.rotation:
+                pilot_reading.record(self.s, self.state, doc, index, result)
+                if not self.s.manifest.get("collection") and pilots.review_block(self.s, doc.meta):
+                    require(result["role"] != "holdout", f"{doc.ref} 疑似含验收答案，请隔离后重新登记")
+                    if result["role"] != doc.meta["role"]:
+                        # No material checkpoint for a disputed role. Other files can still finish.
+                        doc.invalid = True
+                        self.invalid = self.invalid or ValueError(
+                            f"{doc.ref} 的用途与登记有冲突，已暂停试做。请核对原件和隔离范围，另开学习目录")
+                    else:
+                        doc.notes[index] = {k: result[k] for k in ("part", "summary", "evidence", "role")}
             if doc.next_block is None and not doc.pending:
                 self._finish(doc)
 
@@ -246,12 +297,16 @@ class Stream:
                     for future in done:
                         self._accept(future)
             finally:
+                if self.rotation:
+                    self.rotation.close()
                 for pending in self.futures:
                     pending.cancel()
             if self.paused:
                 raise self.paused
             if self.unreadable:
                 raise self.unreadable
+            if self.invalid:
+                raise self.invalid
             require(self.progress.documents["processed"] == len(self.docs), "资料尚未全部通读")
 
 

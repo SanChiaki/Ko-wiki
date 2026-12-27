@@ -19,7 +19,7 @@ from ..agent.authoring.session import Session, load
 from ..ontology import require
 from ..sources import fingerprint
 from ..workspace.store import Conflict, Forbidden, Store, encode
-from . import bridge, handoff
+from . import bridge, handoff, study_panel
 from . import repository as repo
 
 
@@ -73,11 +73,12 @@ class _Source:
     def get(self, key):
         return load(handoff._plain(self.path / (key + ".json")))
 
-    def activity(self, cp):
+    def activity(self, cp, team):
         activity = self.get("reading-progress") if (self.path / "reading-progress.json").is_file() else {}
         docs, images = activity.get("documents", {}), activity.get("images", {})
         handoff._plain(self.path / ".learning.lock")
         state = "learning" if checkpoints.running(self.path) else "paused"
+        review = {}
         if not cp and not activity and not (self.path / "batch.json").exists() and state == "paused":
             state = "registered"
         if cp.get("stage") == "integrated" and self.manifest.get("collection"):
@@ -85,9 +86,14 @@ class _Source:
             if batch.get("route"):
                 route = self.get("route")
                 require(fingerprint(route) == batch["route"], "分流记录已改变")
-                if route["mode"] != "ability":
+                if route.get("unconfirmedRoles"):
+                    state = "needs_review"
+                    if study_panel.shared(self, team):
+                        review["reviewReason"] = route["reason"]
+                elif route["mode"] != "ability":
                     state = "needs_examples"
         return {
+            **review,
             "state": state, "phase": activity.get("phase"), "workers": activity.get("workers"),
             "ready": max(cp.get("covered", 0), docs.get("ready", 0)),
             "inFlight": activity.get("inFlight", {}).get("total", 0) if state == "learning" else 0,
@@ -122,7 +128,7 @@ def _view(s, link, source, history):
             "total": s["learning"]["total"], "checkpoint": cp, "history": history,
             "trials": [{k: v for k, v in t.items() if k != "asset"} for t in s["learning"]["trials"]],
             **({"ontology": s["learning"]["ontology"]} if "ontology" in s["learning"] else {}),
-            "enabled": bridge.enabled(s), **source.activity(cp),
+            "enabled": bridge.enabled(s), **source.activity(cp, s["team"]), **study_panel.panel(source, s["team"]),
         },
     }
 
@@ -203,6 +209,9 @@ def _commit(store, s, before, book, files, event, actor, reauthorize):
                     or checkpoints._head(book.s) != book.pin):
                 return None  # A newer checkpoint, concurrent sync or first manual edit won.
             if event:
+                if "learning" not in s:
+                    # Serialize the handoff with the last team reply. Never transfer a private transcript.
+                    s.update(study_panel.archive(book.s, s["team"]))
                 repo.save(db, s, actor, event)
             for src, dest in files:
                 dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

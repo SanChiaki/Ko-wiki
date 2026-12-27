@@ -1452,6 +1452,8 @@ dialog.upload-dialog {
 }
 #progress {
   display: flex;
+  flex-direction: column;
+  gap: 14px;
   align-items: center;
   justify-content: center;
   position: fixed;
@@ -1462,7 +1464,7 @@ dialog.upload-dialog {
   z-index: 100;
   background: rgb(248 251 255 / 61%);
 }
-#progress span {
+#progress > span {
   padding: 16px 24px;
   border-radius: 10px;
   box-shadow: 0 7px 30px #152c511f;
@@ -1473,7 +1475,7 @@ dialog.upload-dialog {
   align-items: center;
   gap: 10px;
 }
-#progress span:before {
+#progress > span:before {
   content: '';
   width: 20px;
   height: 20px;

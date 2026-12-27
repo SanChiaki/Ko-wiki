@@ -194,7 +194,8 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
 
         require(s.get("mode") == "grow" and s["contract"], "先创建空白学习任务并填写目标")
         require(b.get("authorized") is True, "请确认授权 dsh Flash 分析本次资料")
-        return build(store, s, actor, allow_images=b.get("allowImages") is True)
+        return build(store, s, actor, allow_images=b.get("allowImages") is True,
+                     study_pilot=b.get("studyPilot") is True)
     if op in ("submit", "approve", "publish"):
         gates.previous(s, gates.TASK_KEYS.index("release"))
         plan = defs.assemble(store, s, s["id"], s["name"])

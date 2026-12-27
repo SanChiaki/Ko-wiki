@@ -51,13 +51,18 @@ def prepare(s):
 
     def check(resp):
         used = set()
-        for row in resp["sessions"]:
+        for index, row in enumerate(resp["sessions"], 1):
+            key = row["decision"]
+            if s.pilot_feedback and (key in used or key not in known):
+                issue = "重复使用" if key in used else "未找到"
+                raise ValueError(f"访谈第 {index} 项{issue}判断 {key!r}。请核对 candidate.decisions 中的 id。"
+                                 "每个判断只提一个分歧，自行选择仍需请教的问题。")
             require(
-                row["decision"] in known - used and text(row["case"]) and text(row["impact"]),
+                key in known - used and text(row["case"]) and text(row["impact"]),
                 "访谈须对应已有且不重复的判断",
             )
             fields(row)
-            used.add(row["decision"])
+            used.add(key)
 
     return s.study(
         "interview",
@@ -73,7 +78,7 @@ def prepare(s):
     )
 
 
-def record(s, key, dim, reply, *, simulated, by):
+def record(s, key, dim, reply, *, simulated, by, origin=None):
     plan = s.get("turns/interview")
     row = next((x for x in plan["sessions"] if x["decision"] == key), None)
     require(
@@ -95,6 +100,7 @@ def record(s, key, dim, reply, *, simulated, by):
             "simulated": simulated,
             "by": by,
             "plan": fingerprint(plan),
+            **({"origin": origin} if origin else {}),
         }
     )
     return s.put("responses", entries)

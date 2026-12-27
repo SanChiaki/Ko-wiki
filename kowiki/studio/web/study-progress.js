@@ -1,5 +1,6 @@
 // Bounded client requests. The workspace validates and durably commits each independent revision.
 import { space, e, check, notice, btn, modal, fetchData, progress, current, close, toast } from './build-base.js';
+import { displayPanel } from './study-inbox.js';
 import { address } from './decision-review.js';
 
 export function consent(s, docs) {
@@ -71,27 +72,37 @@ export async function showFindings(arg) {
     <small>${start+1}–${start+data.rows.length} / ${data.total}</small>${more(data.next,'下一页')}</div>`);
 }
 
-export function monitor(id) {
+export function monitor(id, panel, showProgress = true) {
   let stopped = false, timer;
   async function refresh() {
     try {
       const status = await fetchData('studyProgress', {id});
       if (stopped) return;
-      const units = {images:'处图像已检查',reading:'个分块已核对',merge:'组合并已校验',families:'组重复页已对照',decisions:'批决策已复核依据'};
-      const label = units[status.phase];
-      if (status.phase === 'streaming') {
-        const { documents, images, inFlight, workers } = status;
-        const total = images.total ?? '清点中';
-        const gaps = documents.withGaps ? `（${documents.withGaps} 份有未读图）` : '';
-        progress(`dsh Flash · 已通读 ${documents.ready} / ${documents.total} 份${gaps} · 已检查 ${images.completed} / ${total} 图 · 当前并发 ${inFlight.total} / ${workers}`);
-      } else if (label) progress(`dsh Flash · 共 ${status.files} 份资料 · ${status.completed} ${label}`);
-      else if (status.phase === 'discover') progress('dsh Flash 正在汇总学习结果，识别交付要求…');
-    } catch {
-      // The POST owns the error state. A dropped progress read cannot invalidate it.
+      if (panel) await displayPanel(panel, id, status.studyPanel);
+      if (stopped) return;
+      if (showProgress) updateProgress(status);
+    } catch (err) {
+      // Never show stale questions when authorisation has changed.
+      if (panel && (err.expired || (err.status >= 400 && err.status < 500))) {
+        panel.replaceChildren();
+        panel.previous = null;
+      }
     }
     if (!stopped) timer = setTimeout(refresh, 2500);
   }
-  timer = setTimeout(refresh, 1800);
+  function updateProgress(status) {
+    const units = {images:'处图像已检查',reading:'个分块已核对',merge:'组合并已校验',families:'组重复页已对照',decisions:'批决策已复核依据'};
+    const label = units[status.phase];
+    if (status.phase === 'streaming') {
+      const { documents, images, inFlight, workers } = status;
+      const total = images.total ?? '清点中';
+      const vision = images.enabled === false ? '仅文字和表格' : `已检查 ${images.completed} / ${total} 图`;
+      const gaps = documents.withGaps ? `（${documents.withGaps} 份有未读图）` : '';
+      progress(`dsh Flash · 已通读 ${documents.ready} / ${documents.total} 份${gaps} · ${vision} · 当前并发 ${inFlight.total} / ${workers}`);
+    } else if (label) progress(`dsh Flash · 共 ${status.files} 份资料 · ${status.completed} ${label}`);
+    else if (status.phase === 'discover') progress('dsh Flash 正在汇总学习结果，识别交付要求…');
+  }
+  timer = setTimeout(refresh, panel ? 250 : 1800);
   return () => { stopped = true; clearTimeout(timer); };
 }
 

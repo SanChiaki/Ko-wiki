@@ -72,9 +72,13 @@ def findings(s, ref, start):
     else:
         if (s.path / "progress.json").is_file():
             return reading.findings(s.path, s.get("progress").get("readingDigest"), ref, start)
-        state = {"scope": sources.fingerprint(s.manifest), "images": True}
+        state = _state(s) if s.manifest.get("pilot") else {"scope": sources.fingerprint(s.manifest), "images": True}
     meta = next((m for m in s.manifest["files"] if m["ref"] == ref), None)
     result = meta and _read(s, state, meta)
+    if meta and not result and s.manifest.get("pilot"):
+        from . import pilot_reading
+
+        return pilot_reading.findings(s, state, meta, start)
     require(result, "这份资料还没有可查的单份学习记录")
     item, _ = result
     rows = reading.points(s.path, item["index"], ref, item["points"])

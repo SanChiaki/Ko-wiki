@@ -68,7 +68,7 @@ def _evidence(s, draft, records, current, changed):
     parts, roles = {}, {}
     for ref, record in records.items():
         parts.update((note["part"], note) for note in record["notes"])
-        roles[ref] = selection.file_role(metas[ref], record["notes"])
+        roles[ref] = selection.file_role(s, metas[ref], record["notes"])
     for key in changed:
         row = current[key]
         points, seen = [], set()

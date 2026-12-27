@@ -8,12 +8,14 @@ from itertools import chain
 
 from ... import learning, sources
 from ...ontology import require
-from . import checkpoint_drafts, checkpoint_store, checkpoints, intake, pipeline, reading, selection, streaming, vision
+from . import checkpoint_drafts, checkpoint_store, checkpoints, intake, pilots as pilot_options
+from . import pipeline, reading, selection, streaming, study_inquiry, vision
 from .session import ACTION_STYLE, DECISION_STUDY, Session, load, new_agent, save, staging
 
 
 def register(folder, paths, *, goal=None, mode="auto", base_wiki=None, wiki_refs=(), agent_name=None,
-             catalogue=True, elements=(), ontology_study=True):
+             catalogue=True, elements=(), ontology_study=True,
+             pilots=(), early_inputs=(), early_references=(), pilot_team=None):
     """New studies use the current decoder. Resume must keep the decoder pinned by the old snapshots."""
     require(mode in {"auto", "knowledge", "ability"}, "学习模式无效")
     require(not wiki_refs or base_wiki is not None, "选择 Wiki 页面请同时指定 --base-wiki")
@@ -71,7 +73,10 @@ def register(folder, paths, *, goal=None, mode="auto", base_wiki=None, wiki_refs
             manifest.append({**meta, **item.names})
         if len(manifest) >= 4:
             options["projects"] = True
-        save(dest / "intake.json", {"goal": purpose, "files": manifest, "hold": [], "collection": options, **identity})
+        experiment = pilot_options.registration(manifest, pilots, early_inputs, early_references, pilot_team)
+        require(not pilot_team or identity.get("agent"), "向 Studio 团队开放试点须登记学习中的 Agent")
+        save(dest / "intake.json", {"goal": purpose, "files": manifest, "hold": [], "collection": options,
+                                    **identity, **experiment})
 
 
 def _read(s, allow_images, *, incremental=True):
@@ -91,6 +96,8 @@ def _read(s, allow_images, *, incremental=True):
         s.put("route", plan)
         state["route"] = sources.fingerprint(plan)
         s.put("batch", state)
+    if s.manifest.get("pilot"):
+        study_inquiry.investigate(s, state)
     return state, plan
 
 
@@ -122,7 +129,7 @@ def ability(s):
     state = s.get("batch") if (s.path / "batch.json").is_file() else {}
     require(state.get("wiki") and _restore(s, state)["mode"] == "ability"
             and (s.path / "ability/intake.json").is_file(), "尚无能力学习候选，请先核对分流结果和项目配对")
-    child = Session(s.path / "ability", invoke=s.invoke)
+    child = Session(s.path / "ability", invoke=s.invoke, pilot_feedback=bool(s.manifest.get("pilot")))
     plan = s.get("route")
     outline = child.manifest.get("checkpointOntology")
     elements = (outline or {}).get("elementRefs", s.manifest.get("elementRefs", []))
@@ -157,6 +164,10 @@ def _project(s, state, plan, *, folder=None, knowledge=(), outline=None):
             "contract": {"deliver": plan["goal"], "criteria": "", "formats": []},
             "batch": _binding(s, state),
         }
+        # A private copy may finish its own interview after handoff. Carry only
+        # the retry guidance, never the parent's sharing or early access grants.
+        if s.manifest.get("pilot"):
+            manifest["pilotFeedback"] = True
         elements = (outline or {}).get("elementRefs", s.manifest.get("elementRefs", []))
         if groups := _groups(plan, elements):
             manifest["groups"] = groups
@@ -309,8 +320,12 @@ def _report(s, state, plan, result=None):
         report.update(route=plan, status="classified", next="wiki", done=["read", "classify"])
     if state.get("wiki"):
         report.update(wiki=state["wiki"], done=["read", "classify", "wiki"], status="complete", next=None)
+        if update := state.get("updatedOverview"):
+            report["wiki"] = {**state["wiki"], "archivedOverview": state["wiki"]["overview"], "overview": update}
         if plan["needsExamples"]:
             report.update(status="needs_examples", next="pair")
+        if plan.get("unconfirmedElements"):
+            report.update(status="complete_with_gaps", next="review")
         if plan["mode"] == "ability":
             report.update(status="ready", next="discover", project="ability")
     if result:
@@ -353,10 +368,15 @@ def advance(s, *, allow_images, once=False):
         if once and not before:
             return _report(s, state, plan)
         compiled = not state.get("wiki")
+        warning = plan["reason"] if plan.get("unconfirmedElements") else ""
         if compiled:
             from ...wiki import compilation
+            fresh = not (s.path / "knowledge").exists()
             state["wiki"] = compilation.compile_batch(s, plan, connect=checkpoints.connect)
+            study_inquiry.publish_update(s, state, fresh=fresh, warning=warning)
             s.put("batch", state)
+        else:
+            study_inquiry.publish_update(s, state, fresh=False, warning=warning)
         checkpoints.finish(s, plan)
         snapshot = checkpoint_store.latest(s) or {}
         if pointer := snapshot.get("ontology") or state.get("ontology"):
@@ -391,6 +411,9 @@ def compact(s, report):
     if "route" in report:
         plan = report["route"]
         result["route"] = {k: plan[k] for k in ("mode", "reason", "goal", "needsExamples")}
+        for k in ("unconfirmedRoles", "unconfirmedElements"):
+            if k in plan:
+                result["route"][k] = plan[k]
         result["route"]["counts"] = dict(Counter(plan["roles"].values()))
         result["route"]["support"] = plan["support"]
         if plan.get("cases"):

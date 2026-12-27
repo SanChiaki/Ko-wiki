@@ -16,6 +16,15 @@ from ..source_grids import native_location
 from ..source_text import Lines
 from ..sources import column, compact, fingerprint, locate, shape, shape_value, tables
 
+# Keep the model-facing capabilities and the SQLite authorizer in sync.
+SQL_FUNCTIONS = frozenset({
+    "abs", "avg", "coalesce", "count", "dense_rank", "glob", "group_concat",
+    "ifnull", "iif", "instr", "length", "like", "lower", "ltrim",
+    "max", "min", "nullif", "rank", "replace", "round", "row_number",
+    "rtrim", "substr", "substring", "sum", "total", "trim", "typeof",
+    "upper",
+})
+
 
 def shorten(value, n=110):
     if isinstance(value, str) and len(value) > n:
@@ -493,37 +502,7 @@ class Inputs:
             and not table.casefold().startswith(("sqlite_", "pragma_"))
         ):
             return sqlite3.SQLITE_OK
-        if op == sqlite3.SQLITE_FUNCTION and (col or "").lower() in {
-            "count",
-            "max",
-            "min",
-            "sum",
-            "avg",
-            "total",
-            "abs",
-            "length",
-            "trim",
-            "rtrim",
-            "ltrim",
-            "replace",
-            "substr",
-            "substring",
-            "round",
-            "nullif",
-            "coalesce",
-            "ifnull",
-            "lower",
-            "iif",
-            "upper",
-            "typeof",
-            "like",
-            "glob",
-            "instr",
-            "group_concat",
-            "row_number",
-            "dense_rank",
-            "rank",
-        }:
+        if op == sqlite3.SQLITE_FUNCTION and (col or "").lower() in SQL_FUNCTIONS:
             return sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
 

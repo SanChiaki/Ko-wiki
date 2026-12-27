@@ -1,4 +1,5 @@
 import { consent, coverage, monitor, showFindings } from './study-progress.js';
+import { inboxButton, openStudyInbox, studyHistory } from './study-inbox.js';
 import {
   B,
   e,
@@ -119,6 +120,7 @@ function activity(s) {
     <div class="job-kicker">${ic('spark', 16)} dsh Flash</div><h2>${e(status)}</h2>
     ${!g ? '<p>登记同一个项目的输入和交付件。学习中遇到影响结果的分歧，Agent 会在这里提问。</p>' : ''}
     ${run}
+    ${inboxButton(s)}
     ${s.canConverse && pending ? `<div class="growth-actions">${primary('hWork','先试做','','ppt')}${btn('workPane','查看知识缺口','interview','','gaps')}</div>` : ''}
     ${s.gates.steps[2].view === 'preview' ? `${small('growthMap', '预览本体候选', '', 'graph')}
       <p>${s.runtime ? '选中决策或动作，即可直接访谈、修改说明并复核。' : '完成访谈并生成候选后，可在图谱中修改动作说明。'}</p>` : ''}
@@ -339,6 +341,8 @@ export function gaps() {
       ${s.assessmentQuestions.map(q => `<article class="growth-talk"><h3>${e(q.subject)}</h3><p>${e(q.question)}</p>
         <div class="actions">${primary('auditTalk','回应访谈', JSON.stringify([q.benchmark,q.index]),'chat')}
         ${link('benchmarkReport','查看评测',q.benchmark)}</div></article>`).join('')}</section>` : ''}
+    ${inboxButton(s)}
+    ${studyHistory(s)}
     ${g && rounds(g).length ? sessions(s,g) : s.assessmentQuestions?.length ? '' : notice('暂时没有推荐的访谈。可从任意决策或动作开始。')}
     ${g ? pendingEvidence(s,g) : ''}
   </div>`;
@@ -362,7 +366,7 @@ export function learning() {
       ${g ? details('试做和学习记录', historyPreview(g) + history(s, g)) : ''}
       ${enableTools(s)}
     </section>
-    <aside class="job-side">${activity(s)}</aside>
+    <aside class="job-side">${activity(s)}${studyHistory(s)}</aside>
   </div>`;
 }
 
@@ -374,6 +378,8 @@ function askGrowth() {
       'continueGrowth',
       notice(`资料逐份通读，较长内容自动分块，最多 ${s.studyWorkers} 路并发。已校验的请求可以续用。${s.growth ? '' : '分歧留待访谈。'}`) +
         (!s.growth ? consent(s, docs) : '') +
+        (s.studyPanel ? notice('将沿用本轮的片段阅读与提问试点。') :
+          !s.growth ? check('studyPilot', '试用片段阅读与提问。已核实输入和参考资料的用途，允许只读查证项目输入，团队可查看片段、问题和核查依据。等待答复时继续学习其他资料。', false) : '') +
         check(
           'authorized',
           '允许将当前学习材料、相关输入记录和已提交的访谈答复交由配置的模型服务处理。独立验收对照不会交给它。'
@@ -383,14 +389,28 @@ function askGrowth() {
     'small-dialog'
   );
 }
-async function continueGrowth({ authorized, allowImages }) {
+async function continueGrowth({ authorized, allowImages, studyPilot }) {
   close();
+  let panel;
+  if (studyPilot || space().studyPanel) {
+    panel = document.createElement('div');
+    panel.className = 'ls-panel';
+    document.querySelector('#progress').append(panel);
+  }
+  try {
+    await advanceGrowth(authorized, allowImages, panel);
+  } finally {
+    panel?.remove();
+  }
+}
+async function advanceGrowth(authorized, allowImages, panel) {
   for (let i = 0; i < 8; i++) {
     const s = space();
     progress((s.growth?.nextLabel || '从历史交付识别要求') + ' · 正在等待 dsh Flash，已完成的步骤会保留');
-    const stop = !s.growth || ['families','reconcile'].includes(s.growth.next) ? monitor(s.id) : null;
+    const show = !s.growth || ['families','reconcile'].includes(s.growth.next);
+    const stop = panel || show ? monitor(s.id, panel, show) : null;
     try {
-      await send({ op: 'grow', id: s.id, rev: s.rev, authorized, allowImages });
+      await send({ op: 'grow', id: s.id, rev: s.rev, authorized, allowImages, studyPilot: !!panel });
     } finally {
       stop?.();
     }
@@ -454,6 +474,7 @@ handlers({
       'small-dialog'
     ),
   askGrowth,
+  openStudyInbox,
   inspectTrial: () =>
     modal(
       '复盘试做稿',

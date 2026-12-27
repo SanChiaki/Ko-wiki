@@ -5,7 +5,7 @@ from copy import copy
 
 from ... import sources
 from ...ontology import require, text
-from . import ontology_draft, ontology_impact, reading, selection
+from . import ontology_draft, ontology_impact, pilots, reading, selection
 
 
 SCOPE = """判断原文是否提供了专家指定的业务判断范围。自己识别层级、跨行或分段的归属、同名异义和名称。
@@ -22,8 +22,8 @@ groupText、nameText 指定原文中的连续短词。carry 仅在下一块可�
 未见清单时 decisions 为空，说明排除理由。不能把图像猜测当成已确认的要素边界。"""
 
 
-def suggested(meta, record):
-    return bool(not meta.get("wikiPage") and selection.file_role(meta, record["notes"]) == "reference"
+def suggested(s, meta, record):
+    return bool(not meta.get("wikiPage") and selection.file_role(s, meta, record["notes"]) == "reference"
                 and (meta.get("elements") or any(n.get("inventory") for n in record["notes"])))
 
 
@@ -112,7 +112,7 @@ def documents(s, metas):
 def discover(s, book, records, batch):
     """A later checklist may add evidence or suggest new scope, never expand a committed baseline."""
     if book.ontology:
-        metas = [m for m in s.manifest["files"] if m["ref"] in batch and suggested(m, records[m["ref"]])]
+        metas = [m for m in s.manifest["files"] if m["ref"] in batch and suggested(s, m, records[m["ref"]])]
         if not metas:
             return book.ontology
         items, receipts = extract(s, documents(s, metas))
@@ -129,8 +129,9 @@ def discover(s, book, records, batch):
     if selected and not set(selected) <= records.keys():
         return
     metas = [m for m in s.manifest["files"] if m["ref"] in records and (not selected or m["ref"] in selected)
-             and suggested(m, records[m["ref"]])]
-    if not metas:
+             and suggested(s, m, records[m["ref"]])]
+    # A partial set cannot define the scope requested by the user. Keep the independent notes.
+    if not metas or (selected and pilots.active(s, "reading") and len(metas) != len(selected)):
         return
     items, receipts = extract(s, documents(s, metas))
     require(items or not selected, "指定资料中未能核实要素及其分组，请查看要素核对回执")

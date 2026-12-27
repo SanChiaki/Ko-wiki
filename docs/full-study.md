@@ -1,5 +1,7 @@
 # 用 dsh 学习几百份混合资料
 
+需要在大文件读完前查看已核片段，或希望在继续学习时先收到问题，可在新任务中选择[学习试点](study-pilots.md)。下文默认流程保持原有授权和覆盖方式。
+
 ## 在 DeepSeek Harness 里使用
 
 在有终端权限的会话中打开含 `.agents/skills/kowiki-learn/SKILL.md` 和 `kowiki/` 的源码仓根目录。dsh 按最近的 Git 仓库查找技能，打开外层工作区时不会递归加载子仓库的技能。使用已登录的 dsh 及安装了仓库依赖的 Python。无需启动 Studio。

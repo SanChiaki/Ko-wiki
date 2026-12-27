@@ -8,7 +8,7 @@ from collections import defaultdict
 from ...ontology import require, text
 from ...source_text import Lines
 from ...sources import compact, fingerprint, locate, native_units as _native
-from . import figures, parallel, vision
+from . import figures, parallel, pilots, vision
 from .session import encode, load, save
 
 INLINE_FILES = 4
@@ -128,6 +128,8 @@ def _notes(raw, rows):
 
 def _headers(s, ref, rows):
     """Reattach the original column title to later blocks, without leaking held-out cells."""
+    if not any("!" in row["source"] for row in rows):
+        return {}
     data = s.source.get(ref)[1]
     if "tables" not in data:
         return {}
@@ -154,6 +156,10 @@ def _headers(s, ref, rows):
 def _read(s, job):
     tag, meta, rows = job
     ref = meta["ref"]
+    if isinstance(rows, dict):
+        from . import pilot_reading, selection
+
+        return selection.block(s, tag, {"ref": ref, "grid": rows}, list(pilot_reading.unpack(rows)))
     scope = s.manifest.get("groups", {}).get(ref, {})
     payload = {
         "ref": ref,
@@ -165,7 +171,7 @@ def _read(s, job):
     }
     if headers := _headers(s, ref, rows):
         payload["headers"] = headers
-    if s.manifest.get("collection"):
+    if s.manifest.get("collection") or pilots.review_block(s, meta):
         from . import selection
 
         return selection.block(s, tag, payload, rows)
@@ -366,7 +372,14 @@ def file_counts(meta, visuals):
 
 def jobs_for(s, number, meta, visuals, counts):
     """Preserve the original receipt key and the order of text, tables, then visual observations."""
-    for i, block in enumerate(_blocks(_entries(s, meta, visuals), counts), 1):
+    blocks = _blocks(_entries(s, meta, visuals), counts)
+    if pilots.review_block(s, meta):
+        from . import pilot_reading
+
+        tables = pilot_reading.grids(s, meta, visuals)
+        if tables is not None:
+            blocks = pilot_reading.bundles(tables, meta["ref"], counts)
+    for i, block in enumerate(blocks, 1):
         counts["blocks"] += 1
         yield f"read-file-{number}-{i}", meta, block
 

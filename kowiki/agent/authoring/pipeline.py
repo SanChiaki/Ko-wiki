@@ -70,7 +70,8 @@ def advance(s, *, once=False, allow_images=False):
     if progress.get("visualDigest"):
         s.visual = vision.restore(s.path, progress["visualDigest"])
     elif not progress["done"] and allow_images is True:
-        prepare_images(s, incremental=not once)
+        if not (s.manifest.get("pilot") and s.visual):
+            prepare_images(s, incremental=not once)
         progress["visualDigest"] = s.visual["digest"]
     else:
         require(not allow_images, "已按纯文本开始学习。请在新的学习目录中授权读图。")
