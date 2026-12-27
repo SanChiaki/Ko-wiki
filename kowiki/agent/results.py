@@ -16,7 +16,7 @@ from openpyxl.utils import get_column_letter
 
 from ..ontology import require
 from ..sources import fingerprint
-from . import algebra
+from . import algebra, choices
 
 
 def _size(value):
@@ -47,13 +47,15 @@ def schema(source):
     require(len(set(map(tuple, inputs.values()))) == len(inputs), "每种输入须能由表头唯一识别")
     if "operation" in source:
         op = source["operation"]
-        require(type(op) is dict and set(op) == {"id", "sha256", "options"} and _name(op["id"])
+        require(type(op) is dict and op.keys() - {"decision"} == {"id", "sha256", "options"} and _name(op["id"])
                 and isinstance(op["sha256"], str) and re.fullmatch("[a-f0-9]{64}", op["sha256"])
                 and isinstance(op["options"], dict) and len(op["options"]) <= 16,
                 "须锁定结果工具、版本和有限选择")
-        for name, choices in op["options"].items():
-            require(_name(name) and isinstance(choices, dict) and 1 <= len(choices) <= 32
-                    and all(_name(k) and _text(v) for k, v in choices.items()), "工具参数只支持已说明的枚举值")
+        for name, variants in op["options"].items():
+            require(_name(name) and isinstance(variants, dict) and 1 <= len(variants) <= 32
+                    and all(_name(k) and _text(v) for k, v in variants.items()), "工具参数只支持已说明的枚举值")
+        if "decision" in op:
+            choices.schema(source)
     else:
         require(sets.keys() == inputs.keys(), "直接取表时须声明每张输入表")
     types = {"text", "integer", "number", "date", "bool"}
@@ -162,13 +164,22 @@ def _copy(source, sources):
 
 def check(result, source, docs):
     schema(source)
-    require(set(result) == {"format", "schema", "sources", "options", "datasets", "digest"}
+    extra = {"decision"} if choices.stated(source) else set()
+    require(set(result) == {"format", "schema", "sources", "options", "datasets", "digest"} | extra
             and result["format"] == "ko-result/1"
             and result["schema"] == fingerprint(source)
             and result["digest"] == fingerprint({k: v for k, v in result.items() if k != "digest"}),
             "结果、来源或选择与锁定摘要不同")
     sources, tables = result["sources"], result["datasets"]
     _check_inputs(source, sources, docs, result["options"])
+    choices.validate(source, sources, result["options"], result.get("decision"))
+    check_datasets(source, {k: v["rows"] for k, v in sources.items()}, tables)
+    if "operation" not in source:
+        require(fingerprint(tables) == fingerprint(_copy(source, sources)), "直接取表的结果与原始输入不符")
+
+
+def check_datasets(source, inputs, tables):
+    """Use the same field, key and coverage checks in calibration and live execution."""
     require(type(tables) is dict and tables.keys() == source["datasets"].keys()
             and _size(tables) <= 600_000, "结果集缺失、多余或过大")
     count = 0
@@ -186,14 +197,24 @@ def check(result, source, docs):
         require(len(set(keys)) == len(keys), f"{name} 结果主键重复")
         if "covers" in spec:
             table, column = spec["covers"]
-            require(keys == [r[column] for r in sources[table]["rows"]], "结果必须逐项覆盖原始主键并保持顺序")
-    if "operation" not in source:
-        require(fingerprint(tables) == fingerprint(_copy(source, sources)), "直接取表的结果与原始输入不符")
+            require(keys == [r[column] for r in inputs[table]], "结果必须逐项覆盖原始主键并保持顺序")
 
 
-def compute(ledger, source, options, fn):
+def decide(ledger, source, identity, answers, *, records, reads, mode):
+    schema(source)
+    require(choices.stated(source), "当前工具未声明业务判断")
+    sources = _capture(ledger, source["inputs"])
+    evidence = choices.evidence_pin(records, reads, sources)
+    choice = choices.select(source, sources, identity, answers, evidence=evidence, mode=mode)
+    _check_inputs(source, sources, ledger.files.docs, choice["options"])
+    return choice
+
+
+def compute(ledger, source, options, fn, *, decision=None):
+    schema(source)
     sources = _capture(ledger, source["inputs"])
     _check_inputs(source, sources, ledger.files.docs, options)
+    choices.validate(source, sources, options, decision)
     if "operation" in source:
         payload = {"inputs": {k: v["rows"] for k, v in sources.items()}, "options": options}
         try:
@@ -205,6 +226,8 @@ def compute(ledger, source, options, fn):
         tables = _copy(source, sources)
     result = {"format": "ko-result/1", "schema": fingerprint(source), "sources": sources,
               "options": deepcopy(options), "datasets": tables}
+    if decision is not None:
+        result["decision"] = deepcopy(decision)
     result["digest"] = fingerprint(result)
     check(result, source, ledger.files.docs)
     return result

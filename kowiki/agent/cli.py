@@ -136,6 +136,7 @@ def parser():
             q.add_argument("--dir", required=True, type=Path)
         if cmd == "verify":
             q.add_argument("--result-pin", help="宿主独立保存的完整结果摘要")
+            q.add_argument("--run-pin", help="宿主独立保存的完整运行回执摘要")
         if cmd in ("run", "investigate"):
             host.options(q)
         if cmd == "investigate":
@@ -230,7 +231,8 @@ def execute(args, *, blocked=()):
         return _investigate(args, bundle)
     if args.action == "verify":
         _, previous, saved, _, report, changed = read_result(args.dir, bundle)
-        require(not args.result_pin or previous.get("resultDigest") == args.result_pin, "与宿主保存的结果摘要不符")
+        require(args.result_pin is None or previous.get("resultDigest") == args.result_pin, "与宿主保存的结果摘要不符")
+        require(args.run_pin is None or previous["id"] == args.run_pin, "与宿主保存的运行回执不符")
         return {
             "ok": not changed
             and not previous["incomplete"]
@@ -299,6 +301,7 @@ def execute(args, *, blocked=()):
     return {
         "done": True,
         "ok": not result["run"]["incomplete"],
+        "run": result["run"]["id"],
         "kind": result["run"]["kind"],
         "message": result["run"]["message"],
         **({"resultDigest": result["run"]["resultDigest"]} if "resultDigest" in result["run"] else {}),
