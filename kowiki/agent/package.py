@@ -14,9 +14,9 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ _files common ontology registry sources source_catalog source_text source_grids source_documents source_pdf",
-    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence exploration instances attributes citations canvas review dsh reading",
+    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement figures layout_view parallel vision",
-    "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word",
+    "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word worksheet bound readback visibility",
 }
 _REQUIREMENTS = "PyYAML>=6.0\nopenpyxl>=3.1\npython-pptx>=1.0\nPillow>=10.1\nlxml>=4.9\nXlsxWriter>=3.0\npypdfium2>=5.0,<6\n"
 
@@ -76,6 +76,10 @@ def entries(bundle):
         "investigate": {"stdio": [*investigate, "--stdio"], "dsh": [*investigate, "--allow-dsh"]},
         "files": {},
     }
+    operation = bundle["delivery"].get("binding", {}).get("source", {}).get("operation")
+    if operation:
+        del manifest["dsh"]
+        manifest["requiredOperation"] = {k: operation[k] for k in ("id", "sha256")}
     content = {
         "agent.json": definition.encode(bundle).encode(),
         "AGENTS.md": DIRECTORY_GUIDE.encode(),
@@ -92,15 +96,23 @@ def entries(bundle):
     for name in ("dsh-flash.yml", "dsh-images.mjs"):
         content["kowiki/agent/" + name] = (root / "agent" / name).read_bytes()
     command = " ".join(args)
+    if operation:
+        launch = ("由宿主独立核对 requiredOperation 并明确授权。此包的出稿不能单用 dsh。\n"
+                  "stdio 的 prompt 帧交给模型，operation 帧只交给获准的只读工具。工具读取 inputs 与 options。\n"
+                  "只回传一个含原 request 摘要及 datasets 的 JSON 对象。禁止执行定义或模型指定的路径。")
+        flags = "--stdio --result-tool " + operation["id"] + "@" + operation["sha256"]
+    else:
+        launch = "本机 dsh 已授权且输入允许提交给模型时，示例命令为"
+        flags = "--allow-dsh"
     guide = f"""# 独立 Agent
 
 {"此包仅限试做，不代表正式发布。" if trial else "此包对应 Studio 中选定的发布版本。"}
 请在受信环境核对包来源和宿主批准的 agent.json 摘要。摘要用于核对内容变化，不提供身份认证。
 使用 Python 3.11+，先在隔离环境执行 `python -m pip install -r requirements.txt`。PDF 文字和页面由随依赖安装的 PDFium 读取。
-本机 dsh 已授权且输入允许提交给模型时，示例命令为
+{launch}
 
 ```sh
-{command} --scope "本次范围" --input "项目输入.xlsx" --out "本次输出" --allow-dsh
+{command} --scope "本次范围" --input "项目输入.xlsx" --out "本次输出" {flags}
 ```
 
 --input 可以直接指定目录，也可重复提供文件和目录。目录保留相对路径，Agent 按需查阅。
@@ -115,11 +127,12 @@ def entries(bundle):
 investigation.json 记录问题、依据、建议、访谈首问和查证过程。原输入、请求和答复随调查目录留存，请在授权范围内保管。
 若使用外部宿主，按 manifest.json 的 investigate.stdio 参数传入相同的目录和输入。模型不能审批或修改版本。
 用宿主自己的模型时，读取 manifest.json 中的 stdio 参数并追加相同的范围、输入和输出选项。
-每轮从标准输出读一行 JSON，用其中 prompt 调用模型，将回复的一条 JSON 工具请求写入标准输入。
+每轮从标准输出读一行 JSON，仅用含 prompt 的帧调用模型，将回复的一条 JSON 工具请求写入标准输入。
 重复直至出现 done。工具进程不主动联网。宿主负责模型、授权、审计、保管输出与人工确认。
 请勿向模型提供文件系统、命令行或发布权限。本包不包含 Studio、账号、项目、历史交付件或独立答案。
 如外部技能未注册，模型只能提示缺口。宿主通过 Python 接口 Run(..., capabilities=...) 绑定审核过的只读工具。
 delivery.*、evaluation.json、run.json 和 scene.json 是受控的项目材料。用新的输出目录保存改稿。
+如有 result.json，它含原始字段、求解参数及完整结果。与输入同等保管，另存 resultDigest 供 verify --result-pin 核对。
 如有 instance-values.json，它包含按标识登记的项目原始行和属性来源。请与输入同等保管，续问时保留原文件。
 """
     content["README.md"] = guide.encode()

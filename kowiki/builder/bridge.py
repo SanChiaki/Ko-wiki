@@ -35,6 +35,46 @@ def source_key(s):
     )
 
 
+def row_offer(s):
+    growth = s.get("growth") or {}
+    version = growth.get("recordCheckVersion", growth.get("version"))
+    pin = growth.get("recordPins", {}).get(version)
+    if (pin and growth.get("recordLearning", {}).get(version, {}).get("applied")
+            and growth.get("source") == source_key(s)):
+        return {"version": version, "pin": pin}
+
+
+def checked_record_study(store, s):
+    """Both the comparator and the trial read the same verified private snapshot."""
+    from ..agent.authoring import record_check
+
+    growth = s.get("growth") or {}
+    offer = row_offer(s)
+    require(offer, "请重新打开有效学习快照")
+    require((folder_for(store, s) / "intake.json").is_file(), "缺少学习记录")
+    session = _session(store, s)
+    pins = growth["recordPins"]
+    current = session.get("progress").get("recordStudies", {})
+    version = offer["version"]
+    require(version == record_check.source_version(session, growth.get("version"))
+            and all(current.get(k) == v for k, v in pins.items()),
+            "学习快照与已保存的构建版本不一致")
+    # The handoff verifies standalone receipts before copying and leaves them behind.
+    materials = docs.pick(s, docs.TRAIN)
+    imported = bool(materials) and all(d.get("studyRef") for d in materials)
+    return session, version, imported
+
+
+def row_trial(store, s, pin):
+    from ..agent.authoring import candidate, record_check
+
+    session, version, imported = checked_record_study(store, s)
+    require(pin == s["growth"]["recordPins"][version], "逐行试算已更新，请重新选择学习快照")
+    plan = record_check.row_plan(session, version, verified_import=imported)
+    require(plan["study"] == pin, "试算来源已变更")
+    return candidate._seal(session, version, s["name"], s["id"], s["version"], plan)
+
+
 def pilot_source(s):
     return fingerprint([source_key(s), s["id"], s["team"], bool(s["lab"]),
                         [[d.get(k) for k in ("name", "use", "case", "scope", "edition")]

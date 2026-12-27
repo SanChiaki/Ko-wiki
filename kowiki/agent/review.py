@@ -160,6 +160,14 @@ def report(project, graph, *, rendered=None, exports=None, render_check=None):
             (direct.get(key) or reach[key])[0],
             severity="review",
         )
+    if audit.get("projectedRecords"):
+        projected = audit["projectedRecords"]
+        for key in projected:
+            reach.setdefault(key, [])
+        missing = {k for k in projected if view["facts"][k].get("pending")} - pending
+        if missing:
+            pending.update(missing)
+            issue("pending", f"原件引用的 {len(missing)} 个字段为空，请复核缺失含义。", severity="review")
     for item in audit["traceability"]["withoutSource"][:40]:
         issue("evidence", "没有可回读的原始资料位置", item["token"], severity="review")
     for pg in view["pages"]:
@@ -232,6 +240,26 @@ def report(project, graph, *, rendered=None, exports=None, render_check=None):
         issue(
             "decision", "尚未引用已定义的判断，请核对本项目是否适用", severity="review"
         )
+    binding = project.get("deliveryPlan", {}).get("worksheet")
+    if graph.get("rowPlan") and not binding:
+        issue("file", "当前版本要求的逐行工作表绑定缺失")
+    if binding:
+        trial = binding["policy"].get("plan")
+        for warning in binding.get("unmatched", []):
+            issue("unmatched", warning, severity="review")
+        if trial != graph.get("rowPlan") or project["deliveryPlan"]["formats"] != ["xlsx"]:
+            issue("file", "逐行工作表与本次版本或文件格式不一致")
+        if trial:
+            issue("trial", f"仅作逐行试算，待核判断 {trial['untested']} 项。推导适用性、补充条件与说明仍需复核。",
+                  severity="review")
+            if binding.get("annotations"):
+                unresolved = sum(bool(v.get("unresolved")) for v in binding["annotations"])
+                if unresolved:
+                    issue("trial", f"{unresolved} 行未找到可复现当前数值的共同假设，须人工核对前提")
+                issue("trial", "列名引用来自历史同列的观察。假设只说明代入后可复现本行数值，须核对含义及可行性。",
+                      severity="review")
+        else:
+            issue("proposal", "逐行推导由模型提出，需独立核实假设与适用条件。", severity="review")
     if not audit["ok"] and not audit["errors"]:
         issue("file", "文件回读未完成")
     errors = [x for x in issues if x["severity"] == "error"]
@@ -262,6 +290,8 @@ def report(project, graph, *, rendered=None, exports=None, render_check=None):
         "businessAccepted": False,
         "scope": "已检查可编辑成品、版面和证据路径。业务口径与适用范围须由人复核。未提供独立答案，不计还原分。",
     }
+    if binding and binding.get("unmatched"):
+        result["unmatched"] = binding["unmatched"]
     return result, files, view
 
 
@@ -356,6 +386,7 @@ def summary(report, *, view=None):
         "counts": report["counts"],
         "pages": report["layout"]["pages"],
         "formats": check["formats"],
+        **({"alignment": check["alignment"]} if "alignment" in check else {}),
         "linked": tr["linked"],
         "elements": tr["elements"],
         "excludedTemplates": tr.get("excludedTemplates"),

@@ -219,6 +219,11 @@ def powerpoint(s, rendered=None):
     from .publication import receipt
 
     material.check(s)
+    if (s.get("agentRun") or {}).get("resultDigest") or "binding" in (s.get("deliveryPlan") or {}):
+        from ..agent import bindings
+
+        bindings.validate(s)
+        require("pptx" in s["deliveryPlan"]["formats"], "未选中 PPTX")
     r = rendered or resolve(s)
     rcp = receipt(s, r["facts"]) if s.get("presentation") else None
     result = scene.powerpoint(s, r, rcp=rcp)
@@ -233,10 +238,21 @@ def powerpoint(s, rendered=None):
     return result
 
 
-def package(s):
+def is_bound_delivery(s):
+    plan = s.get("deliveryPlan") or {}
+    return bool((s.get("agentRun") or {}).get("resultDigest") or {"binding", "snapshot"} & plan.keys())
+
+
+def package(s, *, store=None):
     from ..registry import digest
     from .reading import trace
 
+    reviewed = None
+    if is_bound_delivery(s):
+        from . import agent_host
+
+        require(store is not None, "导出绑定结果须提供保管已核验原件的工作区")
+        reviewed = agent_host.frozen_outputs(store, s)
     r = resolve(s)
     formats = ["pptx"]
     if s.get("deliveryPlan"):
@@ -247,7 +263,7 @@ def package(s):
     manifest = lineage(s, r)
     with ZipFile(result, "w", ZIP_DEFLATED) as z:
         for fmt in formats:
-            raw = (
+            raw = reviewed[fmt] if reviewed is not None else (
                 powerpoint(s, r)
                 if fmt == "pptx"
                 else companion.export(s, fmt, rendered=r)
@@ -258,8 +274,11 @@ def package(s):
             from ..adaptive.author import project
             from ..agent import review
 
-            checked, _, _ = review.report(s, project(s), rendered=r,
-                                          exports={fmt:z.read("delivery."+fmt) for fmt in formats})
+            if reviewed is not None:
+                checked = s["agentReview"]
+            else:
+                checked, _, _ = review.report(s, project(s), rendered=r,
+                                              exports={fmt:z.read("delivery."+fmt) for fmt in formats})
             z.writestr("evaluation.json", encode(checked))
             z.writestr("run.json", encode(s["agentRun"]))
             if s.get("initialAgentRun") and s["initialAgentRun"]["id"] != s["agentRun"]["id"]:

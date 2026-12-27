@@ -10,6 +10,7 @@ import math
 from itertools import product
 
 from ...ontology import require
+from .. import algebra
 from . import record_rules as rules
 from .session import encode
 
@@ -33,7 +34,7 @@ def _numeric(e, names):
         return False
     if e[0] == "if" and isinstance(e[1], list) and e[1][0] == "isNull":
         return all(_numeric(v, names) for v in (e[1][1], e[2], e[3]))
-    return e[0] in rules.NUM and all(_numeric(v, names) for v in e[1:])
+    return e[0] in algebra.NUM and all(_numeric(v, names) for v in e[1:])
 
 
 def _known(e, required):
@@ -64,7 +65,7 @@ def _plan(data, plan):
             material.add(k)
             if _known(e, required):
                 required.add(k)
-        elif isinstance(e, list) and e[0] in rules.ORDER | rules.EQUAL | {"isNull"} and _refs(e) <= material:
+        elif isinstance(e, list) and e[0] in algebra.ORDER | algebra.EQUAL | {"isNull"} and _refs(e) <= material:
             # A nullable predicate has a third outcome. A two-valued
             # truth table cannot safely collapse the corresponding branches.
             if not _known(e, required):
@@ -73,7 +74,7 @@ def _plan(data, plan):
             controls[k] = e
         elif (
             isinstance(e, list)
-            and e[0] in rules.EQUAL | rules.LOGIC | {"not"}
+            and e[0] in algebra.EQUAL | algebra.LOGIC | {"not"}
             and _refs(e) <= (texts | controls.keys())
         ):
             for name in sorted(_refs(e) & texts):
@@ -99,8 +100,8 @@ def _condition(e, env):
             return e
         if e[1:] in env:
             return env[e[1:]]
-    if isinstance(e, list) and e[0] in rules.EQUAL | rules.LOGIC | {"not"}:
-        return rules._compute(e[0], [_condition(v, env) for v in e[1:]])
+    if isinstance(e, list) and e[0] in algebra.EQUAL | algebra.LOGIC | {"not"}:
+        return algebra.compute(e[0], [_condition(v, env) for v in e[1:]])
     if type(e) is bool:
         return e
     raise Unsupported
@@ -116,7 +117,7 @@ def _leaf(e, env, terms):
             and cond[0] == "isNull"
             and isinstance(cond[1], str)
             and isinstance(no, list)
-            and no[0] in rules.NUM
+            and no[0] in algebra.NUM
             and cond[1] in no[1:]
         ):
             return _leaf(no, env, terms)
@@ -129,7 +130,7 @@ def _leaf(e, env, terms):
 def _null(e, missing):
     if isinstance(e, str):
         return e.startswith("$") and e[1:] in missing
-    return e is None or (isinstance(e, list) and e[0] in rules.NUM and any(_null(v, missing) for v in e[1:]))
+    return e is None or (isinstance(e, list) and e[0] in algebra.NUM and any(_null(v, missing) for v in e[1:]))
 
 
 def _enumerate(data, plan):

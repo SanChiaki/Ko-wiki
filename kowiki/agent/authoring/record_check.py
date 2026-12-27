@@ -5,10 +5,11 @@ from __future__ import annotations
 import csv
 import io
 import json
-from decimal import Decimal, Inexact, InvalidOperation, localcontext
+from decimal import Decimal, InvalidOperation
 
 from ...ontology import require, text
 from ...sources import fingerprint
+from .. import algebra
 from . import record_learning, record_rules, record_targets
 
 LIMIT = 2_000_000
@@ -40,21 +41,7 @@ def _decimal(raw):
 
 
 def _trial(data, proposal, x):
-    try:
-        with localcontext() as context:
-            context.traps[Inexact] = True
-            exact = record_rules._predict(data, proposal, x)
-    except ArithmeticError as exc:
-        raise ValueError("推导精度超出可核对范围") from exc
-    result = dict(exact)
-    for k, value in exact.items():
-        if isinstance(value, Decimal):
-            result[k] = int(value) if value == int(value) else float(value)
-            require(
-                record_targets.numeric(result[k]) and value == Decimal(str(result[k])),
-                "推导数值超出可精确核对范围",
-            )
-    return result
+    return algebra.exact(proposal["steps"], x, data["outputs"], record_rules.vocabulary(data))
 
 
 def _read(raw):
@@ -293,3 +280,39 @@ def compare(s, version, *, source, delivery, mapping, pin, verified_import=False
         "pendingDecisions": report.get("untested", []),
         "businessAccepted": False,
     }
+
+
+def row_plan(s, version, *, verified_import=False):
+    """Project a pinned replay at the explicit request of a trial host."""
+    from .. import row_plan as trial
+    from . import record_mentions
+
+    version = source_version(s, version)
+    key, data, report = _load(s, version, verified_import=verified_import)
+    fields = {}
+    for name, kind in data["inputs"].items():
+        values = {r["x"][name] for r in data["records"]}
+        fields[name] = {
+            "type": kind,
+            "nullable": None in values,
+            "categories": sorted(fingerprint(v) for v in values if isinstance(v, str)),
+        }
+    plan = {
+        "format": trial.FORMAT,
+        "study": fingerprint(report),
+        "version": version,
+        "untested": len(report.get("untested", [])),
+        "key": key,
+        "inputs": fields,
+        "outputs": [{"name": k, "type": v} for k, v in data["outputs"].items()],
+        "steps": report["proposal"]["steps"],
+    }
+    trial.check(plan)
+    for record in data["records"]:
+        values = trial.calculate(plan, trial.normalize(fields, record["x"]))
+        require(all(_same(v, record["y"][k]) for k, v in values.items()), "导出的试算未能复现历史配对")
+    markers = record_mentions.project(data, report["targets"], plan)
+    if markers:
+        plan["mentions"] = markers
+        trial.check(plan)
+    return plan

@@ -13,7 +13,7 @@ from io import BytesIO
 
 from ...ontology import require
 from ...sources import fingerprint
-from . import native
+from . import native, worksheet
 from . import scene as deck
 
 _HEADERS = {
@@ -166,7 +166,12 @@ def _spreadsheet(project, view, pages):
             for fill in ("#F0F5F8", "#FFFFFF")
         ]
 
-        def sheet(name, labels, widths, data, notes=()):
+        # Separate neighbouring numeric and text columns even when grid lines are hidden.
+        numbers = [book.add_format({**common, "align": "right", "indent": 1,
+                                    "bg_color": fill, "font_color": "#152F49"})
+                   for fill in ("#F0F5F8", "#FFFFFF")]
+
+        def sheet(name, labels, widths, data, notes=(), *, grid=False):
             require(1 <= len(labels) <= 16384, "清单列数超出 XLSX 支持范围")
             tab = book.add_worksheet(_sheet_name(book, name))
             tab.hide_gridlines(2)
@@ -221,6 +226,8 @@ def _spreadsheet(project, view, pages):
                 lines = 1
                 for c, value in enumerate(row):
                     if value is None:
+                        if grid:
+                            tab.write_blank(rownum, c, None, style)
                         continue
                     if (
                         isinstance(value, str)
@@ -241,9 +248,19 @@ def _spreadsheet(project, view, pages):
                             type(value) in (bool, int, float) and math.isfinite(value),
                             "清单字段须为文本、数字或空值",
                         )
-                        tab.write(rownum, c, value, style)
+                        fmt = numbers[(rownum - top - 1) % 2] if grid and type(value) in (int, float) else style
+                        tab.write(rownum, c, value, fmt)
                 tab.set_row(rownum, min(409, 14 + lines * 16))
             tab.autofilter(top, 0, max(top + 1, rownum), len(widths) - 1)
+
+        # An explicit table deserves its own worksheet even when the author
+        # supplied no separate register. Trace and scope sheets are supporting data.
+        for title, labels, data in worksheet.tables(project, view):
+            widths = [
+                min(62, max(13, _width(label) + 6, *(_width(row[c]) + 4 for row in data)))
+                for c, label in enumerate(labels)
+            ]
+            sheet(title, labels, widths, data, grid=True)
 
         # Do not infer omitted registers from slide selections. Keep order, zeroes and nulls.
         provenance = []
@@ -430,6 +447,10 @@ def _spreadsheet(project, view, pages):
 
 def render(project, fmt, *, rendered):
     require(fmt in ("docx", "xlsx"), "交付附件支持 DOCX 或 XLSX")
+    if "binding" in (project.get("deliveryPlan") or {}):
+        from . import bound
+
+        return bound.render(project, fmt)
     view = rendered
     pages = [_page(p) for p in view["pages"]]
     if fmt == "xlsx":

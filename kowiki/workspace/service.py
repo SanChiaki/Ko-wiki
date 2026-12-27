@@ -502,6 +502,14 @@ def download(store, s, actor, params):
     authorize(s, actor)
     what = params["what"]
     title = f"{s['id']}-r{s['rev']}"
+    if what == "bundle":
+        return title + ".zip", deck.package(s, store=store)
+    if what in ("pptx", "docx", "xlsx") and deck.is_bound_delivery(s):
+        from . import agent_host
+
+        reviewed = agent_host.frozen_outputs(store, s)
+        require(what in reviewed, "本组未交付这种文件")
+        return title + "." + what, reviewed[what]
     if what == "agentReview":
         from . import agent_host
 
@@ -527,8 +535,6 @@ def download(store, s, actor, params):
         return title + "-knowledge.html", knowledge(s, state(store, s, actor))
     if what == "lineage":
         return title + "-lineage.json", encode(model.lineage(s, model.resolve(s))).encode()
-    if what == "bundle":
-        return title + ".zip", deck.package(s)
     if what == "locations":
         actor.check("developer")
         from ..agent.artifacts import fidelity

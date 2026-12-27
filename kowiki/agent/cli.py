@@ -15,8 +15,8 @@ from ..ontology import require
 from ..registry import digest
 from ..source_catalog import attachments
 from ..sources import fingerprint
-from . import attributes, definition, review
-from .runtime import Run
+from . import attributes, canvas, definition, delivery, review, tabulate
+from .runtime import Run, _tool_object
 
 
 def _json(path, limit=64 * 1024 * 1024):
@@ -38,6 +38,8 @@ def _save(result, path):
                 lineage=result["view"],
             )
             receipt = result["project"]["deliveryPlan"].get("instanceData")
+            if snapshot := result["project"]["deliveryPlan"].get("snapshot"):
+                docs["result"] = snapshot
             if receipt:
                 index = result.get("instanceData")
                 require(index and attributes.receipt(index) == receipt, "缺少对应本次运行的实例取值")
@@ -71,6 +73,18 @@ def _resume(folder, bundle):
         "原工作稿、评测或输入登记已变化",
     )
     plan = state["deliveryPlan"]
+    if {"binding", "snapshot"} & plan.keys() or "binding" in bundle["delivery"]:
+        delivery.check_handoff(previous, state, evaluated, bundle["delivery"].get("binding"))
+        expected = {"delivery." + fmt for fmt in plan["binding"]["outputs"]}
+        observed = {p.name for p in folder.iterdir() if p.name.casefold().startswith("delivery.")}
+        require(observed == expected, "目录内交付件缺失或多出其他版本文件")
+        require(fingerprint(_json(folder / "result.json")) == fingerprint(plan["snapshot"])
+                and fingerprint(_json(folder / "lineage.json")) == fingerprint(canvas.resolve(state)),
+                "结构化结果或血缘记录与工作稿不符")
+    if plan.get("worksheet"):
+        require(fingerprint(_json(folder / "lineage.json")) == fingerprint(canvas.resolve(state)),
+                "逐行工作表的血缘文件与工作稿不符")
+        tabulate.check_handoff(previous, plan["worksheet"], evaluated, bundle["graph"].get("rowPlan"))
     if plan.get("instanceData"):
         path = folder / "instance-values.json"
         require(path.is_file() and path.stat().st_size <= 64*1024**2
@@ -88,13 +102,32 @@ def _step(step):
 
 
 def _read_host(prompt, **parts):
-    print(definition.encode({"done": False, "prompt": prompt, **parts}), flush=True)
+    message = {} if prompt is None else {"prompt": prompt}
+    print(definition.encode({"done": False, **message, **parts}), flush=True)
     line = sys.stdin.buffer.readline(800002)
     require(
         line and len(line) <= 800001 and line.endswith(b"\n"),
         "宿主已断开或工具请求过长",
     )
     return line
+
+
+def _result_tools(bundle, pin, stdio):
+    if not pin:
+        return {}
+    op = bundle["delivery"].get("binding", {}).get("source", {}).get("operation")
+    require(stdio and op and pin == op["id"] + "@" + op["sha256"], "请用 stdio 明确授权本版的只读工具")
+
+    def execute(data):
+        call = {"id": op["id"], "sha256": op["sha256"], **data}
+        request = fingerprint(call)
+        line = _read_host(None, operation=call, request=request)
+        reply = json.loads(line, object_pairs_hook=_tool_object)
+        require(type(reply) is dict and set(reply) == {"request", "datasets"} and reply["request"] == request,
+                "宿主响应与只读工具请求不匹配")
+        return reply["datasets"]
+
+    return {(op["id"], op["sha256"]): execute}
 
 
 def _host_images(prompt, pages):
@@ -110,10 +143,12 @@ def _host_investigation(prompt, *, timeout):
 
 def _stdio(run):
     while not run.result:
-        line = _read_host(run.prompt())
+        prompt = run.prompt()
+        line = _read_host(prompt)
         run.accept(
             line.decode(),
-            {"driver": "stdio", "output_sha256": digest(line.rstrip(b"\r\n"))},
+            {"driver": "stdio", "input_sha256": digest(prompt.encode()),
+             "output_sha256": digest(line.rstrip(b"\r\n"))},
         )
     return run.finish()
 
@@ -133,6 +168,8 @@ def parser():
         q.add_argument("--trial", action="store_true", help="显式允许开发者试做")
         if cmd in ("verify", "investigate"):
             q.add_argument("--dir", required=True, type=Path)
+        if cmd == "verify":
+            q.add_argument("--result-pin", help="宿主独立保存的完整结果摘要")
         if cmd in ("run", "investigate"):
             group = q.add_mutually_exclusive_group(required=True)
             group.add_argument("--allow-dsh", action="store_true", help="授权使用本机 dsh Flash")
@@ -151,6 +188,9 @@ def parser():
         )
         q.add_argument("--allow-images", action="store_true", help="授权所选宿主按需读取本次输入图片")
         q.add_argument("--scope", required=True)
+        q.add_argument("--column", action="append", default=[], help="逐行 XLSX 的可选目标列头，可按顺序重复指定")
+        q.add_argument("--tabular", action="store_true", help="用同一套逐行推导生成可核对的 XLSX 工作表")
+        q.add_argument("--result-tool", help="由 stdio 宿主提供匹配的只读工具，填写 id@sha256")
         q.add_argument("--request", default="")
         q.add_argument(
             "--format", choices=definition.briefing.FORMATS, action="append", default=[]
@@ -226,6 +266,7 @@ def execute(args, *, blocked=()):
         return _investigate(args, bundle)
     if args.action == "verify":
         _, previous, saved, _, report, changed = read_result(args.dir, bundle)
+        require(not args.result_pin or previous.get("resultDigest") == args.result_pin, "与宿主保存的结果摘要不符")
         return {
             "ok": not changed
             and not previous["incomplete"]
@@ -247,6 +288,14 @@ def execute(args, *, blocked=()):
     options = {}
     if args.from_run:
         state, previous, evaluated = _resume(args.from_run, bundle)
+        if state["deliveryPlan"].get("binding"):
+            require(all(digest((args.from_run / ("delivery." + fmt)).read_bytes()) == meta["sha256"]
+                        for fmt, meta in evaluated["artifacts"].items()), "本组成品缺失或改变，请重新生成")
+        if state["deliveryPlan"].get("worksheet"):
+            raw = args.from_run / "delivery.xlsx"
+            expected = evaluated["artifacts"]["xlsx"]
+            require(raw.is_file() and raw.stat().st_size == expected["bytes"]
+                    and digest(raw.read_bytes()) == expected["sha256"], "逐行成品缺失或改变，请核对后另行试做")
         require(
             previous["scope"] == args.scope, "请保持原项目范围，改变范围需要重新出稿"
         )
@@ -262,6 +311,9 @@ def execute(args, *, blocked=()):
         instruction=args.request,
         style=args.style.read_bytes() if args.style else None,
         formats=args.format,
+        tabular=args.tabular,
+        columns=args.column,
+        result_tools=_result_tools(bundle, args.result_tool, args.stdio),
         pin=args.pin,
         allow_trial=args.trial,
         max_turns=args.turns,
@@ -284,6 +336,7 @@ def execute(args, *, blocked=()):
         "ok": not result["run"]["incomplete"],
         "kind": result["run"]["kind"],
         "message": result["run"]["message"],
+        **({"resultDigest": result["run"]["resultDigest"]} if "resultDigest" in result["run"] else {}),
         **{
             key: result["run"][key]
             for key in ("citations", "unreferencedReason")

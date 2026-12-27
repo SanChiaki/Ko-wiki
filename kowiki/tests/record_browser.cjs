@@ -7,13 +7,21 @@ const { createInterface } = require('node:readline');
 const assert = require('node:assert/strict');
 const server = spawn(process.env.PYTHON || 'python3', ['-u','-c',`
 import json, threading, sys
-from kowiki.tests.test_record_learning import builder
+from unittest.mock import patch
+from kowiki.agent import dsh
+from kowiki.tests.test_record_learning import builder, row_calls
 from kowiki.tests.test_growth import TEAM
 from kowiki.tests.studio_accounts import account
 from kowiki.studio.server import Server
 x = builder()
 try:
     x.answer(trial=True)
+    delivery = row_calls()
+    def transport(prompt, *, timeout):
+        if '"worksheet":{"mode":"rows"' in prompt:
+            return delivery(prompt)
+        return x.fake(prompt, timeout=timeout)
+    x.enterContext(patch.object(dsh, "run", transport))
     user = account(x.store, '合成复核', 'developer', [TEAM])
     http = Server(x.store)
     threading.Thread(target=http.serve_forever, daemon=True).start()
@@ -81,6 +89,23 @@ async function run() {
   assert.match(await outcome.innerText(), /P91/);
   assert.match(await outcome.innerText(), /推导 7.*成品 5/);
   assert.match(await outcome.innerText(), /未核对的列.*附注/);
+  await page.reload();
+  await page.locator('[data-act=workPane][data-arg=draft]:visible').first().click();
+  const form = page.locator('[data-form=hTalk]');
+  const mode = form.locator('[name=rowStudy]');
+  assert.equal(await mode.isChecked(), false);
+  await page.locator('#h-attachments').setInputFiles({name:'当期.csv',mimeType:'text/csv',
+    buffer:Buffer.from('租约,借出,归还,轮次\nP91,9,2,乙\nP92,7,7,甲')});
+  await mode.check();
+  await form.locator('[name=columns]').fill('租约、缺口');
+  await form.locator('[name=text]').fill('请按租约计算并核对工作表。');
+  await submit('hTalk');
+  await page.locator('.h-artwork').waitFor();
+  assert.match(await page.locator('.h-locked').innerText(), /逐行试算.*访谈后/);
+  const [download] = await Promise.all([page.waitForEvent('download'),click('hDownload')]);
+  assert.match(download.suggestedFilename(), /\.xlsx$/);
+  assert.equal(require('node:fs').readFileSync(await download.path()).subarray(0,2).toString(),'PK');
+  assert.equal(await page.locator('[data-act=hRecordTrial]').count(), 0);
   assert.deepEqual(errors, []);
   console.log('OK paired records, persisted trial only');
 }

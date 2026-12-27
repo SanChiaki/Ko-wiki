@@ -209,7 +209,17 @@ def _generate(store, s, snapshot, t, actor, inputs, request, *, case=None, on_st
         t["sourceCase"] = case
         t["sourceScene"] = store.put(t["id"], encode(scene).encode())
 
-    if s.get("checkpoint"):
+    if request.get("rowStudy"):
+        actor.check("developer")
+        require(not t["version"] and not case and not request.get("history")
+                and s["status"] == "draft" and request.get("format") == ["xlsx"],
+                "逐行试算仅限草稿的新输入与独立工作表")
+        spec = bridge.row_trial(store, s, request["rowStudy"])
+        guards = [*forbidden, *snapshot["inputGuards"]]
+        p = agent_host.checkpoint_trial(store, {**snapshot, "checkpointTrial": spec}, inputs, t["name"],
+                                        {**request, "reservedInputs": guards}, on_step)
+        t["rowStudy"] = bridge.row_offer(s)
+    elif s.get("checkpoint"):
         with store.connection() as db:
             live_study.check_inputs(db, s, inputs)
         spec = snapshot["checkpointTrial"]
@@ -279,7 +289,7 @@ def _adopt(store, t, b, actor):
 
 
 def _collect(s, t, *, reply=False):
-    if s.get("checkpoint"):
+    if s.get("checkpoint") or t.get("rowStudy"):
         return  # No mutable definition or team suggestions before the full handoff.
     harness_changes.summarize(s, t, has_artifact=bool(t.get("project")))
     if reply and not t["problem"]:
@@ -356,10 +366,13 @@ def _public(store, db, t, s, snapshot, enabled):
         stale = not interview_chat.current(s, t)
     else:
         stale = not s.get("currentTrial", True) or t["basis"] != fingerprint(snapshot)
+    if t.get("rowStudy"):
+        result["rowStudy"] = t["rowStudy"]
+        stale = stale or t["rowStudy"] != bridge.row_offer(s)
     result.update(
         stale=stale,
-        canWrite=enabled and not stale and not t["merged"] and not t.get("saved"),
-        canRepeat=bool(enabled and t.get("project")),
+        canWrite=enabled and not stale and not t["merged"] and not t.get("saved") and not t.get("rowStudy"),
+        canRepeat=bool(enabled and t.get("project") and not (t.get("rowStudy") and stale)),
         canSave=bool(
             s.get("ontologyLock")
             and t["version"]
@@ -435,6 +448,9 @@ def read(store, db, body, actor, lab):
         "rev": s.get("rev", 0),
         "goal": s["contract"].get("deliver", ""),
         "canStart": enabled,
+        "rowStudy": bridge.row_offer(s) if (enabled and actor.role == "developer" and not version
+                                            and not t and not trial and set(s["contract"].get("formats", [])) <= {"xlsx"})
+                    else None,
         "previewRev": s.get("previewRev"),
         "previewAccess": preview_access.controls(db, s) if not version else None,
         "canMerge": not version and enabled,
@@ -494,6 +510,16 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
             "当前版本未开放对话，请检查团队授权和候选",
         )
         old = _load(store, db, s, version, actor, key) if key else None
+        if "rowStudy" in b or "columns" in b:
+            actor.check("developer")
+            require(action == "send" and not version and not old and not b.get("case") and b.get("inputs")
+                    and not b.get("trialOf") and type(b.get("rowStudy")) is str and b["rowStudy"]
+                    and b.get("formats", ["xlsx"]) == ["xlsx"], "逐行试算请新建对话并上传新输入")
+        if old and old.get("rowStudy"):
+            actor.check("developer")
+            require(action == "repeat" and old["rowStudy"] == bridge.row_offer(s)
+                    and old["basis"] == fingerprint(snapshot) and not b.get("trialOf"),
+                    "逐行试算已锁定本次输入和版本，要换用新版本请新建对话")
         if s.get("checkpoint"):
             require(action in ("send", "repeat", "accept") and not b.get("case") and not b.get("trialOf")
                     and (old or (action == "send" and b.get("inputs"))), "阶段试做请提供新输入，不可合入或发布")
@@ -604,7 +630,9 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
                 actor,
                 inputs,
                 {"request": text, "format": b.get("formats", []), "history": history,
-                 "allowImages": b.get("allowImages") is True},
+                 "allowImages": b.get("allowImages") is True,
+                 **({"rowStudy": b["rowStudy"], "columns": b.get("columns", []), "format": ["xlsx"]}
+                    if b.get("rowStudy") else {})},
                 case=b.get("case"),
                 on_step=on_step,
             )

@@ -104,7 +104,7 @@ def command(store, args):
         )
         store.create(s)
     elif op == "export":
-        write_once(args.out, deck.package(store.get(pid)))
+        write_once(args.out, deck.package(store.get(pid), store=store))
     elif op == "evaluate":
         s = store.get(pid)
         submission = None
