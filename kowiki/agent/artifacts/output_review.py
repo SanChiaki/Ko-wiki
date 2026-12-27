@@ -627,17 +627,30 @@ def inspect_files(project, rendered, exports):
         "limitations": list(_LIMITS),
     }
     _records(project, rendered, result)
+    plan = project.get("deliveryPlan") or {}
+    bound = "binding" in plan or "snapshot" in plan
+    model = None
+    if bound:
+        from .. import bindings
+        from . import readback
+
+        try:
+            model = bindings.validate(project)
+        except (ValueError, TypeError, LookupError, AttributeError, ArithmeticError) as exc:
+            _error(result, "交付绑定或结果不符 · " + str(exc)[:180])
     pages = [companion._page(pg) for pg in rendered["pages"]]
     files = {}
     for key, raw in exports.items():
         fmt = str(key).rsplit(".", 1)[-1].lower()
         if fmt not in briefing.FORMATS:
+            if bound:
+                _error(result, "存在未声明文件")
             continue
         if fmt in files:
             _error(result, f"收到重复的 {fmt.upper()} 文件")
         files[fmt] = raw
         if fmt not in expected:
-            result["warnings"].append(f"未选择 {fmt.upper()}，未核对该文件。")
+            result["errors" if bound else "warnings"].append(f"未选择 {fmt.upper()}，未核对该文件。")
     for fmt in expected:
         out = result["files"][fmt] = {"errors": [], "warnings": []}
         raw = files.get(fmt)
@@ -645,9 +658,15 @@ def inspect_files(project, rendered, exports):
             require(isinstance(raw, bytes) and raw, "缺少已选文件或文件为空")
             out.update(sha256=registry.digest(raw), bytes=len(raw))
             sources.inspect_package(raw, "." + fmt)
-            {"pptx": _pptx, "docx": _word, "xlsx": _spreadsheet}[fmt](
-                project, rendered, pages, out, raw
-            )
+            if bound:
+                require(model, "缺少可信的结果版本")
+                readback.inspect(raw, fmt, plan, model, out)
+                if fmt == "pptx":
+                    _pptx(project, rendered, pages, out, raw)
+            else:
+                {"pptx": _pptx, "docx": _word, "xlsx": _spreadsheet}[fmt](
+                    project, rendered, pages, out, raw
+                )
         except (
             ValueError,
             TypeError,
@@ -672,6 +691,8 @@ def inspect_files(project, rendered, exports):
             result[bucket].extend(fmt.upper() + " · " + msg for msg in out[bucket])
     # The package may be internally consistent even when the model omitted
     # something the reader needs. Check the pre-existing definition separately.
+    if model:
+        readback.compare(plan, result, model)
     result["fileConsistent"] = not result["errors"]
     rules = (project.get("deliveryPlan") or {}).get("units")
     if rules:

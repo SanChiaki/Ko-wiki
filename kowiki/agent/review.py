@@ -378,6 +378,7 @@ def summary(report, *, view=None):
         "counts": report["counts"],
         "pages": report["layout"]["pages"],
         "formats": check["formats"],
+        **({"alignment": check["alignment"]} if "alignment" in check else {}),
         "linked": tr["linked"],
         "elements": tr["elements"],
         "excludedTemplates": tr.get("excludedTemplates"),

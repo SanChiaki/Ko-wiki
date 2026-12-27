@@ -502,6 +502,16 @@ def download(store, s, actor, params):
     authorize(s, actor)
     what = params["what"]
     title = f"{s['id']}-r{s['rev']}"
+    if what in ("pptx", "docx", "xlsx", "bundle") and (
+        (s.get("agentRun") or {}).get("resultDigest") or "binding" in (s.get("deliveryPlan") or {})
+    ):
+        from . import agent_host
+
+        reviewed = agent_host.frozen_outputs(store, s)
+        if what == "bundle":
+            return title + ".zip", deck.package(s, reviewed=reviewed)
+        require(what in reviewed, "本组未交付这种文件")
+        return title + "." + what, reviewed[what]
     if what == "agentReview":
         from . import agent_host
 

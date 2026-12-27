@@ -145,10 +145,16 @@ def verify(bundle, *, pin=None, allow_trial=False):
     settings = body["delivery"]
     require(
         isinstance(settings, dict)
-        and settings.keys() <= {"requirements", "units", "formats", "reference"},
+        and settings.keys() <= {"requirements", "units", "formats", "reference", "binding"},
         "交付定义只接受版本内的要求和样式",
     )
     briefing.formats(settings.get("formats", []))
+    if "binding" in settings:
+        from . import bindings
+
+        require(not ({"units", "reference"} & settings.keys()) and "rowPlan" not in graph,
+                "多件引用不能混用其他版式或逐行规则")
+        bindings.schema(settings["binding"], settings.get("formats", []))
     if "reference" in settings:
         ref = settings["reference"]
         require(

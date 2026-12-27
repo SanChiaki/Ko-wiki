@@ -447,6 +447,10 @@ def _spreadsheet(project, view, pages):
 
 def render(project, fmt, *, rendered):
     require(fmt in ("docx", "xlsx"), "交付附件支持 DOCX 或 XLSX")
+    if "binding" in project.get("deliveryPlan", {}):
+        from . import bound
+
+        return bound.render(project, fmt)
     view = rendered
     pages = [_page(p) for p in view["pages"]]
     if fmt == "xlsx":

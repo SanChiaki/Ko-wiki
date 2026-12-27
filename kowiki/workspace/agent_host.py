@@ -169,17 +169,19 @@ def generate(store, s, p, attachments, scope, instructions=None, *, sealed=False
     return _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step)
 
 
-def checkpoint_trial(store, s, attachments, scope, instructions, on_step):
+def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, result_tools=None):
     """Run the exact sealed Harness candidate. There are no editable Studio cards yet."""
     spec = s["checkpointTrial"]
     require(bridge.enabled(s) and spec["status"] == "trial" and spec["id"] == s["id"],
             "当前团队未获准运行本次 dsh 试做")
     p = model.empty(uid("project"), scope)
     p["selection"].update(agent=s["id"], version=spec["version"])
-    return _execute(store, s, p, attachments, scope, instructions, spec, False, None, True, on_step)
+    return _execute(store, s, p, attachments, scope, instructions, spec, False, None, True, on_step,
+                    result_tools=result_tools)
 
 
-def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step):
+def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step,
+             *, result_tools=None):
     reserved = (instructions or {}).get("reservedInputs", [])
     runtime = Run(
         spec,
@@ -191,10 +193,11 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
         name=p["name"],
         revision=p["rev"],
         extra_guards=reserved,
+        result_tools=result_tools,
         **_options(instructions or {}),
     )
     result = _run(store, s, p, runtime, sealed=sealed, on_step=on_step)
-    if keep_files:
+    if keep_files or (not sealed and runtime.bound):
         _keep_files(store, result)
     if on_scene is not None:
         on_scene(result["project"])
@@ -257,13 +260,39 @@ def status(s):
     }
 
 
+def frozen_outputs(store, s):
+    """An unrelated workspace edit must never produce a different set of downloads."""
+    from ..agent import delivery
+    from ..quality.hosts import bound_report
+    from ..tasks import material
+
+    material.check(s)
+    run, report = s["agentRun"], s["agentReview"]
+    require(run.get("resultDigest") and review.revision(s) == run["basis"] and not run["incomplete"],
+            "必须从同一版已完成的交付下载，工作稿变更请重新生成")
+    try:
+        files = {fmt: store.blob(s["id"], info["sha256"]) for fmt, info in report["artifacts"].items()}
+    except FileNotFoundError:
+        raise ValueError("多件交付中有原件缺失，请重新生成整组") from None
+    bound_report(run, report, files, "多件交付")
+    delivery.check_handoff(run, s, report, s["deliveryPlan"].get("binding"))
+    return files
+
+
 def check(store, s):
     """Re-read the actual bytes from the same exporters used by the download endpoints."""
     from ..adaptive import companion
     from . import deck
 
-    graph = _pinned(store, s)["graph"]
+    spec = _pinned(store, s)
+    graph = spec["graph"]
     view = model.resolve(s)
+    if "binding" in spec["delivery"] or s["agentRun"].get("resultDigest"):
+        require(spec["delivery"].get("binding") == s["deliveryPlan"].get("binding"), "工作稿交付定义与选版不符")
+        exports = frozen_outputs(store, s)
+        checked, _, _ = review.report(s, graph, rendered=view, exports=exports)
+        require(checked["status"] != "blocked", "原件复核未通过，请重新生成")
+        return s["agentReview"]
     exports = {
         fmt: deck.powerpoint(s, view)
         if fmt == "pptx"

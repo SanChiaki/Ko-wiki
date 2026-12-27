@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import attributes, briefing, canvas, definition, exploration, instances, review, tabulate
+from . import attributes, bindings, briefing, canvas, definition, delivery as joint, exploration, instances, review, tabulate
 from .artifacts import output_review
 from .artifacts.scene import short
 from .definition import Files, encode
@@ -175,6 +175,7 @@ class Run:
         current=None,
         question="",
         capabilities=None,
+        result_tools=None,
         history=(),
         page=None,
         max_turns=None,
@@ -221,6 +222,17 @@ class Run:
         self.graph = self.bundle["graph"]
         self.definitions = DefinitionView({k: v for k, v in self.graph.items() if k != "rowPlan"})
         self.row_trial = self.graph.get("rowPlan")
+        contract = self.preferences.get("binding")
+        self.bound = None
+        self.bound_chat = bool(prior.get("binding"))
+        if contract or self.bound_chat:
+            require(contract and not tabular and not style and set(self.preferences["formats"]) ==
+                    contract["outputs"].keys(), "本版交付件与视图已锁定，不能另行混合格式或样式")
+            if current:
+                require(self.chat and self.bound_chat, "结果已绑定，修改须从本次输入重新生成")
+                bindings.validate({**current, "docs": self.files.docs}, contract)
+            else:
+                self.bound = joint.Session(contract, result_tools)
         self.sheet_chat = bool(prior.get("worksheet"))
         require(not self.sheet_chat or self.chat, "已有逐行工作表仅供答疑，改稿须用原输入另行试做")
         self.tabular = not self.chat and (tabular or bool(self.row_trial))
@@ -257,7 +269,7 @@ class Run:
                 self.instance_required = True
                 require(attributes.receipt(self.ledger.instances) == prior["instanceData"],
                         "实例取值与原工作稿不符，已中止改稿")
-        elif not self.current:
+        elif not self.current and not self.bound:
             plan, self.instance_required = attributes.default_plan(self.ledger.inputs, self.graph)
             if plan:
                 proposed, complete = attributes.automatic(self.ledger.inputs, self.graph, plan)
@@ -301,6 +313,7 @@ class Run:
         self.checked = None
         self.view = None
         delivery = briefing.direction(self.preferences)
+        delivery.pop("binding", None)
         self.job = {
             "mode": "chat" if self.chat else "create",
             **({"question": short(question, 2400)} if self.chat else {}),
@@ -316,6 +329,11 @@ class Run:
             "definition": self.definitions.index,
             "availableSkills": list(self.ledger.capabilities),
         }
+        if self.bound:
+            self.instructions = "\n".join([ORIENTATION, exploration.GUIDE, TABLES, joint.GUIDE])
+            self.job["producer"] = {"inputs": contract["source"]["inputs"],
+                                    "options": contract["source"].get("operation", {}).get("options", {})}
+            self.job["outputs"] = contract["outputs"]
         if suggestion:
             self.job["suggestedInstancePlan"] = suggestion
         if self.tabular:
@@ -344,7 +362,7 @@ class Run:
 
     def _after_open(self):
         """A table selected later needs the same instance and field checks as a small attachment."""
-        if self.current or self.ledger.instances or not self.ledger.inputs.tables:
+        if self.bound or self.current or self.ledger.instances or not self.ledger.inputs.tables:
             return
         plan, self.instance_required = attributes.default_plan(self.ledger.inputs, self.graph)
         self.job.pop("suggestedInstancePlan", None)
@@ -505,6 +523,15 @@ class Run:
                        and not (e["tool"] == "inspect" and isinstance(e["result"], dict)
                                 and "xlsxDigest" in e["result"])]
 
+    def _invalidate_bound(self, action):
+        self.bound.invalidate(action)
+        if self.project:
+            self.ledger.facts = {}
+        self.project = self.view = self.checked = None
+        self.outputs = {}
+        self.memory = [e for e in self.memory if e["tool"] in ("record", "explore")
+                       or (action == "draft" and e["tool"] == "compute")]
+
     def _preview(self, msg):
         require(not self.sheet_chat, "已有逐行工作表仅供答疑，修改须用原输入另行试做，不可局部改写")
         if not self.current:
@@ -524,7 +551,11 @@ class Run:
             spec, binding, facts = tabulate.materialize(
                 self.ledger, self.calculation, msg["sheet"], existing, self.columns
             )
-        if msg["tool"] == "edit":
+        if self.bound:
+            pages, facts, bound_plan = self.bound.build(msg, self.files.docs)
+            plan = briefing.describe(SimpleNamespace(goal=self.goal), {"boundary": self.scope}, self.preferences)
+            plan.update(bound_plan)
+        elif msg["tool"] == "edit":
             require(existing, "暂无可供局部修改的稿件")
             if msg.get("refresh") is True:
                 require(self.project and "changes" not in msg and existing["records"] != self.ledger.facts,
@@ -573,6 +604,9 @@ class Run:
         checked, files, view = review.report(
             project, self.graph, render_check=self.render_check
         )
+        if self.bound:
+            self.bound.previewed(checked)
+            self.ledger.facts = facts
         if binding:
             same = (self.sheet_shown and self.checked and self.checked["basis"] == checked["basis"]
                     and self.outputs == files and checked["status"] != "blocked")
@@ -608,6 +642,18 @@ class Run:
 
     def _apply(self, msg):
         tool = msg["tool"]
+        require(not self.bound_chat or tool in ("explore", "inspect", "record", "answer"),
+                "已有多件交付仅供答疑，修改须重新生成整组")
+        if self.bound:
+            if tool == "compute":
+                return self.bound.compute(self.ledger, msg.get("options"))
+            if tool == "inspect":
+                require(self.project and review.revision(self.project) == self.checked["basis"],
+                        "请先出稿并保持本次版本")
+                return self.bound.inspect(msg, self.checked, self.outputs)
+            if tool == "record":
+                require(all(set(item) <= {"id", "label", "cell", "sql", "unit"} for item in msg["items"]),
+                        "此处只用 cell 或 sql 查看原表")
         if tool == "derive":
             require(self.tabular, "需开启逐行 XLSX 工作表模式")
             require(not self.instance_required or self.ledger.instances, "先调用 instances 核对主键和属性列")
@@ -652,7 +698,9 @@ class Run:
         if tool in ("draft", "edit"):
             return self._preview(msg)
         require(tool in ("finish", "answer"), "未知工具，请从协议选择")
-        if self.tabular and ("summary" in msg or msg.get("incomplete") is not True):
+        if self.bound and msg.get("incomplete") is not True:
+            message = self.bound.finish(msg, self.checked, self.project)
+        elif self.tabular and ("summary" in msg or msg.get("incomplete") is not True):
             require(tool == "finish" and msg.get("summary") == "worksheet"
                     and "message" not in msg and not msg.get("incomplete")
                     and self.checked and self.checked["status"] != "blocked" and not self.sheet_pending,
@@ -733,7 +781,7 @@ class Run:
         # Detailed rows are already in the tool results. Only repeat the index
         # for records that have scrolled out of view or belong to an earlier run.
         records = self._index()
-        if not self.chat and not self.tabular and self.graph["decisions"]:
+        if not self.chat and not self.tabular and not self.bound and self.graph["decisions"]:
             used = {r["object"] for r in self.ledger.facts.values() if r.get("judgment")}
             self.job["unrecordedDecisions"] = [
                 k for k in self.graph["decisions"] if k not in used
@@ -846,6 +894,10 @@ class Run:
                     f"已原样重复出稿 {self.sheet_repeats} 次。推导、记录和文件未改变，保留已展示范围。"
                     "请勿再发相同请求。按具体错误改条件或重新推导。无法确定时明确留未完稿。"
                 )
+        if self.bound:
+            self.bound.focus(context, self.checked)
+        if self.bound_chat:
+            context["instructions"] += "\n本组交付件仅供答疑，修改须从本次输入重新生成整组。"
         if self.sheet_chat:
             context["instructions"] += (
                 "\n当前逐行工作表仅供答疑。可取证、查看和 answer，不能 draft、edit 或 finish。"
@@ -870,6 +922,10 @@ class Run:
         invalid_request = False
         try:
             msg = parse(request)
+            if self.bound and (action := joint.change(msg)):
+                self._invalidate_bound(action)
+                invalid_request = action == "invalid"
+                require(not invalid_request, "请遵守单工具协议。重新 compute，按结果标识出稿并逐件读取")
             if self.tabular:
                 invalid_request = not tabulate.valid_request(msg)
                 if invalid_request:
@@ -895,6 +951,9 @@ class Run:
             ArithmeticError,
             RecursionError,
         ) as exc:
+            if self.bound and not msg:
+                invalid_request = True
+                self._invalidate_bound("invalid")
             if self.tabular and not msg and (self.calculation or self.project):
                 # A malformed envelope cannot tell us which revision was attempted.
                 self._invalidate_sheet(recompute=True)
@@ -910,6 +969,7 @@ class Run:
             "instances": "建立项目实例与分组",
             "record": "取证与核算",
             "derive": "按原始标识逐行核算",
+            "compute": "调用已选工具取得结构化结果",
             "draft": "生成并回读成品",
             "edit": "局部修改并回读",
             "inspect": "查看依据与页面",
@@ -919,7 +979,7 @@ class Run:
         step = {"step": len(self.steps) + 1, "tool": name, "label": summary, "ok": ok}
         if invalid_request:
             step["invalidRequest"] = True
-        if name == "explore" and (ok or self.tabular and msg.get("action") == "open"):
+        if name == "explore" and (ok or (self.tabular or self.bound) and msg.get("action") == "open"):
             step["action"] = msg.get("action", "list")
             if ok:
                 step["resultDigest"] = fingerprint(response)
@@ -957,6 +1017,11 @@ class Run:
             step["records"] = [r["id"] for r in response]
         if ok and name == "derive":
             step.update(rows=response["total"], resultDigest=response["digest"], coreDigest=response["coreDigest"])
+        if self.bound and ok and name == "compute":
+            step.update(resultDigest=response["digest"], options=deepcopy(response["options"]), rows=response["rows"])
+        if self.bound and ok and name == "inspect":
+            step.update({k: response[k] for k in ("file", "fileDigest", "offset", "end")})
+            step["resultDigest"] = fingerprint(response)
         if ok and name == "inspect" and msg.get("worksheet") is True:
             step.update(worksheet=response["worksheet"], offset=response["offset"], rows=len(response["rows"]),
                         xlsxDigest=response["xlsxDigest"], resultDigest=fingerprint(response))
@@ -1026,6 +1091,9 @@ class Run:
             **self.result,
         }
         if self.project:
+            if self.bound:
+                run["resultDigest"] = self.bound.snapshot["digest"]
+                joint.check_handoff(run, self.project, self.checked, self.bound.binding)
             if self.tabular:
                 tabulate.check_handoff(run, self.project["deliveryPlan"]["worksheet"], self.checked, self.row_trial)
             run["basis"] = self.checked["basis"]
