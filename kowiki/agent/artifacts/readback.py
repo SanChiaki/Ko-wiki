@@ -20,7 +20,7 @@ from pptx import Presentation
 from ...ontology import require
 from ...sources import fingerprint
 from .. import bindings
-from . import visibility, word
+from . import bound, visibility, word
 
 
 def _excel(cell, typ):
@@ -40,7 +40,7 @@ def _excel(cell, typ):
     return bindings.display(value)
 
 
-def _xlsx(raw, expected, keys, model):
+def _xlsx(raw, expected, keys, model, layout):
     with closing(load_workbook(BytesIO(raw), data_only=False, keep_links=False)) as book:
         require(book.sheetnames == keys and len(book._sheets) == len(keys), "工作表数量、名称或顺序不符")
         for ws in book:
@@ -52,6 +52,9 @@ def _xlsx(raw, expected, keys, model):
             limit = len(view["rows"]) + 4
             require(ws.max_row == limit and ws.max_column == width, f"{ws.title} 行列范围不符")
             visibility.sheet(ws, n)
+            if "paper" in layout:
+                require(str(ws.page_setup.paperSize) == str(bound.PAPER[layout["paper"]]),
+                        "工作表打印纸张设置不符")
             merges = {f"A{i}:{get_column_letter(width)}{i}" for i in range(1, 4)} if width > 1 else set()
             require({str(r) for r in ws.merged_cells.ranges} == merges, "合并范围不符")
             intro = [_excel(ws.cell(i, 1), "text") for i in range(1, 4)]
@@ -82,7 +85,7 @@ def _xlsx(raw, expected, keys, model):
             yield table
 
 
-def _docx(raw, expected, keys, model):
+def _docx(raw, expected, keys, model, layout):
     w = word._W
 
     def text(elem):
@@ -106,9 +109,14 @@ def _docx(raw, expected, keys, model):
     intro = [text(body[0]), text(body[1]), text(footer).split("    /")[0]]
     require(intro == expected, "文档标题或说明与选定结果不符")
     collected = intro[0] + intro[1]
+    breaks = layout.get("pageBefore", [])
+    require(len(doc.findall(".//" + w + "pageBreakBefore")) == len(breaks), "文档分页数不符")
     for n, key in enumerate(keys, 1):
         table = body[2 * n + 1]
         require(text(body[2 * n]) == key, "文档表题或顺序不符")
+        start = body[2 * n].find(w + "pPr/" + w + "pageBreakBefore")
+        require((start is not None) == (key in breaks) and
+                (start is None or start.get(w + "val", "1") in ("1", "true")), "文档分页位置不符")
         grid = [[text(c) for c in row.findall(w + "tc")] for row in table.findall(w + "tr")]
         collected += key + "".join("".join(r) for r in grid)
         yield {"name": key, "columns": grid[0], "rows": grid[1:], "location": f"表{n}", "start": 2,
@@ -116,7 +124,7 @@ def _docx(raw, expected, keys, model):
     require(text(doc) == collected, "文档存在表外多余文字")
 
 
-def _pptx(raw, expected, keys, model):
+def _pptx(raw, expected, keys, model, layout):
     prs = Presentation(BytesIO(raw))
     slides = prs.slides
     found = []
@@ -141,6 +149,7 @@ def _pptx(raw, expected, keys, model):
             table = shapes["grid" + suffix].table
             require(not any(c.is_merge_origin or c.is_spanned for c in table.iter_cells()), "汇报表格不应合并")
             grid = [[c.text.replace("\n", "") for c in row.cells] for row in table.rows]
+            require(len(grid) - 1 <= layout.get("maxRows", 9), "汇报表格超过本版要求的行数")
             yield {"name": key, "columns": grid[0], "rows": grid[1:], "location": f"第{i}页/{key}", "start": 2,
                    "intro": intro}
     require(found == keys, "缺少汇报视图")
@@ -150,7 +159,8 @@ def inspect(raw, fmt, plan, model, out):
     binding = plan["binding"]
     keys = binding["outputs"][fmt]
     expected = [model[k] for k in ("title", "statement", "version")]
-    tables = list({"pptx": _pptx, "docx": _docx, "xlsx": _xlsx}[fmt](raw, expected, keys, model))
+    layout = binding.get("layout", {}).get(fmt, {})
+    tables = list({"pptx": _pptx, "docx": _docx, "xlsx": _xlsx}[fmt](raw, expected, keys, model, layout))
     seen = dict.fromkeys(keys, 0)
     mismatches = []
     count = 0

@@ -5,12 +5,36 @@ from __future__ import annotations
 import unicodedata
 from datetime import date
 from io import BytesIO
+from math import ceil
 
 from lxml import etree
 
 from ...ontology import require
 from .. import bindings, canvas
 from . import native, scene, word
+
+
+PAPER = {"A3": 8, "A4": 9}
+
+
+def validate_layout(layout, outputs):
+    """Output-specific preferences cannot select records or replace field values."""
+    require(type(layout) is dict and layout and layout.keys() <= outputs.keys()
+            and all(type(v) is dict for v in layout.values()), "版式选项只能用于所选文件")
+    if "xlsx" in layout:
+        settings = layout["xlsx"]
+        require(set(settings) == {"paper"} and isinstance(settings["paper"], str) and settings["paper"] in PAPER, "请选择 A3 或 A4 打印纸")
+    if "docx" in layout:
+        settings = layout["docx"]
+        names = settings.get("pageBefore")
+        require(set(settings) == {"pageBefore"} and type(names) is list and names
+                and all(n in outputs["docx"] for n in names) and len(names) == len(set(names)),
+                "分页前须指定报审文档中不重复的视图")
+    if "pptx" in layout:
+        settings = layout["pptx"]
+        limit = settings.get("maxRows")
+        require(set(settings) == {"maxRows"} and type(limit) is int and 1 <= limit <= 9,
+                "每张汇报表格的正文上限为一至九行")
 
 
 def _width(value):
@@ -25,15 +49,25 @@ def _tables(binding, model, fmt):
     return [model["views"][k] for k in binding["outputs"][fmt]]
 
 
-def _chunks(views):
+def _chunks(views, limit=None):
     for view in views:
         weights = view["widths"] or _widths(view)
         size = 21 if len(weights) <= 7 else 16
         lines = max(1 + int(_width(v) * size / max(1, (1184 * w / sum(weights) - 23) * 1.81))
                     for row in [view["columns"], *view["rows"]] for v, w in zip(row, weights))
         chunk = max(1, min(9, int(445 / (12 + 1.22 * size * lines)) - 1))
-        for offset in range(0, len(view["rows"]), chunk):
-            ids = view["links"][offset:offset + chunk]
+        total = len(view["rows"])
+        lengths = [chunk] * (total // chunk)
+        if total % chunk:
+            lengths.append(total % chunk)
+        if limit:
+            count = ceil(total / min(chunk, limit))
+            size_per_table, extra = divmod(total, count)
+            lengths = [size_per_table + (i < extra) for i in range(count)]
+        offset = 0
+        for length in lengths:
+            ids = view["links"][offset:offset + length]
+            offset += length
             yield {"name": view["name"], "columns": view["columns"], "widths": weights,
                    "size": size, "lines": lines, "ids": ids, "length": len(ids) + 1}
 
@@ -67,7 +101,8 @@ def pages(binding, model, facts):
     if "pptx" not in binding["outputs"]:
         return _index(binding, model, facts)
     specs, links = [], []
-    chunks = list(_chunks(_tables(binding, model, "pptx")))
+    limit = binding.get("layout", {}).get("pptx", {}).get("maxRows")
+    chunks = list(_chunks(_tables(binding, model, "pptx"), limit))
     while chunks:
         group = [chunks.pop(0)]
         first = group[0]
@@ -117,15 +152,17 @@ def pages(binding, model, facts):
     return drawn
 
 
-def _document(model, tables):
+def _document(model, tables, layout):
     ns = {"w": word._W[1:-1], "r": word._REL}
     doc = etree.Element(word._W + "document", nsmap=ns)
     body = word._node(doc, "body")
     word._paragraph(body, model["title"], size=36, bold=True, keep=True, after=100)
     word._paragraph(body, model["statement"], size=22, color=word._MUTED, keep=True)
     for view in tables:
-        word._paragraph(body, view["name"], size=24, color=word._ACCENT,
-                        bold=True, keep=True, before=160, after=85, level=0)
+        heading = word._paragraph(body, view["name"], size=24, color=word._ACCENT,
+                                  bold=True, keep=True, before=160, after=85, level=0)
+        if view["name"] in layout.get("pageBefore", ()):
+            heading.find(word._W + "pPr").insert(1, etree.Element(word._W + "pageBreakBefore"))
         word._table(body, view["columns"], [[bindings.display(x) for x in r] for r in view["rows"]],
                     view["widths"] or _widths(view))
     section = word._node(body, "sectPr")
@@ -137,7 +174,7 @@ def _document(model, tables):
     return word._package(doc, footer)
 
 
-def _sheet(model, tables):
+def _sheet(model, tables, layout):
     buf = BytesIO()
     with native.workbook(buf) as book:
         def style(size, bg, fg, *, bold=False, number="General"):
@@ -170,6 +207,8 @@ def _sheet(model, tables):
                 ws.set_column(n, n + len(days) - 1, 4.5)
             ws.hide_gridlines(2)
             ws.set_landscape()
+            if "paper" in layout:
+                ws.set_paper(PAPER[layout["paper"]])
             ws.fit_to_pages(1, 0)
             ws.repeat_rows(0, 3)
             ws.freeze_panes(4, n if days else 1)
@@ -207,4 +246,5 @@ def render(project, fmt):
     binding = plan["binding"]
     require(fmt in binding["outputs"], "未为本文件选择视图")
     model = bindings.validate(project)
-    return {"docx": _document, "xlsx": _sheet}[fmt](model, _tables(binding, model, fmt))
+    layout = binding.get("layout", {}).get(fmt, {})
+    return {"docx": _document, "xlsx": _sheet}[fmt](model, _tables(binding, model, fmt), layout)

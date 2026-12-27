@@ -25,7 +25,7 @@ def _select(spec, datasets):
 
 
 def schema(binding, requested):
-    require(type(binding) is dict and set(binding) == {"source", "views", "outputs", "intro"},
+    require(type(binding) is dict and binding.keys() - {"layout"} == {"source", "views", "outputs", "intro"},
             "须指定结果来源、共用说明、视图和各成品引用的视图")
     results.schema(binding["source"])
     sets = binding["source"]["datasets"]
@@ -64,6 +64,10 @@ def schema(binding, requested):
         used.update(names)
         shared.intersection_update(names)
     require(shared and used == views.keys(), "须分配全部视图，且所有交付件至少共用一张表")
+    if "layout" in binding:
+        from .artifacts import bound
+
+        bound.validate_layout(binding["layout"], outputs)
     require(type(intro) is dict and intro.keys() - {"where"} == {"dataset", "title", "statement"},
             "请声明绑定到同一条结果的标题和说明")
     fields = _select(intro, sets)

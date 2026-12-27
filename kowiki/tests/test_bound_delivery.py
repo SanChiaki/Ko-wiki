@@ -175,6 +175,33 @@ class TestBinding(unittest.TestCase):
             with self.assertRaises(ValueError):
                 delivery.check_handoff(run, result["project"], result["review"], SPEC)
 
+    def test_layout_can_change_without_recalculating_or_reusing_a_submission(self):
+        rows = DATA.splitlines()[0] + "\n" + "".join(f"西区,K{i:03d},,0\n" for i in range(10))
+        result = full(runner(inputs=[("库存.csv", rows.encode())]))
+        state = result["project"]
+        snapshot = deepcopy(state["deliveryPlan"]["snapshot"])
+        layout = {"xlsx": {"paper": "A3"}, "docx": {"pageBefore": ["明细"]}, "pptx": {"maxRows": 7}}
+        spec = {**SPEC, "layout": layout}
+        pages, facts, data = bindings.materialize(spec, snapshot, state["docs"])
+        current = {**state, "pages": pages, "records": facts, "deliveryPlan": {**state["deliveryPlan"], **data}}
+        report, files, _ = review.report(current, {})
+        self.assertEqual(report["status"], "review", report["fileCheck"]["errors"])
+        self.assertEqual(report["fileCheck"]["alignment"]["resultDigest"], result["run"]["resultDigest"])
+        self.assertNotEqual(result["review"]["basis"], report["basis"])
+        self.assertEqual([len(t["rows"]) for t in report["fileCheck"]["files"]["pptx"]["readback"]], [5, 5])
+        self.assertEqual(state["deliveryPlan"]["snapshot"], snapshot)
+        for fmt in files:
+            self.assertNotEqual(result["files"][fmt], files[fmt])
+            mixed = {**files, fmt: result["files"][fmt]}
+            mismatch, _, _ = review.report(current, {}, exports=mixed)
+            self.assertEqual(mismatch["status"], "blocked", fmt)
+        with self.assertRaises(ValueError):
+            delivery.check_handoff(result["run"], current, report, spec)
+        for bad in ({"pptx": {"maxRows": True}}, {"docx": {"pageBefore": ["无"]}},
+                    {"xlsx": {"paper": "letter"}}, {"docx": {"text": "改写"}}):
+            with self.assertRaises(ValueError):
+                bundle({**SPEC, "layout": bad})
+
     def test_distinct_labels_do_not_hide_a_conflict(self):
         spec = deepcopy(SPEC)
         spec["views"]["摘要"] = {"dataset": "lots", "columns": ["货号", "数量"],
