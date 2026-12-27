@@ -183,7 +183,7 @@ def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(),
           pilots=(), early_inputs=(), early_references=(), pilot_team=None):
     """Each explicit role accepts files or directories in selection order."""
     from ... import learning
-    from . import intake, pilots as pilot_options
+    from . import intake, ledger, pilots as pilot_options
 
     require(inputs and history, "请提供历史输入与交付件")
     require(agent_name is None or not hold, "含隔离位置的学习不能接入团队 Agent")
@@ -228,6 +228,7 @@ def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(),
                 "preset": 0,
                 "actionStyle": ACTION_STYLE,
                 "decisionStudy": DECISION_STUDY,
+                "recordStudy": ledger.VERSION,
                 **experiment,
                 **({"elementRefs": [item["ref"] for item in manifest[-len(elements):]]} if elements else {}),
                 **({"contract": contract} if contract else {}),

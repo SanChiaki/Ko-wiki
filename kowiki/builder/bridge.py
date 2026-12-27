@@ -7,7 +7,7 @@ from copy import deepcopy
 from .. import learning, sources
 from ..adaptive import author, pages
 from ..agent import dsh
-from ..agent.authoring import interview, pilots, pipeline, reading, review, vision
+from ..agent.authoring import interview, ledger, pilots, pipeline, reading, review, vision
 from ..agent.authoring.session import (
     ACTION_STYLE,
     DECISION_STUDY,
@@ -121,6 +121,7 @@ def _session(store, s, *, study_pilot=None):
                     "preset": 0,
                     "actionStyle": ACTION_STYLE,
                     "decisionStudy": DECISION_STUDY,
+                    "recordStudy": ledger.VERSION,
                     "groups": mapping,
                     "contract": s["contract"],
                     **(pilots.paired(fs, s["team"], pilot_source(s)) if study_pilot else {}),
@@ -254,6 +255,12 @@ def package(s, session, status, actor):
         if doc:
             status["references"][entry["ref"]] = doc["id"]
             del remaining[doc["id"]]
+    if status.get("recordLearning"):
+        from ..agent.authoring import record_check
+
+        status["recordCheckVersion"] = record_check.source_version(session, status["version"])
+        pins = session.get("progress")["recordStudies"]
+        status["recordPins"] = {name: pins[name] for name in status["recordLearning"]}
     result = {"growth": status}
     version = status["version"]
     if not version:
@@ -312,6 +319,7 @@ def reply(s, b, actor):
         "请提交经核对的访谈纪要" if expected == [interview.NOTE] else "请完整提交 D、O、R、A 四项答复",
     )
     require(s["lab"] or b.get("simulated", False) is False, "模拟答复请使用演练环境")
+    require(type(b.get("trialOnly", False)) is bool, "请核对本次试验范围")
     plan_id = fingerprint(plan)
     answers = [
         {
@@ -320,6 +328,7 @@ def reply(s, b, actor):
             "question": row["focus"] if dim == interview.NOTE else row["questions"][dim],
             "answer": short(fields[dim], 4000),
             "simulated": bool(s["lab"]),
+            **({"trialOnly": True} if b.get("trialOnly") else {}),
             "by": actor.name,
             "plan": plan_id,
         }
@@ -353,8 +362,7 @@ def build(store, s, actor, *, allow_images=False, study_pilot=False):
                 pipeline.prepare_images(session)
         if stage == "distill":
             session.put("responses", previous.get("answers", []))
-        pipeline.step(session, stage)
-        status = pipeline.describe(session, [*done, stage])
+        status = pipeline.host_step(session, done, stage)
         status.update(source=source_key(s), by=actor.name, time=now(), model=dsh.MODEL)
         return package(s, session, status, actor)
 
@@ -389,6 +397,9 @@ def reset(s, b, actor):
         "studyPending",
         "studyReview",
         "harnessPilot",
+        "correctionChecks",
+        "caseReviews",
+        "additionalChecks",
     ):
         s.pop(key, None)
     s.update(items={}, itemChecks={}, studies={}, resetAt=s["rev"] + 1)
@@ -461,6 +472,10 @@ def supplement(status, session, *, completed):
             waiting=[[v["decision"], dim] for v in plan["sessions"] for dim in interview.fields(v)],
         )
         return status
+    if (rect.path / "corrections.json").is_file():
+        from ..agent.authoring import corrections
+
+        status["followUpCorrections"] = corrections.read(rect)
     b = session.get("reviewed")
     patches = rect.get("turns/distill") if (rect.path / "turns/distill.json").exists() else {}
     changes = status.setdefault("changes", {})
@@ -536,7 +551,7 @@ def finish_feedback(store, s, actor):
         plan = status["followUp"]
         require(plan == rect.get("turns/interview"), "该次复盘内容已改变")
         rect.put("responses", [a for a in status.get("answers", []) if a["plan"] == fingerprint(plan)])
-        review.finish(session)
+        review.finish(session, capture=False)
         result = supplement(status, session, completed=True)
         result.update(by=actor.name, time=now())
         return package(s, session, result, actor)

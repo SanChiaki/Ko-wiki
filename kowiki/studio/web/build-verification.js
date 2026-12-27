@@ -1,4 +1,5 @@
 import { trialRun } from './run-details.js';
+import { businessView } from './business-view.js';
 import { scorecard } from './capability.js';
 import { reviewOptions, selectedPercent } from './ui.js';
 import { request } from './session.js';
@@ -522,13 +523,13 @@ function variantResults(rows) {
   if (!rows?.length) return '';
   return `<div class="dv-variants">${rows.map((v) => line('ppt', v.name + ' · ' + v.pages + ' 页', '必答项 ' + v.passed + ' / ' + v.total + '　编排与样式 ' + v.score + ' 分' + (v.blockers?.length ? '　' + v.blockers.join('，') : ''), pill(v.ok ? '符合定义' : '待复核', v.ok ? 'green' : 'amber'))).join('')}</div>`;
 }
-function metrics(r) {
+function metrics(r, detail) {
   const a = r.delivery,
     b = r.ontology;
   const mode = modeName(r.policy, a.deliveryMode);
   const display = (name, v, word, score, tint) =>
     `<article class="metric ${tint}"><div class="headrow"><b>${name}</b>${pill(verdicts[v.state], v.state === 'pass' ? 'green' : 'amber')}</div><strong>${score ?? '—'}<small> / 100</small></strong><p>${v.passed} / ${v.total} ${word}</p></article>`;
-  return `<div class="metrics">${display(mode ? '交付稿 · ' + e(mode) : '交付稿', a, a.referenceFormat ? '项通过 · 同格式对照' : '项通过 · ' + a.pages + ' 页对照', a.score, 'blue') + display('本体', b, '项能力验证通过', b.score, 'teal')}</div>
+  return businessView(detail || r.business, !!detail) + `<div class="metrics">${display(mode ? '交付稿 · ' + e(mode) : '交付稿', a, a.referenceFormat ? '项通过 · 同格式对照' : '项通过 · ' + a.pages + ' 页对照', a.score, 'blue') + display('本体', b, '项能力验证通过', b.score, 'teal')}</div>
  <div class="factors">${[
    ['验收要素', a.factors.elements],
    ...(a.visualState ? [['视觉质量', a.factors.visual ?? (a.visualState === 'review' ? '待核' : '未测')]] : []),
@@ -639,7 +640,7 @@ export function acceptance() {
         : '由验收方提供，不能使用当前生成件。',
     ],
     ['rubric', '交付要素表', '填写可核实的预期、关键项、权重和扣分原因。'],
-    ['probes', '本体验收用例', '填写对象、关系、交付要求和改变单项条件的行为对照。'],
+    ['probes', '本体验收用例', '填写对象、关系与单变量行为对照。访谈修订后，还需独立核对计算、约束、决策与成品。'],
   ];
   return `<section class="card pad">
  ${title('用未参与构建的项目验收', '先按本版定义独立生成，再分别检查稿件和本体。')}
@@ -778,7 +779,7 @@ async function report() {
   modal(
     canReview ? '独立验收报告' : '验收报告 · 只读',
     (current ? '' : notice('这份报告仅供追溯，不再用于本版放行。', 'amber')) +
-      scorecard(o.capability, r, !current) + metrics(space().validation) + dimensions(d) +
+      scorecard(o.capability, r, !current) + metrics(space().validation, r.business) + dimensions(d) +
       outputReview(r.outputReview) +
       failures.map((t) => notice(t, 'amber')).join('') +
       (d.referenceNotes || []).map(t => notice(t)).join('') +

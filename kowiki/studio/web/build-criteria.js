@@ -28,6 +28,7 @@ const kinds = {
   link: '输入或输出依赖',
   question: '业务问题',
   behavior: '决策回放',
+  business: '业务验收',
 };
 const common = () => input('label', '本条检查什么？', '', '使用简短的业务名称', 'required maxlength="120"');
 const get = () => B.criteria;
@@ -38,6 +39,9 @@ const pick = (name, label, items, initial = '') => select(name, label, [['', '�
 const flag = (name, word, on) =>
   `<label class="tick"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span>${e(word)}</span></label>`;
 function describe(row) {
+  if (row.kind === 'business') return [
+    get().business.axes[row.axis], row.path.join(' / '), row.op, JSON.stringify(row.other || row.terms || row.expected)
+  ].join(' · ');
   if (row.op)
     return [row.page, reverse(get().ops, row.op), row.expected, row.unit].filter(Boolean).join(' · ');
   const obj = keyOf({ ...get().objects, ...get().decisions }, row.object),
@@ -159,11 +163,34 @@ function scenario(result, row = {}) {
         primary.numeric ? 'number' : 'text'
       );
   return `<div class="field-row">${output + kind}</div>
+ ${primary.decision && !primary.choices ? select('expectedStatus','预期状态（可选）',
+    [['','只核对值'],['fact','有依据'],['conditional','有条件'],['unknown','待补证'],['outside','不适用']],row.expectedStatus,'') : ''}
  <small>每次回放独立提供输入。留空表示不提供，填入“空值”表示明确测试缺失。用复制对照只改一项输入和预期结果。</small>
  <div class="field-row">${inputs(primary.keys, row)}</div>
  ${other.length ? `<details><summary>其他输入</summary><div class="field-row">${inputs(other, row)}</div></details>` : ''}`;
 }
+const checks = {eq:'等于',text:'文字一致',gt:'大于',ge:'不小于',lt:'小于',le:'不大于',
+  sum:'等于各项之和',oneOf:'属于允许集合',notIn:'不属于禁止集合'};
+const choices = rows => rows.map(r => [r.id, r.label + ' · ' + r.id]);
+function businessFields(axis) {
+  const {ops,delivery} = get().business;
+  return select('comparison','核对方式',ops[axis].map(k => [k,checks[k]])) +
+    (axis === 'consistency'
+      ? input('other','实际交付要素代号或完整路径','','选择 PPT 要素或输入文件路径','required list="delivery-keys"') +
+        '<datalist id="delivery-keys">' + choices(delivery).map(([k,v]) => '<option value="' + e(k) + '">' + e(v) + '</option>').join('') + '</datalist>' +
+        '<small>核对实际文件。Word 段落可填 ["delivery","docx",0]，Excel 单元格可填 ["delivery","xlsx","清单",1,2]，从 0 起。数字与文字核对可选“文字一致”。</small>'
+      : area('reference','独立预期（JSON）','','例如 7、"甲"、["甲","乙"] 或 null。求和请填各项路径数组。',2));
+}
 function probeFields(kind, row = {}) {
+  if (kind === 'business') {
+    const {axes,facts} = get().business;
+    return notice('各项分别验收。未测全或有一项失败都不能通过，不使用权重。') +
+      select('axis','业务维度',Object.entries(axes)) +
+      input('fact','待检验的事实代号或决策路径','','从下拉列表选择或输入完整路径','required list="fact-keys"') +
+      '<datalist id="fact-keys">' + choices(facts).map(([k,v]) => '<option value="' + e(k) + '">' + e(v) + '</option>').join('') + '</datalist>' +
+      '<small>同一判断出现多次时请填 ["facts","@scope","业务范围","决策代号","value"]。</small>' +
+      '<div id="business-fields">' + businessFields('calculation') + '</div>';
+  }
   const s = get(),
     objects = listOf(s.objects),
     decisions = listOf(s.decisions),
@@ -208,8 +235,8 @@ function makeGrid(row = {}) {
   $('#rule-editor').innerHTML = form(
     'rule',
     formBody +
-      `<div class="field-row">${input('weight', '分值权重', row.weight || 1, '', 'required type="number" min="0.01" step="any"') + flag('critical', '关键项，失败时阻止发布', row.critical !== false)}</div>` +
-      area('hint', '复核提示', '', '扣分时说明核对方向，不向开发人透露答案。', 2, 'maxlength="240"'),
+      `<div id="rule-options"><div class="field-row">${input('weight', '分值权重', row.weight || 1, '', 'required type="number" min="0.01" step="any"') + flag('critical', '关键项，失败时阻止发布', row.critical !== false)}</div>` +
+      area('hint', '复核提示', '', '扣分时说明核对方向，不向开发人透露答案。', 2, 'maxlength="240"') + '</div>',
     '加入清单'
   );
 }
@@ -228,7 +255,7 @@ async function edit(use) {
 }
 function addRow(data) {
   const s = get();
-  const row = { label: data.label, weight: Number(data.weight), critical: data.critical, hint: data.hint };
+  let row = { label: data.label, weight: Number(data.weight), critical: data.critical, hint: data.hint };
   if (s.use === 'rubric') {
     Object.assign(row, {
       page: data.testPage,
@@ -238,6 +265,13 @@ function addRow(data) {
       unit: data.unit || '',
       tolerance: Number(data.tolerance || 0),
     });
+  } else if (data.testKind === 'business') {
+    row = {kind: 'business', label: data.label, axis: data.axis, op: data.comparison, path:data.fact.startsWith('[') ? JSON.parse(data.fact) : ['facts',data.fact]};
+    if (data.axis === 'consistency') row.other = data.other.startsWith('[') ? JSON.parse(data.other) : ['delivery',data.other];
+    else {
+      try { row[data.comparison === 'sum' ? 'terms' : 'expected'] = JSON.parse(data.reference); }
+      catch { throw Error('请填写有效 JSON，文字要加英文双引号'); }
+    }
   } else {
     Object.assign(row, { object: data.testObject, kind: data.testKind });
     if (row.kind === 'field') {
@@ -251,6 +285,7 @@ function addRow(data) {
       row.role = data.role;
     }
     if (row.kind === 'behavior') {
+      if (data.expectedStatus) row.expectedStatus = data.expectedStatus;
       row.input = {};
       row.result = data.result;
       const spec = s.results.find((v) => v.id === row.result);
@@ -312,7 +347,11 @@ watch({
     $('#elements').innerHTML = pick('element', '页面要素', p?.items.map((r) => [r.id, r.label]) || []);
   },
   testOp: (el) => ($('#wants').innerHTML = expectation(el.value)),
-  testKind: (el) => ($('#capability').innerHTML = probeFields(el.value)),
+  testKind: el => {
+    $('#capability').innerHTML = probeFields(el.value);
+    $('#rule-options').hidden = el.value === 'business';
+  },
+  axis: el => { $('#business-fields').innerHTML = businessFields(el.value); },
   testObject: (el) => {
     if ($('#prop-choices'))
       $('#prop-choices').innerHTML = pick('field', '属性', listOf(get().objects[el.value]?.properties || {}));

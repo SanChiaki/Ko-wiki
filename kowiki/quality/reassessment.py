@@ -152,5 +152,17 @@ def changes(before, after):
             right = after["answers"][scope]["values"].get(key, cases._UNKNOWN)
             if any(left[k] != right[k] for k in ("status", "value")):
                 changed.append({"scope": scope, "key": key, "label": spec["label"], "before": left, "after": right})
+    # Gains elsewhere must not mask a newly broken check. The same frozen
+    # assertion may be printed on multiple historical pages. Count it once.
+    regressions = {}
+    for left, right in zip(before["cases"], after["cases"], strict=True):
+        for section in ("expected", "constraints"):
+            for old, new in zip(left[section], right[section], strict=True):
+                if old["status"] != "match" or new["status"] == "match":
+                    continue
+                subject = old["key"] if section == "expected" else [old["terms"], old["op"], old["value"]]
+                token = fingerprint([left["scope"], section, subject])
+                regressions[token] = {"scope": left["scope"], "section": section, "subject": subject,
+                                      "before": old["status"], "after": new["status"]}
     return {"baseline": before["baseline"], "before": before["summary"], "after": after["summary"],
-            "changed": changed}
+            "changed": changed, "regressions": list(regressions.values())}

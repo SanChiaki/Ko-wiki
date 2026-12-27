@@ -11,7 +11,7 @@ from ..registry import digest
 from ..sources import fingerprint
 from ..workspace import applications, deck, files, model
 from ..workspace.store import encode, short
-from . import capability, composition, element_review, page_review, policy, rubric, visual, visual_quality
+from . import business, capability, composition, element_review, page_review, policy, rubric, visual, visual_quality
 from .policy import GROUPS, THRESHOLD, describe, review_percent
 
 VERSION = "ko-quality/3"
@@ -31,6 +31,10 @@ def install(store, s, doc):
             )
         else:
             spec["rows"] = rubric.parse_probes(store.blob(s["id"], doc["sha"]))
+        independent = [r for r in spec["rows"] if r["kind"] == "business"]
+        if independent:
+            spec["business"] = independent
+            spec["rows"] = [r for r in spec["rows"] if r["kind"] != "business"]
     elif role in ("gold", "submission"):
         spec["pages"] = len(fidelity.extract(store.blob(s["id"], doc["sha"])))
     else:
@@ -393,6 +397,16 @@ def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="
     }, pages, traces
 
 
+def business_score(data, pages, checks, delivery, *, trusted, artifacts=None):
+    result = business.from_delivery(data, pages, checks, trusted=trusted, artifacts=artifacts)
+    if not result["passed"]:
+        delivery["state"] = "blocked"
+        for axis in result["axes"].values():
+            if axis["state"] != "pass":
+                delivery["blockers"].append(axis["label"] + ("未通过" if axis["failed"] else "缺少判据或可核实的观测"))
+    return result
+
+
 def score(
     store,
     s,
@@ -405,6 +419,7 @@ def score(
     evidence_reviews=None,
     document_comparison=None,
     probe_schema=2,
+    artifacts=None,
     multimodal=False,
     delivery_mode=None,
     visual_profile="general",
@@ -462,6 +477,13 @@ def score(
         contract["methodReplay"] = fingerprint(replays)
     if signed:
         contract["sourceReview"] = fingerprint(signed)
+    checked = {}
+    if "business" in checks.get("probes", {}):
+        require(not artifacts or (not submission and artifacts.get("pptx", raw) == raw), "成品与当前送验稿不一致")
+        result = business_score(data, pages, checks["probes"]["business"], delivery, trusted=trusted,
+                                artifacts=artifacts or {"pptx": raw})
+        contract["business"] = fingerprint([business.VERSION, result["checks"], result["observations"], result["files"]])
+        checked["business"] = result
     mode = delivery["deliveryMode"]
     parameters = describe(threshold, mode)
     if quality := delivery.get("visualQuality"):
@@ -469,6 +491,7 @@ def score(
         parameters["visualVersion"] = quality["schema"]
     basis = fingerprint([VERSION, capability.VERSION, contract, parameters, alignment, rendering, pin])
     report = {
+        **checked,
         "application": pin,
         "engine": VERSION,
         "probeSchema": probe_schema,

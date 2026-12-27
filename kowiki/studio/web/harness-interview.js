@@ -148,6 +148,7 @@ export function interviewCanvas(h) {
         <p>${share ? '纪要只对你可见。之后可选择提交脱敏建议。' :
           '只向团队保存你核对的纪要。'} 定义修改需要另行确认。</p>
         ${d.planned ? check('resolve','本次已澄清计划中的分歧，完成这一项访谈待办。留空可保留待办。', false) : ''}
+        ${!share ? check('trialOnly','本条答复仅限本轮试验，不能据此发布。',false) : ''}
         ${check('confirmed','我已核对适用范围、例外和仍需补证的事项。')}
         <button class="btn primary" type="submit">${ic('check',16)}确认访谈纪要</button>
         </form>` : '<p>' + e(note) + '</p>'}

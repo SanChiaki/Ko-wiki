@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..agent.definition import check_prerequisites
 from ..sources import fingerprint
 from . import definitions as defs
-from . import delivery, runs, study
+from . import correction_checks, delivery, runs, study
 from . import materials as docs
 
 TASK_KEYS = ("scope", "sources", "definition", "trial", "validation", "release")
@@ -60,6 +60,8 @@ def _check_inputs(items):
 def ready(s):
     return bool(
         s.get("witness")
+        and not correction_checks.blockers(s)
+        and not correction_checks.trial_only(s)
         and runs.verified(s)
         and s["witness"]["report"] == s["validation"]["id"]
         and s["validation"]["passed"]
@@ -188,6 +190,7 @@ def statuses(s):
     stale = sum(1 for r in s.get("impacts", {}).values() if not r.get("why"))
     if stale:
         misses[2].append(f"有 {stale} 条定义或依据发生变化，请复核影响")
+    misses[2].extend(correction_checks.blockers(s))
     confirmable = not any(misses[:3])
     confirmed = prepared(s)
     if not confirmed and (not grow or s.get("runtime")):
@@ -202,6 +205,9 @@ def statuses(s):
         misses[3].append(f"还有 {len(open_issues)} 个问题需要处理")
     if trial and s.get("proof", {}).get("id") != trial["id"]:
         misses[3].append("请确认试做结果")
+    restricted = correction_checks.trial_only(s)
+    if restricted:
+        misses[4].append("访谈授权仅限本次试验，不可正式签认或发布")
     if grow and s.get("simulationOnly"):
         misses[4].append(
             "演练工作区仅供试做，不能用于正式发布"
@@ -242,7 +248,7 @@ def statuses(s):
     elif cur == 5:
         label = {"review": "审核中", "approved": "可以发布"}.get(status, label)
     can_review = bool(status == "draft" and validation and (explore or cur >= TASK_KEYS.index("validation")))
-    can_sign = cur >= TASK_KEYS.index("validation")
+    can_sign = cur >= TASK_KEYS.index("validation") and not restricted and not s.get("simulationOnly")
     report_delivery = validation["delivery"] if validation else {}
     return {
         "step": min(cur, 5),

@@ -499,6 +499,9 @@ class PilotHost(unittest.TestCase):
         save(copy, saved)
         self.write("grow", rev=draft["rev"], authorized=True)
         self.assertEqual(self.read()["growth"]["version"], "revised")
+        checks = self.read()["correctionChecks"]
+        self.assertFalse(checks["passed"])
+        self.assertEqual(checks["rounds"]["corrections"]["summary"]["pending"], 1)
 
     def test_paired_cli_handoff_continues_without_early_sharing(self):
         self.paired_handoff()

@@ -189,13 +189,24 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
 
         require(b.get("authorized") is True, "请确认本次模型复盘授权")
         return feedback(store, s, actor)
+    if op == "retestCorrections":
+        from . import correction_checks
+
+        require(b.get("authorized") is True, "请确认授权回放访谈前后的判断")
+        return correction_checks.retest(store, s, actor)
+    if op == "amendCorrections":
+        from . import correction_checks
+
+        return correction_checks.amend(store, s, b, actor)
     if op == "grow":
+        from . import correction_checks
         from .bridge import build
 
         require(s.get("mode") == "grow" and s["contract"], "先创建空白学习任务并填写目标")
         require(b.get("authorized") is True, "请确认授权 dsh Flash 分析本次资料")
-        return build(store, s, actor, allow_images=b.get("allowImages") is True,
-                     study_pilot=b.get("studyPilot") is True)
+        prepared = build(store, s, actor, allow_images=b.get("allowImages") is True,
+                         study_pilot=b.get("studyPilot") is True)
+        return correction_checks.on_growth(store, s, prepared, actor)
     if op in ("submit", "approve", "publish"):
         gates.previous(s, gates.TASK_KEYS.index("release"))
         plan = defs.assemble(store, s, s["id"], s["name"])
@@ -634,6 +645,17 @@ def apply(db, s, b, actor, prepared):
         from . import bridge
 
         return (bridge.reply if op == "replyGrowth" else bridge.reset)(s, b, actor)
+    if op == "retestCorrections":
+        s.update(prepared)
+        return "回放访谈修订前后的判断"
+    if op == "reviewCorrections":
+        from . import correction_checks
+
+        correction_checks.verify(s, b, actor)
+        return "逐项核实访谈规则和复测预期"
+    if op == "amendCorrections":
+        s.setdefault("caseReviews", {})[b["round"]] = prepared
+        return "更正访谈用例预期，保留原题和历史复测"
     if op in ("grow", "reflectGrowth"):
         from . import decision_loop
         from .harness_changes import preserve

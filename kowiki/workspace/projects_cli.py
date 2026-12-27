@@ -124,6 +124,7 @@ def command(store, args):
         return {
             "ok": True,
             "delivery": report["delivery"]["state"],
+            **({"business": report["business"]["state"]} if "business" in report else {}),
             "ontology": report["ontology"]["state"],
         }
     return {"ok": True, "project": pid}

@@ -4,7 +4,7 @@ from copy import deepcopy
 
 from ... import sources
 from ...ontology import require
-from . import decisions, families, induction, interview, reading, trial, vision
+from . import families, induction, interview, reading, record_learning, trial, vision
 from .session import discover
 
 STAGES = {
@@ -45,13 +45,31 @@ def step(s, stage):
     elif stage == "families":
         families.investigate(s)
     elif stage == "reconcile":
-        induction.freeze(s, decisions.organize(s, families.reconcile(s)), "contrasted")
+        induction.freeze(s, record_learning.learn(s, families.reconcile(s)), "contrasted")
     elif stage == "interview":
         interview.prepare(s)
     else:
         require(not waiting(s), "尚有影响结论的分歧，请先回答访谈")
         induction.freeze(s, interview.refine(s), "revised")
     return stage
+
+
+def host_step(s, done, stage):
+    """Host-managed progress uses the same record pins without running assessment here."""
+    step(s, stage)
+    stages = [*done, stage]
+    version = {"reconcile": "contrasted", "distill": "revised"}.get(stage)
+    # No questions means no separate revision report. Record completion
+    # anyway so an identical, already pinned projection remains checkable.
+    if version and (
+        (s.path / ("records-" + version + ".json")).is_file()
+        or (version == "revised" and (s.path / "records-contrasted.json").is_file())
+    ):
+        previous = s.get("progress") if (s.path / "progress.json").is_file() else {}
+        progress = {**previous, "done": stages}
+        record_learning.remember(s, progress, version)
+        s.put("progress", progress)
+    return describe(s, stages)
 
 
 def prepare_images(s, *, incremental=True):
@@ -82,8 +100,18 @@ def advance(s, *, once=False, allow_images=False):
         if stage == "distill" and waiting(s):
             break
         step(s, stage)
+        if stage in ("reconcile", "distill"):
+            record_learning.remember(s, progress, "contrasted" if stage == "reconcile" else "revised")
         if s.reading:
             progress["readingDigest"] = s.reading["digest"]
+        if stage == "distill" and (s.path / "corrections.json").is_file():
+            from ..projection import portable_graph
+            from . import corrections
+
+            pack = corrections.read(s)
+            graphs = [portable_graph(projection(s, name)) for name in ("contrasted", "revised")]
+            progress["correctionDigest"] = sources.fingerprint(pack)
+            progress["correctionReplay"] = corrections.capture(s, *graphs, pack)
         progress["done"].append(stage)
         s.put("progress", progress)
         if once:
@@ -91,7 +119,7 @@ def advance(s, *, once=False, allow_images=False):
     return describe(s, progress["done"])
 
 
-def describe(s, done):
+def describe(s, done, *, verified_import=False):
     last = done[-1]
     nxt = next((key for key in STAGES if key not in done), None)
     version = (
@@ -137,12 +165,26 @@ def describe(s, done):
     if "interview" in done:
         status["interview"] = s.get("turns/interview")
         status["waiting"] = waiting(s)
-    if "distill" in done and (s.path / "turns/distill.json").exists():
-        status["changes"] = s.get("turns/distill")
+    if "distill" in done:
+        if (s.path / "turns/distill.json").exists():
+            status["changes"] = s.get("turns/distill")
+        if ((s.path / "corrections.json").is_file() or (s.path / "turns/correction-cases.json").is_file()
+                or ((s.path / "progress.json").is_file() and s.get("progress").get("correctionDigest"))):
+            from . import corrections
+
+            status["corrections"] = corrections.read(s, imported=verified_import)
+            if not verified_import and (s.path / "progress.json").is_file():
+                status["correctionReplay"] = s.get("progress").get("correctionReplay")
     if version:
         candidate = s.get(version)
+        if candidate.get("requirements"):
+            status["tasks"] = candidate["requirements"]
+        for name in ("contrasted", "revised"):
+            if record := record_learning.read(s, name):
+                status.setdefault("recordLearning", {})[name] = record_learning.public(record)
         if candidate.get("decisionNotes"):
-            status["decisionSources"] = s.get("decision-sources")
+            suffix = "-revised" if version == "revised" and (s.path / "decision-sources-revised.json").is_file() else ""
+            status["decisionSources"] = s.get("decision-sources" + suffix)
         status["evidence"] = {"business." + d["id"]: d["evidence"] for d in candidate["decisions"]}
         status["counts"] = {
             v: counts(s.get(v))
@@ -171,5 +213,5 @@ def counts(b):
 
 def projection(s, version):
     b = deepcopy(s.get(version))
-    b["requirements"] = trial.requirements(s)
+    b.setdefault("requirements", trial.requirements(s))
     return induction.application(b, s.goal)

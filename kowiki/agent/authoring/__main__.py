@@ -42,10 +42,19 @@ def summary(session, result):
         **{
             k: result[k]
             for k in ("agent", "status", "inbox", "activity", "checkpoint", "done", "next", "version",
-                      "counts", "waiting", "interview")
+                      "counts", "waiting", "interview", "recordLearning")
             if k in result
         },
     }
+    if result.get("corrections"):
+        pack = result["corrections"]
+        compact["corrections"] = {
+            "cases": sum(len(r.get("examples", [])) for r in pack["rules"]),
+            "pending": sum("pending" in r for r in pack["rules"]),
+            "trialOnly": pack["trialOnly"], "simulated": pack["simulated"],
+            "recorded": bool(result.get("correctionReplay")),
+            "nextAction": "用 kowiki quality corrections 离线核对两版盲测结果，再由专家逐项核对预期。试做定义不代表已验证。",
+        }
     if result.get("status") == "registered":
         compact["consent"] = (
             "仅完成本地登记。若用户尚未明确同意把本批文字和图片发给 dsh，请停在这里询问。"
@@ -157,6 +166,7 @@ def main():
     reply.add_argument("--from-reply", help="复核适用性后把一条共享的阶段访谈答复确认为本轮纪要")
     reply.add_argument("--plan", help="正式访谈版本，见 status 中的 inbox.plan")
     reply.add_argument("--confirm-use", action="store_true", help="确认该纪要适用，允许在后续获准的学习中送模")
+    reply.add_argument("--trial-only", action="store_true", help="真人答复只适用于本次试验，不能据此发布")
     for command in (init, learn, status, reply):
         command.add_argument("--summary", action="store_true", help="只返回登记数量、通读及读图统计、阶段和待访谈问题")
     export = sub.add_parser("export", help="只可导出试做候选，无发布权限")
@@ -167,6 +177,12 @@ def main():
     target.add_argument("--out", type=Path, help="单独保存试做定义 JSON")
     target.add_argument("--out-dir", type=Path, help="另存完整试做目录，包括定义、作业说明、运行时和清单")
     export.add_argument("--preview", action="store_true", help="允许试评已对照、尚未完成访谈的草稿")
+    inspect = sub.add_parser("check-records", help="离线核对一次成品与学习快照的一致性，不写入候选")
+    inspect.add_argument("--version", choices=("contrasted", "revised"), required=True)
+    inspect.add_argument("--pin", help="不带文件运行时返回的学习快照摘要")
+    inspect.add_argument("--source", type=Path, help="获准核对的输入 CSV")
+    inspect.add_argument("--delivery", type=Path, help="实际成品 JSON")
+    inspect.add_argument("--mapping", type=Path, help="复算名到成品列名的 JSON 对象")
     a = parser.parse_args()
     if a.action == "init" and (a.materials or (a.elements and not (a.input or a.history or a.folder))):
         from . import collection
@@ -240,6 +256,16 @@ def main():
             return report(batch, result, a.summary)
         session = collection.ability(batch)
     require(a.action != "impact", "仅 --materials 学习目录支持反查知识引用")
+    if a.action == "check-records":
+        from . import record_check
+        files = (a.source, a.delivery, a.mapping)
+        if not any(files) and not a.pin:
+            return record_check.spec(session, a.version)
+        require(all(files) and a.pin, "请同时提供 --source、--delivery、--mapping 和 --pin")
+        require(all(p.stat().st_size <= record_check.LIMIT for p in files), "单份材料不能超过 2 MB")
+        return record_check.compare(session, a.version, pin=a.pin, source=a.source.read_text(encoding="utf-8-sig"),
+                                    delivery=a.delivery.read_text(encoding="utf-8-sig"),
+                                    mapping=a.mapping.read_text(encoding="utf-8-sig"))
     if a.action == "export":
         result = candidate(session, name=a.name, agent_id=a.id, version=a.version, preview=a.preview)
         if a.out_dir:
@@ -265,10 +291,12 @@ def main():
             if a.from_reply:
                 require(a.confirm_use and a.plan and a.field == interview.NOTE and not a.simulated,
                         "请核对本轮计划和送模授权，演练标记从原记录继承")
-                study_inbox.confirm(owner, session, a.decision, a.from_reply, a.plan, a.by)
+                study_inbox.confirm(owner, session, a.decision, a.from_reply, a.plan, a.by,
+                                    trial_only=a.trial_only)
             else:
                 require(not (a.plan or a.confirm_use), "引用阶段纪要须指定 --from-reply")
-                interview.record(session, a.decision, a.field, answer, simulated=a.simulated, by=a.by)
+                interview.record(session, a.decision, a.field, answer, simulated=a.simulated, by=a.by,
+                                 trial_only=a.trial_only)
     if batch:
         return report(batch, collection.describe(batch), a.summary)
     from . import checkpoint_store, checkpoints
@@ -289,6 +317,9 @@ def main():
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        print(definition.encode(main()))
+        result = main()
+        print(definition.encode(result))
+        if isinstance(result, dict) and result.get("format") == "trial-check/1" and result.get("consistent") is False:
+            sys.exit(2)
     except (OSError, ValueError) as exc:
         sys.exit(str(exc))

@@ -619,6 +619,11 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
         _adopt(store, t, b, actor)
     elif action == "dismiss":
         harness_changes.dismiss(t, b.get("key"))
+    checks = None
+    if action == "merge" and t.get("dora"):
+        from . import correction_checks
+
+        checks = correction_checks.interview_merge(store, s, t, b, actor)
     if trial:
         t["trialOf"] = trial
     private = None
@@ -633,7 +638,7 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
             raise Forbidden("当前身份已变更")
         live, pin, current = _scope(store, db, b, actor, lab)
         changed = live.get("rev") != s.get("rev") or current != snapshot
-        if changed and t.get("dora") and not pin:
+        if changed and t.get("dora") and not pin and not checks:
             changed = not interview_chat.current(live, t)
         # An already authorized private trial may finish against its exact pinned version
         # during a correction. The superseded thread is then read-only, even for its owner.
@@ -660,6 +665,8 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
             actor.check("developer")
             require(not pin and live["status"] == "draft", "只能确认合入可编辑草稿")
             note = harness_changes.merge(store, live, t, b, actor)
+            if checks:
+                live.update(checks)
             repo.save(db, live, actor, note)
         elif action == "share":
             require(pin, "请选择已开放的版本")

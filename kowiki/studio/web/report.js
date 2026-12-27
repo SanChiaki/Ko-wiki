@@ -1,5 +1,6 @@
 import { report as agentReport } from './agent-run.js';
 import { findings, semantic, mountDecisions } from './execution.js';
+import { businessView } from './business-view.js';
 import { scorecard } from './capability.js';
 import { subject, isDecision } from './definitions.js';
 import { layoutChecks } from './delivery-view.js';
@@ -499,7 +500,7 @@ export function report() {
     ? U.s.reports.length
       ? empty('正在读取评测记录…')
       : setup()
-    : context() + scorecard(rep.ontology.capability, rep, !current()) +
+    : context() + scorecard(rep.ontology.capability, rep, !current()) + businessView(rep.business, true) +
       { delivery, ontology, diagnose: diagnosis, history: comparison }[U.reportTab]() +
       appChecks(rep);
   return (

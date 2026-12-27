@@ -202,6 +202,7 @@ def confirm(s, t, body, actor):
         and any(m["role"] == "user" for m in t["messages"]),
         "请先整理并核对访谈纪要",
     )
+    require(type(body.get("trialOnly", False)) is bool, "请核对本次试验范围")
     note = short(body.get("finding"), 4000)
     resolved = body.get("resolve") is True
     require(not resolved or (d["planned"] and not t["version"]), "只能答复当前草稿中的待办")
@@ -218,6 +219,7 @@ def confirm(s, t, body, actor):
         "serial": t["serial"] + 1, "by": actor.name, "time": d["recorded"],
         "answer": note, "simulated": d["simulated"], "base": t["base"],
         "field": interview.NOTE, "question": d["title"], "resolved": resolved,
+        **({"trialOnly": True} if body.get("trialOnly") else {}),
     }
     if d.get("benchmark"):
         record.update(benchmark=d["benchmark"], audit=d["audit"], findingIndex=d["findingIndex"], case=d.get("case", ""),

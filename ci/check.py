@@ -76,10 +76,10 @@ elif suite == "archive":
     modules = (test_mixed_study,)
 elif suite == "study":
     from kowiki.tests import test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study
-    from kowiki.tests import test_study_checkpoints, test_verify_resume, test_ontology_study
+    from kowiki.tests import test_study_checkpoints, test_verify_resume, test_ontology_study, test_record_learning
     from kowiki.tests import test_study_pilots, test_pilot_host, test_study_inquiry
     modules = (test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study,
-               test_study_checkpoints, test_verify_resume, test_ontology_study,
+               test_study_checkpoints, test_verify_resume, test_ontology_study, test_record_learning,
                test_study_pilots, test_pilot_host, test_study_inquiry)
 else:
     assert suite == "contract"
@@ -263,6 +263,18 @@ def main():
             "决策要素、输入输出与逻辑溯源、隔离回放与评测",
             ["node", "kowiki/tests/decision_browser.cjs"],
             marker="OK decision evidence",
+            timeout=120,
+        ),
+        run(
+            "历史配对、复算与双版本学习进度",
+            ["node", "kowiki/tests/record_browser.cjs"],
+            marker="OK paired records, persisted trial only",
+            timeout=120,
+        ),
+        run(
+            "访谈修订复测、人工更正与独立业务验收",
+            ["node", "kowiki/tests/correction_browser.cjs"],
+            marker="OK paired corrections, reviewed amendments, sealed business checks",
             timeout=120,
         ),
         run(

@@ -48,6 +48,10 @@ def question(value):
 
 
 def focused(prompt, fallback, **kw):
+    if "为每项访谈设计" in prompt.split("\n材料\n", 1)[0]:
+        # This pilot asks when to notify. The reply does not define numerical
+        # behavior that could distinguish the two candidate decisions.
+        return answer(prompt, {"rules": [{"decision": "chase", "pending": "缺少两种处理时机的明确判据"}]})
     if "你负责向专家请教" in prompt:
         return answer(prompt, {"sessions": [{"decision": "chase", "case": "两次记录中的处理不一致。",
                                              "impact": "影响发通知的时机。", "focus": QUESTION}], "pending": []})
@@ -564,13 +568,19 @@ class QuestionPilot(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.fx.call(*cmd, *bad)
         for _ in range(2):
-            self.assertFalse(self.fx.call(*cmd, self.shared, *auth)["waiting"])
+            self.assertFalse(self.fx.call(*cmd, self.shared, *auth, "--trial-only")["waiting"])
+        with self.assertRaisesRegex(ValueError, "试验范围"):
+            self.fx.call(*cmd, self.shared, *auth)
         entry, = load(self.s.path / "ability/responses.json")
+        self.assertTrue(entry["trialOnly"])
         self.assertTrue(entry["simulated"])
         self.assertEqual(entry["origin"]["reply"], self.shared)
         self.assertEqual(entry["origin"]["by"], "乙")
         self.assertEqual(self.fx.learn()["status"], "complete")
         self.assertTrue(load(self.s.path / "ability/revised.json")["simulated"])
+        follow = load(self.s.path / "ability/corrections.json")
+        self.assertTrue(follow["simulated"] and follow["trialOnly"])
+        self.assertIn("pending", follow["rules"][0])
 
     def test_restart_reconciles_a_committed_question_before_issuing_new_calls(self):
         original = study_inbox.reconcile

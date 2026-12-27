@@ -11,11 +11,12 @@ from tempfile import TemporaryDirectory
 from ..agent import canvas, cli, definition, dsh, review
 from ..ontology import require
 from ..registry import digest, write_once
-from ..sources import fingerprint, same
+from ..sources import fingerprint
 from ..workspace import files, projects_cli
 from ..workspace.store import Store
 from . import (
     assessment,
+    business,
     element_review,
     hosts,
     policy,
@@ -44,6 +45,15 @@ def arguments():
     check.add_argument("--out", required=True, type=Path)
     _image_options(check)
     projects_cli.evaluation_options(check, standalone=True)
+    biz = modes.add_parser("business", help="用独立判据核对计算、约束、决策和交付")
+    biz.add_argument("--actual", type=Path, required=True, help="冻结的事实与交付提取值 JSON")
+    biz.add_argument("--checks", type=Path, required=True, help="独立业务核对项 JSON")
+    biz.add_argument("--out", type=Path, required=True)
+    changes = modes.add_parser("corrections", help="对同一组访谈用例盲测修订前后的判断")
+    changes.add_argument("--dir", type=Path, required=True, help="已完成访谈修订的配对学习目录")
+    changes.add_argument("--follow-up", action="store_true", help="改为比较补访前后")
+    changes.add_argument("--allow-dsh", action="store_true", help="显式授权重新提交决策定义和合成输入，默认仅读取冻结记录")
+    changes.add_argument("--out", type=Path, required=True)
     trace = modes.add_parser("trace-directory", help="只读核对作业目录中的 PPT、判断与原表")
     trace.add_argument("--dir", required=True, type=Path, help="作业根目录")
     trace.add_argument("--pptx", required=True, help="相对作业目录的 PPTX 路径")
@@ -107,6 +117,7 @@ def arguments():
             sub.add_argument("--submission", type=Path)
             sub.set_defaults(studio="evaluate")
         elif action == "run":
+            sub.add_argument("--business", type=Path, help="独立业务核对项 JSON，按实际 PPT 文本复核")
             sub.add_argument("--multimodal", action="store_true", help="双图核对参考稿与成品，单稿质量请用 --visual-quality")
             _image_options(sub)
             sub.add_argument("--gold-images", type=Path, help="参考稿逐页 PNG 或 JPEG")
@@ -137,7 +148,7 @@ def _prepare_images(store, pid, raw, args):
 
 def compare(bundle, args, store):
     actual = args.actual_images or args.trusted_local
-    require(args.gold or args.rubric or actual or args.visual_quality or args.delivery_mode == "autonomous",
+    require(args.gold or args.rubric or getattr(args, 'business', None) or actual or args.visual_quality or args.delivery_mode == "autonomous",
             "请提供独立参考稿、要素表或成品页图。仅检查自主出稿可用 --delivery-mode autonomous")
     require(not args.gold_images or (args.gold and actual), "双图对照请提供两组逐页图片及参考稿")
     require(not args.multimodal or (args.gold and args.gold_images and actual),
@@ -178,15 +189,22 @@ def compare(bundle, args, store):
             store.blob(s["id"], s["checks"]["gold"]["sha"]),
             args.gold_images,
         )
-    delivery, _, _ = assessment.delivery_score(
+    delivery, pages, _ = assessment.delivery_score(
         store, s, data, raw, trusted=True, alignment=args.alignment,
         multimodal=args.multimodal, delivery_mode=args.delivery_mode, run_visual=args.visual_quality,
         visual_profile=args.visual_profile, visual_goal=args.visual_goal, image_store=cache, visual_pid="visual",
     )
     sources = {k: v["sha"] for k, v in s["checks"].items()}
+    checked = {}
+    if getattr(args, "business", None):
+        spec = read_file(args.business)
+        sources["business"] = digest(spec)
+        checked["business"] = assessment.business_score(data, pages, business.decode(spec), delivery,
+                                                         trusted=True, artifacts=native)
     execution = element_review.report(bundle["graph"], data, run=run["id"], scope=run["scope"])
     delivery["dimensions"] = assessment.dimensions(delivery, execution=execution)
     return {
+        **checked,
         "engine": assessment.VERSION,
         "agent": bundle["digest"],
         "run": run["id"],
@@ -222,7 +240,7 @@ def exercise(bundle, args, folder):
                 **case,
                 "actual": response,
                 "pass": "error" not in response
-                and same(response["value"], case["expected"]),
+                and rubric.matches_replay(response, case),
             }
         )
     return {
@@ -266,6 +284,27 @@ def execute(args):
             return {"written": True, "report": str(args.out), "businessAccepted": False,
                     "pages": quality["total"], "nativeFindings": quality["native"]["total"],
                     "modelPages": quality["modelReview"]["read"], "state": quality["state"]}
+    if args.action == "business":
+        report = business.evaluate(business.decode(read_file(args.actual)), business.decode(read_file(args.checks)))
+        write_once(args.out, json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
+        return {"written": True, "report": str(args.out), "businessAccepted": False,
+                "passed": report["passed"], "state": report["state"],
+                "axes": {k: v["state"] for k, v in report["axes"].items()}}
+    if args.action == "corrections":
+        from ..agent.authoring.session import Session
+        from . import corrections
+
+        if args.allow_dsh:
+            require(dsh.configured() and dsh.available(), "请配置可用的本机 dsh Flash")
+        session = Session(args.dir)
+        if session.manifest.get("collection"):
+            from ..agent.authoring.collection import ability
+
+            session = ability(session)
+        with TemporaryDirectory() as tmp:
+            report = corrections.study(session, Path(tmp), follow_up=args.follow_up, allow_model=args.allow_dsh)
+        write_once(args.out, json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
+        return {"written": True, "report": str(args.out), "businessAccepted": False, **report["summary"]}
     if args.action == "project":
         require((args.dir / "studio.sqlite").is_file(), "未找到本地工作区")
         return projects_cli.command(Store(args.dir), args)
@@ -335,6 +374,7 @@ def execute(args):
             report = compare(bundle, args, Store(folder))
             summary = {
                 "delivery": report["delivery"]["state"],
+                **({"business": report["business"]["state"]} if "business" in report else {}),
                 "technical": report["technical"]["status"],
                 "incomplete": report["incomplete"],
             }
@@ -353,7 +393,7 @@ def main(argv=None):
     try:
         result = execute(arguments().parse_args(argv))
         print(json.dumps(result, ensure_ascii=False))
-        if result.get("bothComplete") is False:
+        if result.get("bothComplete") is False or result.get("passed") is False or result.get("business") in ("failed", "incomplete"):
             return 2
         return 0
     except (
