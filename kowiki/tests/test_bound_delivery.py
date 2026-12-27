@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 from openpyxl import load_workbook
 
-from kowiki.agent import bindings, cli, definition, delivery, package, results, review
+from kowiki.agent import bindings, cli, definition, delivery, package, review
 from kowiki.agent.runtime import Run
 from kowiki.registry import digest
 from kowiki.sources import fingerprint
@@ -144,6 +144,37 @@ class TestBinding(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner(tabular=True)
 
+    def test_non_slide_deliveries_are_independent_of_slide_limits(self):
+        spec = deepcopy(SPEC)
+        del spec["outputs"]["pptx"]
+        rows = DATA.splitlines()[0] + "\n" + "".join(
+            f"西区,K{n:03d}" + "货" * 150 + ",,0\n" for n in range(200)
+        )
+        task = runner(spec, inputs=[("清单.csv", rows.encode())], max_turns=25)
+        response = task.accept(draft(task))
+        self.assertTrue(response["ok"], response)
+        self.assertEqual(len(task.project["pages"]), 2)
+        with self.subTest("full readback"):
+            while unread := task.bound.pending(task.checked):
+                fmt, offset = next(iter(unread.items()))
+                event = task.accept({"tool": "inspect", "file": fmt, "offset": offset})
+                self.assertTrue(event["ok"], event)
+            self.assertTrue(task.accept(DONE)["ok"])
+        result = task.finish()
+        self.assertEqual(set(result["files"]), {"xlsx", "docx"})
+        self.assertEqual(len(result["review"]["pending"]), 200)
+        proof = result["review"]["fileCheck"]["alignment"]
+        self.assertEqual(proof["fields"], 1600)
+        self.assertTrue(proof["consistent"] and proof["matchesResult"])
+
+    def test_handoff_rejects_an_unrelated_choice_or_scope(self):
+        result = full(runner())
+        for change in ({"options": {"choice": "other"}}, {"rows": {"lots": 1}}, {"step": 2}):
+            run = deepcopy(result["run"])
+            run["steps"][0].update(change)
+            with self.assertRaises(ValueError):
+                delivery.check_handoff(run, result["project"], result["review"], SPEC)
+
     def test_distinct_labels_do_not_hide_a_conflict(self):
         spec = deepcopy(SPEC)
         spec["views"]["摘要"] = {"dataset": "lots", "columns": ["货号", "数量"],
@@ -258,6 +289,25 @@ class TestBinding(unittest.TestCase):
         self.assertEqual(review.report(state, {}, exports=files)[0]["status"], "blocked")
         with self.assertRaises(ValueError):
             bindings.validate(state)
+
+    def test_readable_values_cannot_be_removed_by_formatting(self):
+        result = full(runner())
+        files = result["files"]
+        for fmt, path, before, after in [
+            ("docx", "word/document.xml", b'<w:color w:val="152F49"', b'<w:color w:val="FFFFFF"'),
+            ("docx", "word/document.xml", b'<w:trPr>', b'<w:trPr><w:trHeight w:val="1" w:hRule="exact"/>'),
+            ("docx", "word/document.xml", b'w:line="245" w:lineRule="auto"', b'w:line="1" w:lineRule="exact"'),
+            ("xlsx", "xl/styles.xml", b'<color rgb="FF173B4D"', b'<color rgb="FFFFFFFF"'),
+            ("xlsx", "xl/worksheets/sheet1.xml", b'<sheetView ', b'<sheetView showZeros="0" '),
+            ("xlsx", "xl/worksheets/sheet1.xml", b'width="35.7109375"', b'width="4.5"'),
+            ("pptx", "ppt/slides/slide1.xml", b'<a:srgbClr val="163C50"', b'<a:srgbClr val="FFFFFF"'),
+            ("pptx", "ppt/slides/slide1.xml", b'<p:xfrm><a:off x="457200"', b'<p:xfrm><a:off x="18450000"'),
+        ]:
+            with self.subTest(fmt=fmt, attribute=before):
+                raw = edit(files[fmt], path, before, after)
+                audit, _, _ = review.report(result["project"], {}, exports={**files, fmt: raw})
+                self.assertEqual(audit["status"], "blocked")
+                self.assertFalse(audit["fileCheck"]["files"][fmt]["ok"])
 
     def test_nullable_statement_and_independent_date_axis(self):
         spec = host_spec()

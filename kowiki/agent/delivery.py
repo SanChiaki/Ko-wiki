@@ -178,7 +178,8 @@ def check_handoff(run, state, checked, binding):
             and all(checked["artifacts"][k]["sha256"] == v["sha256"] for k, v in files.items()),
             "回读文件与成品清单不符")
     current = progress = None
-    for step in run["steps"]:
+    for i, step in enumerate(run["steps"], 1):
+        require(step["step"] == i, "交付回合顺序或范围不符")
         name = step["tool"]
         if step.get("invalidRequest") or name not in _ALLOWED or name in ("record", "compute") or (
             name == "explore" and step.get("action") == "open"
@@ -186,6 +187,11 @@ def check_handoff(run, state, checked, binding):
             current = progress = None
             if step["ok"] and name == "compute":
                 current = step["resultDigest"]
+                if current == selected:
+                    snapshot = plan["snapshot"]
+                    require(step["options"] == snapshot["options"]
+                            and step["rows"] == {k: len(rows) for k, rows in snapshot["datasets"].items()},
+                            "选定的工具参数或行数与计算回执不符")
         elif name == "draft":
             progress = ({k: 0 for k in files} if step["ok"] and current == selected
                         and step["preview"].get("alignment") == audit["alignment"] else None)

@@ -447,7 +447,7 @@ def _spreadsheet(project, view, pages):
 
 def render(project, fmt, *, rendered):
     require(fmt in ("docx", "xlsx"), "交付附件支持 DOCX 或 XLSX")
-    if "binding" in project.get("deliveryPlan", {}):
+    if "binding" in (project.get("deliveryPlan") or {}):
         from . import bound
 
         return bound.render(project, fmt)

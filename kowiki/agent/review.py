@@ -160,6 +160,14 @@ def report(project, graph, *, rendered=None, exports=None, render_check=None):
             (direct.get(key) or reach[key])[0],
             severity="review",
         )
+    if audit.get("projectedRecords"):
+        projected = audit["projectedRecords"]
+        for key in projected:
+            reach.setdefault(key, [])
+        missing = {k for k in projected if view["facts"][k].get("pending")} - pending
+        if missing:
+            pending.update(missing)
+            issue("pending", f"原件引用的 {len(missing)} 个字段为空，请复核缺失含义。", severity="review")
     for item in audit["traceability"]["withoutSource"][:40]:
         issue("evidence", "没有可回读的原始资料位置", item["token"], severity="review")
     for pg in view["pages"]:

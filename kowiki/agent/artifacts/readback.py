@@ -20,10 +20,11 @@ from pptx import Presentation
 from ...ontology import require
 from ...sources import fingerprint
 from .. import bindings
-from . import word
+from . import visibility, word
 
 
 def _excel(cell, typ):
+    visibility.cell(cell)
     value = cell.value
     is_date = typ.rstrip("?") == "date"
     require(cell.data_type not in ("f", "e") and not cell.hyperlink and not cell.comment
@@ -50,11 +51,7 @@ def _xlsx(raw, expected, keys, model):
             width = n + len(days)
             limit = len(view["rows"]) + 4
             require(ws.max_row == limit and ws.max_column == width, f"{ws.title} 行列范围不符")
-            require(ws.sheet_state == "visible" and not ws.sheet_format.zeroHeight
-                    and all(not x.hidden and (x.height or 20) >= 12 for x in ws.row_dimensions.values())
-                    and all(not x.hidden and x.width >= 4 for x in ws.column_dimensions.values())
-                    and not ws.conditional_formatting and not ws._charts and not ws._images,
-                    "存在隐藏、遮挡或条件格式")
+            visibility.sheet(ws, n)
             merges = {f"A{i}:{get_column_letter(width)}{i}" for i in range(1, 4)} if width > 1 else set()
             require({str(r) for r in ws.merged_cells.ranges} == merges, "合并范围不符")
             intro = [_excel(ws.cell(i, 1), "text") for i in range(1, 4)]
@@ -97,6 +94,7 @@ def _docx(raw, expected, keys, model):
         doc, footer = (etree.fromstring(archive.read(f"word/{part}.xml"), etree.XMLParser(
             resolve_entities=False, no_network=True)) for part in ("document", "footer"))
     for root in doc, footer:
+        visibility.document(root)
         require(not any(root.find(".//" + w + tag) is not None for tag in (
             "vanish", "webHidden", "del", "ins", "vMerge", "gridSpan", "fldSimple", "instrText",
             "object", "drawing", "pict", "tab", "br", "fldChar", "altChunk")), "文档有隐藏、合并或额外内容")
@@ -119,9 +117,11 @@ def _docx(raw, expected, keys, model):
 
 
 def _pptx(raw, expected, keys, model):
-    slides = Presentation(BytesIO(raw)).slides
+    prs = Presentation(BytesIO(raw))
+    slides = prs.slides
     found = []
     for i, slide in enumerate(slides, 1):
+        visibility.slide(prs, slide)
         require(slide._element.get("show", "1") in ("1", "true") and not slide._element.xpath(
             ".//*[@hidden='1' or @hidden='true']"), "存在隐藏页或要素")
         shapes = {s.name.rsplit("/", 1)[-1]: s for s in slide.shapes}
@@ -210,3 +210,9 @@ def compare(plan, audit, model):
         "pairs": pairs, "consistent": all(p["shared"] == p["equal"] for p in pairs) if pairs else None,
         "matchesResult": not audit["errors"], "fields": sum(v.get("fields", 0) for v in audit["files"].values()),
     }
+    if "pptx" not in plan["formats"]:
+        # The preview is a directory. Preserve the full set of native document
+        # references, including nullable fields which have no visible characters.
+        audit["projectedRecords"] = sorted({
+            link for view in model["views"].values() for row in view["links"] for link in row
+        })

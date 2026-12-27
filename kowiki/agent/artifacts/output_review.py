@@ -535,7 +535,7 @@ def _pptx(project, view, pages, out, raw):
     )
     out["warnings"].extend(review["warnings"])
     for issue in review["errors"]:
-        if any(
+        if "binding" not in (project.get("deliveryPlan") or {}) and any(
             t in issue for t in ("文本溢出", "越界", "内容重叠", "要素位置发生变化")
         ):
             out["warnings"].append(issue)

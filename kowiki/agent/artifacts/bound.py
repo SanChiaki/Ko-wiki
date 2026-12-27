@@ -38,11 +38,36 @@ def _chunks(views):
                    "size": size, "lines": lines, "ids": ids, "length": len(ids) + 1}
 
 
+def _index(binding, model, facts):
+    """A workspace needs a preview. A workbook or a document need not fit a slide."""
+    specs = []
+    for fmt in sorted(binding["outputs"]):
+        names = binding["outputs"][fmt]
+        for offset in range(0, len(names), 8):
+            items = [
+                {"id": "label", "box": [48, 28, 1184, 80], "text": model["titleTemplate"],
+                 "size": 25, "color": "#086C64", "bold": True},
+                {"id": "statement", "box": [48, 114, 1184, 118], "text": model["statementTemplate"],
+                 "size": 21, "color": "#304958"},
+                {"id": "heading", "box": [48, 242, 1184, 60], "text": fmt.upper() + " 交付目录",
+                 "size": 32, "bold": True},
+                {"id": "status", "box": [48, 657, 740, 42], "text": "详见本版原件，逐项结果以文件回读为准。",
+                 "color": "#526674", "size": 18},
+                {"id": "version", "box": [817, 657, 415, 42], "text": "{{edition}}", "size": 17,
+                 "align": "right", "color": "#516777"},
+            ]
+            for i, name in enumerate(names[offset:offset + 8]):
+                items.append({"id": f"view{i}", "box": [48, 310 + i * 42, 1184, 38], "text": name, "size": 21})
+            specs.append({"title": fmt.upper() + " 交付目录", "header": False, "items": items})
+    return canvas.draw({"pages": specs, "style": {"ink": "#163C50", "accent": "#086C64"}}, facts, {})
+
+
 def pages(binding, model, facts):
-    """The editable canvas is the slide projection or a preview if no deck is requested."""
-    fmt = "pptx" if "pptx" in binding["outputs"] else sorted(binding["outputs"])[0]
+    """Only the presentation adapter lays out business rows on slides."""
+    if "pptx" not in binding["outputs"]:
+        return _index(binding, model, facts)
     specs, links = [], []
-    chunks = list(_chunks(_tables(binding, model, fmt)))
+    chunks = list(_chunks(_tables(binding, model, "pptx")))
     while chunks:
         group = [chunks.pop(0)]
         first = group[0]
