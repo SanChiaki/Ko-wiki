@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from kowiki import sources
-from kowiki.agent import dsh
+from kowiki.agent import dsh, host
 from kowiki.agent.authoring import verify_resume as audit
 from kowiki.agent.authoring import collection, vision
 from kowiki.agent.authoring.session import Session, load, save
@@ -69,6 +69,31 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(before, audit.inventory(self.dst))
         self.assertEqual(old, audit.inventory(self.src))
         self.fx.mock.assert_not_called()
+
+    def test_switch_to_current_agent_preserves_and_checks_unsealed_legacy_receipts(self):
+        self.assertTrue(audit.check(self.args)["ok"])
+
+        def exchange(prompt, images, timeout):
+            kwargs = {"images": images} if images else {}
+            return self.fx.transport(prompt, timeout=timeout, **kwargs)[0].encode()
+
+        with (patch.object(host, "_files", exchange), patch.object(dsh, "available", return_value=False)):
+            reply = self.fx.call("learn", "--host", "--allow-images", "--summary", folder=self.dst)
+            self.assertEqual(reply["result"]["status"], "complete")
+            self.assertEqual(reply["result"]["vision"]["model"], "host")
+            self.args.source, self.args.copy_to = self.dst, self.fx.tmp / "再次复制"
+            verified = audit.check(self.args)
+        self.fx.mock.assert_not_called()
+        self.assertTrue(verified["copyCreated"])
+        counts = verified["receipts"]
+        self.assertEqual((counts["matched"], counts["historical"], counts["unmatched"]), (2, 1, 0))
+        self.assertFalse(audit.audit(self.dst, 2, 3)["ok"])
+        legacy = self.dst / "vision" / self.initial.name
+        item = load(legacy)
+        item["answer"] += "!"
+        save(legacy, item)
+        with self.assertRaises(audit.ReceiptError):
+            audit.audit(self.dst, 2, 2)
 
     def test_new_agent_via_official_registration(self):
         self.args.new_ability_agent = "具名接续"

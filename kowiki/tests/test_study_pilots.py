@@ -87,6 +87,23 @@ class ReadingPilot(unittest.TestCase):
     def init(self, *args):
         return self.fx.register("--pilot", "reading", "--early-input", "doc1@1", *args)
 
+    def test_current_agent_handles_interleaved_reading_and_questions(self):
+        from kowiki.agent import host
+
+        self.fx.put("A.csv", checkpoints.growth.TABLE)
+        self.fx.put("B.txt", "供核对的参考")
+        self.init("--pilot", "questions")
+
+        def exchange(prompt, images, timeout):
+            return self.model(prompt, timeout=timeout)[0].encode()
+
+        with patch.object(host, "_files", exchange), patch.dict(os.environ, KOWIKI_STUDY_WORKERS="8"):
+            result = self.fx.call("learn", "--host", "--summary")
+        self.assertTrue(result["done"])
+        self.assertIn("inbox", result["result"])
+        self.assertEqual(result["result"]["coverage"]["workers"], 1)
+        self.fx.mock.assert_not_called()
+
     def test_retry_guidance_cannot_be_added_to_an_unregistered_projection(self):
         self.fx.pair()
         self.fx.register()

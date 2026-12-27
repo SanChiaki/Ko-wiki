@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from ..agent import canvas, cli, definition, dsh, review
+from ..agent import canvas, cli, definition, dsh, host, review
 from ..ontology import require
 from ..registry import digest, write_once
 from ..sources import fingerprint
@@ -52,7 +52,7 @@ def arguments():
     changes = modes.add_parser("corrections", help="对同一组访谈用例盲测修订前后的判断")
     changes.add_argument("--dir", type=Path, required=True, help="已完成访谈修订的配对学习目录")
     changes.add_argument("--follow-up", action="store_true", help="改为比较补访前后")
-    changes.add_argument("--allow-dsh", action="store_true", help="显式授权重新提交决策定义和合成输入，默认仅读取冻结记录")
+    host.options(changes, required=False)
     changes.add_argument("--out", type=Path, required=True)
     from . import evolution_cli
 
@@ -102,8 +102,7 @@ def arguments():
             evidence.add_argument("--supplement", action="store_true", help="原试答全部待核时仅用同一输入补查一次")
             sub.add_argument("--prior-reflection", type=Path, help="在复测作答完成后，按原复盘逐条核对变化")
             sub.add_argument("--reflection-out", type=Path, help="另存评测后 Agent 的自主补查、分歧和访谈问题")
-            sub.add_argument("--allow-dsh", action="store_true", required=True,
-                             help="授权本机 dsh Flash 分别提取原件基准和回放历史输入")
+            host.options(sub)
             continue
         if action != "exercise":
             projects_cli.evaluation_options(sub)
@@ -126,12 +125,7 @@ def arguments():
             sub.add_argument("--gold-images", type=Path, help="参考稿逐页 PNG 或 JPEG")
         else:
             sub.add_argument("--cases", type=Path, required=True)
-            sub.add_argument(
-                "--allow-dsh",
-                action="store_true",
-                required=True,
-                help="授权本机 dsh Flash 读取规则定义和用例的输入",
-            )
+            host.options(sub)
     return p
 
 
@@ -141,12 +135,12 @@ def read_file(path):
 
 
 def _prepare_images(store, pid, raw, args):
-    if args.visual_quality or getattr(args, "multimodal", False):
-        vision_model.authorize(vision_model.status(True), args.allow_dsh)
+    invoke = vision_model.select_cli(args)
     if args.actual_images:
         visual.attach(store, pid, raw, args.actual_images)
     elif args.trusted_local:
         visual.render_trusted(store, pid, raw)
+    return invoke
 
 
 def compare(bundle, args, store):
@@ -184,7 +178,7 @@ def compare(bundle, args, store):
             )
     # Keep the sealed rubric and PPTX bytes in the temporary store, even with a persistent image cache.
     cache = Store(args.cache_dir) if args.cache_dir else store
-    _prepare_images(cache, "visual", raw, args)
+    invoke = _prepare_images(cache, "visual", raw, args)
     if args.gold_images:
         visual.attach(
             cache,
@@ -196,6 +190,7 @@ def compare(bundle, args, store):
         store, s, data, raw, trusted=True, alignment=args.alignment,
         multimodal=args.multimodal, delivery_mode=args.delivery_mode, run_visual=args.visual_quality,
         visual_profile=args.visual_profile, visual_goal=args.visual_goal, image_store=cache, visual_pid="visual",
+        image_host=invoke,
     )
     sources = {k: v["sha"] for k, v in s["checks"].items()}
     checked = {}
@@ -227,14 +222,21 @@ def compare(bundle, args, store):
     }
 
 
+def _model(args):
+    invoke = host.select(args)
+    if invoke is None:
+        require(dsh.configured() and dsh.available(), "请配置可用的本机 dsh Flash")
+    return invoke
+
+
 def exercise(bundle, args, folder):
-    require(dsh.configured() and dsh.available(), "请配置可用的本机 dsh Flash")
+    invoke = _model(args)
     raw = read_file(args.cases)
     cases = rubric.parse_probes(raw)
     require(
         all(c["kind"] == "behavior" for c in cases), "独立规则回放只接受 behavior 用例"
     )
-    results = validation.exercises(bundle["graph"], cases, folder)
+    results = validation.exercises(bundle["graph"], cases, folder, invoke=invoke)
     rows = []
     for index, case in enumerate(cases):
         response = results[index]
@@ -283,8 +285,8 @@ def execute(args):
             from ..sources import inspect_package
 
             inspect_package(raw, ".pptx")
-            _prepare_images(store, pid, raw, args)
-            quality = visual_quality.inspect(store, pid, raw, run=args.visual_quality,
+            invoke = _prepare_images(store, pid, raw, args)
+            quality = visual_quality.inspect(store, pid, raw, run=args.visual_quality, image_host=invoke,
                                              profile=args.visual_profile, goal=args.visual_goal)
             report = {"engine": assessment.VERSION, "visualQuality": quality, "businessAccepted": False}
             write_once(args.out, json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
@@ -301,15 +303,14 @@ def execute(args):
         from ..agent.authoring.session import Session
         from . import corrections
 
-        if args.allow_dsh:
-            require(dsh.configured() and dsh.available(), "请配置可用的本机 dsh Flash")
-        session = Session(args.dir)
+        live = host.calling(args) or args.allow_dsh
+        session = Session(args.dir, invoke=_model(args) if live else None)
         if session.manifest.get("collection"):
             from ..agent.authoring.collection import ability
 
             session = ability(session)
         with TemporaryDirectory() as tmp:
-            report = corrections.study(session, Path(tmp), follow_up=args.follow_up, allow_model=args.allow_dsh)
+            report = corrections.study(session, Path(tmp), follow_up=args.follow_up, allow_model=live)
         write_once(args.out, json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
         return {"written": True, "report": str(args.out), "businessAccepted": False, **report["summary"]}
     if args.action == "project":
@@ -343,8 +344,7 @@ def execute(args):
             from ..agent.authoring.session import Session
             from . import decision_cases, reassessment
 
-            require(dsh.configured() and dsh.available(), "请配置可用的本机 dsh Flash")
-            source = Session(args.dir)
+            source = Session(args.dir, invoke=_model(args))
             require(not (args.fixed_evidence or args.supplement or args.prior_reflection) or args.retest_from,
                     "补查或对照须关联原评测")
             require(not args.prior_reflection or args.reflection_out, "请指定复测复盘输出")
@@ -398,8 +398,12 @@ def execute(args):
 
 def main(argv=None):
     try:
-        result = execute(arguments().parse_args(argv))
-        print(json.dumps(result, ensure_ascii=False))
+        args = arguments().parse_args(argv)
+        result = execute(args)
+        if host.calling(args):
+            host.emit({**result, "done": True})
+        else:
+            print(json.dumps(result, ensure_ascii=False))
         if result.get("bothComplete") is False or result.get("passed") is False or result.get("business") in ("failed", "incomplete"):
             return 2
         return 0

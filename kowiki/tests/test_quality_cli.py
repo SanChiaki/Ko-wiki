@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from kowiki import sources
 from kowiki.agent import cli as engine
-from kowiki.agent import definition, separation
+from kowiki.agent import definition, host, separation
 from kowiki.agent.artifacts import native
 from kowiki.agent.runtime import Run
 from kowiki.quality import cli, policy, rubric, validation
@@ -291,6 +291,18 @@ class OfflineQuality(unittest.TestCase):
         self.assertEqual(result["verdict"], "different")
         self.assertFalse(report["businessAccepted"])
 
+        def exchange(prompt, images, timeout):
+            return flash(prompt, images=images, timeout=timeout)[0].encode()
+
+        self.out.unlink()
+        with (patch.object(host, "_files", exchange),
+              patch.object(dsh, "run", side_effect=AssertionError("unexpected adapter"))):
+            cli.execute(cli.arguments().parse_args([*args, "--host"]))
+        current = json.loads(self.out.read_bytes())["delivery"]["pages"][0]["multimodal"]
+        self.assertEqual(current["verdict"], result["verdict"])
+        self.assertEqual(current["receipts"][0]["driver"], "host")
+        self.assertEqual(current["receipts"][0]["image_sha256"], images)
+
     def test_trusted_render_and_reusable_cache_never_open_or_copy_the_reference(self):
         from kowiki.quality import visual
         from kowiki.registry import digest
@@ -387,7 +399,7 @@ class OfflineQuality(unittest.TestCase):
         )
         requests = []
 
-        def respond(folder, job):
+        def respond(folder, job, invoke=None):
             requests.append(job)
             return {"status": "unknown", "value": None}
 
@@ -401,3 +413,25 @@ class OfflineQuality(unittest.TestCase):
         self.assertNotIn("NEVER_SEND_THIS", sent)
         self.assertNotIn("HELD_OUT_LABEL", sent)
         self.assertIn(key, requests[0]["input"])
+        self.out.unlink()
+        args = cli.arguments().parse_args(["exercise", *self.options, "--cases", str(cases), "--host"])
+        answer = json.dumps({"status": "unknown", "value": None, "used": [], "reason": "资料不足"})
+        with patch.object(host, "_files", return_value=answer.encode()) as call:
+            self.assertEqual(cli.execute(args)["passed"], 0)
+        call.assert_called_once()
+        self.assertNotIn("NEVER_SEND_THIS", call.call_args.args[0])
+        self.assertNotIn("HELD_OUT_LABEL", call.call_args.args[0])
+
+        # A broken pipe must fail the operation instead of filing a failed grade.
+        import io
+        import sys
+        from contextlib import redirect_stderr, redirect_stdout
+
+        self.out.unlink()
+        with (patch.object(sys, "stdin", io.StringIO()), redirect_stdout(io.StringIO()) as output,
+              redirect_stderr(io.StringIO()) as error):
+            code = cli.main(["exercise", *self.options, "--cases", str(cases), "--stdio"])
+        self.assertNotEqual(code, 0)
+        self.assertIn("断开", error.getvalue())
+        self.assertFalse(json.loads(output.getvalue())["done"])
+        self.assertFalse(self.out.exists())

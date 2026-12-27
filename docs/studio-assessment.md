@@ -70,19 +70,19 @@
 
 ### 离开 Studio 回放
 
-下面使用合成的借还物品示例。`STUDY` 指向保留原件的学习目录。`PIN1`、`PIN2` 是两个候选各自的摘要。仅在已授权本机 dsh Flash 处理对应资料时运行。
+下面使用合成的借还物品示例。`STUDY` 指向保留原件的学习目录。`PIN1`、`PIN2` 是两个候选各自的摘要。由获得材料授权的当前会话[逐轮作答](full-study.md#当前会话如何逐轮作答)。同一会话已读原答的回放只供诊断，不能作为独立盲测。
 
 ```bash
 python3 -m kowiki quality decision --agent before.json --pin "$PIN1" --trial \
   --dir "$STUDY" --decision business.chase --element 跟进 --case A \
-  --out first.json --reflection-out review.json --allow-dsh
+  --out first.json --reflection-out review.json --host
 python3 -m kowiki quality decision --agent after.json --pin "$PIN2" --trial \
   --dir "$STUDY" --decision business.chase --element 跟进 --case A \
   --retest-from first.json --out retest.json --prior-reflection review.json \
-  --reflection-out review-again.json --allow-dsh
+  --reflection-out review-again.json --host
 python3 -m kowiki quality decision --agent after.json --pin "$PIN2" --trial \
   --dir "$STUDY" --decision business.chase --element 跟进 --case A \
-  --retest-from first.json --fixed-evidence --out control.json --allow-dsh
+  --retest-from first.json --fixed-evidence --out control.json --host
 ```
 
 独立调用只在指定 `--reflection-out` 时整理复盘。调用方应保存受信的原评测文件和摘要。对话、修订生成和复测可分别调用 `agent.authoring.dialogue`、`agent.authoring.remediation` 和 `quality.reassessment`。宿主负责保管对话、核对审阅人和明确授权、保存版本及处理并发。评测材料和纪要不随独立 Agent 包分发。
@@ -188,19 +188,19 @@ python3 -m kowiki studio render --dir "$W" --id design --ref current --trusted-l
 
 ### 单独检查成品的视觉质量
 
-只拿到一份 PPTX 时也能运行。第一条命令只读原生对象。第二条使用已由验收方核对的逐页图片，并在明确授权下调用视觉模型。也可以把 `--actual-images` 及其目录换成 `--trusted-local`，用本机渲染已核实可信的成品。两者互斥。输出路径须为新文件。
+只拿到一份 PPTX 时也能运行。第一条命令只读原生对象。第二条使用已由验收方核对的逐页图片，由获得读图授权的当前验收会话[逐轮作答](full-study.md#当前会话如何逐轮作答)。也可以把 `--actual-images` 及其目录换成 `--trusted-local`，用本机渲染已核实可信的成品。两者互斥。输出路径须为新文件。
 
 ```sh
 python3 -m kowiki quality visual --pptx delivery.pptx --out native.json
-KOWIKI_MODEL_PROVIDER=dsh python3 -m kowiki quality visual --pptx delivery.pptx \
+python3 -m kowiki quality visual --pptx delivery.pptx \
   --actual-images "$ACTUAL_IMAGES" --visual-profile briefing --visual-goal "现场向业务负责人汇报" \
-  --visual-quality --allow-dsh --cache-dir "$PRIVATE_CACHE" --out visual.json
+  --visual-quality --host --cache-dir "$PRIVATE_CACHE" --out visual.json
 ```
 
 1. 原生检查定位越界、已知文本溢出、文字框相交、同组左缘偏移、小字和低对比度。字号提示线为通用演示 14 磅、投屏汇报 18 磅、技术详读 12 磅。已知前景与底色时，对比度低于 3∶1 会提示。继承样式、图片内文字、透明底色和精确遮挡需要看实图。报告同时给出实际可测对象数，零条提示不保证版面合格。
 2. `--visual-quality` 只向视觉模型提供成品图、场景、用途及评测要求。每张未缓存的不同页图检查信息层级、布局、图文表达、一致性和读者适用性，标出位置、可见依据及改法。看不清时可指定一处局部放大复核。多页稿另用有序缩略图和各页主题检查跨页风格、叙述顺序、表达一致性及用途。单页没有整稿分。
 3. 模型每项分为符合、需改进、影响阅读和看不清。前三档按 100、50、0 等权汇总，有看不清的维度时相应分数留空。逐页均分和整稿分分别展示，仅供复核。自主出稿的正式视觉分由有权审核人查看成品图并选择满足程度、填写理由后产生。更换稿件、场景、页图或判读证据需重新评测。独立命令不会签认业务验收。
-4. 仅在明确指定 `--cache-dir` 时跨命令缓存页图与判读，按项目使用独立受控目录。缓存记录包含图片、判读意见和模型回执，按项目资料保管。相同图片、模型配置、提示与场景可复用，调整顺序后重做整稿复核。模型失败不补分，重试时保留已经完成的页面。
+4. 仅在明确指定 `--cache-dir` 时跨命令缓存页图与判读，按项目使用独立受控目录。缓存记录包含图片、判读意见和模型回执，按项目资料保管。相同图片、模型配置、提示与场景可复用，调整顺序后重做整稿复核。使用当前会话时，缓存只区分 `--host` 和 `--stdio`，无法自动识别不同会话或背后的模型。切换模型、授权范围变化或需要独立复核时，请使用新的缓存目录。模型失败不补分，重试时保留已经完成的页面。
 
 ### 多模态判读
 
@@ -219,13 +219,12 @@ python -m kowiki studio serve --dir "D:\KoWork" --render-local
 
 `KOWIKI_MODEL_PROVIDER=dsh` 时优先使用 dsh Flash。已用 DeepSeek Harness `0.3.0-rc.5` 验证。评测器通过临时加载的[图片附件适配器](../kowiki/agent/dsh-images.mjs)发送整页或裁剪图，校验附件顺序和回执。传送内容不含 PPTX 文件、工作区路径或项目输入表。模型没有文件工具和命令权限。模型不支持图片、未能加载附件或没有返回有效回执时，本次判读不写入成功记录。检查服务账号的 `dsh --version`、Flash 访问权限和网络后重试，已完成的页会按图片摘要和模型配置复用。
 
-**独立对照**。在生成结束并冻结文稿之后执行。两个目录各放相应 PPT 的逐页图片，末尾编号从 1 开始。试做版定义按需增加 `--trial`。使用 dsh 判读时需显式授权 `--allow-dsh`。
+**独立对照**。在生成结束并冻结文稿之后执行。两个目录各放相应 PPT 的逐页图片，末尾编号从 1 开始。试做版定义按需增加 `--trial`。由获准查看两侧页图的独立验收会话[逐轮判读](full-study.md#当前会话如何逐轮作答)。
 
 ```sh
-export KOWIKI_MODEL_PROVIDER=dsh
 python3 -m kowiki quality run --agent agent.json --pin "$PIN" --dir result \
   --delivery-mode template --gold reference.pptx --gold-images "$GOLD_IMAGES" --actual-images "$ACTUAL_IMAGES" \
-  --multimodal --allow-dsh --out comparison.json
+  --multimodal --host --out comparison.json
 ```
 
 工作区管理员可为已登记的历史原稿或试做稿离线导入图片，核对文件与图片逐页对应。命令用文件摘要确认原稿属于此 Agent。相同的登记可以重复执行，其他图片不能覆盖已有记录。

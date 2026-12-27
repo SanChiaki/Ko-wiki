@@ -190,7 +190,7 @@ def compose(s, brief, facts, plan, *, workers=2):
         return [d["pages"][key] for key in assigned], {aliases[k]: v for k, v in extra.items()}
 
     result = []
-    with ThreadPoolExecutor(max_workers=max(1, min(workers, 3))) as pool:
+    with ThreadPoolExecutor(max_workers=1 if s.hosted else max(1, min(workers, 3))) as pool:
         chunks = list(pool.map(chunk, batches))
     for part, extra in chunks:
         result.extend(part)

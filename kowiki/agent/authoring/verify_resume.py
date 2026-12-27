@@ -97,10 +97,6 @@ class Miss(Exception):
 
 
 def audit(root, count, floor, *, registered_from=None):
-    ensure(
-        os.environ.get("KOWIKI_MODEL_PROVIDER", "dsh") == "dsh" and vision.available(),
-        "请核对 dsh、模型配置、图像插件和当前仓库根目录。",
-    )
     required = (
         ("intake.json", "project.yaml") if registered_from else ("intake.json", "project.yaml", "batch.json")
     )
@@ -153,6 +149,47 @@ def audit(root, count, floor, *, registered_from=None):
             tasks["cachedPending"] += int(row["state"] == "pending")
             tasks["cachedUncertain"] += int(row["state"] == "read" and bool(row.get("uncertain")))
 
+    historical = set()
+
+    def replay(materials, *, hosted, archive=False):
+        # Repeat inventory, rendering, zoom and validation. The offline reader cannot
+        # turn a cache miss into a live request, even when a provider is configured.
+        class CachedOnly(vision.Study):
+            def _ready(self, invoke):
+                return invoke is no_model
+
+            def _ask(self, scope, prompt, check, pages):
+                key = vision._request(scope, prompt, pages)
+                if key not in stored or (archive and key in matched):
+                    raise Miss(len(pages))
+                result, used = checked_receipt(key, super()._ask, scope, prompt, check, pages)
+                ensure(key == used, "请求编号不一致。")
+                if archive:
+                    historical.add(used)
+                else:
+                    hit(used, len(pages))
+                return result, used
+
+        s.hosted = hosted
+        reader = vision.reader_for(s, authorized=True, reader_type=CachedOnly)
+        for index, m in enumerate(materials, 1):
+            if not archive and sys.stderr.isatty() and (index == 1 or index % 50 == 0):
+                print(f"离线核对材料 {index}/{len(files)}，已命中 {len(matched)} 条回执", file=sys.stderr)
+            try:
+                for job in vision.jobs_for(s, reader, m):
+                    try:
+                        row = reader.read(job)
+                    except Miss as exc:
+                        if not archive:
+                            tasks["total"] += 1
+                            tasks["needsOriginal" if exc.args[0] == 1 else "needsZoomOnly"] += 1
+                    else:
+                        if not archive:
+                            done(row)
+            finally:
+                s.source.cache.pop(m["ref"], None)
+        ensure(reader.calls == 0, "预检未能维持离线状态。")
+
     for meta in files:
         s.source.attachment(meta["ref"], meta["name"])
     if s.visual:
@@ -170,36 +207,29 @@ def audit(root, count, floor, *, registered_from=None):
                     hit(key, index)
             done(row)
     else:
-        # Run the exact new inventory, PNG encoder, crop, prompt, prompt repair and receipt validator.
-        # Only dispatch to the engine for a recorded key. Session.invoke also rejects every cache miss.
-        class CachedOnly(vision.Study):
-            def _ask(self, scope, prompt, check, pages):
-                key = vision._request(scope, prompt, pages)
-                if key not in stored:
-                    raise Miss(len(pages))
-                result, used = checked_receipt(key, super()._ask, scope, prompt, check, pages)
-                ensure(key == used, "请求编号不一致。")
-                hit(used, len(pages))
-                return result, used
+        # Legacy progress has no driver field. Only the active channel counts toward resumption.
+        replay(files, hosted=baseline.get("driver") == "host")
 
-        reader = vision.reader_for(s, authorized=True, reader_type=CachedOnly)
-        for index, m in enumerate(files, 1):
-            if sys.stderr.isatty() and (index == 1 or index % 50 == 0):
-                print(f"离线核对材料 {index}/{len(files)}，已命中 {len(matched)} 条回执", file=sys.stderr)
-            try:
-                for job in vision.jobs_for(s, reader, m):
-                    try:
-                        done(reader.read(job))
-                    except Miss as exc:
-                        tasks["total"] += 1
-                        tasks["needsOriginal" if exc.args[0] == 1 else "needsZoomOnly"] += 1
-            finally:
-                s.source.cache.pop(m["ref"], None)
-        ensure(reader.calls == 0, "预检未能维持离线状态。")
-    receipts.update(matched=len(matched), unmatched=len(stored - matched))
+    # Switching channels before the report was sealed can leave valid older
+    # observations. Use each scope only to locate the document, then recompute
+    # the full request from its snapshot. Never count these toward the reuse floor.
+    active = {row["source"]: row.get("driver") == "host" for row in s.visual["rows"]} if s.visual else {}
+    previous = {False: set(), True: set()}
+    for key in stored - matched:
+        scope = checked_receipt(key, lambda: s.get("vision/" + key)["scope"])
+        if not isinstance(scope, dict) or not isinstance(scope.get("ref"), str):
+            continue
+        hosted = scope.get("driver") == "host"
+        current = active.get(scope.get("source")) if s.visual else s.hosted
+        if current is not None and current != hosted:
+            previous[hosted].add(scope["ref"])
+    for hosted, refs in previous.items():
+        if refs:
+            replay((m for m in files if m["ref"] in refs), hosted=hosted, archive=True)
+    receipts.update(matched=len(matched), historical=len(historical), unmatched=len(stored - matched - historical))
     warnings = []
     if receipts["unmatched"]:
-        warnings.append("有旧回执未命中。请核对 dsh 图像配置、原件、编号、提示词、图片渲染和放大依赖。")
+        warnings.append("有旧回执未命中。请核对宿主、图像配置、原件、编号、提示词、图片渲染和放大依赖。")
     if len(matched) < floor:
         warnings.append("可复用回执少于指定下限。")
     if old is not None and tasks["fullyCached"] < old:

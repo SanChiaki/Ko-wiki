@@ -16,6 +16,7 @@ from ... import _files, registry, sources
 from ...ontology import require
 from .. import dsh
 from ..evidence import Inputs, visible
+from ..host import Host
 
 # New sessions opt in at intake. Older sessions must still replay their exact requests.
 ACTION_STYLE = "semantic-v2"
@@ -311,7 +312,8 @@ class Session:
             "专家要素表必须是已登记且不重复的通用资料",
         )
         self.goal = self.manifest["goal"]
-        self.invoke = invoke or dsh.run
+        self.invoke = dsh.run if invoke is None else invoke
+        self.hosted = isinstance(invoke, Host)
         if "pilotFeedback" in self.manifest:
             require(self.manifest.get("batch") and self.manifest["pilotFeedback"] is True
                     and pilot_feedback is not False, "校验反馈与试做来源不符")
@@ -446,6 +448,8 @@ class Session:
                 data = {**previous, "phase": phase}
                 if phase == "wiki":
                     data["sectionsCompleted"] = completed
+        if self.hosted:
+            data["driver"] = "host"
         self.put("reading-progress", data)
 
     def put(self, key, value):
@@ -561,7 +565,7 @@ class Session:
             else:
                 # Large synthesis turns may take longer than short lookups. Failed calls
                 # never become accepted turns. A restart can reuse previous valid receipts.
-                print(f"Flash {tag} · {attempt}  {len(prompt.encode())} bytes", file=sys.stderr, flush=True)
+                print(f"学习 {tag} · {attempt}  {len(prompt.encode())} bytes", file=sys.stderr, flush=True)
                 try:
                     answer, rec = self._request(prompt)
                 except ValueError as exc:
@@ -647,7 +651,7 @@ def discover(s):
     history = s.examples
     require(history or (s.visual and any(r["role"] == "history" and r["state"] == "read"
                                          for r in s.visual["rows"])),
-            "没有可学习的历史交付内容，纯图片或扫描件需授权 dsh 读图并确认可辨认")
+            "没有可学习的历史交付内容，纯图片或扫描件需授权读图并确认可辨认")
 
     from . import reading
 

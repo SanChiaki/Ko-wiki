@@ -1,6 +1,6 @@
-# 在 dsh 中从学习走到出稿和评测
+# 在当前 Harness 中学习、出稿和评测
 
-请在 Ko-wiki 源码仓根目录打开新的 dsh 会话。下方 `python3` 使用已安装仓库依赖的 Python，已有项目环境时优先使用 `.venv/bin/python`。用 `/kowiki-learn` 学习后，先看 `status --summary` 中的 `route.mode`。只有知识库时，可直接查看 `knowledge/wiki/overview.md` 或用 `kowiki wiki --root` 查询。要试做新任务，需要对应的能力候选或已发布的 Agent。
+在 Ko-wiki 源码仓根目录使用当前 Agent 会话。学习和出稿均可由当前宿主[逐轮作答](full-study.md#当前会话如何逐轮作答)。下方 `python3` 使用已安装仓库依赖的 Python，已有项目环境时优先使用 `.venv/bin/python`。用 `/kowiki-learn` 学习后，先看 `status --summary` 中的 `route.mode`。只有知识库时，可直接查看 `knowledge/wiki/overview.md` 或用 `kowiki wiki --root` 查询。要试做新任务，需要对应的能力候选或已发布的 Agent。
 
 若要在网页上继续构建、访谈或验证，请[从原学习目录打开 Studio 草稿](full-study.md#在-studio-接着构建-agent)。以下导出步骤适用于把 Agent 交给独立宿主试做。
 
@@ -19,14 +19,14 @@ python3 -m kowiki.agent.authoring --dir .kowiki-study/盘点 export --id stock -
 
 在单独的交付会话中给出 Agent 路径、可信摘要、业务范围、新输入和交付要求。不要把验收答案、历史交付件或整份学习目录交给出稿模型。
 
-> /kowiki-apply 用 ./试做包 和我确认的试做摘要 <摘要>，按 ./本期.csv 核对本期盘点，输出一页可编辑 PPT，列出待核事项。允许把本次定义和本期输入发送给 dsh Flash。结果另存 ./本期结果。
+> /kowiki-apply 用 ./试做包 和我确认的试做摘要 <摘要>，按 ./本期.csv 核对本期盘点，输出一页可编辑 PPT，列出待核事项。允许当前会话使用本次定义和本期输入。结果另存 ./本期结果。
 
 用实际摘要替换下方占位符。以下命令使用试做定义，已发布版本去掉所有 `--trial`。
 
 ```sh
 PIN='<试做时记录的完整摘要>'
 python3 -m kowiki.agent inspect --agent ./试做包/agent.json
-python3 -m kowiki.agent run --agent ./试做包/agent.json --pin "$PIN" --trial --allow-dsh \
+python3 -m kowiki.agent run --agent ./试做包/agent.json --pin "$PIN" --trial --host \
   --scope 本期 --input ./本期.csv --request "核对盘点，列出待核事项" --format pptx --out ./本期结果
 python3 -m kowiki.agent verify --agent ./试做包/agent.json --pin "$PIN" --trial --dir ./本期结果
 ```

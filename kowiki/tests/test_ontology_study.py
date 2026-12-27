@@ -208,6 +208,26 @@ class OntologyStudy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "原始答复"):
             self.fx.call("learn", "--allow-dsh", "--summary")
 
+    def test_attach_elements_in_current_session_after_knowledge_is_ready(self):
+        from kowiki.agent import host
+
+        self.fx.put("A.txt", cp.OLD)
+        path = self.fx.tmp / "清单.xlsx"
+        path.write_bytes(workbook())
+        collection.register(self.root, [self.fx.root], goal="核验", ontology_study=False)
+
+        def exchange(prompt, images, timeout):
+            return self.model(prompt, timeout=timeout)[0].encode()
+
+        with patch.object(host, "_files", exchange):
+            self.fx.call("learn", "--host", "--summary")
+            seen = len(self.model.chunks)
+            result = self.fx.call("learn", "--host", "--elements", path, "--summary")
+        self.assertTrue(result["done"])
+        self.assertEqual(result["result"]["ontology"]["withRules"], 1)
+        self.assertEqual(len(self.model.chunks), seen)
+        self.fx.mock.assert_not_called()
+
     def test_legacy_adds_only_dsh_scope_and_impact_turns(self):
         self.fx.put("A.txt", cp.OLD)
         path = self.fx.tmp / "原件.xlsx"

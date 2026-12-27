@@ -76,6 +76,6 @@ def study(session, folder, *, follow_up=False, allow_model=False):
     if pin and not allow_model:
         invoke = corrections.reader(source, pin, pack)
     else:
-        require(allow_model, "学习目录缺少冻结的回放记录。如需重新调用模型，请显式授权 --allow-dsh")
+        require(allow_model, "学习目录缺少冻结的回放记录。如需重新调用模型，请选择获准的宿主，例如 --host")
         invoke = session.invoke
     return compare(*graphs, pack, folder, invoke=invoke, frozen=not allow_model)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
 import sys
@@ -15,7 +14,7 @@ from ..ontology import require
 from ..registry import digest
 from ..source_catalog import attachments
 from ..sources import fingerprint
-from . import attributes, definition, review
+from . import attributes, definition, host, review
 from .runtime import Run
 
 
@@ -87,37 +86,6 @@ def _step(step):
     )
 
 
-def _read_host(prompt, **parts):
-    print(definition.encode({"done": False, "prompt": prompt, **parts}), flush=True)
-    line = sys.stdin.buffer.readline(800002)
-    require(
-        line and len(line) <= 800001 and line.endswith(b"\n"),
-        "宿主已断开或工具请求过长",
-    )
-    return line
-
-
-def _host_images(prompt, pages):
-    return _read_host(prompt, images=[base64.b64encode(p).decode("ascii") for p in pages]).decode().strip()
-
-
-def _host_investigation(prompt, *, timeout):
-    # The host controls its model and timeout. Receipts attest the exact JSONL payload.
-    raw = _read_host(prompt).rstrip(b"\r\n")
-    return raw.decode(), {"driver": "stdio", "input_sha256": digest(prompt.encode()),
-                          "output_sha256": digest(raw)}
-
-
-def _stdio(run):
-    while not run.result:
-        line = _read_host(run.prompt())
-        run.accept(
-            line.decode(),
-            {"driver": "stdio", "output_sha256": digest(line.rstrip(b"\r\n"))},
-        )
-    return run.finish()
-
-
 def parser():
     p = argparse.ArgumentParser(prog="kowiki agent", description="调用或检查独立 Agent")
     sub = p.add_subparsers(dest="action", required=True)
@@ -134,9 +102,7 @@ def parser():
         if cmd in ("verify", "investigate"):
             q.add_argument("--dir", required=True, type=Path)
         if cmd in ("run", "investigate"):
-            group = q.add_mutually_exclusive_group(required=True)
-            group.add_argument("--allow-dsh", action="store_true", help="授权使用本机 dsh Flash")
-            group.add_argument("--stdio", action="store_true", help="宿主自行调用模型，每行一个 JSON 对象")
+            host.options(q)
         if cmd == "investigate":
             q.add_argument("--input", required=True, type=Path, action="append", help="原始文件或目录，范围与顺序和生成时一致")
             q.add_argument("--out", type=Path, required=True)
@@ -192,7 +158,7 @@ def _investigate(args, bundle):
     from .authoring import discovery, session
 
     require(not args.out.exists() and not args.out.is_symlink(), "请使用新的调查目录")
-    require(args.allow_dsh != args.stdio, "请选择本次授权的模型宿主")
+    invoke = host.select(args)
     state, run, _, _, report, changed = read_result(args.dir, bundle)
     require(not changed, "交付文件已变化，请使用实际提交的原件")
     inputs = list(attachments(args.input, outside=(args.agent, args.out, args.dir)))
@@ -200,7 +166,7 @@ def _investigate(args, bundle):
     with session.staging(args.out) as dest:
         source = session.inputs_only(dest, bundle["goal"], inputs,
                                      guards=bundle["guards"], selected=state["deliveryPlan"].get("inputSelection"),
-                                     invoke=_host_investigation if args.stdio else None)
+                                     invoke=invoke)
         audit = discovery.investigate(
             source, bundle, canvas.resolve(state), run_id=run["id"],
             scope=run["scope"], request=state["deliveryPlan"].get("instruction", ""),
@@ -255,6 +221,7 @@ def execute(args, *, blocked=()):
             "question": args.ask,
             "revision": state["rev"] + 1,
         }
+    invoke = host.select(args)
     run = Run(
         bundle,
         attachments(args.input, outside=(args.agent, args.out, args.style, args.from_run)),
@@ -268,7 +235,7 @@ def execute(args, *, blocked=()):
         render_check=args.render_check,
         allow_images=args.allow_images,
         extra_guards=blocked,
-        image_reader=_host_images if args.stdio and args.allow_images else None,
+        image_reader=invoke.read_images if invoke and args.allow_images else None,
         **options,
     )
     if args.from_run:
@@ -276,7 +243,7 @@ def execute(args, *, blocked=()):
             run.files.docs == options["current"]["docs"],
             "请提供原工作稿的同一份输入，且保持顺序",
         )
-    result = _stdio(run) if args.stdio else run.drive_flash(on_step=_step)
+    result = run.drive(invoke) if invoke else run.drive_flash(on_step=_step)
     _save(result, args.out)
     checked = result["review"]
     return {
@@ -299,7 +266,7 @@ def main(argv=None):
     previous = os.umask(0o077)
     try:
         data = execute(args)
-        print(definition.encode(data), flush=True)
+        host.emit(data)
         return 1 if data.get("ok") is False else 0
     except (
         ValueError,

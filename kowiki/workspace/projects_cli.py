@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 
+from ..agent import host
 from ..ontology import require
 from ..quality import assessment, policy, vision_model, visual
 from ..registry import identifier, write_once
@@ -19,7 +20,7 @@ def evaluation_options(parser, *, standalone=False):
                         help="通用演示 general、投屏汇报 briefing、技术详读 technical")
     parser.add_argument("--visual-goal", default="", help="仅写读者与展示用途，启用视觉模型时随成品页图发送")
     parser.add_argument("--visual-quality", action="store_true", help="用视觉模型判读成品各页和整稿，无需参考 PPT")
-    parser.add_argument("--allow-dsh", action="store_true", help="允许将所选评测的图片及视觉用途发送给 dsh Flash")
+    host.options(parser, required=False)
 
 
 def startup_study(args):
@@ -115,11 +116,10 @@ def command(store, args):
                 assessment.install(store, s, d)
                 if role == "submission":
                     submission = d["ref"]
-        if args.visual_quality:
-            vision_model.authorize(vision_model.status(providers.available(s)), args.allow_dsh)
+        invoke = vision_model.select_cli(args, allowed=providers.available(s) if args.allow_dsh else False)
         report = assessment.score(store, s, submission=submission, alignment=args.alignment,
                                   delivery_mode=args.delivery_mode, visual_profile=args.visual_profile,
-                                  visual_goal=args.visual_goal, run_visual=args.visual_quality)
+                                  visual_goal=args.visual_goal, run_visual=args.visual_quality, image_host=invoke)
         write_once(args.out, json.dumps(report, ensure_ascii=False, indent=2))
         return {
             "ok": True,

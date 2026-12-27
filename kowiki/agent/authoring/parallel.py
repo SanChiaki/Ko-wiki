@@ -29,7 +29,7 @@ _single = ContextVar("study_single_lane", default=False)
 
 @contextmanager
 def single_lane():
-    """Checkpoint work occupies one slot even if a nested step usually fans out."""
+    """Use one lane for a caller-driven conversation or nested checkpoint work."""
     token = _single.set(True)
     try:
         yield
@@ -37,15 +37,19 @@ def single_lane():
         _single.reset(token)
 
 
+def width():
+    return 1 if _single.get() else workers()
+
+
 def slot(pool="model"):
-    """Bound dsh calls and decoded images separately across all uploads and builds in this process."""
+    """Bound model calls and decoded images separately across all uploads and builds in this process."""
     with _lock:
         return _gate(workers(), pool)
 
 
 def ordered(fn, tasks, *, progress=None):
     """Keep at most N pending jobs and join started work on error before releasing the build."""
-    it, size = iter(tasks), 1 if _single.get() else workers()
+    it, size = iter(tasks), width()
     results, queued = [], {}
     completed = 0
     if size == 1:

@@ -113,6 +113,8 @@ def advance(s, *, once=False, allow_images=False):
             graphs = [portable_graph(projection(s, name)) for name in ("contrasted", "revised")]
             progress["correctionDigest"] = sources.fingerprint(pack)
             progress["correctionReplay"] = corrections.capture(s, *graphs, pack)
+        if any(item["receipt"].get("driver") in ("host", "stdio") for item in s.accepted.values()):
+            progress["driver"] = "host"
         progress["done"].append(stage)
         s.put("progress", progress)
         if once:

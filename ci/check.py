@@ -77,10 +77,10 @@ elif suite == "archive":
 elif suite == "study":
     from kowiki.tests import test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study
     from kowiki.tests import test_study_checkpoints, test_verify_resume, test_ontology_study, test_record_learning
-    from kowiki.tests import test_study_pilots, test_pilot_host, test_study_inquiry
+    from kowiki.tests import test_study_pilots, test_pilot_host, test_study_inquiry, test_current_host
     modules = (test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study,
                test_study_checkpoints, test_verify_resume, test_ontology_study, test_record_learning,
-               test_study_pilots, test_pilot_host, test_study_inquiry)
+               test_study_pilots, test_pilot_host, test_study_inquiry, test_current_host)
 else:
     assert suite == "contract"
     from kowiki.tests import (

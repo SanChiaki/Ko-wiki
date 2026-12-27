@@ -108,11 +108,11 @@ export function monitor(id, panel, showProgress = true) {
 
 export async function showImage(key, location) {
   const result = await fetchData('visualEvidence',{key, location});
-  const view = result.kind === 'layout' ? '原生连线布局示意，非原页' : '送给 dsh 的图片';
+  const view = result.kind === 'layout' ? '原生连线布局示意，非原页' : '本次判读的图片';
   const picture = (image, caption) => `<figure><figcaption>${e(caption)}</figcaption><img alt="${e(caption)}" src="${e(image)}"></figure>`;
   modal('图像核对 · '+result.label, `<section class="study-inspect"><small>${e(space().docs[key].name)} · ${e(result.where)}</small>
     ${picture(result.image, view)}${result.crop ? picture(result.crop, 'Agent 放大核对的局部') : ''}
-    <h3>dsh 视觉判读 · 需人工复核</h3><p>${e(result.observation)}</p>
+    <h3>视觉判读 · 需人工复核</h3><p>${e(result.observation)}</p>
     ${result.uncertain ? notice('待核　'+result.uncertain,'amber') : ''}</section>`, 'study-image-dialog');
 }
 

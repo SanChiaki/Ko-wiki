@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from ..agent import definition, projection
+from ..agent import definition, host, projection
 from ..agent.authoring import cards, checkpoint_store, collection, evolution, pipeline, review
 from ..agent.authoring.candidate import candidate
 from ..agent.authoring.evolution import learning
@@ -23,7 +23,7 @@ def arguments(modes, path):
     sub.add_argument("--proposal", help="学习产生的本体提案摘要")
     sub.add_argument("--replay", help="查看案例或确认时须指定回放摘要")
     sub.add_argument("--run", type=int, help="查看 runs 中第几组案例，从 1 开始")
-    sub.add_argument("--allow-dsh", action="store_true", help="授权 dsh 复查学习材料或对照历史输入")
+    host.options(sub, required=False)
     sub.add_argument("--confirmed", action="store_true", help="已核对本次全部操作、依赖迁移和回放范围")
     sub.add_argument("--by", help="复核人")
     sub.add_argument("--reason", help="确认或拒绝的依据")
@@ -99,7 +99,9 @@ def _list(root, state, key):
 
 
 def execute(args):
-    parent = Session(args.dir)
+    live = args.step in ("propose", "replay")
+    require(live or not host.calling(args), "只有提议和回放需要宿主作答")
+    parent = Session(args.dir, invoke=host.select(args) if live else None)
     root = parent.path / ("evolution-reviewed" if args.reviewed else "evolution")
     if args.step in ("list", "cases"):
         _, status, _, _, state = _open(parent, root, reviewed=args.reviewed)
@@ -111,8 +113,6 @@ def execute(args):
     with checkpoint_store.writer(parent):
         session, status, project, prior, state = _open(parent, root, reviewed=args.reviewed)
         require(not status["next"], "请先完成访谈和学习，再复查或确认本体")
-        if args.step in ("propose", "replay"):
-            require(args.allow_dsh is True, "请明确授权本次 dsh 复查或回放")
         items = state["items"]
         if args.step == "propose":
             scan = learning.scan(session, root / "study", items, learning.evidence(session, status.get("answers", [])),

@@ -50,18 +50,18 @@ python -m kowiki studio serve --dir "$HOME/ko-local-build/work" --port 8870
 
 发布包内有 `manifest.json`、`agent.json`、精简 Python 源码、依赖说明和启动示例。包内不含 Studio、用户库、学习语料、模型凭据或独立答案。定义保留已确认的文字及阻止误用历史交付件等资料的摘要。生产环境应独立核对发行来源、程序内容及获批定义摘要。包中自带的散列值只能帮助核对内容变化。
 
-在新的隔离目录解压，安装 Python 3.11+ 和依赖。`--pin` 使用宿主保存的获批摘要。以下是正式版本的示例。使用试做包时，`run` 和 `verify` 都需要额外的 `--trial`。直接复制包内 README 的命令已包含对应开关。
+在新的隔离目录解压，安装 Python 3.11+ 和依赖。`--pin` 使用宿主保存的获批摘要。以下是正式版本的示例。使用试做包时，`run` 和 `verify` 都需要额外的 `--trial`。直接复制包内 README 的命令已包含对应开关。下文的 `--host` 由当前 Agent [逐轮作答](full-study.md#当前会话如何逐轮作答)，程序宿主也可使用 `--stdio`。
 
 ```sh
 python -m pip install -r requirements.txt
 python -m kowiki.agent inspect --agent agent.json
 PIN="替换为获批的完整摘要"
-python -m kowiki.agent run --agent agent.json --pin "$PIN" --allow-dsh \
+python -m kowiki.agent run --agent agent.json --pin "$PIN" --host \
   --input "产品配置.xlsx" --input "客户规划.xlsx" --input "现场勘测.xlsx" \
   --scope N-306 --request "给出评审稿、可编辑连接图与数量表，标明待核事项" \
   --format pptx --render-check --out result
 python -m kowiki.agent verify --agent agent.json --pin "$PIN" --dir result
-python -m kowiki.agent run --agent agent.json --pin "$PIN" --allow-dsh \
+python -m kowiki.agent run --agent agent.json --pin "$PIN" --host \
   --input "产品配置.xlsx" --input "客户规划.xlsx" --input "现场勘测.xlsx" \
   --scope N-306 --from-run result --ask "只修改首屏标题，保留图表" --out suggested
 ```
@@ -164,28 +164,30 @@ def deliver(call_model, approved_digest, inputs, scope):
 
 ## dsh Flash 出稿与复核
 
+本节仅适用于显式授权 `--allow-dsh` 的旧脚本和单独配置 dsh 的 Studio。当前会话的 `--host` 和 `--stdio` 不使用这些设置。
+
 默认保留原始提供方的推理设置。出稿时只传当前任务所需的工具说明、可用输入结构和近期回执，已登记的事实可以通过工具按需回看。每轮都保留本次范围，起草或修订后可对照页面实际文字与引用自查。终稿仍需检查业务口径及用户明确排除的内容。技术检查通过只能说明文件和受检要素满足对应检查项。
 
 如要单独做对照，可在运行进程中设置 `KOWIKI_DELIVERY_EFFORT`。默认值 `provider` 沿用模型配置。显式的 `off`、`low`、`high` 是出稿调用的推理下限，允许连续工具失败后临时提高档位。该变量不改变全局 dsh 配置，也不改变学习或访谈设置。比较同一请求时请同时核对 Agent 摘要、输入摘要、可编辑内容、回查位置和待复核项，并另计改稿时间。
 
 ## 从源码独立学习与访谈
 
-DeepSeek Harness 用户可直接在源码仓调用 [`/kowiki-learn`](full-study.md)，授权后默认并发通读图文，按原目录续学。
+在 Codex 或其他 Harness 中直接调用 [`kowiki-learn`](full-study.md)，由当前会话通读获准图文，按原目录续学。
 
 使用完整源码和仓库依赖。运行包用于消费既有定义，学习命令另在源码里提供。以下 CLI 登记单个历史项目，可重复传入输入、历史交付件和通用参考。多项目分组及团队审核使用开发工作台。
 
 ```sh
 python -m kowiki.agent.authoring --dir learning init --goal "生成可复核的评审稿" \
   --input input.xlsx --history approved.pptx --reference guide.md
-python -m kowiki.agent.authoring --dir learning learn --allow-dsh
+python -m kowiki.agent.authoring --dir learning learn --host
 python -m kowiki.agent.authoring --dir learning status
 ```
 
-首次 `learn` 加 `--allow-images` 可以同时授权 dsh 读取图像。参见[逐块通读、并发设置与断点继续](full-study.md)。
+首次 `learn` 加 `--allow-images` 可以授权当前会话读取图像。参见[逐块通读、并发设置与断点继续](full-study.md)。
 
 可选的 `--elements focus.txt` 可重复提供。学习时模型可从这些重点反查历史证据，保留适用范围与例外。试做阶段只读取本次项目的输入。留出的验收标准单独交给评测器，不能用同一清单上的覆盖度代表独立验收通过。
 
-查看 `waiting` 和 `interview`。一个待办对应一个决策。新计划用 `focus` 记录需要澄清的分歧。网页端从[决策或动作开始访谈](builder.md#在图谱上访谈和修改)。独立宿主也可调用 `kowiki.agent.authoring.dialogue.context(cards, focus)` 构造授权范围，用 `dialogue.turn(goal, topic, messages)` 生成下一问。每条消息提供 `id`、`role`、`text`，追问时保留先前答复，指定 `review=True` 可要求整理纪要和引用了原话的候选修改。宿主负责保存会话、重新校验版本及权限、由人确认，不应自动采用模型输出。
+查看 `waiting` 和 `interview`。一个待办对应一个决策。新计划用 `focus` 记录需要澄清的分歧。网页端从[决策或动作开始访谈](builder.md#在图谱上访谈和修改)。独立宿主也可调用 `kowiki.agent.authoring.dialogue.context(cards, focus)` 构造授权范围，用 `dialogue.turn(goal, topic, messages, invoke=宿主回调)` 生成下一问。每条消息提供 `id`、`role`、`text`，追问时保留先前答复，指定 `review=True` 可要求整理纪要和引用了原话的候选修改。宿主负责保存会话、重新校验版本及权限、由人确认，不应自动采用模型输出。
 
 CLI 的 `answer` 用来登记已核对的纪要，默认写入一条 `dialogue` 记录。旧计划仍可按原有维度依次登记，不能混填。模拟答复必须添加 `--simulated`。用 `--once` 可以每次只推进一个学习步骤。
 
@@ -193,7 +195,7 @@ CLI 的 `answer` 用来登记已核对的纪要，默认写入一条 `dialogue` 
 python -m kowiki.agent.authoring --dir learning answer \
   --decision "替换为提问中的决策标识" --by "答复人" < answer.txt
 # 回答完待访谈项后继续
-python -m kowiki.agent.authoring --dir learning learn --allow-dsh
+python -m kowiki.agent.authoring --dir learning learn --host
 python -m kowiki.agent.authoring --dir learning export \
   --id review-agent --name "评审助手" --out trial.json
 ```
@@ -218,8 +220,8 @@ python -m kowiki quality run --agent agent.json --pin "$PIN" \
   --dir result --delivery-mode autonomous --rubric acceptance.xlsx --actual-images pages --out comparison.json
 
 # 按独立准备的行为用例验证规则。只把必要定义及用例的输入交给模型。
-KOWIKI_MODEL_PROVIDER=dsh python -m kowiki quality exercise \
-  --agent agent.json --pin "$PIN" --cases behavior.json --allow-dsh --out exercise.json
+python -m kowiki quality exercise \
+  --agent agent.json --pin "$PIN" --cases behavior.json --host --out exercise.json
 
 # 本机受信操作员在独立的工作区副本上对照某个项目当前修订。
 python -m kowiki quality project --dir "$WORK" --id "$PROJECT" \
@@ -228,7 +230,7 @@ python -m kowiki quality project --dir "$WORK" --id "$PROJECT" \
 
 - `run` 和 `exercise` 接受已发布定义。隔离试做时显式追加 `--trial`。报告文件须为新路径。命令执行成功代表完成复核，查看 `technical`、`incomplete`、`delivery.state` 或 `exercises.rows` 判断具体结果。两条命令都不能替代团队的发布审批。
 - `run` 默认按自主出稿检查。提供独立要素表、原稿、成品页图或明确选择 `--delivery-mode autonomous`。传入 `--gold` 仅增加对照。明确要求复刻时用 `--delivery-mode template --gold reference.pptx`，缺页会阻断。按页码对齐只作诊断。旧要素表如直接引用页或图元标识，换版后可能找不到目标。保留原始失败和映射变更记录，再复核含义、单位和出处。
-- `visual` 和 `run` 都接受 `--actual-images` 或 `--trusted-local`。模型单稿检查用 `--visual-quality`，可用 `--visual-profile general|briefing|technical` 和 `--visual-goal` 指定用途。双图判读用 `run --multimodal`，另需原稿和 `--gold-images`。调用 dsh 时还需 `--allow-dsh`。默认不跨命令缓存，可用项目专属的 `--cache-dir` 复用实图及判读。见[视觉质量与判读边界](studio-assessment.md#单独检查成品的视觉质量)。
+- `visual` 和 `run` 都接受 `--actual-images` 或 `--trusted-local`。模型单稿检查用 `--visual-quality`，可用 `--visual-profile general|briefing|technical` 和 `--visual-goal` 指定用途。双图判读用 `run --multimodal`，另需原稿和 `--gold-images`。已获授权的当前验收会话加 `--host` [逐轮作答](full-study.md#当前会话如何逐轮作答)。默认不跨命令缓存，可用项目专属的 `--cache-dir` 复用实图及判读。见[视觉质量与判读边界](studio-assessment.md#单独检查成品的视觉质量)。
 - `exercise` 只接受 `behavior` 用例。对照[本体验收用例](studio-assessment.md)填写决策、结果属性、输入、预期和关键性。输入须包含判断依赖的上下文。预期未知用 JSON 的 `null`，勿把待核当作 0。
 - `project` 使用本地工作区权限，适用于可信的本地运维环境，禁止将目录访问作为远程多用户接口。运行前备份或使用副本。业务对照、独立性和人工判读的具体含义见[评测说明](studio-assessment.md)。
 
@@ -239,9 +241,9 @@ python -m kowiki quality project --dir "$WORK" --id "$PROJECT" \
 ```sh
 python3 -m kowiki.agent.authoring --dir learning export --preview \
   --id review-agent --name "盘点助手" --out preview.json
-KOWIKI_MODEL_PROVIDER=dsh python3 -m kowiki quality decision \
+python3 -m kowiki quality decision \
   --agent preview.json --pin "$PIN" --trial --dir learning \
-  --decision business.chase --element "跟进" --out check.json --allow-dsh
+  --decision business.chase --element "跟进" --out check.json --host
 ```
 
 有多个历史项目时传 `--case` 指定其中一个。省略 `--element` 回放整项决策。使用 Ko-wiki 源码目录中的评测器执行，交付给使用者的运行包不包含历史答案。报告含内部原文与查询片段，按学习资料的权限保管。详见[结果解释](studio-assessment.md#按要素核对一项决策)。

@@ -167,7 +167,8 @@ def dimensions(delivery, threshold=THRESHOLD, *, execution=None, capability_card
 def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="content",
                    threshold=THRESHOLD, reviews=None, evidence_reviews=None, document_comparison=None,
                    multimodal=False, delivery_mode=None, visual_profile="general", visual_goal="",
-                   run_visual=False, frozen_visual=None, visual_review=None, visual_pid=None, image_store=None):
+                   run_visual=False, frozen_visual=None, visual_review=None, visual_pid=None, image_store=None,
+                   image_host=None):
     """Measure only the submitted bytes and their associated, verified trace."""
     require(type(threshold) in (int, float) and 0 < threshold <= 100, "验收阈值应在 0 到 100 之间")
     checks = s["checks"]
@@ -230,12 +231,18 @@ def delivery_score(store, s, data, raw, *, trusted, submission=None, alignment="
         quality = visual_quality.inspect(
             image_store, visual_pid, raw, pages=pages, data=data if trusted else None,
             profile=visual_profile, goal=visual_goal, run=run_visual, frozen=frozen_visual,
-            review=visual_review, threshold=threshold,
+            review=visual_review, threshold=threshold, image_host=image_host,
         )
     if multimodal:
         require(gold and rendering["combined"], "多模态评测需要参考稿和两侧实际渲染的页面")
     if gold:
-        rendering.update(page_review.review_pairs(image_store, visual_pid, comparison, reference, pages, run=multimodal))
+        options = {}
+        if image_host:
+            from . import vision_model
+
+            options = vision_model.host_options(image_host)
+        rendering.update(page_review.review_pairs(image_store, visual_pid, comparison, reference, pages,
+                                                  run=multimodal, **options))
     layout = composition.inspect(s, data, raw, pages) if trusted and s.get("presentation") else None
     if by_definition:
         comparison = [
@@ -428,6 +435,7 @@ def score(
     frozen_visual=None,
     visual_review=None,
     visual_pid=None,
+    image_host=None,
 ):
     """Use v2 in Studio. Offline SDK callers can replay a frozen v1 acceptance contract."""
     require(type(probe_schema) is int and probe_schema in (1, 2), "不支持的本体验收格式")
@@ -449,7 +457,8 @@ def score(
                               evidence_reviews=evidence_reviews, document_comparison=document_comparison,
                               multimodal=multimodal, delivery_mode=delivery_mode,
                               visual_profile=visual_profile, visual_goal=visual_goal, run_visual=run_visual,
-                              frozen_visual=frozen_visual, visual_review=visual_review, visual_pid=visual_pid)
+                              frozen_visual=frozen_visual, visual_review=visual_review, visual_pid=visual_pid,
+                              image_host=image_host)
     by_definition = alignment == "definition"
     layout = delivery.get("composition")
     rendering, elements = delivery["rendering"], delivery["elements"]

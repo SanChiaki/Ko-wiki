@@ -159,7 +159,7 @@ def run(s, p, brief, facts, plan, *, workers=2):
         scope, requested = pair
         return _evaluate(s, p, brief, scope, requested, match, mapper["snapshot"], facts)
 
-    with ThreadPoolExecutor(max_workers=min(3, max(1, workers))) as pool:
+    with ThreadPoolExecutor(max_workers=1 if s.hosted else max(1, min(workers, 3))) as pool:
         rows = [v for group in pool.map(evaluate, selected.items()) for v in group]
     require(len(rows) == len({q["id"] for q in rows}), "判断标识冲突")
     return s.put("decisionBook", {r["id"]: r for r in rows})

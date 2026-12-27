@@ -115,7 +115,7 @@ def _advice(rows, whole, count):
 
 
 def inspect(store, pid, raw, *, pages=None, data=None, profile="general", goal="", run=False,
-            frozen=None, review=None, threshold=THRESHOLD):
+            frozen=None, review=None, threshold=THRESHOLD, image_host=None):
     """Read-only unless opted in. A regrade is bound to the original report, never a later model run."""
     task = visual_reading.purpose(profile, goal)
     pages = pages or fidelity.extract(raw)
@@ -132,7 +132,7 @@ def inspect(store, pid, raw, *, pages=None, data=None, profile="general", goal="
         if review is None:
             review = frozen.get("review")
     else:
-        rows, whole = visual_reading.read(store, pid, images, task, run=run)
+        rows, whole = visual_reading.read(store, pid, images, task, run=run, image_host=image_host)
         advice = _advice(rows, whole, len(pages))
     key = fingerprint([basis, advice])
     state, score = "unmeasured", None

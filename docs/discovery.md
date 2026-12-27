@@ -43,7 +43,7 @@
 
 ```sh
 python -m kowiki.agent investigate --agent agent.json --pin "$PIN" \
-  --dir 本次输出 --input 盘点.csv --out 本次调查 --allow-dsh
+  --dir 本次输出 --input 盘点.csv --out 本次调查 --host
 ```
 
 外部宿主可换用 `--stdio`，按 `manifest.json` 中的 `investigate.stdio` 参数启动。每次收到 `done=false` 与 `prompt` 后，用宿主授权的模型作答，向标准输入写入一行 JSON。查证由同一套只读工具执行。最后一行包含 `done=true`、运行标识和调查摘要。完整记录在新目录中的 `investigation.json`，调查不会覆盖原稿。

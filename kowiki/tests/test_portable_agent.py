@@ -292,6 +292,11 @@ class PortableAgent(unittest.TestCase):
         manifest = json.loads((folder / "manifest.json").read_text())
         guide = (folder / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("AGENTS.md", manifest["files"])
+        self.assertIn("kowiki/agent/host.py", manifest["files"])
+        self.assertIn("--host", guide)
+        for commands in (manifest, manifest["investigate"]):
+            self.assertEqual(commands["host"], [*commands["stdio"][:-1], "--host"])
+            self.assertNotIn("--allow-dsh", commands["host"])
         self.assertIn("slide:1/shape:12", guide)
         self.assertIn(OBSERVATION, guide)
         self.assertIn(EXPERIENCE, guide)

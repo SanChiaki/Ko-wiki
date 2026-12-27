@@ -58,12 +58,11 @@
 
 ## 用命令行做受控对照
 
-完成[学习和访谈](empty-agent.md)后运行。以下示例假定两个文件包含同一份租约信息，且已获授权交由本机 dsh 连接的服务处理。
+完成[学习和访谈](empty-agent.md)后运行。以下示例假定两个文件包含同一份租约信息，且当前 Agent 已获准处理。每次试做由当前会话[逐轮作答](full-study.md#当前会话如何逐轮作答)。
 
 ```sh
-export KOWIKI_MODEL_PROVIDER=dsh
 trial_session="$HOME/ko-experiment/session"
-trial_run() { python -m kowiki.adaptive --dir "$trial_session" replay --candidate revised --allow-dsh "$@"; }
+trial_run() { python -m kowiki.adaptive --dir "$trial_session" replay --candidate revised --host "$@"; }
 trial_run --run A --input loans.xlsx --input policy.txt --format pptx --out "$HOME/ko-experiment/A"
 trial_run --run B --input loans.pptx --input policy.txt --format pptx --out "$HOME/ko-experiment/B"
 trial_run --run C --input loans.pptx --input policy.txt --format docx --format xlsx \
@@ -73,5 +72,5 @@ trial_run --run C --input loans.pptx --input policy.txt --format docx --format x
 - 只要传了 `--input`，就要把本次需要的输入全部列出。未传时回放学习时的输入。可另加 `--style sample.pptx`。运行名、输入摘要、偏好和版本区分不同回放。中断可复用已核对的模型回执。已导出的目录不会覆盖。
 - 查看 `delivery.json` 中的候选摘要、输入摘要、交付约定、覆盖范围和文件摘要。再看 `case-review.json` 的选例及 `exampleUsage` 专题页引用、`lineage.json` 的依据及 `output-review.json` 的回读检查。指定实例试做时，结合 `judgments.json` 和 `judgment-pages.json` 区分明细直接引用、上游依赖和仅共用说明。封面与适用范围保留血缘，不计作正文。未通过成品检查的文件仅用于排查。
 - 对照同一业务主题、同一主体、同一适用条件。另看物理页码和视觉效果。若要点名单个实例，用同样的输入、版本、运行名和偏好执行 `case --entity 标识` 并另设输出目录。单独核对与自主选例分别记录。若输入、关联键、版本与运行设置一致，单独核对沿用该次选例的字段复核建议，写入 `field-guidance.json`。它不会读入整稿结论或其他实例的统计明细。更换关联键或用 `--direct` 直接编排时不带入这些建议。
-- 补访时选定一份已完成的 revised 试做。比如复盘 B，执行 `python -m kowiki.adaptive --dir "$trial_session" reflect --allow-dsh --run B --input loans.pptx --input policy.txt --format pptx`。沿用原来的输入顺序、运行名、请求、格式和样式，省略输出目录。补访与该份试做绑定，答复后继续使用同一命令。需要对两份草稿分别补访时，先复制未补访的学习目录，分别保存记录。
+- 补访时选定一份已完成的 revised 试做。比如复盘 B，执行 `python -m kowiki.adaptive --dir "$trial_session" reflect --host --run B --input loans.pptx --input policy.txt --format pptx`。沿用原来的输入顺序、运行名、请求、格式和样式，省略输出目录。补访与该份试做绑定，答复后继续使用同一命令。需要对两份草稿分别补访时，先复制未补访的学习目录，分别保存记录。
 - 学习和试做目录含业务数据，存放在代码仓外。模拟访谈、同项目回放和等值格式换算只供诊断。团队授权、旧账号迁移和发布权限见[用户与开发者](studio.md#用户与开发者)。
