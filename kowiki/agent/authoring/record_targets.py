@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import math
 import re
-from decimal import Decimal
 
 from ...ontology import require, text
+from ..algebra import as_number, numeric, plain
 
 OBSERVE = """下面是获准学习的历史输入和成品，以原始身份一对一关联。行顺序没有含义，实体标识已移除。
 从成品 y 的重复位置确定要复算的结果列。只取列名和原样读法，不推断规则，不猜动机。必须覆盖全部主要数值结果及随之变化的处置类别或结论状态。略去自由解释、身份、备注和仅描述缺口的文本。
@@ -14,32 +13,6 @@ y 的第一列为 1。name 为通用业务短名，去掉本项目专名、实�
 number 为数字，text 为短类别。有效值须能从每个位置原样读出，缺口保留 null，不能将未知视为零。
 只返回 {"targets":[{"slot":1,"name":"通用结果名","type":"number","prefix":"","suffix":"","unknown":[]}]}。
 如果各行并非一组同构任务、没有可复算的数值、位置不能可靠解释、属于身份/编号或仅凭可见列取不到关键量，返回 {"pending":"说明具体原因"}。"""
-
-
-def plain(name):
-    return (
-        text(name)
-        and len(name) <= 42
-        and name.strip() == name
-        and name.isprintable()
-        and not any(t in name for t in "\n$<>[]{}=")
-    )
-
-
-def numeric(v):
-    return (type(v) is int and abs(v) < 10**15) or (type(v) is float and math.isfinite(v) and abs(v) < 10**15)
-
-
-def as_number(v):
-    if numeric(v):
-        return v
-    if not isinstance(v, str) or len(v) > 32 or not re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?", v):
-        return None
-    x = Decimal(v)
-    if abs(x) >= 10**15:
-        return None
-    f = float(x)
-    return int(x) if x == int(x) else (f if Decimal(str(f)) == x else None)
 
 
 def pending(obj):

@@ -12,7 +12,7 @@ from pathlib import Path
 from .. import source_catalog, sources
 from ..ontology import require
 from ..registry import digest, identifier, version
-from . import briefing
+from . import briefing, row_plan
 from .artifacts import design
 from .artifacts.scene import short
 from .decision_review import verify_review
@@ -29,6 +29,7 @@ _GRAPH = (
     "guidance",
     "requirements",
     "capabilities",
+    "rowPlan",
 )
 _KEYS = {
     "format",
@@ -136,6 +137,9 @@ def verify(bundle, *, pin=None, allow_trial=False):
         and isinstance(graph.get("guidance", []), (list, str)),
         "本体投影无效",
     )
+    if "rowPlan" in graph:
+        require(body["status"] == "trial", "逐行试算仅限候选试做，不能随版本发布")
+        row_plan.check(graph["rowPlan"])
     check_prerequisites(graph["decisions"])
     verify_review(graph)
     settings = body["delivery"]

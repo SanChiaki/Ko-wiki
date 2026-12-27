@@ -14,9 +14,9 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ _files common ontology registry sources source_catalog source_text source_grids source_documents source_pdf",
-    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence exploration instances attributes citations canvas review dsh reading",
+    "agent": "__init__ __main__ cli definition decision_review runtime prompt_view briefing separation tools evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement figures layout_view parallel vision",
-    "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word",
+    "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word worksheet",
 }
 _REQUIREMENTS = "PyYAML>=6.0\nopenpyxl>=3.1\npython-pptx>=1.0\nPillow>=10.1\nlxml>=4.9\nXlsxWriter>=3.0\npypdfium2>=5.0,<6\n"
 

@@ -6,7 +6,7 @@ from .. import briefing, definition, projection, separation
 from . import pipeline, record_learning
 
 
-def candidate(session, *, name, agent_id, version, preview=False):
+def candidate(session, *, name, agent_id, version, preview=False, bind_rows=False):
     require((session.path / "progress.json").is_file(), "请先执行 learn 形成候选")
     stages = list(pipeline.STAGES)
     done = session.get("progress")["done"]
@@ -16,8 +16,21 @@ def candidate(session, *, name, agent_id, version, preview=False):
     )
     for name_key in record_learning.VERSIONS:
         record_learning.read(session, name_key, receipts=True)
-    draft = pipeline.projection(session, "revised" if done == stages else "contrasted")
+    stage = "revised" if done == stages else "contrasted"
+    plan = None
+    if bind_rows:
+        from . import record_check
+
+        plan = record_check.row_plan(session, stage)
+    return _seal(session, stage, name, agent_id, version, plan)
+
+
+def _seal(session, stage, name, agent_id, version, plan):
+    """The CLI verifies receipts. A handoff host verifies its pinned private copy."""
+    draft = pipeline.projection(session, stage)
     graph = projection.portable_graph(draft)
+    if plan is not None:
+        graph["rowPlan"] = plan
     guards = []
     for meta in session.manifest["files"]:
         if meta["role"] != "input":

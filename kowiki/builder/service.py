@@ -534,22 +534,9 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         actor.check("developer")
         with store.connection() as db:
             s = repo.load(db, b["id"], actor, lab)
-        growth = s.get("growth", {})
-        version = growth.get("recordCheckVersion", growth.get("version"))
-        require(type(b.get("rev")) is int and b["rev"] == s["rev"]
-                and growth.get("source") == bridge.source_key(s)
-                and growth.get("recordLearning", {}).get(version, {}).get("applied"),
+        require(type(b.get("rev")) is int and b["rev"] == s["rev"],
                 "请重新打开有效学习快照")
-        require((bridge.folder_for(store, s) / "intake.json").is_file(), "缺少学习记录")
-        study = bridge._session(store, s)
-        # On handoff, standalone receipts are verified before copying, then left behind.
-        # In either case check the database revision against the local study, too.
-        pins = growth.get("recordPins", {})
-        current = study.get("progress").get("recordStudies", {})
-        require(version == record_check.source_version(study, growth.get("version"))
-                and version in pins and all(current.get(k) == v for k, v in pins.items()),
-                "学习快照与已保存的构建版本不一致")
-        imported = all(d.get("studyRef") for d in bridge.docs.pick(s, bridge.docs.TRAIN))
+        study, version, imported = bridge.checked_record_study(store, s)
         if op == "recordSpec":
             result = record_check.spec(study, version, verified_import=imported)
         else:

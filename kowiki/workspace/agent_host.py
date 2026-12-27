@@ -73,6 +73,8 @@ def _options(instructions):
         "allow_images": instructions.get("allowImages") is True,
         "instruction": instructions.get("request", ""),
         "formats": instructions.get("format", []),
+        "tabular": instructions.get("tabular") is True,
+        "columns": instructions.get("columns", []),
         "history": instructions.get("history", ()),
     }
 

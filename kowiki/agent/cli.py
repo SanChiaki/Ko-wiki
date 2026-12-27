@@ -110,10 +110,12 @@ def _host_investigation(prompt, *, timeout):
 
 def _stdio(run):
     while not run.result:
-        line = _read_host(run.prompt())
+        prompt = run.prompt()
+        line = _read_host(prompt)
         run.accept(
             line.decode(),
-            {"driver": "stdio", "output_sha256": digest(line.rstrip(b"\r\n"))},
+            {"driver": "stdio", "input_sha256": digest(prompt.encode()),
+             "output_sha256": digest(line.rstrip(b"\r\n"))},
         )
     return run.finish()
 
@@ -151,6 +153,8 @@ def parser():
         )
         q.add_argument("--allow-images", action="store_true", help="授权所选宿主按需读取本次输入图片")
         q.add_argument("--scope", required=True)
+        q.add_argument("--column", action="append", default=[], help="逐行 XLSX 的可选目标列头，可按顺序重复指定")
+        q.add_argument("--tabular", action="store_true", help="用同一套逐行推导生成可核对的 XLSX 工作表")
         q.add_argument("--request", default="")
         q.add_argument(
             "--format", choices=definition.briefing.FORMATS, action="append", default=[]
@@ -262,6 +266,8 @@ def execute(args, *, blocked=()):
         instruction=args.request,
         style=args.style.read_bytes() if args.style else None,
         formats=args.format,
+        tabular=args.tabular,
+        columns=args.column,
         pin=args.pin,
         allow_trial=args.trial,
         max_turns=args.turns,
