@@ -235,6 +235,7 @@ class Run:
         self.calculation = None
         self.sheet_pending = False
         self.sheet_shown = set()
+        self.sheet_repeats = 0
         self.ledger = Ledger(
             self.files,
             self.graph,
@@ -492,8 +493,9 @@ class Run:
         the old file only for an explicit, incomplete handoff and the audit log.
         """
         self.sheet_pending = True
-        self.sheet_shown.clear()
         if recompute:
+            self.sheet_shown.clear()
+            self.sheet_repeats = 0
             self.calculation = None
             self.job["worksheet"]["next"] = "请核对输入与标识后调用 derive"
         else:
@@ -572,10 +574,16 @@ class Run:
             project, self.graph, render_check=self.render_check
         )
         if binding:
+            same = (self.sheet_shown and self.checked and self.checked["basis"] == checked["basis"]
+                    and self.outputs == files and checked["status"] != "blocked")
             self.ledger.facts = facts
             self.sheet_pending = False
             tables = checked["fileCheck"]["files"]["xlsx"].get("tables", [])
-            self.sheet_shown = set(range(len(tables[0]["rows"]))) if tables else set()
+            if same:
+                self.sheet_repeats += 1
+            else:
+                self.sheet_repeats = 0
+                self.sheet_shown = set(range(len(tables[0]["rows"]))) if tables else set()
             self.job["worksheet"]["next"] = "核对回读的 worksheets。满足要求时直接 finish，不必补录覆盖项"
         self.project, self.view, self.outputs, self.checked = (
             project,
@@ -833,6 +841,11 @@ class Run:
                 context["instructions"] = ORIENTATION + "\n逐行工作表模式。先检查本轮核算结果与原要求。"
             tabulate.focus(context, self.calculation, self.project, self.sheet_pending,
                            self.checked, self.columns, self.failures, self.sheet_shown)
+            if self.sheet_repeats and not self.sheet_pending:
+                context["requestReview"]["unchanged"] = (
+                    f"已原样重复出稿 {self.sheet_repeats} 次。推导、记录和文件未改变，保留已展示范围。"
+                    "请勿再发相同请求。按具体错误改条件或重新推导。无法确定时明确留未完稿。"
+                )
         if self.sheet_chat:
             context["instructions"] += (
                 "\n当前逐行工作表仅供答疑。可取证、查看和 answer，不能 draft、edit 或 finish。"
@@ -938,6 +951,8 @@ class Run:
                         xlsxDigest=response["xlsxDigest"], resultDigest=fingerprint(response))
         if ok and name in ("draft", "edit"):
             step["preview"] = response["preview"]
+            if self.sheet_repeats:
+                step["unchanged"] = self.sheet_repeats
         if not ok:
             step["error"] = response["error"]
         self.failures = 0 if ok else self.failures + 1

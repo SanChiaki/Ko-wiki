@@ -269,6 +269,20 @@ def _applies(rule, env):
     return len(_select(conditions, env)) == len(conditions)
 
 
+def _check_choice(name, target, seen):
+    """Reject ambiguous shorthand, never guess which observed values were intended."""
+    if not isinstance(target, str) or target in seen:
+        return
+    parts = [v.strip() for v in re.split(r"[,，、;；|]", target)]
+    if len(set(parts)) > 1 and all(v and v in seen for v in parts):
+        raise ValueError(
+            f"flags.fields 的「{name}」没有单个取值 {encode(target)[:110]}，其中几项各自是本批原值。"
+            "请重新 draft。只需一个类别时填实际原词，多选时用 JSON 数组，"
+            "逐个核对是否需要列出，不要把多个类别拼成一个字符串。"
+            f"若确实只匹配这个本批未出现的整体名称，用单元素数组。实际值示例 {encode(seen[:12])[:135]}"
+        )
+
+
 def _validate_fields(calc, flags, aliases):
     # A typo that never matches is otherwise indistinguishable from "no flags".
     trial = calc.policy.get("plan", {})
@@ -294,6 +308,8 @@ def _validate_fields(calc, flags, aliases):
             seen = list(dict.fromkeys(row[name] for row in calc.rows))
             kinds = {algebra.kind(algebra.convert(v)) for v in seen if v is not None}
             field = trial.get("inputs", {}).get(name)
+            if not field:
+                _check_choice(name, targets, seen)
             missed = []
             for val in targets if isinstance(targets, list) else [targets]:
                 if field:

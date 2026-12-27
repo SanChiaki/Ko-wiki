@@ -328,6 +328,55 @@ class Tabular(unittest.TestCase):
         self.assertFalse(result["run"]["incomplete"])
         self.assertIn("未命中", result["run"]["message"])
 
+    def test_composite_label_requires_explicit_choice_without_splitting_real_data(self):
+        task = run(plan=None, tabular=True, columns=COLUMNS)
+        self.assertTrue(send(task, PROPOSAL)["ok"])
+        bad = deepcopy(DRAFT)
+        conditions = bad["sheet"]["flags"][0]["fields"]
+        for delimiter in ("、", ",", "，", ";", "|"):
+            conditions["签字"] = "未收" + delimiter + "收到"
+            outcome = send(task, bad)
+            self.assertFalse(outcome["ok"])
+            self.assertIn("JSON 数组", outcome["result"]["error"])
+            self.assertIsNone(task.project)
+        conditions["签字"] = ["未收", "收到"]
+        self.assertTrue(send(task, bad)["ok"])
+        self.assertTrue(send(task, DONE)["ok"])
+        self.assertFalse(task.finish()["run"]["incomplete"])
+        # A source category may itself contain a delimiter. Preserve literal matching.
+        source = DATA + "3,004,5,未收、收到\n"
+        conditions["签字"] = "未收、收到"
+        result = run(source, plan=None, tabular=True).drive(host([PROPOSAL, bad, DONE]))
+        grid = result["review"]["fileCheck"]["files"]["xlsx"]["tables"][0]["rows"]
+        self.assertEqual([r[3] for r in grid], ["无", "无", "无", "签字"])
+        conditions["签字"] = ["未收、收到"]
+        result = run(plan=None, tabular=True).drive(host([PROPOSAL, bad, DONE]))
+        self.assertIn("未命中", result["run"]["message"])
+
+    def test_identical_draft_does_not_restart_readback(self):
+        data = DATA.splitlines()[0] + "\n" + "".join(f"2,P{i},4,收到\n" for i in range(27))
+        task = run(data, columns=COLUMNS)
+        for msg in [SOURCE, TRIAL, DRAFT, {"tool": "inspect", "worksheet": True, "offset": 12}]:
+            self.assertTrue(send(task, msg)["ok"])
+        original = task.outputs["xlsx"]
+        for n in (1, 2):
+            self.assertTrue(send(task, DRAFT)["ok"])
+            self.assertEqual(task.outputs["xlsx"], original)
+            self.assertEqual(task.steps[-1]["unchanged"], n)
+            guide = task.context()["requestReview"]
+            self.assertEqual(guide["coverage"]["modelShown"], 24)
+            self.assertIn("未改变", guide["unchanged"])
+            self.assertIn("24", guide["next"])
+        self.assertTrue(send(task, {"tool": "inspect", "worksheet": True, "offset": 24})["ok"])
+        self.assertEqual(task.context()["requestReview"]["coverage"]["modelShown"], 27)
+        amended = {"tool": "draft", "sheet": {**SHEET, "title": "本次缺口"}}
+        self.assertTrue(send(task, amended)["ok"])
+        self.assertNotEqual(task.outputs["xlsx"], original)
+        self.assertNotIn("unchanged", task.context()["requestReview"])
+        self.assertEqual(task.context()["requestReview"]["coverage"]["modelShown"], 12)
+        self.assertTrue(send(task, DONE)["ok"])
+        self.assertFalse(task.finish()["run"]["incomplete"])
+
     def test_every_cell_and_column_identity_checked(self):
         result = output()
         project, view = result["project"], result["view"]
