@@ -181,14 +181,18 @@ class BusinessTest(unittest.TestCase):
     def test_word_table_is_reopened_and_uncalculated_formula_is_not_explicit_null(self):
         from io import BytesIO
         from openpyxl import Workbook
-        from docx import Document
+        from zipfile import ZipFile
 
         data = {"facts": {k: {"value": v} for k, v in sample()["facts"].items()}}
-        doc = Document()
-        doc.add_paragraph("乙")
-        doc.add_table(rows=1, cols=1).cell(0, 0).text = "甲"
         stream = BytesIO()
-        doc.save(stream)
+        with ZipFile(stream, "w") as doc:
+            doc.writestr(
+                "word/document.xml",
+                """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body><w:p><w:r><w:t>乙</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p><w:r><w:t>甲</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                </w:body></w:document>""",
+            )
         raw, spec = {"docx": stream.getvalue()}, checks()
         spec[-1]["other"] = ["delivery", "docx", 1]
         self.assertTrue(business.from_delivery(data, [], spec, trusted=True, artifacts=raw)["passed"])
