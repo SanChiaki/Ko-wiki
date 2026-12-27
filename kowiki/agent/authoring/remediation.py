@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import re
 from copy import copy, deepcopy
 from pathlib import Path
 
 from ...ontology import property_ref, require, text
 from ...sources import fingerprint
 from ..decision_review import clauses
-from ..reading import prose
+from .cards import is_logic, wording
+from .evolution import learning
 
 INSTRUCTION = """
 你为业务专家整理一份最小的通用修订，供其逐项核对。只处理提供的已确认纪要和可直接核对的修订。
@@ -24,7 +24,7 @@ INSTRUCTION = """
 "unit":"没有则空串","description":"属性含义、口径及边界"}],
 "bindings":{"I1":["H1"],"N1":[]},
 "edits":{"L1":{"text":"该条替换后的完整说明","reads":["I1","N1"],"writes":["O1"],"basis":["E1"]}}}。
-只列变化项，不修改原属性或删除对象。fields 是确实缺失的新输入属性，只能加到 owners 中，编号 N1、N2 依次编排。
+这份局部修订只列变化项，保留已有属性和对象。fields 是确实缺失的新输入属性，只能加到 owners 中，编号 N1、N2 依次编排。
 bindings 用输入编号关联当前项目给出的 headers 编号，可用空数组撤销不合适的原引用。不要把不同含义的列混绑。
 edits 每项只替换一个已给出的 targets 编号。L 表示判断语句，需保留该句仍适用的内容及正确的读写关系，末尾加句号。
 A 表示动作，F 是校核说明。reads 从 inputs 或新属性中选，writes 从 outputs 选，F 的 writes 留空。
@@ -102,7 +102,7 @@ def _index(cards, graph, decision, audit):
     for item in cards.values():
         if item.get("target") != decision:
             continue
-        prefix = {"method": "L", "action": "A", "function": "F"}.get(item["kind"])
+        prefix = "L" if is_logic(item) else {"action": "A", "function": "F"}.get(item["kind"])
         if not prefix:
             continue
         if prefix == "F" and not any(f["id"] == item["key"] and f.get("kind") == "check"
@@ -114,18 +114,11 @@ def _index(cards, graph, decision, audit):
     return owners, reads, writes, labels, targets
 
 
-def _words(value, limit):
-    require(text(value) and len(value) <= limit and prose(value) and
-            not re.search(r"(?:\b(?:in|out|ref)\d+@|(?:slide|line|paragraph|page):\d+|第\s*\d+\s*页|[A-Z]{1,3}!\w+\d+)", value),
-            "修订应使用通用业务表述，不含公式、内部字段、页码或来源地址")
-    return value.strip()
-
-
 def _links(cards, key, target, reads, writes):
     card_id, _, body = target
     card = cards[card_id]
     owner = card["key"].partition(".")[0]
-    if card["kind"] == "method":
+    if is_logic(card):
         link = cards["decision-" + key]["review"]["rules"].get(fingerprint(body), {})
         inputs, outputs = link.get("reads", []), link.get("writes", [])
     else:
@@ -176,7 +169,7 @@ def _structure(cards, key, owners, answer, basis):
         require(set(row) == {"id", "label", "description", "identity", "basis"} and row["id"] == alias,
                 "请为新输入对象依次编号")
         cite(row)
-        label, desc, identity = _words(row["label"], 100), _words(row["description"], 320), _words(row["identity"], 280)
+        label, desc, identity = wording(row["label"], 100), wording(row["description"], 320), wording(row["identity"], 280)
         require(label not in existing, "同名对象已存在，请复用已有定义")
         existing.add(label)
         names[alias] = label
@@ -189,7 +182,7 @@ def _structure(cards, key, owners, answer, basis):
         require(set(row) == {"from", "to", "label", "description", "basis"}, "请指定关系两端、名称和依据")
         cite(row)
         left, right = _refs([row["from"], row["to"]], owners)
-        title, desc = _words(row["label"], 100), _words(row["description"], 320)
+        title, desc = wording(row["label"], 100), wording(row["description"], 320)
         require((left, title, right) not in links, "不能重复增加关系")
         make("relation", title, desc, left, right, "relation")
         caption = names[row["from"]] + " → " + title + " → " + names[row["to"]]
@@ -223,12 +216,12 @@ def project(cards, graph, key, audit, proof, basis, citations, answer, *, input_
         if card_id not in changes:
             changes[card_id] = deepcopy(cards[card_id])
         card = changes[card_id]
-        label = _words(row["label"], 100)
-        unit = _words(row["unit"], 40) if row["unit"] else ""
+        label = wording(row["label"], 100)
+        unit = wording(row["unit"], 40) if row["unit"] else ""
         ident = "field-" + fingerprint([owner, label])[:16]
         require(len(card["properties"]) < 180 and not any(p["label"] == label or p["key"] == ident
                 for p in card["properties"]), "请复用已有属性，不要重复新增")
-        description = _words(row["description"], 320)
+        description = wording(row["description"], 320)
         card["properties"].append({"key": ident, "label": label, "type": row["type"],
                                    "unit": unit, "description": description})
         path = reads[alias] = owner + "." + ident
@@ -262,7 +255,7 @@ def project(cards, graph, key, audit, proof, basis, citations, answer, *, input_
         evidence = _refs(edit["basis"], basis)
         require(evidence and (not write if handle.startswith("F") else write), "请核对修改依据和结果归属")
         touched.update(read)
-        body = _words(edit["text"], 2000)
+        body = wording(edit["text"], 2000)
         if handle.startswith("L"):
             if not body.endswith(("。", "！", "？", "；")):
                 body += "。"
@@ -332,13 +325,31 @@ def propose(source, folder, cards, bundle, report, audit, proof, notes, *, selec
     session = copy(source)
     session.path, session.accepted, session.manifest = Path(folder), {}, {}
 
+    # Cross-definition edits have a separate review and replay path. Only a
+    # confirmed note may support one. Selected model findings are not testimony.
+    extension = ""
+    points = dict(enumerate(learning.confirmed_notes(notes), 1))
+    if points:
+        context = learning.context(cards)
+        if "ontology" in context:
+            data.update(context)
+            data["evolutionEvidence"] = {n: {k: v[k] for k in ("quote", "simulated", "trialOnly") if k in v}
+                                         for n, v in points.items()}
+            extension = learning.INSTRUCTION + """
+若确认纪要需要修订现有属性、处理废弃对象或跨对象迁移，请单独返回 {"evolution":[...]}。
+仅用本次 evolutionEvidence 编号引用确认过的纪要。它会单独提交全局回放与复核。
+两种提案不可混用。可以在局部修订中解决时沿用原格式，省略 evolution。"""
     def parse(obj):
-        return project(cards, graph, key, audit, proof, basis, citations, obj, input_refs=input_refs)
+        if obj.get("evolution"):
+            require(extension and set(obj) == {"evolution"}, "跨定义修订需要已确认纪要，并须单独提交")
+            return {"evolution": learning.packet(cards, obj, points)}
+        return project(cards, graph, key, audit, proof, basis, citations,
+                       {k: v for k, v in obj.items() if k != "evolution" or v != []}, input_refs=input_refs)
 
     review = """
 review 是上一版待审提案及退回意见。原定义尚未修改。请对照已确认纪要，解决退回原因并检查类似矛盾。
 重新按原定义给出完整修订包，包括上版已有依据且仍适用的修改。退回意见不能替代新的事实或批准。
 """ if returned else ""
-    reply = session.call("decision-amendment", INSTRUCTION + review, data, check=parse)
+    reply = session.call("decision-amendment", INSTRUCTION + review + extension, data, check=parse)
     session.verified_turn("decision-amendment")
     return {**parse(reply), "receipts": session.accepted, "audit": audit["digest"], "agent": bundle["digest"]}

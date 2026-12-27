@@ -237,7 +237,7 @@ function reviewRows() {
         line(
           c.interview ? 'interview' : names[c.after.kind],
           c.after.title,
-          [c.interview ? 'DORA' : kindName(c.after.kind), c.by, date(c.time), c.why].join(' · '),
+          [c.removed ? '已移出当前定义' : c.interview ? 'DORA' : kindName(c.after.kind), c.by, date(c.time), c.why].join(' · '),
           pill(
             { merge: '已合入', return: '已退回', cancel: '已撤回', pending: '待复核' }[c.status],
             c.status === 'pending' ? 'amber' : c.status === 'merge' ? 'green' : 'gray'
@@ -334,6 +334,8 @@ function mapTodo() {
         )
         .join('') +
       openInterviews() +
+      (s.evolution ? line('graph','本体演进',s.evolution.proposals.filter(p=>p.status==='pending').length+' 组待复核',
+        small('library','查看提案')) : '') +
       line('eye', '待复核的修改', s.gates.changes + ' 项', small('k-tab', '查看修改', 'changes')) +
       (s.selectable && canEdit() && (B.index.offerings.length > 1 || publishedSets())
         ? link('reselect', '重选交付组件')
@@ -603,6 +605,8 @@ function linkCandidate(key) {
   );
 }
 function review(key) {
+  const proposal = space().changes[key]?.evolution;
+  if (proposal) return B.handlers.evolutionDetail(proposal);
   const c = space().changes[key],
     isMe = c.by === mine(),
     open = c.status === 'pending' && canEdit();

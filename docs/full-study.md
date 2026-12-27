@@ -176,6 +176,10 @@ python3 -m kowiki.agent inspect --agent ./试做包/agent.json
 
 `--out-dir` 生成 `agent.json`、`AGENTS.md`、`manifest.json` 和精简运行时，与同一定义的 ZIP 包清单一致。也可用 `--out ./agent.json` 仅保存定义。两种方式均不发布。核对试做版本摘要，使用新项目的输入[出稿、核验与独立对照](skill-handoff.md)。不要将整个学习目录、原始资料或独立答案交给出稿模型。作业记录由执行时产生。
 
+## 核对本体变化
+
+能力学习在访谈和修订阶段检查现有对象、属性、关系与判断逻辑。`status --summary` 显示提案标识，`impact` 把提案和已有决策引用分开列出。`python3 -m kowiki quality evolution list --dir .kowiki-study/demo` 可查看具体操作、前后差异和下游依赖。已有项目可重新分析原件。详见[本体演进与回放](ontology-evolution.md)。
+
 ## 在 Studio 接着构建 Agent
 
 ### 从登记开始查看进度

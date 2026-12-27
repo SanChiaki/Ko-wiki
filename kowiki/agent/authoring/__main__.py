@@ -10,7 +10,7 @@ from pathlib import Path
 from ...ontology import require
 from ...registry import write_once
 from .. import briefing, definition
-from . import checkpoint_query, intake, interview, pilots, pipeline, study_inbox
+from . import checkpoint_query, evolution, intake, interview, pilots, pipeline, study_inbox
 from .candidate import candidate
 from .session import Session, start
 
@@ -55,6 +55,12 @@ def summary(session, result):
             "recorded": bool(result.get("correctionReplay")),
             "nextAction": "用 kowiki quality corrections 离线核对两版盲测结果，再由专家逐项核对预期。试做定义不代表已验证。",
         }
+    if result.get("evolution"):
+        if "interview" in compact:
+            compact["interview"] = {k: v for k, v in compact["interview"].items() if k != "evolution"}
+        compact["evolutionCounts"] = evolution.counts(result["evolution"])
+        compact["evolution"] = [{"id": p["id"], "operations": [v["op"] for v in p["operations"]]}
+                                for p in result["evolution"]]
     if result.get("status") == "registered":
         compact["consent"] = (
             "仅完成本地登记。若用户尚未明确同意把本批文字和图片发给 dsh，请停在这里询问。"
