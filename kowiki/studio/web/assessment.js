@@ -165,7 +165,9 @@ export function reflectionPanel(item, report, audit, sources) {
         <small>回应前可对照已有结论，补充新证据或澄清适用条件。</small>
         ${known.map(n => `<div class="ar-note"><b>${n.simulated ? '模拟访谈' : '已确认纪要'}</b><p>${e(n.answer)}</p></div>`).join('')}
         </details>` : ''}
-    ${findings(item, report, audit)}${reviewForm(item,sources,report,audit)}</section>`;
+    ${findings(item, report, audit)}
+    ${item.evolution ? small('evolutionDetail','查看纪要产生的本体提案',item.evolution,'graph') : ''}
+    ${reviewForm(item,sources,report,audit)}</section>`;
 }
 
 export function comparisonPanel(item, comparison, counts, example, report) {
@@ -226,7 +228,7 @@ export function registerAssessment(openReport) {
         ? check('use' + i, v.title + '　' + v.next, false) : '').join('');
       modal('整理修订建议',form('auditPrepare',hidden('key',key) +
         selected(key).map(note).join('') + (choices ? '<h3>选择有依据的建议</h3>' + choices : '') +
-        check('authorized','允许 dsh Flash 读取以上确认纪要、选中的建议、当前定义和输入表头，生成修订草案。'),
+        check('authorized','允许 dsh Flash 读取以上确认纪要、选中的建议、当前定义和输入表头，生成修订草案。涉及本体迁移的提案需单独回放和复核。'),
       '生成待审修订'),'bk-dialog');
     },
     auditReflect(key) {

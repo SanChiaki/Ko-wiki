@@ -150,6 +150,10 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
     """Run long tasks against an isolated read snapshot, outside the SQLite writer lock."""
     _role(s, b, actor)
     op = b["op"]
+    from . import evolution
+
+    if op in evolution.ACTIONS:
+        return evolution.prepare(store, s, b, actor)
     if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge"):
         from . import knowledge
 
@@ -585,6 +589,10 @@ def apply(db, s, b, actor, prepared):
         s["participants"].append(actor.name)
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
+    from . import evolution
+
+    if op in evolution.ACTIONS:
+        return evolution.apply(s, b, actor, prepared)
     if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge", "tagKnowledge"):
         from . import knowledge
 
@@ -617,6 +625,14 @@ def apply(db, s, b, actor, prepared):
 
         record = decision_loop.select(s, key)
         if op == "decisionPropose":
+            if packet := prepared.get("evolution"):
+                state = s.setdefault("evolutionState", {})
+                ident = packet["id"]
+                require(ident not in state.get("reviews", {}), "该本体提案已有结论，可在知识页重新复查")
+                state.setdefault("proposals", {})[ident] = packet
+                state.setdefault("assessments", {})[ident] = prepared["record"]
+                record["evolution"] = ident
+                return "已从确认纪要提出本体变更，请核对迁移并回放"
             record["proposal"] = prepared
             return "整理修订供复核 · " + record["name"]
         if op == "decisionReject":

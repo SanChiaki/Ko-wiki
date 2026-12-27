@@ -5,7 +5,9 @@ from __future__ import annotations
 from copy import deepcopy
 
 from .. import registry
-from ..ontology import qualify, require
+from ..agent.authoring import cards
+from ..agent.authoring.cards import is_logic
+from ..ontology import require
 from ..sources import fingerprint
 from ..workspace import applications, bindings, center, interviews, model, publication
 from ..workspace.store import now, short, uid
@@ -37,95 +39,13 @@ def provider(s):
     return app
 
 
-def _properties(obj):
-    return [
-        {
-            "key": k,
-            "label": p.get("label") or k,
-            "type": p.get("type", "string"),
-            "unit": p.get("unit") or "",
-            "description": p.get("description") or "",
-        }
-        for k, p in obj.get("properties", {}).items()
-    ]
-
-
 def _cards(p, app):
-    items = {}
-
-    def add(kind, key, title, body="", **extra):
-        token = kind + "-" + key
-        require(token not in items, "定义标识重复")
-        items[token] = dict(
-            id=token,
-            kind=kind,
-            key=key,
-            title=title,
-            body=body or "",
-            origin="delivery" if app else "learned",
-            **extra,
-        )
-
-    labels = {
-        owner + "." + key: o.get("label", key)
-        for owner, m in p["modules"].items()
-        for key, o in m["objects"].items()
-    }
-    for owner, m in p["modules"].items():
-        for name, obj in m["objects"].items():
-            kind = "decision" if obj.get("role") == "decision" else "object"
-            add(
-                kind,
-                owner + "." + name,
-                obj.get("label", name),
-                obj.get("description"),
-                identity=obj.get("identity", ""),
-                properties=_properties(obj),
-                **({"review": p["decisionNotes"][owner + "." + name]}
-                   if owner + "." + name in p.get("decisionNotes", {}) else {}),
-            )
-        for i, link in enumerate(m.get("links", [])):
-            target = qualify(owner, link["to"])
-            verb = {"input": "读取", "output": "影响"}.get(link.get("role"), "关联")
-            add(
-                "relation",
-                owner + "." + str(i),
-                link.get("label") or verb + labels.get(target, target),
-                link.get("qualification"),
-                start=qualify(owner, link["from"]),
-                target=qualify(owner, link["to"]),
-                role=link.get("role") or "",
-            )
-        for kind in ("function", "action"):
-            for f in m.get(kind + "s", []):
-                ref = owner + "." + f["id"]
-                target = next(
-                    (
-                        owner + "." + key
-                        for key, obj in m["objects"].items()
-                        if f["id"] in obj.get(kind + "s", []) or ref in obj.get(kind + "s", [])
-                    ),
-                    "",
-                )
-                wording = f.get("statement") or f.get("does")
-                add(
-                    kind,
-                    ref,
-                    f.get("label") or (wording[:60] if wording else f["id"]),
-                    wording,
-                    target=target,
-                    reads=f.get("reads", []),
-                    outputs=f.get("outputs", []),
-                    **({"result_fields": f["result_fields"]} if kind == "action" and "result_fields" in f else {}),
-                )
-    for oid, q in p["questions"].items():
-        add("question", oid, q["question"], q["acceptance"], target=q.get("object", ""))
-    for oid, m in p["methods"].items():
-        add("method", oid, m["title"], m["body"], target=m["applies_to"][0])
-    if p.get("guidance"):
-        add("guidance", "default", "使用边界", p["guidance"])
+    items = cards.from_template(p, delivery=bool(app))
     for key, label, help_text, choices in app.delivery.workshop.options if app else ():
-        add("option", key, label, help_text, value=choices[0][0], options=[list(row) for row in choices])
+        token = "option-" + key
+        require(token not in items, "定义标识重复")
+        items[token] = dict(id=token, kind="option", key=key, title=label, body=help_text or "",
+                            origin="delivery", value=choices[0][0], options=[list(row) for row in choices])
     return items
 
 
@@ -238,12 +158,6 @@ def _props(rows, old):
         }
     require(all(k in props or k.startswith("field-") for k in old), "已被交付组件使用的属性不能移除")
     return list(props.values())
-
-
-def is_logic(row):
-    return row.get("kind") == "method" or (
-        row.get("kind") == "function" and row.get("functionKind") == "logic"
-    )
 
 
 def public_card(row):
@@ -372,30 +286,9 @@ def choices(s):
     return {i["key"]: i["value"] for i in s["items"].values() if i["kind"] == "option"}
 
 
-def assemble(store, s, pid, name):
-    """Compile a fresh project from the reviewed business definition, never from a trial."""
-    if s.get("mode") == "grow":
-        from .bridge import template_project
-
-        app = None
-        p = template_project(s, pid, name)
-        template = {}
-    else:
-        app = provider(s)
-        p = model.separate_decisions(app.init(store, pid, name, demo=False))
-        template = deepcopy(p["modules"])
-    model.editable_template(p)
-    require(not p["docs"] and not p["checks"], "交付组件必须从空白业务项目起步")
-    base = _cards(p, app)
-    require(fingerprint([base, intake(p)]) == s["componentHash"], "交付组件内容改变，请加载原版本")
+def _overlay(p, s, base):
+    """Preserve the exact compiler of existing signed or plug-in definitions."""
     modules = p["modules"]
-    modules["extension"] = {
-        "module": "extension",
-        "version": s["version"],
-        "objects": {},
-        "links": [],
-        "imports": {k: v["version"] for k, v in modules.items()},
-    }
     guidance = []
     objects = {}
     for card in s["items"].values():
@@ -486,6 +379,37 @@ def assemble(store, s, pid, name):
                 if kind == "action" and "result_fields" in card:
                     item["result_fields"] = deepcopy(card["result_fields"])
     p["guidance"] = "\n\n".join(guidance)
+
+
+def assemble(store, s, pid, name):
+    """Compile a fresh project from the reviewed business definition, never from a trial."""
+    if s.get("mode") == "grow":
+        from .bridge import template_project
+
+        app = None
+        p = template_project(s, pid, name)
+        template = {}
+    else:
+        app = provider(s)
+        p = model.separate_decisions(app.init(store, pid, name, demo=False))
+        template = deepcopy(p["modules"])
+    model.editable_template(p)
+    require(not p["docs"] and not p["checks"], "交付组件必须从空白业务项目起步")
+    base = _cards(p, app)
+    require(fingerprint([base, intake(p)]) == s["componentHash"], "交付组件内容改变，请加载原版本")
+    modules = p["modules"]
+    modules["extension"] = {
+        "module": "extension",
+        "version": s["version"],
+        "objects": {},
+        "links": [],
+        "imports": {k: v["version"] for k, v in modules.items()},
+    }
+    if s.get("evolutionHead"):
+        require(not app, "绑定交付组件的本体不能自主替换")
+        p = cards.materialize(p, s["items"], s["version"])
+    else:
+        _overlay(p, s, base)
     p["goal"] = s["contract"]["deliver"]
     w = app.delivery.workshop if app else None
     if w and w.configure:

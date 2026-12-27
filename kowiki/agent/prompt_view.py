@@ -66,7 +66,7 @@ class DefinitionView:
         if len(encode(self.full)) > 20_000:
             decisions = {}
             for key, row in self.full["decisions"].items():
-                entry = _pick(row, ("label", "goal", "depends", "inputs", "outputs"))
+                entry = _pick(row, ("label", "goal", "depends", "inputs", "outputs", "relationships"))
                 if "review" in row:
                     entry["review"] = _pick(row["review"], ("elements", "reads"))
                     entry["results"] = {k: v.get("label", k) for k, v in row["results"].items()}
@@ -86,7 +86,7 @@ class DefinitionView:
                 **self.full,
                 "objects": {
                     k: _pick(
-                        o, ("label", "description", "identity", "functions", "actions")
+                        o, ("label", "description", "identity", "functions", "actions", "relationships")
                     )
                     for k, o in self.full["objects"].items()
                 },

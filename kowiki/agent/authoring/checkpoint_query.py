@@ -66,7 +66,10 @@ def query(s, a):
     end = a.start + (50 if a.list else 10)
     trials = [{**{k: d[k] for k in ("case", "digest", "goal", "version", "questions", "topics")},
                "materials": len(d["refs"]), "status": "trial"} for d in book.drafts]
+    proposals = next((store._read(book.root, "evolution", d["evolution"])
+                      for d in book.drafts if a.case == d["case"] and d.get("evolution")), None)
     return {"status": "available", "checkpoint": book.history[-1], "trials": trials,
+            **({"evolution": proposals} if proposals else {}),
             "rows": rows[a.start:end], "total": len(rows), "next": end if end < len(rows) else None}
 
 

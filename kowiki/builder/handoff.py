@@ -11,6 +11,7 @@ from threading import Lock
 from .. import _files
 from ..agent import briefing, dsh
 from ..agent.authoring import collection, corrections, induction, interview, pipeline, record_learning
+from ..agent.authoring.evolution import learning as evolution_study
 from ..agent.authoring.session import Session, load
 from ..ontology import require
 from ..registry import identifier
@@ -95,6 +96,15 @@ def _records(session, destination=None):
                  "turns/trial", "turns/compare", "turns/reconcile", "turns/interview", "turns/distill"):
         if (root / (name + ".json")).is_file():
             paths.append(name + ".json")
+    # Validate original replies here. The private copy never contains calls, prompts or receipts.
+    bindings = {}
+    for stage in ("interview", "distill"):
+        if f"turns/{stage}.json" in paths:
+            reply = session.get("turns/" + stage)
+            if reply.get("evolution"):
+                path = f"evolution-bindings/{stage}.json"
+                bindings[path] = evolution_study.authenticate(session, stage, reply)
+                paths.append(path)
     for version in ("initial", "contrasted", "revised"):
         if version != "revised" or "distill" in progress["done"]:
             paths.extend([version + ".json", version + "-draft.json", "context-" + version + ".json",
@@ -131,6 +141,8 @@ def _records(session, destination=None):
                         require(records[path] == blobs[path], "资料快照已变化")
             else:
                 records[path] = hash_stream(handle)
+    for path, binding in bindings.items():
+        require(binding == load((destination or root) / path), "交接期间本体提案已变化")
     return records
 
 

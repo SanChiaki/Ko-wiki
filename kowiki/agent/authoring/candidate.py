@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from ...ontology import require
 from .. import briefing, definition, projection, separation
-from . import pipeline, record_learning
+from . import pipeline, record_learning, review
 
 
-def candidate(session, *, name, agent_id, version, preview=False, bind_rows=False, binding=None):
+def candidate(session, *, name, agent_id, version, preview=False, reviewed=False, bind_rows=False, binding=None):
     require((session.path / "progress.json").is_file(), "请先执行 learn 形成候选")
     stages = list(pipeline.STAGES)
     done = session.get("progress")["done"]
@@ -17,6 +17,10 @@ def candidate(session, *, name, agent_id, version, preview=False, bind_rows=Fals
     for name_key in record_learning.VERSIONS:
         record_learning.read(session, name_key, receipts=True)
     stage = "revised" if done == stages else "contrasted"
+    if reviewed:
+        require(done == stages, "请先完成学习和补访")
+        review.completed(session)
+        stage = "reviewed"
     plan = None
     if bind_rows:
         from . import record_check

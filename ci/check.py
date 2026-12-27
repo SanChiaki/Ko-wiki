@@ -87,11 +87,13 @@ else:
         test_decision_cases, test_discovery, test_knowledge, test_live_study,
         test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
         test_reading, test_study_references, test_delivery_budget, test_visual_quality,
+        test_evolution, test_evolution_learning, test_evolution_builder,
     )
     modules = (
         test_decision_cases, test_discovery, test_knowledge, test_live_study,
         test_host_contract, test_portable_agent, test_trial_project, test_quality_cli,
         test_reading, test_study_references, test_delivery_budget, test_visual_quality,
+        test_evolution, test_evolution_learning, test_evolution_builder,
     )
 loader = unittest.defaultTestLoader
 tests = [loader.loadTestsFromModule(module) for module in modules]
@@ -258,6 +260,12 @@ def main():
             ["node", "kowiki/tests/study_browser.cjs"],
             marker="OK full study, approved image and crop, concurrent files",
             timeout=120,
+        ),
+        run(
+            "本体演进提案、依赖迁移、回放与人工复核",
+            ["node", "kowiki/tests/evolution_browser.cjs"],
+            marker="OK ontology evolution draft",
+            timeout=100,
         ),
         run(
             "决策要素、输入输出与逻辑溯源、隔离回放与评测",

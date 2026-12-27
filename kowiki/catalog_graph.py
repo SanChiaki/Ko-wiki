@@ -30,7 +30,7 @@ def definitions(catalog, selection):
     for i, link in enumerate(catalog.links, 1):
         links[str(i)] = pick(
             link,
-            "name label module from to as_role role fields qualification cardinality takes",
+            "name label module from to as_role role fields qualification cardinality takes includeInBrief",
         )
     for key, fn in catalog.functions.items():
         owner = key.split(".")[0]

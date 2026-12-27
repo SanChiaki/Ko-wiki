@@ -332,6 +332,14 @@ function cited(row) {
   const s = space(),
     key = decisionKey(row);
   const entries = hints().filter((h) => h.resolution?.item === row.id);
+  const nodes = [[row.id,row.title],[row.key,row.title],...(row.properties || []).map(p=>[row.key+'.'+p.key,p.label])];
+  for(const [id,title] of nodes) {
+    const evidence = (U.s.ontologySources?.[id] || []).map(p=>({
+      doc:s.growth?.references?.[p.ref] || p.ref, where:p.location || p.where, quote:p.quote,
+      by:p.by, simulated:p.simulated, offset:p.offset
+    }));
+    if(evidence.length) entries.push({title:'本体演进 · '+title, resolution:{why:'本版定义采用的学习依据。'}, evidence});
+  }
   const refs = key && s.growth?.evidence?.[key];
   if (!refs?.length) return entries;
   for (const ref of refs) {
@@ -362,8 +370,8 @@ function showCitations(id) {
       .map(
         (
           ev
-        ) => `<div class="quote"><small>${e(space().docs[ev.doc].name + ' · ' + ev.where)}</small><p>${e(ev.quote)}</p>
-    ${link('map-source', '看原文', JSON.stringify([ev.doc, ev.where, ev.where, ev.offset || 0]), 'file')}</div>`
+        ) => `<div class="quote"><small>${e((space().docs[ev.doc]?.name || (ev.simulated?'模拟访谈':'访谈')+' · '+ev.by) + ' · ' + ev.where)}</small><p>${e(ev.quote)}</p>
+    ${space().docs[ev.doc] ? link('map-source', '看原文', JSON.stringify([ev.doc, ev.where, ev.where, ev.offset || 0]), 'file') : ''}</div>`
       )
       .join('')}</article>`
       )

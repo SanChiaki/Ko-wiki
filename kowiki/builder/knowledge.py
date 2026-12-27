@@ -148,7 +148,8 @@ def apply(s, b, actor, prepared):
         s.setdefault("supplements", {})[doc["id"]] = batch
         if batch["state"] == "failed":
             return "材料已保存，自动学习未完成，可在知识页重试"
-        return f"已自动学习 · {len(batch['suggestions'])} 条建议"
+        detail = f" · {len(batch['evolution'])} 组本体提案" if batch.get("evolution") else ""
+        return f"已自动学习 · {len(batch['suggestions'])} 条建议" + detail
     doc = _document(s, b["key"])
     if op == "tagKnowledge":
         require(b.get("tag") in TAGS, "请选择一个基础标签")
@@ -169,7 +170,8 @@ def public(s):
     result = {}
     for key, batch in s.get("supplements", {}).items():
         result[key] = {
-            **batch,
+            **{k: v for k, v in batch.items() if k != "evolution"},
+            "proposals": [p["id"] for p in batch.get("evolution", [])],
             "notes": [{k: v for k, v in note.items() if k != "receipt"} for note in batch.get("notes", [])],
             "suggestions": [
                 {**row, "canMerge": compatible(s, row), "applied": s["changes"].get(

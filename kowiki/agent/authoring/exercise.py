@@ -80,10 +80,52 @@ def visible_facts(valid):
     raise ValueError("查询结果过长，请缩小回放范围")
 
 
-def run(session, graph, decision, scopes, outputs, *, element=None, verified_queries=None, supplement=False):
-    require(not session.history and all(d["role"] == "input" for d in session.manifest["files"]),
-            "回放只接受独立输入目录")
-    view = DefinitionView(graph).select([decision])
+def _context(graph, brief, inputs):
+    """Supply the definitions actually read or produced, including object-bound rules.
+
+    Read exclusively from the portable graph. No citations, proposed edit, migration plan,
+    historical answers or assessor annotations are available to the answerer.
+    """
+    objects = set(inputs) | {k for d in brief.values() for k in d.get("outputs", [])}
+    background = {}
+    for row in brief.values():
+        for edge in row.get("relationships", []):
+            for key in (edge["from"], edge["to"]):
+                if key in graph["objects"]:
+                    objects.add(key)
+                elif key not in brief and key in graph["decisions"]:
+                    peer = graph["decisions"][key]
+                    background[key] = {"label": peer["label"], "goal": peer.get("goal", "")}
+    edges = [edge for edge in graph.get("relations", ()) if {edge[0], edge[2]} & objects]
+    objects.update(k for edge in edges for k in (edge[0], edge[2]))
+    rules = {"functions": {}, "actions": {}}
+    pending = sorted(objects)
+    while pending:
+        owner = graph["objects"][pending.pop()]
+        for kind, selected in rules.items():
+            for key in owner.get(kind, ()):
+                if key in selected:
+                    continue
+                row = selected[key] = graph[kind][key]
+                for side in ("reads", "result_fields", "edits"):
+                    for value in row.get(side, ()):
+                        ref = value.rpartition(".")[0]
+                        if ref in graph["objects"] and ref not in objects:
+                            objects.add(ref)
+                            pending.append(ref)
+    requirements = {}
+    for key, row in graph.get("requirements", {}).items():
+        ref = row.get("decisionRef") or row.get("object")
+        if not ref or ref in objects or ref in brief:
+            requirements[key] = row
+    return {"objects": {k: graph["objects"][k] for k in sorted(objects - inputs.keys())},
+            "relations": edges, **rules, "requirements": requirements,
+            **({"background": background} if background else {})}
+
+
+def definitions(graph, decision, *, view=None):
+    """The exact definitions a decision can see. Also used to compare migration scopes."""
+    view = (view or DefinitionView(graph)).select([decision])
     selected = {decision}
     todo = [decision]
     while todo:
@@ -93,8 +135,18 @@ def run(session, graph, decision, scopes, outputs, *, element=None, verified_que
                 todo.append(parent)
     brief = {k: v for k, v in view["decisions"].items() if k in selected}
     inputs = {k: view["objects"][k] for row in brief.values() for k in row.get("inputs", [])}
+    return {"definitions": brief, "guidance": graph.get("guidance", ""), "inputs": inputs,
+            "context": _context(graph, brief, inputs)}
+
+
+def run(session, graph, decision, scopes, outputs, *, element=None, verified_queries=None, supplement=False):
+    require(not session.history and all(d["role"] == "input" for d in session.manifest["files"]),
+            "回放只接受独立输入目录")
+    visible = definitions(graph, decision)
+    brief = visible["definitions"]
     question = {"subject": element or brief[decision]["label"], "scopes": scopes, "outputs": outputs}
-    survey = {**question, "logic": _logic(brief[decision], outputs), **session.inputs.overview()}
+    survey = {**question, "logic": _logic(brief[decision], outputs),
+              "inputs": visible["inputs"], "context": visible["context"], **session.inputs.overview()}
     if verified_queries is None:
         chosen = session.call("exercise-queries", QUERY + SURVEY, survey,
                               check=lambda o: check_queries(o["queries"], 16))
@@ -122,8 +174,7 @@ def run(session, graph, decision, scopes, outputs, *, element=None, verified_que
     require(valid, "回放未能读取本次原始输入")
     session.put("exercise-facts", result)
     facts = visible_facts(valid)
-    assignment = {**question, "decision": decision, "definitions": brief,
-                  "guidance": graph.get("guidance", ""), "inputs": inputs, "facts": facts}
+    assignment = {**question, "decision": decision, **visible, "facts": facts}
     reply = session.call("exercise", ANSWER, assignment,
                          check=lambda o: _validate(o, scopes, outputs, valid))
     return reply["answers"], result, facts

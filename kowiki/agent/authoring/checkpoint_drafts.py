@@ -103,7 +103,7 @@ def _view(s, refs, records, by_ref):
     return view
 
 
-def seal(s, child, archive, case, basis, refs, context):
+def seal(s, child, archive, case, basis, refs, context, *, proposals=None):
     identity = s.manifest.get("agent", {})
     agent_id = identity.get("id") or "study-" + sources.fingerprint([archive.binding, case])[:20]
     name = identity.get("name") or "阶段试做 · " + child.goal[:120]
@@ -111,6 +111,8 @@ def seal(s, child, archive, case, basis, refs, context):
                        version=f"0.1.{len(archive.history) + 1}", preview=True)
     done = child.get("progress")["done"]
     draft = child.get("revised" if "distill" in done else "contrasted")
+    if proposals is None:
+        proposals = pipeline.describe(child, done).get("evolution", [])
     # Evidence and review details are readable in the study only, outside the runtime bundle.
     decisions = [{k: d[k] for k in ("id", "label", "goal", "method", "depends", "evidence")}
                  for d in draft["decisions"]]
@@ -118,6 +120,7 @@ def seal(s, child, archive, case, basis, refs, context):
     return {
         **({"prompts": study_inbox.preview(child)} if early else {}),
         "decisions": store._store(archive.root, "decisions", decisions),
+        **({"evolution": store._store(archive.root, "evolution", proposals)} if proposals else {}),
         "case": case, "basis": basis, "refs": refs, "goal": child.goal,
         "topics": [v["topic"] for v in context], "version": archive.next_id,
         "object": store.save_agent(s, bundle), "digest": bundle["digest"],
@@ -149,8 +152,8 @@ def _build(s, archive, case, basis, view, refs, context, outline):
             and child.manifest["files"] == [{**m, "role": plan["roles"][m["ref"]], "project": "build"}
                                              for m in view.manifest["files"]], "试做项目或证据范围已改变")
     collection._seed(child, view, plan)
-    pipeline.advance(child, allow_images=bool(view.visual))
-    return seal(s, child, archive, case, basis, refs, context)
+    status = pipeline.advance(child, allow_images=bool(view.visual))
+    return seal(s, child, archive, case, basis, refs, context, proposals=status.get("evolution", []))
 
 
 def schedule(s, archive, records, pins, current, edges, *, ontology=None):

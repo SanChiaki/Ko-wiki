@@ -112,3 +112,29 @@ dialog.study-image-dialog { width: min(920px, 94vw); }
 .study-inspect figure { margin: 15px 0; }
 .study-inspect img { width: 100%; height: auto; display: block; border: 1px solid #d8dee8; border-radius: 8px; background: white; }
 .study-inspect figcaption { font-size: 13px; margin-bottom: 6px; }
+
+.ev-home {margin-bottom:16px}
+.ev-counts {width:100%;table-layout:fixed;margin:12px 0;font-size:13px;font-variant-numeric:tabular-nums}
+.ev-counts caption {text-align:left;color:#52647a;padding:0 0 6px}
+.ev-counts :is(td,th) {padding:7px 3px;text-align:center;border-bottom:1px solid var(--line)}
+.ev-counts th:first-child {width:6em;text-align:left}
+.ev-counts td {color:#758497}
+.ev-counts b {color:#135fa6}
+.ev-row {display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line)}
+.ev-row > div {flex:1;min-width:12em;overflow-wrap:anywhere}
+.ev-row small {display:block;margin-top:5px}
+dialog.ev-dialog {width:min(870px,94vw)}
+.ev-content {overflow-wrap:anywhere;line-height:1.7}
+.ev-content p {margin:6px 0;white-space:pre-wrap}
+.ev-content h3 {margin:20px 0 8px}
+.ev-content summary {cursor:pointer;font-weight:600;padding:6px 0}
+.ev-content pre {white-space:pre-wrap;font-size:12px}
+.ev-content article,.ev-content form,.ev-run {padding:14px 0;border-top:1px solid var(--line)}
+.ev-content blockquote {margin:12px 0;padding:10px 14px;border-left:3px solid #9cbce2;background:#f3f7fc}
+.ev-diff {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+.ev-diff > div {background:#f6f7f9;border-radius:8px;padding:10px 14px}
+.ev-diff > div + div {background:#edf8f5}
+.ev-diff > div::before {display:block;content:'原定义';font-weight:600;color:#556578}
+.ev-diff > div + div::before {content:'候选';color:#146653}
+.ev-route {font-size:13px;padding:6px 12px;background:#f3f6fa}
+@media(max-width:640px) {.ev-diff {grid-template-columns:minmax(0,1fr)}}

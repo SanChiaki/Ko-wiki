@@ -63,7 +63,8 @@ export function studyResult(doc) {
     ${batch.notes.map(n=>`<p>${e(n.reply)}</p>
       <details><summary>自动分类依据　${sourceBadge(n.tag)}</summary>
         <p>${e(n.reason)}</p>${quotes(doc,n.support)}</details>`).join('')}
-    ${batch.suggestions.map(v=>candidate(doc,v)).join('') || '<p>本次未提出可复用的修改。</p>'}
+    ${(batch.proposals||[]).map(key=>btn('evolutionDetail','查看本体演进提案','graph','slim',key)).join('')}
+    ${batch.suggestions.map(v=>candidate(doc,v)).join('') || (batch.proposals?.length ? '' : '<p>本次未提出可复用的修改。</p>')}
   </details>`;
 }
 

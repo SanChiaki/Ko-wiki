@@ -189,7 +189,8 @@ function history(s, g) {
       ? `<details><summary>${label}<span>${rows.length}</span></summary>${rows.join('')}</details>`
       : '';
   return `<section class="card pad growth-changes"><h2>从试做到候选</h2>
- ${counts.length ? `<table><thead><tr><th>候选</th><th>对象</th><th>关系</th><th>决策</th><th>规则</th><th>动作</th></tr></thead><tbody>${counts.map(([v, x]) => `<tr><td>${versions[v]}</td>${['objects', 'relations', 'decisions', 'functions', 'actions'].map((k) => `<td>${k === 'functions' ? (x.functions || 0) + (x.methods || 0) : x[k]}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
+ ${s.evolution?.proposals.length ? link('library','核对本体演进提案 · '+s.evolution.proposals.length+' 组','','graph') : ''}
+ ${counts.length ? `<table><thead><tr><th>候选</th><th>对象</th><th>对象属性</th><th>关系</th><th>决策</th><th>规则</th><th>动作</th></tr></thead><tbody>${counts.map(([v, x]) => `<tr><td>${versions[v]}</td>${['objects', 'properties', 'relations', 'decisions', 'functions', 'actions'].map((k) => `<td>${k === 'functions' ? (x.functions || 0) + (x.methods || 0) : (x[k] ?? '—')}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
  ${more(
    '试做复盘',
    g.followUp?.gaps?.map((r) => row(r.miss, r.cause, r.check))

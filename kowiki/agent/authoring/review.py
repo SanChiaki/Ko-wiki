@@ -5,6 +5,7 @@ from copy import copy, deepcopy
 from ...ontology import require, text
 from ...sources import fingerprint
 from . import induction, interview
+from .evolution import learning
 from .trial import compact_results
 
 
@@ -117,9 +118,8 @@ def challenge(s, run, *, expected=None, case=None, assessment=None):
 
 def finish(s, *, capture=True):
     rect = workspace(s)
-    result = deepcopy(interview.refine(rect))
+    result = deepcopy(interview.refine(rect, follow_up=True))
     plan = rect.get("turns/interview")
-    result["guidance"] += "\n" + plan["guidance"]
     result["simulated"] = bool(result.get("simulated") or s.get("revised").get("simulated"))
     # Studio records the effective, edited graph in its own transaction. The
     # standalone host pins the two study projections before advancing.
@@ -134,12 +134,37 @@ def finish(s, *, capture=True):
         rect.put("progress", {"correctionDigest": fingerprint(pack), "correctionReplay": pin})
     s.put("reviewed", result)
     context = induction.freeze(s, result, "reviewed")
+    responses = rect.get("responses") if plan["sessions"] else []
     rect.put(
         "receipt",
         {
             "parent": s.get("context-revised")["selection"],
             "child": context["selection"],
             "plan": fingerprint(plan),
+            "candidate": fingerprint([result, responses]),
         },
     )
     return result
+
+
+def completed(s):
+    """Recover the follow-up branch without silently rebasing first-round proposals onto it."""
+    rect = workspace(s)
+    require((rect.path / "receipt.json").is_file(), "请先完成试做复盘和补访")
+    receipt = rect.get("receipt")
+    plan = rect.get("turns/interview")
+    answers = rect.get("responses") if plan["sessions"] else []
+    result = s.get("reviewed")
+    require(receipt["parent"] == s.get("context-revised")["selection"]
+            and receipt["child"] == s.get("context-reviewed")["selection"]
+            and receipt["plan"] == fingerprint(plan)
+            and rect.get("initial") == s.get("revised")
+            and receipt.get("candidate") == fingerprint([result, answers]), "补访候选、答复或版本已变化")
+    patches = rect.get("turns/distill") if plan["sessions"] else {}
+    proposals = []
+    if patches.get("evolution"):
+        points = dict(enumerate(learning.answers(answers), 1))
+        packet = learning.recover(rect, "distill", patches, points)
+        require(packet["base"] == fingerprint(learning.candidate_cards(s, result)), "补访候选与本体提案不一致")
+        proposals.append(packet)
+    return {"changes": patches, "answers": answers, "evolution": proposals}

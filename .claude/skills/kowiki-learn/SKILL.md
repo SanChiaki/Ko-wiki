@@ -57,6 +57,12 @@ description: 用 dsh 从历史输入、交付成品和通用资料构建全新 A
 .venv/bin/python -m kowiki.agent.authoring --dir "<学习目录>" status --summary
 ```
 
+## 本体演进提案
+
+- 学习结果出现 `evolution` 时，说明新增、修改、删除、合并或拆分的对象、属性和受影响的决策。区分尚待复核的提案和已确认版本。不要根据对象总数判断是否有变化。
+- 需要核对提案时用 `python3 -m kowiki quality evolution list --dir "<学习目录>"`。获准后可用同一命令将 `list` 换为 `propose` 并加 `--allow-dsh`，复查已有材料。获准回放时用 `replay --proposal "<提案摘要>" --allow-dsh`。
+- 查看已回放的逐项引文和作答用 `cases --proposal "<提案摘要>" --replay "<回放摘要>" --run 1`。复盘补访版各命令加 `--reviewed`。说明未覆盖的字段、仍有差异的结果及仅结构验证的范围，不代替复核人确认或发布。参见[本体演进与回放](../../../docs/ontology-evolution.md)。
+
 ## 在 Harness 构建全新 Agent
 
 1. 用户要「一键构建 Agent」时，在上方登记命令中加 `--agent-name "名称"`，可再加已明确的 `--goal`。无名称时从用户任务取简短名称，任务未命名可用 `--mode ability`。立即核对并返回 `agent.id`、名称和登记数量。保留同一学习目录。不要用 `studio create` 或 `studio import --from-project`，这两条命令只创建项目。

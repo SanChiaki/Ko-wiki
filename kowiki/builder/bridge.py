@@ -402,7 +402,7 @@ def build(store, s, actor, *, allow_images=False, study_pilot=False):
                 pipeline.prepare_images(session)
         if stage == "distill":
             session.put("responses", previous.get("answers", []))
-        status = pipeline.host_step(session, done, stage)
+        status = pipeline.host_step(session, done, stage, transferred=bool(s.get("harnessStudy")))
         status.update(source=source_key(s), by=actor.name, time=now(), model=dsh.MODEL)
         return package(s, session, status, actor)
 
@@ -440,6 +440,7 @@ def reset(s, b, actor):
         "correctionChecks",
         "caseReviews",
         "additionalChecks",
+        "evolutionState",
     ):
         s.pop(key, None)
     s.update(items={}, itemChecks={}, studies={}, resetAt=s["rev"] + 1)
@@ -517,7 +518,10 @@ def supplement(status, session, *, completed):
 
         status["followUpCorrections"] = corrections.read(rect)
     b = session.get("reviewed")
-    patches = rect.get("turns/distill") if (rect.path / "turns/distill.json").exists() else {}
+    completed_review = review.completed(session)
+    patches = completed_review["changes"]
+    if completed_review["evolution"]:
+        status.setdefault("evolution", []).extend(completed_review["evolution"])
     changes = status.setdefault("changes", {})
     for k in ("patches", "addFields", "unresolved"):
         changes.setdefault(k, []).extend(patches.get(k, []))

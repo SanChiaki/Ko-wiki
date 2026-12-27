@@ -9,6 +9,7 @@
 | 要做的事 | 实现位置 | 网页可以做什么 |
 |---|---|---|
 | 从授权历史、通用资料、交付差异学习，决定需要追问什么 | [agent/authoring](../kowiki/agent/authoring/) | 选择材料、展示差异、提交原答和来源 |
+| [本体演进](ontology-evolution.md)的提案、迁移和历史回放 | [Agent 生成迁移计划](../kowiki/agent/authoring/evolution/)，[评测器核对前后结果](../kowiki/quality/ontology_replay.py) | 展示提案、依赖去向和案例。工作区只在版本与回放一致、复核人确认后整组更新草稿 |
 | 发现问题、自主取证、提出修改和访谈首问 | [独立调查](../kowiki/agent/authoring/discovery.py)与[宿主约定](discovery.md) | 展示模型原始发现、取证过程、复核留言及同条件复验。网页不得注入待查答案、推断根因或代替专家批准 |
 | 团队建模、变更评审、试做、独立验证、签认、锁版 | [builder](../kowiki/builder/) | 查看当前状态、阻塞原因、他人提议，发起明确操作 |
 | 选择证据、计算、判断、调用工具、绘制、改稿、核对原生文件 | [agent](../kowiki/agent/)，宿主通过 [JSONL](../examples/jsonl_host.py) 或 Python 接入 | 原样提交用户请求和授权输入，展示记录、预览、确认或放弃 |
