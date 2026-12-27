@@ -55,6 +55,8 @@ python -m kowiki.agent verify --agent stock-trial/agent.json --pin "$AGENT_PIN" 
 
 ## 接业务工具
 
+枚举名称相近、选错参数仍能生成完整文件时，可选用[按业务取舍调用工具](option-decisions.md)。这条路径在执行前检查声明的规则，给已核对的判断发放本轮引用。原来的直接选参和直接取表继续可用。
+
 有计算时，在 `source` 内增加 `operation`，通过 `datasets` 约定返回形状。这里以只读库存工具为例。版本示意值必须替换成宿主审核过的完整 SHA-256。
 
 ```json
@@ -69,7 +71,7 @@ Python 宿主使用 `Run(..., result_tools={("stock", approved_sha): fn})`。试
 
 - 函数只接收 `{"inputs": {"lots": [原行, ...]}, "options": {"basis": "net"}}` 的独立副本，返回 `{"lots": [结果行, ...]}`。永远不传文件格式、样式、历史交付、评分器和答案。输入列按实际值传入，CSV 数字可能为文字。须按结果类型返回 JSON 数据。
 - 命令行使用 `--stdio --result-tool stock@完整摘要`，沿用当前会话的模型。文件模式 `--host` 不接收业务工具请求。带 `prompt` 的帧才发送给模型。带 `operation` 的帧由宿主核对工具标识、版本和 `request` 摘要，只调用本机已授权函数，原样带回 `{"request": "本轮摘要", "datasets": {…}}`。不要把这两条通道混用。命令行授权独立于包内声明。
-- 模型经 `record` 查询本次原始行，调用 `compute` 选择有限参数，再用 `draft.result` 指定最近一次结果。逐份调用 `inspect.file` 查看实际文件。每轮按 `offset` 连续读取，最后使用 `{"tool":"finish","summary":"bound"}`。修改参数、追加输入或无效改稿都会使既有回读失效。完稿说明从同版绑定生成。已有稿件可答疑，改动需要重新生成整组。
+- 未声明 `operation.decision` 时，模型经 `record` 查询本次原始行，调用 `compute` 选择有限参数，再用 `draft.result` 指定最近一次结果。逐份调用 `inspect.file` 查看实际文件。每轮按 `offset` 连续读取，最后使用 `{"tool":"finish","summary":"bound"}`。修改参数、追加输入或无效改稿都会使既有回读失效。完稿说明从同版绑定生成。已有稿件可答疑，改动需要重新生成整组。
 - 宿主应独立保存首次成功回执中的完整 `resultDigest` 及文件摘要。每份文件可见的短版本号便于人工核对。独立运行时的 `result.json` 和工作稿保留原表，须按原输入授权保管。外发时只选择被批准的成品。
 
 ## 交付同一批原件

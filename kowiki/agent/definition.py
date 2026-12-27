@@ -150,11 +150,12 @@ def verify(bundle, *, pin=None, allow_trial=False):
     )
     briefing.formats(settings.get("formats", []))
     if "binding" in settings:
-        from . import bindings
+        from . import bindings, choices
 
         require(not ({"units", "reference"} & settings.keys()) and "rowPlan" not in graph,
                 "多件引用不能混用其他版式或逐行规则")
         bindings.schema(settings["binding"], settings.get("formats", []))
+        choices.check_bundle(body)
     if "reference" in settings:
         ref = settings["reference"]
         require(

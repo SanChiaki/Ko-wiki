@@ -4,7 +4,7 @@
 
 另见[访谈修订复测与业务验收](business-checks.md)，了解如何核对同题前后变化，并在新项目分别验收计算、约束、决策和交付。
 
-多份文件需要共享同一结果时，请参阅[按主键绑定结果与交付视图](bound-delivery.md)。
+多份文件需要共享同一结果时，请参阅[按主键绑定结果与交付视图](bound-delivery.md)。当枚举选错会改变结论时，可以[先核对业务取舍再调用工具](option-decisions.md)。
 
 ## 先选入口
 
@@ -292,6 +292,8 @@ python -m kowiki.agent verify --agent agent.json --pin "$PIN" --trial --dir web-
 python -m kowiki quality run --agent agent.json --pin "$PIN" --trial \
   --dir web-result --gold reference.pptx --out web-check.json
 ```
+
+宿主可独立保存 `run` 返回的运行摘要，使用 `verify --run-pin "$RUN"` 核对历史步骤。多件绑定另有 `resultDigest` 对应的 `--result-pin`。请从独立留存的回执取值。
 
 `verify` 失败时先查 `changed`。文件未变仍可能是原稿自报未完成或技术检查已阻断。这两种情况可以继续做对照，不能据此签认。`quality run` 还可以使用独立要素表或成对的渲染目录。
 

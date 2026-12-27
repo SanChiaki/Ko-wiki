@@ -91,6 +91,8 @@ def _run(store, s, p, runtime, *, sealed, on_step=None):
     """Freeze a blind submission once. Human grading must not cause a second generation."""
     if not sealed:
         result = runtime.drive_flash(on_step=on_step)
+        if result["run"].get("kind") == "clarification":
+            raise ValueError(result["run"]["message"])
         _keep_instances(store, p["id"], result)
         return result
     key = fingerprint(

@@ -15,7 +15,8 @@ from types import SimpleNamespace
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import attributes, bindings, briefing, canvas, definition, delivery as joint, exploration, instances, review, tabulate
+from . import attributes, bindings, briefing, canvas, choices, definition, delivery as joint
+from . import exploration, instances, review, tabulate
 from .artifacts import output_review
 from .artifacts.scene import short
 from .definition import Files, encode
@@ -231,8 +232,13 @@ class Run:
             if current:
                 require(self.chat and self.bound_chat, "结果已绑定，修改须从本次输入重新生成")
                 bindings.validate({**current, "docs": self.files.docs}, contract)
+                if choices.stated(contract["source"]):
+                    identity = choices.context(self.scope, self.preferences.get("request", ""))
+                    require(identity == prior["snapshot"]["decision"]["context"]
+                            == choices.context(prior["scope"], prior["instruction"]),
+                            "答疑须沿用原判断的范围与委托，新问题请在 question 中提出")
             else:
-                self.bound = joint.Session(contract, result_tools)
+                self.bound = joint.Session(contract, result_tools, self.scope, self.preferences.get("request", ""))
         self.sheet_chat = bool(prior.get("worksheet"))
         require(not self.sheet_chat or self.chat, "已有逐行工作表仅供答疑，改稿须用原输入另行试做")
         self.tabular = not self.chat and (tabular or bool(self.row_trial))
@@ -330,9 +336,8 @@ class Run:
             "availableSkills": list(self.ledger.capabilities),
         }
         if self.bound:
-            self.instructions = "\n".join([ORIENTATION, exploration.GUIDE, TABLES, joint.GUIDE])
-            self.job["producer"] = {"inputs": contract["source"]["inputs"],
-                                    "options": contract["source"].get("operation", {}).get("options", {})}
+            guide, self.job["producer"] = self.bound.guide()
+            self.instructions = "\n".join([ORIENTATION, exploration.GUIDE, TABLES, guide])
             self.job["outputs"] = contract["outputs"]
         if suggestion:
             self.job["suggestedInstancePlan"] = suggestion
@@ -530,6 +535,7 @@ class Run:
         self.project = self.view = self.checked = None
         self.outputs = {}
         self.memory = [e for e in self.memory if e["tool"] in ("record", "explore")
+                       or (action in ("compute", "draft") and e["tool"] == "decide")
                        or (action == "draft" and e["tool"] == "compute")]
 
     def _preview(self, msg):
@@ -645,8 +651,13 @@ class Run:
         require(not self.bound_chat or tool in ("explore", "inspect", "record", "answer"),
                 "已有多件交付仅供答疑，修改须重新生成整组")
         if self.bound:
+            if tool == "defer":
+                self.result = self.bound.defer(msg)
+                return self.result
+            if tool == "decide":
+                return self.bound.decide(self.ledger, msg)
             if tool == "compute":
-                return self.bound.compute(self.ledger, msg.get("options"))
+                return self.bound.compute(self.ledger, msg)
             if tool == "inspect":
                 require(self.project and review.revision(self.project) == self.checked["basis"],
                         "请先出稿并保持本次版本")
@@ -922,10 +933,11 @@ class Run:
         invalid_request = False
         try:
             msg = parse(request)
-            if self.bound and (action := joint.change(msg)):
+            if self.bound and (action := joint.change(msg, decisions=bool(self.bound.spec))):
                 self._invalidate_bound(action)
                 invalid_request = action == "invalid"
-                require(not invalid_request, "请遵守单工具协议。重新 compute，按结果标识出稿并逐件读取")
+                require(not invalid_request, "请遵守单工具协议。先 decide，再引用 decision 计算，禁止直填参数"
+                        if self.bound.spec else "请遵守单工具协议。重新 compute，按结果标识出稿并逐件读取")
             if self.tabular:
                 invalid_request = not tabulate.valid_request(msg)
                 if invalid_request:
@@ -954,6 +966,9 @@ class Run:
             if self.bound and not msg:
                 invalid_request = True
                 self._invalidate_bound("invalid")
+            elif self.bound and self.bound.spec and msg.get("tool") == "compute":
+                # Validation of focus can fail before compute consumes the selection.
+                self.bound.selection = None
             if self.tabular and not msg and (self.calculation or self.project):
                 # A malformed envelope cannot tell us which revision was attempted.
                 self._invalidate_sheet(recompute=True)
@@ -969,6 +984,8 @@ class Run:
             "instances": "建立项目实例与分组",
             "record": "取证与核算",
             "derive": "按原始标识逐行核算",
+            "decide": "核对业务取舍并绑定工具行为",
+            "defer": "暂停并列出待核的判断",
             "compute": "调用已选工具取得结构化结果",
             "draft": "生成并回读成品",
             "edit": "局部修改并回读",
@@ -1015,10 +1032,20 @@ class Run:
                 step["tool_seconds"] = round(time.monotonic() - start, 3)
         if ok and name == "record":
             step["records"] = [r["id"] for r in response]
+        if self.bound and self.bound.spec and name == "decide":
+            if ok:
+                step.update(decisionDigest=response["digest"], answers=deepcopy(response["answers"]),
+                            decisionMode="policy" if "use" in msg else "answers")
+            elif proposed := choices.proposal(self.bound.spec, msg):
+                step["proposed"] = proposed
+        if self.bound and ok and name == "defer":
+            step["questions"] = deepcopy(response["questions"])
         if ok and name == "derive":
             step.update(rows=response["total"], resultDigest=response["digest"], coreDigest=response["coreDigest"])
         if self.bound and ok and name == "compute":
-            step.update(resultDigest=response["digest"], options=deepcopy(response["options"]), rows=response["rows"])
+            step.update(resultDigest=response["digest"], options=deepcopy(self.bound.snapshot["options"]), rows=response["rows"])
+            if self.bound.spec:
+                step["decisionDigest"] = response["decision"]
         if self.bound and ok and name == "inspect":
             step.update({k: response[k] for k in ("file", "fileDigest", "offset", "end")})
             step["resultDigest"] = fingerprint(response)
@@ -1054,6 +1081,15 @@ class Run:
                 "ok": ok,
                 "result": "结果已登记。内容过长，请缩小范围，按 id 使用 inspect 回看。",
             }
+        if ok and name == "record" and self.bound and self.bound.spec:
+            # Hidden oversized replies cannot establish evidence for a subsequent selection.
+            step["reads"] = choices.reads(self.ledger, response) if event["result"] is response else []
+            if step["reads"]:
+                self.bound.recorded = {"records": step["records"], "reads": step["reads"]}
+            else:
+                if event["result"] is not response:
+                    event["result"] = "记录内容过长，未展示，不能用于本轮选取。"
+                event["next"] = "请换新 id 缩小查询，直接读取有值的原列或单元格，再 decide。"
         self.memory.append(event)
         if not self.result and len(self.steps) == self.max_turns and self.project and not self.chat:
             # Keep the exact last checked candidate. Never invent a model finish,
