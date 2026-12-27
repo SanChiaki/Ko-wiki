@@ -1,9 +1,11 @@
 """DORA sessions are scoped revisions, never approvals or new production rules."""
 
+import re
 from copy import deepcopy
 
 from ...ontology import require, text
 from ...sources import fingerprint
+from . import corrections
 from .induction import catalog, evidence_context
 from .trial import requirements
 
@@ -48,6 +50,17 @@ def prepare(s):
             "unknown": s.get("turns/reconcile")["unknown"],
         }
     known = {d["id"] for d in initial["decisions"]}
+    from . import record_learning
+
+    if report := record_learning.read(s, "contrasted"):
+        extra["recordReplay"] = {
+            "coverage": record_learning.public(report),
+            "alternatives": report.get("sensitivity", {}).get("examples", []),
+            "decisions": sorted(known),
+            "instruction": ("每个 decision 最多一次。相同判断的疑问合并为一条。"
+                            "已逐条复算的假设可能有多种解释，优先问能区分它们的条件组合或适用范围。"
+                            "alternatives 仅是假想的分歧，没有已确认的答案。旧试做记录不替代当前候选。"),
+        }
 
     def check(resp):
         used = set()
@@ -59,7 +72,10 @@ def prepare(s):
                                  "每个判断只提一个分歧，自行选择仍需请教的问题。")
             require(
                 key in known - used and text(row["case"]) and text(row["impact"]),
-                "访谈须对应已有且不重复的判断",
+                "访谈须对应已有且不重复的判断" + (
+                    f"。本项为 {str(row.get('decision'))[:60]}，重复项请合并。尚可选 {sorted(known - used)}"
+                    if report else ""
+                ),
             )
             fields(row)
             used.add(key)
@@ -78,11 +94,11 @@ def prepare(s):
     )
 
 
-def record(s, key, dim, reply, *, simulated, by, origin=None):
+def record(s, key, dim, reply, *, simulated, by, origin=None, trial_only=False):
     plan = s.get("turns/interview")
     row = next((x for x in plan["sessions"] if x["decision"] == key), None)
     require(
-        row and (dim == NOTE or dim in fields(row)) and text(reply) and len(reply) <= 4000 and text(by),
+        type(simulated) is bool and type(trial_only) is bool and row and (dim == NOTE or dim in fields(row)) and text(reply) and len(reply) <= 4000 and text(by),
         "请核对访谈、维度和答复",
     )
     entries = s.get("responses") if (s.path / "responses.json").exists() else []
@@ -98,6 +114,7 @@ def record(s, key, dim, reply, *, simulated, by, origin=None):
             "question": (row.get("focus") or row["case"]) if dim == NOTE else row["questions"][dim],
             "answer": reply.strip(),
             "simulated": simulated,
+            **({"trialOnly": True} if trial_only else {}),
             "by": by,
             "plan": fingerprint(plan),
             **({"origin": origin} if origin else {}),
@@ -108,25 +125,40 @@ def record(s, key, dim, reply, *, simulated, by, origin=None):
 
 def refine(s):
     plan = s.get("turns/interview")
+    from . import record_learning
+
     result = deepcopy(baseline(s))
-    result["requirements"] = requirements(s)
     if not plan["sessions"]:
+        result.setdefault("requirements", requirements(s))
         return s.put("revised", result)
+    result = record_learning.base_for_revision(s, result)
+    result["requirements"] = requirements(s)
     records = s.get("responses")
     keys = {i["decision"] for i in plan["sessions"]}
     for row in plan["sessions"]:
         require(recorded(row, records, plan) == fields(row), "尚有访谈未回答")
-    result["simulated"] = any(r["simulated"] for r in records)
+    require(all(type(r.get("simulated")) is bool and type(r.get("trialOnly", False)) is bool
+                and r["plan"] == fingerprint(plan) and r["decision"] in keys for r in records), "请核对答复身份与本轮访谈范围")
+    result["simulated"] = bool(result.get("simulated") or any(r["simulated"] for r in records))
+    # Legacy four-part frozen plans have no focus and retain their original call sequence.
+    contract = corrections.propose(s, result, records, plan) if any(text(r.get("focus")) for r in plan["sessions"]) else None
+    protected = corrections.clauses(contract) if contract else {}
+    simulated = {r["decision"] for r in records if r["simulated"]}
 
     def change(answer):
         revised = deepcopy(result)
         names = {r["id"] for r in revised["base"]["objects"]}
         ds = {r["id"]: r for r in revised["decisions"]}
-        require({p["id"] for p in answer["patches"]} == keys, "逐项更新本次访谈涉及的判断，保留其余规则定义")
+        require(len(answer["patches"]) == len(keys) and {p["id"] for p in answer["patches"]} == keys, "逐项更新本次访谈涉及的判断，保留其余规则定义")
         for item in answer["patches"]:
             decision = ds[item["id"]]
             require(text(item["method"]) and text(item["change"]), "缺少新判断逻辑或变更理由")
-            decision["method"] = item["method"]
+            if item["id"] not in simulated:
+                require(not re.search(r"模拟(?:回答|答复|访谈|专家)", item["change"] + item["method"]),
+                        "这项答复来自人工记录，不能写成模拟答复。按记录的适用范围保留判断。")
+            prefix = protected.get(item["id"], "")
+            method = item["method"].strip()
+            decision["method"] = (prefix + "\n" + method) if prefix and prefix not in method else method
             for field in ("inputs", "outputs", "depends"):
                 for dep in item.get(field, []):
                     if dep not in decision[field]:
@@ -142,6 +174,8 @@ def refine(s):
             next(o for o in revised["base"]["objects"] if o["id"] == key)["fields"][item["key"]] = item[
                 "spec"
             ]
+        if contract:
+            corrections.bind(revised, contract)
         catalog(revised["base"], revised["decisions"])
         return revised
 
@@ -149,12 +183,16 @@ def refine(s):
         "distill",
         """
 仅将本次 DORA 带来的可复用判断整理为待审修订。针对各个决策解释修改理由，呈现条件和例外，保留不确定性。模拟回答的内容不得升格为已验证的事实或企业规范。
+simulated=false 是人工登记的答复，必须在其明确的适用范围内采用，禁止改称模拟。人工登记不等于生产审批。
+如有 scopedRules，系统会将这些适用范围与规则原样写入相应 method 的开头。不要重复它们。删除冲突的旧默认和已回答的待核要求。仅将未覆盖的范围保留为待核。
 新规则逻辑应自足，足以在新场景中解释不同输入为什么得到不同结果。不要泄露项目答案、站名、编号、引用位置、一次性数字及型号、客户限制。保留上游与下游联动。
 depends 只追加本判断成立前必须已有结论的上游决策。与原依赖合并后不能形成循环。反馈、背景信息与结果变化后的复核写进 method。
 只输出 {"patches":[{"id":"受访决策id","method":"完整替换的新规则逻辑，约200字","change":"本次修正与保留的分歧","inputs":["需要追加的对象id"],"outputs":["追加的受影响对象id"],"depends":["新增上游决策id"]}],
 "addFields":[{"object":"已有对象id","key":"新属性英文标识","spec":["中文名","string或boolean或number或integer","单位或空串"]}],"unresolved":["仍需核实的具体事项"]}。无需追加则留空数组。
 """,
-        {"original": result, "interviews": plan, "answers": records},
+        {"original": result, "interviews": plan, "answers": records, "scopedRules": protected},
         check=change,
     )
-    return s.put("revised", change(patch))
+    if contract:
+        s.put("corrections", contract)
+    return s.put("revised", record_learning.revisit(s, change(patch), contract))

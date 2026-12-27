@@ -718,7 +718,7 @@ forms({
   },
   hDoraConfirm: (data) => state().input.trim()
     ? toast('还有未发送的补充，请先发送或清空输入框。', true)
-    : submit('confirmInterview', { finding: data.finding, confirmed: !!data.confirmed, resolve: !!data.resolve }, 'review'),
+    : submit('confirmInterview', { finding: data.finding, confirmed: !!data.confirmed, resolve: !!data.resolve, trialOnly: !!data.trialOnly }, 'review'),
   hAccess: (data) => accessChange('invite', { member: data.member, confirmed: !!data.confirm }),
   hTalk: async (data) => {
     const h = state();
@@ -749,7 +749,7 @@ forms({
   hrReview: (_, f) =>
     submit(
       state().data.canShare ? 'share' : 'merge',
-      { ...selectedEdits(f), share: state().data.canShare },
+      { ...selectedEdits(f), share: state().data.canShare, verifyCorrections: !!f.elements.verifyCorrections?.checked },
       'review'
     ),
 });

@@ -248,10 +248,11 @@ def _review(s, index, info, response):
     return {"elements": elements, "reads": list(sources["inputs"]), "rules": rules}, sources
 
 
-def organize(s, skills):
+def organize(s, skills, *, version="contrasted"):
     """A post-contrast pass cannot change rules, results or the action inventory."""
     if s.manifest.get("decisionStudy") != DECISION_STUDY or not skills["decisions"]:
         return skills
+    suffix = "-revised" if version == "revised" else ""
     all_evidence, index = evidence_index(s)
     subjects = {v["id"]: v for v in skills["base"]["objects"] + skills["decisions"]}
     def review(offset):
@@ -267,7 +268,7 @@ def organize(s, skills):
             return {r["id"]: _review(s, permitted, batch[r["id"]], r) for r in rows}
 
         data = {"decisions": list(batch.values()), "evidence": visible}
-        answer = s.study(f"review-index-{offset // 4 + 1}", INSTRUCTION, data, check=parse)
+        answer = s.study(f"review-index{suffix}-{offset // 4 + 1}", INSTRUCTION, data, check=parse)
         results = parse(answer)
         return {key:results[key] for key in batch}
 
@@ -279,5 +280,5 @@ def organize(s, skills):
         for name, (note, proof) in group.items():
             notes["business." + name] = note
             sources["business." + name] = proof
-    s.put("decision-sources", sources)
-    return s.put("contrasted", {**skills, "decisionNotes": notes})
+    s.put("decision-sources" + suffix, sources)
+    return s.put(version, {**skills, "decisionNotes": notes})

@@ -115,6 +115,7 @@ export function reviewPanel(t, messages, { share, write, collect, edits }) {
       ${
         write
           ? `<div class="hr-confirm">
+        ${!share && t.dora && !t.dora.resolved ? '<label><input type="checkbox" name="verifyCorrections">允许 dsh Flash 使用已确认纪要拟题，并用合成输入复测既有判断。未授权时保留待复测。</label>' : ''}
         <label><input type="checkbox" name="confirm" required>
           ${share ? '已核对脱敏。只向开发团队提交选中的标题、说明和对应定义、版本。' : '我已核对适用范围和例外，确认只修改当前草稿。'}</label>
         <button type="submit" class="btn primary">${ic(share ? 'send' : 'check', 16)} ${share ? '提交给专家' : '确认合入草稿'}</button>

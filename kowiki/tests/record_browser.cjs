@@ -1,0 +1,95 @@
+/* A real local Studio, a synthetic model transport and no external calls. */
+const { chromium } = require('playwright');
+const { signIn, checkResponses } = require('./browser_accounts.cjs');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
+const assert = require('node:assert/strict');
+const server = spawn(process.env.PYTHON || 'python3', ['-u','-c',`
+import json, threading, sys
+from kowiki.tests.test_record_learning import builder
+from kowiki.tests.test_growth import TEAM
+from kowiki.tests.studio_accounts import account
+from kowiki.studio.server import Server
+x = builder()
+try:
+    x.answer(trial=True)
+    user = account(x.store, '合成复核', 'developer', [TEAM])
+    http = Server(x.store)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    print(json.dumps([http.server_port, user, x.meta['id']]))
+    sys.stdin.readline()
+    http.shutdown()
+    http.server_close()
+finally:
+    x.doCleanups()
+`], {stdio:['pipe','pipe','inherit']});
+
+let browser, page;
+const ended = once(server, 'exit');
+async function run() {
+  const lines = createInterface({input:server.stdout});
+  const [line] = await Promise.race([once(lines,'line'),ended.then(()=>{throw Error('test server failed')})]);
+  const [port, user, id] = JSON.parse(line);
+  const errors = [];
+  browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH || undefined});
+  page = await browser.newPage({viewport:{width:1440,height:930}});
+  page.setDefaultTimeout(6900);
+  page.on('pageerror', e => errors.push(e.message));
+  checkResponses(page, errors);
+  const click = act => page.locator('[data-act="' + act + '"]:visible').first().click();
+  const field = name => page.locator('dialog[open] [name="' + name + '"]:visible').first();
+  const submit = name => page.locator('[data-form="' + name + '"] [type=submit]').first().click();
+  await page.goto('http://127.0.0.1:' + port + '/?agent=' + id + '#work');
+  await signIn(page, user);
+  await page.locator('[data-act=workPane][data-arg=learn]:visible').first().click();
+  const panel = page.locator('section.card:visible').filter({has: page.getByRole('heading', {name: '历史结果复算'})}).last();
+  await panel.waitFor();
+  assert.match(await panel.innerText(), /逐项吻合 4 行，共 4 个结果/);
+  assert.match(await panel.innerText(), /独立验收/);
+  assert.doesNotMatch(await panel.innerText(), /R0[1-4]|原话|私有纪要/);
+  await click('askGrowth');
+  await field('authorized').check();
+  await submit('continueGrowth');
+  await panel.getByText('访谈后候选', {exact:true}).first().waitFor();
+  assert.equal(await panel.locator('article').count(), 2);
+  await page.reload();
+  await page.locator('[data-act=workPane][data-arg=learn]:visible').first().click();
+  await panel.getByText('访谈后候选', {exact:true}).first().waitFor();
+  assert.equal(await panel.locator('article').count(), 2);
+  await click('compareRecords');
+  const method = page.locator('[data-panel=record-method]');
+  await method.locator('summary').click();
+  assert.match(await method.innerText(), /缺口.*借出.*归还/);
+  assert.doesNotMatch(await method.innerText(), /R0[1-4]|私有纪要/);
+  await method.locator('summary').click();
+  const review = page.locator('[data-panel=record-review]');
+  await review.locator('summary').click();
+  assert.match(await review.innerText(), /专家裁定/);
+  assert.match(await review.innerText(), /已改动.*方法/);
+  assert.doesNotMatch(await review.innerText(), /R0[1-4]|私有纪要/);
+  await review.locator('summary').click();
+  await field('source').fill('租约,借出,归还,轮次\nP91,9,2,乙\nP92,7,7,甲');
+  await field('delivery').fill(JSON.stringify({rows:[
+    {'租约':'P92','节余':0,'附注':'未核对文字'}, {'租约':'P91','节余':5,'附注':'说明'}
+  ]}));
+  await field('mapping').fill(JSON.stringify({'缺口':'节余'}));
+  await submit('checkRecords');
+  const outcome = page.locator('[data-panel=record-check]');
+  await outcome.waitFor();
+  assert.match(await outcome.innerText(), /共 2 行，一致 1 行，有差异 1 行，未覆盖 0 行/);
+  assert.match(await outcome.innerText(), /P91/);
+  assert.match(await outcome.innerText(), /推导 7.*成品 5/);
+  assert.match(await outcome.innerText(), /未核对的列.*附注/);
+  assert.deepEqual(errors, []);
+  console.log('OK paired records, persisted trial only');
+}
+run().catch(async err => {
+  console.error(err);
+  if (page) console.error((await page.locator('body').innerText()).slice(-920));
+  process.exitCode=1;
+}).finally(async () => {
+  if (browser) await browser.close();
+  server.stdin.end('\n');
+  await ended;
+});

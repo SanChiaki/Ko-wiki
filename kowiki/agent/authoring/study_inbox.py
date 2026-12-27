@@ -258,7 +258,7 @@ def receive(s, key, by, *, reply=None, request=None, unknown=False, simulated=Fa
     return {"id": event, "saved": True, "applied": False}
 
 
-def confirm(s, child, decision, reply_id, plan, by):
+def confirm(s, child, decision, reply_id, plan, by, *, trial_only=False):
     """An explicit, plan-bound human handoff. Never match a different question by its wording."""
     from . import interview
 
@@ -274,8 +274,9 @@ def confirm(s, child, decision, reply_id, plan, by):
             for entry in entries:
                 if entry.get("origin", {}).get("reply") == reply_id:
                     require(entry["plan"] == plan and entry["decision"] == decision
-                            and entry["by"] == by, "该答复已用于其他判断或访谈")
+                            and entry["by"] == by and entry.get("trialOnly", False) == trial_only,
+                            "该答复已用于其他判断、访谈或试验范围")
                     return entries
         return interview.record(child, decision, interview.NOTE, reply["text"], simulated=reply["simulated"],
-                                by=by, origin={"reply": reply_id, "by": reply["by"],
+                                by=by, trial_only=trial_only, origin={"reply": reply_id, "by": reply["by"],
                                                "channel": reply["channel"], "question": item["id"]})

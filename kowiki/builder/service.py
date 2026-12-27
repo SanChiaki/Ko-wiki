@@ -121,7 +121,7 @@ def detail(db, s, actor, *, validation=False):
         k: v
         for k, v in s.items()
         if k
-        not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned")
+        not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned", "additionalChecks")
     }
     # A developer can also validate. Only the explicit validation view needs
     # the held-out file metadata, never the learning or trial views.
@@ -133,6 +133,10 @@ def detail(db, s, actor, *, validation=False):
     public["validationView"] = validation
     if s.get("growth"):
         public["growth"] = {k: v for k, v in s["growth"].items() if k != "decisionSources"}
+    from . import correction_checks
+
+    if correction_checks.active(s):
+        public["correctionChecks"] = correction_checks.public(s)
     if s.get("decisionReports"):
         from .decision_loop import public as assessment
 
@@ -523,6 +527,37 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         result = live_study.sync(store, b["id"], actor, lab, reauthorize)
         if op == "syncStudy":
             return result
+    if op in ("recordSpec", "checkRecords"):
+        from ..agent.authoring import record_check
+        from . import bridge
+
+        actor.check("developer")
+        with store.connection() as db:
+            s = repo.load(db, b["id"], actor, lab)
+        growth = s.get("growth", {})
+        version = growth.get("recordCheckVersion", growth.get("version"))
+        require(type(b.get("rev")) is int and b["rev"] == s["rev"]
+                and growth.get("source") == bridge.source_key(s)
+                and growth.get("recordLearning", {}).get(version, {}).get("applied"),
+                "请重新打开有效学习快照")
+        require((bridge.folder_for(store, s) / "intake.json").is_file(), "缺少学习记录")
+        study = bridge._session(store, s)
+        # On handoff, standalone receipts are verified before copying, then left behind.
+        # In either case check the database revision against the local study, too.
+        pins = growth.get("recordPins", {})
+        current = study.get("progress").get("recordStudies", {})
+        require(version == record_check.source_version(study, growth.get("version"))
+                and version in pins and all(current.get(k) == v for k, v in pins.items()),
+                "学习快照与已保存的构建版本不一致")
+        imported = all(d.get("studyRef") for d in bridge.docs.pick(s, bridge.docs.TRAIN))
+        if op == "recordSpec":
+            result = record_check.spec(study, version, verified_import=imported)
+        else:
+            result = record_check.compare(study, version, pin=b.get("pin"), source=b.get("source"),
+                                          delivery=b.get("delivery"), mapping=b.get("mapping"), verified_import=imported)
+        if reauthorize() != actor:
+            raise Forbidden("身份已改变，请重新打开")
+        return result
     if op in ("trialVision", "trialRender", "trialQuality"):
         from . import trial_view
 

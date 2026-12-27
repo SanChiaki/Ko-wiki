@@ -234,8 +234,13 @@ def accept(store, s, b, actor):
         delta = reassessment.changes(before, after)
         item = record(store, candidate, updated, source, after, actor, previous=ref)
         item.update(previous=key, amendment=edit["id"], comparison=runs.put_json(store, s, delta))
+        item["regressions"] = len(delta["regressions"])
         completed.append(item)
-    return {"reports": completed, "patch": data}
+    result = {"reports": completed, "patch": data}
+    from . import correction_checks
+    if correction_checks.packs(candidate):
+        result["correctionChecks"] = correction_checks.measure(store, candidate, actor)
+    return result
 
 
 def commit(s, key, prepared, actor):
@@ -264,6 +269,12 @@ def commit(s, key, prepared, actor):
 
     for child in prepared["reports"]:
         child["measurement"] = {**stamp(s, child, "history"), "rev": s["rev"] + 1}
+    if "correctionChecks" in prepared:
+        s["correctionChecks"] = prepared["correctionChecks"]
+    count = sum(child.get("regressions", 0) for child in prepared["reports"])
+    if count:
+        title = f"历史回放有 {count} 项原本正确的判断或约束退化，请核实基准和修改影响"
+        s.setdefault("impacts", {})[parent] = {"doc": rec["name"], "message": title, "assessment": True}
     s["decisionReports"].extend(prepared["reports"])
     edit.update(status="applied", reviewedBy=actor.name, reviewedAt=now(), results=[r["id"] for r in prepared["reports"]])
     for field in ("ack", "proof", "witness", "validation"):

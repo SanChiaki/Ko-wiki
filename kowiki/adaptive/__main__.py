@@ -70,6 +70,7 @@ def arguments(argv):
     review.add_argument("--by", required=True)
     review.add_argument("--file", required=True, type=Path)
     review.add_argument("--simulated", action="store_true")
+    review.add_argument("--trial-only", action="store_true", help="答复仅授权本次试验")
     review.add_argument("--follow-up", action="store_true", help="答复试做后的补访")
     run = ops.add_parser("learn", help="从上次检查点继续，遇到访谈暂停")
     run.add_argument("--step", action="store_true")
@@ -238,6 +239,7 @@ def main(argv=None):
             args.file.read_text(encoding="utf8"),
             by=args.by,
             simulated=args.simulated,
+            trial_only=args.trial_only,
         )
         print("已保存答复，仍需评审")
         return

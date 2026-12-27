@@ -115,12 +115,23 @@ def challenge(s, run, *, expected=None, case=None, assessment=None):
     )
 
 
-def finish(s):
+def finish(s, *, capture=True):
     rect = workspace(s)
     result = deepcopy(interview.refine(rect))
     plan = rect.get("turns/interview")
     result["guidance"] += "\n" + plan["guidance"]
     result["simulated"] = bool(result.get("simulated") or s.get("revised").get("simulated"))
+    # Studio records the effective, edited graph in its own transaction. The
+    # standalone host pins the two study projections before advancing.
+    if capture and (rect.path / "corrections.json").is_file():
+        from ..projection import portable_graph
+        from . import corrections, pipeline
+
+        pack = corrections.read(rect)
+        before = portable_graph(pipeline.projection(s, "revised"))
+        after = portable_graph(induction.application(deepcopy(result), s.goal))
+        pin = corrections.capture(rect, before, after, pack)
+        rect.put("progress", {"correctionDigest": fingerprint(pack), "correctionReplay": pin})
     s.put("reviewed", result)
     context = induction.freeze(s, result, "reviewed")
     rect.put(

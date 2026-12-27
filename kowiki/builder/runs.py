@@ -90,7 +90,10 @@ def trial_now(s):
 
 
 def validation_key(s):
-    return fingerprint([full_key(s), s.get("proof"), [d["id"] for d in docs.pick(s, docs.SEALED)]])
+    parts = [full_key(s), s.get("proof"), [d["id"] for d in docs.pick(s, docs.SEALED)]]
+    if s.get("correctionChecks") or s.get("caseReviews") or s.get("additionalChecks"):
+        parts.append([s.get("correctionChecks"), s.get("caseReviews"), s.get("additionalChecks")])
+    return fingerprint(parts)
 
 
 def verified(s):
@@ -641,6 +644,10 @@ def validate(store, s, b, actor, *, render_local=False):
     if b.get("render") is True:
         # Only this service-generated sealed deck, never a user-supplied reference.
         visual.render_trusted(store, s["id"], generated)
+    from . import correction_checks
+
+    if correction_checks.active(s):
+        p["checks"]["probes"].setdefault("business", [])
     report = assessment.score(
         store,
         p,
@@ -648,6 +655,7 @@ def validate(store, s, b, actor, *, render_local=False):
         reviews=votes,
         replays=replays,
         evidence_reviews=evidence,
+        artifacts=exports,
         document_comparison=comparison,
         **visual_options,
     )
@@ -673,6 +681,11 @@ def validate(store, s, b, actor, *, render_local=False):
     return {
         "id": report["id"],
         "basis": validation_key(s),
+        **({"business": {
+            "state": report["business"]["state"],
+            "axes": {key: {k: v for k, v in axis.items() if k != "rows"}
+                     for key, axis in report["business"]["axes"].items()},
+        }} if "business" in report else {}),
         "policy": report["policy"],
         "threshold": report["threshold"],
         "time": report["time"],

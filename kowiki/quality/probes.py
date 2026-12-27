@@ -3,7 +3,7 @@
 from ..ontology import require
 from ..workspace import model
 from ..workspace.store import encode
-from . import rubric
+from . import business, rubric
 
 
 def _facts(p):
@@ -33,13 +33,30 @@ def probe_from_sheet(p, source):
     cases = []
     for sheet, table in rows.items():
         # Existing assessment workbooks keep their original sheet names.
-        if sheet not in ("定义", "决策依赖", "关系", "业务问题", "行为回放"):
+        if sheet not in ("定义", "决策依赖", "关系", "业务问题", "行为回放", "业务验收"):
             continue
         require(table and len(table[0]) == len(set(table[0])), "请核对能力表的列名")
         for cells in table[1:]:
             if not any(x is not None for x in cells):
                 continue
             r = dict(zip(table[0], cells))
+            if sheet == "业务验收":
+                axis = {name: code for code, name in business.AXES.items()}.get(r.get("维度"), r.get("维度"))
+                field = r.get("事实代号")
+                row = {"kind": "business", "label": r.get("用例"), "axis": axis, "op": r.get("核对方式"),
+                       "path": (business.decode(field) if isinstance(field, str) and field.lstrip().startswith("[")
+                                else ["facts", field])}
+                if r.get("对照代号") is not None:
+                    require(r.get("预期 JSON") is None, "对照代号与预期 JSON 请只填写一项")
+                    ref = r["对照代号"]
+                    row["other"] = (business.decode(ref) if isinstance(ref, str) and ref.lstrip().startswith("[")
+                                    else ["delivery" if axis == "consistency" else "facts", ref])
+                else:
+                    raw = r.get("预期 JSON")
+                    require(raw is not None, "请明确填写预期，空值填 null")
+                    row["terms" if row["op"] == "sum" else "expected"] = business.decode(raw) if isinstance(raw, str) else raw
+                cases.append(row)
+                continue
             # Accept the SDK v1 column name in previously exported workbooks.
             ref = r.get("决策事项", r.get("对象或决策", r.get("对象")))
             case = {"critical": True, "label": r["用例"], "object": lookup(objs, ref)}
@@ -71,7 +88,7 @@ def probe_from_sheet(p, source):
                 inputs = {
                     lookup(fields, key): parse(value)
                     for key, value in r.items()
-                    if key not in ("对象", "决策事项", "用例", "结果项", "期望") and value is not None
+                    if key not in ("对象", "决策事项", "用例", "结果项", "期望", "预期状态码") and value is not None
                 }
                 require(r.get("期望") is not None, "缺失期望请显式填入待核")
                 case.update(
@@ -79,6 +96,7 @@ def probe_from_sheet(p, source):
                     result=lookup(results, r["结果项"]),
                     input=inputs,
                     expected=parse(r["期望"]),
+                    **({"expectedStatus": r["预期状态码"]} if r.get("预期状态码") else {}),
                 )
             cases.append(case)
     return rubric.parse_probes(encode(cases))
@@ -104,7 +122,8 @@ def probe_template(p):
         ("定义", ["用例", "对象", "属性", "单位"]),
         ("决策依赖", ["用例", "决策事项", "用途", "关联对象或决策"]),
         ("业务问题", ["用例", "对象或决策", "问题"]),
-        ("行为回放", ["用例", "决策事项", "结果项", "期望", *headers]),
+        ("行为回放", ["用例", "决策事项", "结果项", "期望", *headers, "预期状态码"]),
+        ("业务验收", ["用例", "维度", "事实代号", "核对方式", "预期 JSON", "对照代号"]),
         ("填写说明", ["内容", "名称", "代号"]),
     ]:
         sheet = book.create_sheet(name)
@@ -115,6 +134,9 @@ def probe_template(p):
             c.fill = PatternFill("solid", fgColor="204F9C")
             c.font = Font(bold=True, color="FFFFFF")
             sheet.column_dimensions[get_column_letter(i)].width = 34 if i < 4 else 20
+    for code, title in business.AXES.items():
+        sheet.append(["业务验收", title, " / ".join(business.OPS[code])])
+    sheet.append(["业务验收", "数值直接填，文字加英文双引号，未知填 null，备选用 JSON 数组。", "交付一致须填成品要素代号"])
     sheet.append(["决策依赖", "决策事项为起点，用途填输入或输出"])
     sheet.append(["回放", "为每个决策提供一组只改一个输入的对照"])
     sheet.append(["回放", "无关留空，刻意缺失填空值，期望未知填待核"])

@@ -10,7 +10,7 @@ from threading import Lock
 
 from .. import _files
 from ..agent import briefing, dsh
-from ..agent.authoring import collection, induction, interview, pipeline
+from ..agent.authoring import collection, corrections, induction, interview, pipeline, record_learning
 from ..agent.authoring.session import Session, load
 from ..ontology import require
 from ..registry import identifier
@@ -59,11 +59,38 @@ def _records(session, destination=None):
     root = session.path
     progress = session.get("progress")
     paths = ["intake.json", "project.yaml", "progress.json"]
+    if "distill" in progress["done"] and (progress.get("correctionDigest") or
+            (root / "corrections.json").is_file() or (root / "turns/correction-cases.json").is_file()):
+        for name in ("receipts", "receipts/" + corrections.TAG + ".json", "calls"):
+            _plain(root / name)
+        meta = session.get("receipts/" + corrections.TAG)
+        require(re.fullmatch("[a-f0-9]{64}", meta["key"]), "访谈复测回执无效")
+        directory = _plain(root / "calls" / f"{corrections.TAG}-{int(meta['attempt'])}-{meta['key'][:10]}")
+        _plain(directory / "call.json")
+        corrections.read(session)
+        paths.extend(["corrections.json", "turns/correction-cases.json"])
+    for version, tags in record_learning.VERSIONS.items():
+        if version == "revised" and "distill" not in progress["done"]:
+            continue
+        name = "records-" + version + ".json"
+        if version in progress.get("recordStudies", {}) or (root / name).is_file():
+            _plain(root / name)
+            report = record_learning.read(session, version)
+            for tag in report["calls"]:
+                require(tag in tags, "复算记录名无效")
+                for file in ("receipts", "receipts/" + tag + ".json", "calls", "turns/" + tag + ".json"):
+                    _plain(root / file)
+                meta = session.get("receipts/" + tag)
+                require(re.fullmatch("[a-f0-9]{64}", meta["key"]), "复算回执无效")
+                folder = _plain(root / "calls" / f"{tag}-{int(meta['attempt'])}-{meta['key'][:10]}")
+                _plain(folder / "call.json")
+            record_learning.read(session, version, receipts=True)
+            paths.append(name)
     blobs = {}
     for entry in session.manifest["files"]:
         paths.append(f"sources/{entry['ref']}.yaml")
         blobs[f"sources/blobs/{entry['sha256']}"] = entry["sha256"]
-    for name in ("research", "trial-facts", "counterexamples", "families", "decision-sources",
+    for name in ("research", "trial-facts", "counterexamples", "families", "decision-sources", "decision-sources-revised",
                  "delivery-examples", "responses", "reading-progress", "schema", "turns/discover",
                  "turns/trial", "turns/compare", "turns/reconcile", "turns/interview", "turns/distill"):
         if (root / (name + ".json")).is_file():
@@ -137,7 +164,7 @@ def _attach(store, s, session, actor):
     # Keep same-name documents as an unresolved edition conflict. The existing review
     # gates require the team to resolve it before further learning or publication.
     bridge.validate_cases(s)
-    status = pipeline.describe(session, session.get("progress")["done"])
+    status = pipeline.describe(session, session.get("progress")["done"], verified_import=True)
     for row in status.get("interview", {}).get("sessions", []):
         recorded = interview.recorded(row, status.get("answers", []), status["interview"])
         require(not recorded or recorded == interview.fields(row), "请在原学习目录中先答完该项旧版四段访谈")

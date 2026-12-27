@@ -67,7 +67,8 @@ def independent(rows, graph):
         if not group and target is facts:
             kinds[kind] += 1
         if (group and kind in ("behavior", "mapping_case", "record_case")
-                and fingerprint(group[0]["expected"]) != fingerprint(row["expected"])):
+                and fingerprint([group[0]["expected"], group[0].get("expectedStatus")]) !=
+                fingerprint([row["expected"], row.get("expectedStatus")])):
             conflicts.add((kind, key))
         group.append(row)
     f, d = _track(facts), _track(decisions)

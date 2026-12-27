@@ -1,3 +1,4 @@
+import { correctionPanel } from './correction-view.js';
 import { consent, coverage, monitor, showFindings } from './study-progress.js';
 import { inboxButton, openStudyInbox, studyHistory } from './study-inbox.js';
 import {
@@ -332,6 +333,70 @@ function historyPreview(g) {
   return hint + `<details><summary>查看各步骤的抽样范围</summary>${sections.join('')}</details>`;
 }
 
+async function compareRecords() {
+  const s = space();
+  const info = await send({op:'recordSpec',id:s.id,rev:s.rev});
+  const review = info.review;
+  const changes = review.decisions.map(d => '<li>' + (d.pending ? '<b>待单独核实　</b>' : '') +
+    e(d.title) + '　' + e(d.changed.length ? '已改动' + d.changed.join('、') : '保留原判断') + '</li>');
+  modal('核对成品与学习快照', form('checkRecords',
+    hidden('pin',info.pin) + hidden('revision',s.rev) +
+    notice(e(info.notice)) + '<p>' + e(versions[info.version]) + ' · ' + e(info.pin.slice(0,12)) +
+    '。只使用获准核对的材料。这次核对不调用模型，不写入学习记录。</p>' +
+    '<details data-panel="record-method"><summary>查看本次核对使用的推导</summary>' +
+    '<p>仅作试用。须另行确认适用范围、类别和数量边界。</p>' +
+    (info.untested ? '<p>待单独核实的判断共 ' + e(info.untested) + ' 项。</p>' : '') +
+    '<div style="white-space:pre-wrap;overflow-wrap:anywhere">' + e(info.method) + '</div></details>' +
+    '<details data-panel="record-review"><summary>核对历史限制与修订范围</summary>' +
+    '<p>' + e(review.notice) + '</p><ul>' + changes.join('') + '</ul>' +
+    '<p>验收说明有 ' + e(review.acceptanceChanges) + ' 项改动。</p></details>' +
+    area('source','项目输入 CSV，首行含标识列和字段名','',[info.key,...Object.keys(info.inputs)].join(','),4,'required') +
+    area('delivery','成品 JSON，使用记录数组或含 rows 的对象','',
+      '每行须含标识列 ' + info.key + ' 和待核对的各列',5,'required') +
+    area('mapping','字段对应表，左边为复算列，右边为对应的成品列', JSON.stringify(info.mapping,null,2),'',4,'required'),
+    '逐行核对'), 'wide-dialog');
+}
+
+async function showRecordCheck({pin,revision,source,delivery,mapping}) {
+  const report = await send({op:'checkRecords',id:space().id,rev:Number(revision),pin,source,delivery,mapping});
+  const differences = report.differences.map(row => '<article class="growth-talk"><b>' + e(row.key) + '</b>' +
+    row.differences.map(d => '<p>' + e(d.column) + '　推导 ' + e(JSON.stringify(d.proposed)) +
+      '　成品 ' + e(JSON.stringify(d.actual)) + '</p>').join('') + '</article>');
+  const outside = report.unmatched.map(r => '<p>' + e(r.key) + '　需核实 ' + e(r.fields.join('、')) + '</p>');
+  modal('学习快照核对结果', '<div data-panel="record-check"><p>共 ' + e(report.rows) + ' 行，一致 ' +
+    e(report.matched) + ' 行，有差异 ' + e(report.different) + ' 行，未覆盖 ' + e(report.uncovered) + ' 行。</p>' +
+    notice(e(report.notice)) +
+    (report.pendingDecisions.length ? '<p>仍需单独核实的判断　' + e(report.pendingDecisions.join('、')) + '</p>' : '') +
+    differences.join('') + outside.join('') +
+    (report.uncheckedColumns.length ? '<p>未核对的列　' + e(report.uncheckedColumns.join('、')) + '</p>' : '') +
+    '<p>学习快照　' + e(report.pin.slice(0,12)) + '</p></div>', 'wide-dialog');
+}
+
+function recordPanel(g) {
+  if (!g?.recordLearning) return '';
+  const rows = Object.entries(g.recordLearning).map(([version, r]) => {
+    const match = r.applied
+      ? `逐项吻合 ${e(r.matchedRows)} 行，共 ${e(r.matchedCells)} 个结果。`
+      : `保留原判断。${e(r.reason)}`;
+    const coverage = r.conditionRows
+      ? `<p>${e(r.combinations)} 种逻辑组合已核对，整理成 ${e(r.conditionRows)} 行条件表。</p>`
+      : '';
+    const untested = r.untested
+      ? `<p>另有 ${e(r.untested)} 项未形成可复测的判断，须单独核实。</p>`
+      : '';
+    const probes = r.probes
+      ? `<p>只改变一项输入的 ${e(r.probes)} 种假想情况中，${e(r.changed)} 种推导结果有变化。</p>`
+      : '';
+    return `<article class="growth-talk"><h3>${e(versions[version])}</h3>
+      <p>配对 ${e(r.pairedRows)} 行。${match}</p>
+      ${r.columns?.length ? `<p>${e(r.columns.join('、'))}</p>` : ''}${coverage}${probes}${untested}</article>`;
+  });
+  return `<section class="card pad"><h2>历史结果复算</h2>${rows.join('')}
+    <p>${e(Object.values(g.recordLearning)[0].notice)}</p>
+    ${canEdit() && g.recordLearning[g.recordCheckVersion || g.version]?.applied
+      ? small('compareRecords', '核对成品与学习快照', '', 'check') : ''}</section>`;
+}
+
 export function gaps() {
   const s = space(), g = s.growth;
   return `<div class="desk-gaps growth">
@@ -344,6 +409,8 @@ export function gaps() {
     ${inboxButton(s)}
     ${studyHistory(s)}
     ${g && rounds(g).length ? sessions(s,g) : s.assessmentQuestions?.length ? '' : notice('暂时没有推荐的访谈。可从任意决策或动作开始。')}
+    ${recordPanel(g)}
+    ${correctionPanel(s)}
     ${g ? pendingEvidence(s,g) : ''}
   </div>`;
 }
@@ -359,6 +426,8 @@ export function learning() {
       ${s.simulationOnly ? notice(g?.answers?.some(a => a.simulated) ? '含模拟答复，只能用于试做。发布前需要真实专家评审。' : '当前为演练工作区，候选仅供试做。', 'amber') : ''}
       ${g && active && !s.canConverse ? sessions(s, g) : ''}
       ${g && !s.canConverse ? pendingEvidence(s, g) : ''}
+      ${recordPanel(g)}
+      ${correctionPanel(s)}
       ${!g ? sources(s) : coverage(s,g)}
       ${samples && canEdit() ? `<div class="card pad headrow"><b>样例中有 ${samples} 项编排建议</b>${small('brief', '查看交付要求', '', 'form')}</div>` : ''}
       ${g ? details('历史资料与参考样式', sources(s)) : ''}
@@ -382,7 +451,7 @@ function askGrowth() {
           !s.growth ? check('studyPilot', '试用片段阅读与提问。已核实输入和参考资料的用途，允许只读查证项目输入，团队可查看片段、问题和核查依据。等待答复时继续学习其他资料。', false) : '') +
         check(
           'authorized',
-          '允许将当前学习材料、相关输入记录和已提交的访谈答复交由配置的模型服务处理。独立验收对照不会交给它。'
+          '允许模型读取本轮学习材料、输入和访谈答复。修订时将用合成输入分别回放两版判断。独立验收对照不会交给模型。'
         ),
       '开始处理'
     ),
@@ -436,7 +505,8 @@ function doraGrowth(key) {
   if (row.focus && !answers.length) {
     return modal('登记已核对的访谈纪要', questionContext +
       form('replyGrowth', hidden('key', key) + hidden('revision', s.rev) +
-        area('dialogue', readableLocation(s, row.focus), '', '填写专家核对的结论、例外和待补事项。', 5, 'required maxlength="4000"'),
+        area('dialogue', readableLocation(s, row.focus), '', '填写专家核对的结论、例外和待补事项。', 5, 'required maxlength="4000"') +
+        check('trialOnly','本条答复仅限本轮试验，不能据此发布。', false),
         '确认纪要并答复'));
   }
   const parts = Object.entries(dimensions)
@@ -455,12 +525,13 @@ function doraGrowth(key) {
             hidden('key', key) +
               hidden('revision', s.rev) +
               '<small>多人可以同时回答不同判断。同一判断的四项答复由一人提交，保存后无法覆盖。</small>' +
-              parts,
+              parts + check('trialOnly','本条答复仅限本轮试验，不能据此发布。', false),
             '提交四项答复'
           ))
   );
 }
 handlers({
+  compareRecords,
   studyFindings: showFindings,
   'work-bind': pickTool,
   'work-unbind': (key) =>
@@ -523,11 +594,12 @@ watch({
   },
 });
 forms({
+  checkRecords: showRecordCheck,
   'work-binding': ({ sourceVariant, pin, ...v }) =>
     update('bindCapability', { ...v, pin: sourceVariant || pin }),
   'work-unbind': (v) => update('bindCapability', { ...v, remove: true }),
   continueGrowth,
   reflectGrowth: (v) => update('reflectGrowth', v, () => B.go(1)),
-  replyGrowth: ({ key, revision, ...fields }) => update('replyGrowth', { key, rev: Number(revision), fields }),
+  replyGrowth: ({ key, revision, trialOnly, ...fields }) => update('replyGrowth', { key, rev: Number(revision), fields, trialOnly }),
   resetGrowth: (v) => update('resetGrowth', v),
 });

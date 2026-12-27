@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ...ontology import require
 from .. import briefing, definition, projection, separation
-from . import pipeline
+from . import pipeline, record_learning
 
 
 def candidate(session, *, name, agent_id, version, preview=False):
@@ -14,6 +14,8 @@ def candidate(session, *, name, agent_id, version, preview=False):
         done == stages or (preview and "reconcile" in done and done == stages[:len(done)]),
         "完成学习并核对 DORA 答复后方可导出候选，原件对照后可用 --preview 试评",
     )
+    for name_key in record_learning.VERSIONS:
+        record_learning.read(session, name_key, receipts=True)
     draft = pipeline.projection(session, "revised" if done == stages else "contrasted")
     graph = projection.portable_graph(draft)
     guards = []

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..ontology import require
-from ..quality import rubric
+from ..quality import business, rubric
 from ..workspace import model
 from ..workspace.store import encode
 from . import definitions as defs
@@ -73,6 +73,25 @@ def schema(store, s, use):
         results = list(choices.values())
     return {
         "rows": rows,
+        "business": {
+            "axes": business.AXES, "ops": business.OPS,
+            "facts": [
+                {"id": encode(["facts", "@decision", key, field]), "label": d["label"] + " · " + name}
+                for key, d in agent["decisions"].items()
+                for field, name in (("value", "判断结果"), ("status", "判断状态"), ("pending", "是否待核"))
+            ] + [
+                {"id": encode(["facts", "@decision", key, "results", field]),
+                 "label": d["label"] + " · " + meta.get("label", field)}
+                for key, d in agent["decisions"].items() for field, meta in d.get("results", {}).items()
+            ] + [
+                {"id": k, "label": row.get("label", k)} for k, row in sample["facts"].items() if not row.get("judgment")
+            ] + [
+                {"id": encode(["facts", "@meta", k, "pending"]), "label": row.get("label", k) + " · 是否待核"}
+                for k, row in sample["facts"].items() if "pending" in row and not row.get("judgment")
+            ],
+            "delivery": [{"id": item["token"], "label": item["label"]}
+                         for page in sample["pages"] for item in page["items"]],
+        },
         "inputs": inputs,
         "results": results,
         "objects": graph["objects"],

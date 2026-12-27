@@ -6,32 +6,10 @@ from collections import Counter
 from copy import deepcopy
 
 from ..agent.artifacts.layout import context_tokens
+from ..agent.behavior import order as order
 from ..agent.evidence import shorten
 from ..ontology import require, text
 from ..sources import fingerprint
-
-
-def order(decisions, requested):
-    """Compute a deterministic dependency closure. Cycles stay explicit and cannot provide evidence."""
-    done, active, cycles, result = set(), [], set(), []
-
-    def visit(key):
-        require(key in decisions, "所需判断未定义")
-        if key in active:
-            cycles.update(active[active.index(key) :])
-            return
-        if key in done:
-            return
-        active.append(key)
-        for other in decisions[key].get("depends", []):
-            visit(other)
-        active.pop()
-        done.add(key)
-        result.append(key)
-
-    for key in requested:
-        visit(key)
-    return result, sorted(cycles)
 
 
 def intent(session, brief):

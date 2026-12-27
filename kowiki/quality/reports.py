@@ -104,6 +104,26 @@ def visual_rows(quality):
     return sections
 
 
+def _business(result):
+    if not result:
+        return ""
+    states = {"pass": "通过", "failed": "未通过", "incomplete": "未测全"}
+    rows = []
+    for a in result["axes"].values():
+        for item in a["rows"]:
+            rows.append((a["label"], item["label"], item["path"], item["op"],
+                         _display(item["reference"]) if "reference" in item else "缺少对照",
+                         _display(item["actual"]) if "actual" in item else "缺少观测",
+                         {True: "通过", False: "未通过", None: "未测全"}[item["pass"]]))
+    return (
+        "<h2>独立业务验收</h2><p>" + h(result["scope"]) + "</p>" +
+        table(["维度", "状态", "通过", "未通过", "缺少观测", "总项"],
+              [(a["label"], states[a["state"]], a["passed"], a["failed"], a["missing"], a["total"])
+               for a in result["axes"].values()]) +
+        table(["维度", "核对项", "定位", "方式", "对照", "实际", "结果"], rows)
+    )
+
+
 def readable(r):
     d, o = r["delivery"], r["ontology"]
     defined = d.get("alignment") == "definition"
@@ -181,6 +201,7 @@ def readable(r):
         f"<small>Ko-wiki Studio　/　双轨评测　/　{h(r['engine'])}</small><h1>{h(r['target'])}</h1>",
         f"<p>修订 r{h(r.get('rev', '离线'))}　·　{h(r.get('time', '离线回放'))}　·　{h(r.get('actor', '本机'))}　·　通过线 {n(r['threshold'])} 分</p>",
         _scorecard(o.get("capability")),
+        _business(r.get("business")),
         '<section class="metrics">' + metric("交付物", d) + metric("本体能力", o) + "</section>",
         '<div class="warning">' + h(" ".join(x for x in messages if x)) + "</div>",
         "<p>两轨单独验收。按已测权重归一，未测分项不补分。关键项失败、模板还原缺页或内部稿文字溢出阻断交付。未达到覆盖要求或任一必测分项低于通过线时，不予通过。</p>",

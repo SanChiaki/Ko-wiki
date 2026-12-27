@@ -268,7 +268,7 @@ def freeze(s, skills, name):
         citable = {**citable, **{r["source"]:r["observation"] for r in s.visual["rows"]
                                  if r["state"] == "read" and r["role"] == "input"}}
     items = s.get("turns/discover")["requirements"]
-    for need, row in zip(requirements(s), items, strict=True):
+    for need, row in zip(skills.get("requirements", requirements(s)), items, strict=True):
         key = need["id"]
         questions[key] = {"question": need["title"], "acceptance": need["acceptance"]}
         citations = []

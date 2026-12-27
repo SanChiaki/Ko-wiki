@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import unicodedata
 from io import BytesIO
 
 from ..agent.artifacts.fidelity import norm
+from ..agent.behavior import STATES
+from . import business
 from ..ontology import require
 from ..sources import same
 from ..workspace.model import (
@@ -501,9 +502,7 @@ def test_elements(rules, pages, traces):
 
 def parse_probes(raw):
     try:
-        cases = json.loads(
-            raw, parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x))
-        )
+        cases = business.decode(raw)
     except (ValueError, TypeError) as e:
         raise ValueError("能力对照须为有效 JSON") from e
     require(
@@ -511,7 +510,13 @@ def parse_probes(raw):
         "请提供 1 至 300 条本体能力用例",
     )
     out = []
+    business_cases = [r for r in cases if isinstance(r, dict) and r.get("kind") == "business"]
+    if business_cases:
+        business.validate(business_cases)
     for i, r in enumerate(cases, 1):
+        if isinstance(r, dict) and r.get("kind") == "business":
+            out.append(r)
+            continue
         require(
             isinstance(r, dict) and r.get("kind") in CHECKS, f"能力用例 {i} 类型不支持"
         )
@@ -556,6 +561,13 @@ def parse_probes(raw):
                 for k in ("input", "sheet"):
                     short(r["input"].get(k), 180)
         if kind == "behavior":
+            if "expectedStatus" in r:
+                status = r["expectedStatus"]
+                require(isinstance(status, str) and status in STATES, "无效的行为预期状态")
+                if r["result"].endswith("/state"):
+                    require(r.get("expected") == STATES[status], "判断状态和期望结果不符")
+                else:
+                    require((r.get("expected") is None) == (status in ("unknown", "outside")), "预期值与状态不符")
             require(
                 isinstance(r.get("input"), dict)
                 and 0 < len(r["input"]) <= 120
@@ -565,6 +577,11 @@ def parse_probes(raw):
             )
         out.append({**r, **base})
     return out
+
+
+def matches_replay(response, case):
+    return (same(response["value"], case["expected"]) and
+            ("expectedStatus" not in case or case["expectedStatus"] == response.get("status")))
 
 
 class HeldOut:
@@ -699,8 +716,11 @@ def run_probes(s, cases, *, replays=None, probe_schema=2):
                 require("error" not in checked, checked.get("error", "不支持独立回放"))
                 actual, want = checked["value"], r["expected"]
                 note = checked["reason"]
-                passed = same(actual, want)
+                passed = matches_replay(checked, r)
+                if "expectedStatus" in r:
+                    note = f'预期 {r["expectedStatus"]}，回放 {checked.get("status", "未返回")}。' + note
             elif t == "behavior":
+                require("expectedStatus" not in r, "当前回放未返回判断状态，不可判定通过")
                 # No live values may silently complete an incomplete hold-out case.
                 trial = {
                     **s,
