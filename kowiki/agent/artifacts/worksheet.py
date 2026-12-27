@@ -75,6 +75,11 @@ def tables(project, view):
     if spec is None:
         return [(name, labels, rows) for name, labels, rows, _ in grids]
     require(grids and spec["pin"] == seal(spec, view["facts"]), "逐行推导或记录已改变，请重新核算")
+    for page in view["pages"]:
+        other = [i for i in page["items"] if "cell" not in i]
+        require(page.get("template") == "agent@1" and len(other) == 1 and other[0]["id"] == "head"
+                and page["title"] == other[0]["text"] == other[0]["value"] == spec["title"],
+                "逐行表页标题或附加文字已改变，请从原输入重新出稿")
     require(all(labels == spec["columns"] for _, labels, _, _ in grids), "工作表列头与核算列不一致")
     refs = [row for _, _, _, links in grids for row in links]
     require(refs == spec["links"], "工作表主键、列序或逐格绑定已改变，请按原行重新核算")

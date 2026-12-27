@@ -237,6 +237,8 @@ def report(project, graph, *, rendered=None, exports=None, render_check=None):
         issue("file", "当前版本要求的逐行工作表绑定缺失")
     if binding:
         trial = binding["policy"].get("plan")
+        for warning in binding.get("unmatched", []):
+            issue("unmatched", warning, severity="review")
         if trial != graph.get("rowPlan") or project["deliveryPlan"]["formats"] != ["xlsx"]:
             issue("file", "逐行工作表与本次版本或文件格式不一致")
         if trial:
@@ -280,6 +282,8 @@ def report(project, graph, *, rendered=None, exports=None, render_check=None):
         "businessAccepted": False,
         "scope": "已检查可编辑成品、版面和证据路径。业务口径与适用范围须由人复核。未提供独立答案，不计还原分。",
     }
+    if binding and binding.get("unmatched"):
+        result["unmatched"] = binding["unmatched"]
     return result, files, view
 
 

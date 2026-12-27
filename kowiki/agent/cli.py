@@ -15,7 +15,7 @@ from ..ontology import require
 from ..registry import digest
 from ..source_catalog import attachments
 from ..sources import fingerprint
-from . import attributes, definition, review
+from . import attributes, canvas, definition, review, tabulate
 from .runtime import Run
 
 
@@ -71,6 +71,10 @@ def _resume(folder, bundle):
         "原工作稿、评测或输入登记已变化",
     )
     plan = state["deliveryPlan"]
+    if plan.get("worksheet"):
+        require(fingerprint(_json(folder / "lineage.json")) == fingerprint(canvas.resolve(state)),
+                "逐行工作表的血缘文件与工作稿不符")
+        tabulate.check_handoff(previous, plan["worksheet"], evaluated, bundle["graph"].get("rowPlan"))
     if plan.get("instanceData"):
         path = folder / "instance-values.json"
         require(path.is_file() and path.stat().st_size <= 64*1024**2
@@ -251,6 +255,11 @@ def execute(args, *, blocked=()):
     options = {}
     if args.from_run:
         state, previous, evaluated = _resume(args.from_run, bundle)
+        if state["deliveryPlan"].get("worksheet"):
+            raw = args.from_run / "delivery.xlsx"
+            expected = evaluated["artifacts"]["xlsx"]
+            require(raw.is_file() and raw.stat().st_size == expected["bytes"]
+                    and digest(raw.read_bytes()) == expected["sha256"], "逐行成品缺失或改变，请核对后另行试做")
         require(
             previous["scope"] == args.scope, "请保持原项目范围，改变范围需要重新出稿"
         )

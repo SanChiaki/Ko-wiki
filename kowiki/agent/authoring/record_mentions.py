@@ -72,7 +72,9 @@ def _profile(data, rows, column, by):
     sets = [[name for name in names if name in s] for s in column]
     active = {r["y"][by] for r, present in zip(rows, sets) if present}
     hidden = {r["y"][by] for r, present in zip(rows, sets) if not present}
-    if None in active | hidden or not active or not hidden:
+    # Execution requires at least one trigger in every active category. Do not
+    # export a gate that would reject even one of the observations it came from.
+    if None in active | hidden or not active or not hidden or active & hidden:
         return
     # A class is off only if it actually suppresses at least one match.
     selected = sum(map(bool, sets))
@@ -88,12 +90,10 @@ def _profile(data, rows, column, by):
             return
         markers[name] = marker
     pattern = {
-        "by": by, "active": sorted(active), "inactive": sorted(hidden - active),
+        "by": by, "active": sorted(active), "inactive": sorted(hidden),
         "triggers": {name: fingerprint(value) for name, value in markers.items()},
         "rows": len(rows), "marked": selected, "assumptions": {},
     }
-    if not pattern["inactive"]:
-        return
     for label in pattern["inactive"]:
         if not any(r["y"][by] == label and any(r["x"][k] == v for k, v in markers.items()) for r in rows):
             return

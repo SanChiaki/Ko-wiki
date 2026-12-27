@@ -100,6 +100,12 @@ def _instructions(ledger):
     return INSTRUCTIONS.replace("<source-tools>", "\n".join(parts)) + "\n" + OBSERVATION
 
 
+def _tool_object(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "工具参数不能重复")
+    return result
+
+
 def _single_call(text):
     """Some Flash versions serialize a single requested tool using DSML.
 
@@ -119,7 +125,7 @@ def _single_call(text):
         item = pattern.match(rest)
         require(item and item[1] not in msg and "｜｜DSML｜｜" not in item[3],
                 "每轮只接受一个工具调用且参数不能重复")
-        msg[item[1]] = item[3] if item[2] == "true" else json.loads(item[3])
+        msg[item[1]] = item[3] if item[2] == "true" else json.loads(item[3], object_pairs_hook=_tool_object)
         rest = rest[item.end():].lstrip()
     return msg
 
@@ -129,7 +135,7 @@ def parse(answer):
         require(len(answer.encode()) < 800_000, "单次模型回复过长")
         try:
             answer = _single_call(answer.strip()) if answer.strip().startswith("<｜｜DSML｜｜ calls>") else json.loads(
-                re.sub(r"^```(?:json)?\s*|\s*```$", "", answer.strip())
+                re.sub(r"^```(?:json)?\s*|\s*```$", "", answer.strip()), object_pairs_hook=_tool_object
             )
         except json.JSONDecodeError as exc:
             if exc.msg == "Extra data":
@@ -215,6 +221,8 @@ class Run:
         self.graph = self.bundle["graph"]
         self.definitions = DefinitionView({k: v for k, v in self.graph.items() if k != "rowPlan"})
         self.row_trial = self.graph.get("rowPlan")
+        self.sheet_chat = bool(prior.get("worksheet"))
+        require(not self.sheet_chat or self.chat, "已有逐行工作表仅供答疑，改稿须用原输入另行试做")
         self.tabular = not self.chat and (tabular or bool(self.row_trial))
         require(not columns or self.tabular, "指定表头需要逐行 XLSX 模式")
         require(isinstance(columns, (tuple, list)) and len(columns) <= 20, "请按顺序指定最多二十列")
@@ -477,7 +485,26 @@ class Run:
             ],
         }
 
+    def _invalidate_sheet(self, *, recompute):
+        """Invalidate before validating a revision, including its optional focus.
+
+        A rejected request may not silently select the last good draft. Keep
+        the old file only for an explicit, incomplete handoff and the audit log.
+        """
+        self.sheet_pending = True
+        self.sheet_shown.clear()
+        if recompute:
+            self.calculation = None
+            self.job["worksheet"]["next"] = "请核对输入与标识后调用 derive"
+        else:
+            self.job["worksheet"]["next"] = "本次工作表尚未成功回读，请核对后重新 draft.sheet"
+        self.memory = [e for e in self.memory if e["tool"] != "draft"
+                       and not (recompute and e["tool"] == "derive")
+                       and not (e["tool"] == "inspect" and isinstance(e["result"], dict)
+                                and "xlsxDigest" in e["result"])]
+
     def _preview(self, msg):
+        require(not self.sheet_chat, "已有逐行工作表仅供答疑，修改须用原输入另行试做，不可局部改写")
         if not self.current:
             require(self.ledger.inputs.tables or any(d.get("preview") for d in self.ledger.inputs.documents.values())
                     or any(row.get("state") == "read" for row in self.ledger.visual.values()),
@@ -488,7 +515,6 @@ class Run:
         facts = self.ledger.facts
         binding = None
         if self.tabular:
-            self.sheet_pending = True
             require(self.calculation and msg["tool"] == "draft" and "sheet" in msg
                     and msg.keys() <= {"tool", "sheet", "formats", "focus", "remaining"}
                     and msg.get("formats", ["xlsx"]) == ["xlsx"],
@@ -496,8 +522,6 @@ class Run:
             spec, binding, facts = tabulate.materialize(
                 self.ledger, self.calculation, msg["sheet"], existing, self.columns
             )
-        elif existing and existing["deliveryPlan"].get("worksheet"):
-            require(msg["tool"] == "edit", "已有逐行绑定，不能用整稿替换绕过核算")
         if msg["tool"] == "edit":
             require(existing, "暂无可供局部修改的稿件")
             if msg.get("refresh") is True:
@@ -578,8 +602,6 @@ class Run:
         tool = msg["tool"]
         if tool == "derive":
             require(self.tabular, "需开启逐行 XLSX 工作表模式")
-            self.sheet_pending = True
-            self.calculation = None
             require(not self.instance_required or self.ledger.instances, "先调用 instances 核对主键和属性列")
             calc = tabulate.derive(self.ledger, msg, self.row_trial)
             self.calculation = calc
@@ -811,6 +833,11 @@ class Run:
                 context["instructions"] = ORIENTATION + "\n逐行工作表模式。先检查本轮核算结果与原要求。"
             tabulate.focus(context, self.calculation, self.project, self.sheet_pending,
                            self.checked, self.columns, self.failures, self.sheet_shown)
+        if self.sheet_chat:
+            context["instructions"] += (
+                "\n当前逐行工作表仅供答疑。可取证、查看和 answer，不能 draft、edit 或 finish。"
+                "修改请求请说明须用原输入另行试做，不可声称已改稿或完稿。"
+            )
         return context
 
     def prompt(self):
@@ -829,6 +856,8 @@ class Run:
         msg = {}
         try:
             msg = parse(request)
+            if self.tabular and msg["tool"] in ("derive", "draft", "edit", "invalid"):
+                self._invalidate_sheet(recompute=msg["tool"] in ("derive", "invalid"))
             focused = self.definitions.select(msg["focus"]) if "focus" in msg else None
             response = self._apply(msg)
             if not self.chat and isinstance(msg.get("remaining"), str):
@@ -845,6 +874,9 @@ class Run:
             ArithmeticError,
             RecursionError,
         ) as exc:
+            if self.tabular and not msg and (self.calculation or self.project):
+                # A malformed envelope cannot tell us which revision was attempted.
+                self._invalidate_sheet(recompute=True)
             response = {
                 "error": str(exc)[:460]
                 if isinstance(exc, ValueError)
@@ -968,6 +1000,8 @@ class Run:
             **self.result,
         }
         if self.project:
+            if self.tabular:
+                tabulate.check_handoff(run, self.project["deliveryPlan"]["worksheet"], self.checked, self.row_trial)
             run["basis"] = self.checked["basis"]
             run["evaluationDigest"] = fingerprint(self.checked)
             run["sceneDigest"] = fingerprint(self.project)

@@ -197,6 +197,137 @@ class Tabular(unittest.TestCase):
         self.assertFalse(send(locked, {"tool": "draft", "sheet": {}})["ok"])
         self.assertNotIn("previousCalculation", locked.context()["requestReview"])
 
+    def test_failed_revision_invalidates_before_focus_and_parsing(self):
+        for attempted, requires_calc in [
+            (definition.encode({**TRIAL, "table": "T2", "focus": ["bad"]}), True),
+            (definition.encode({**DRAFT, "focus": ["bad"]}), False),
+            (definition.encode({"tool": "edit", "focus": ["bad"]}), False),
+            ('{"tool":"derive","table":', True),
+            ('{"tool":"derive","tool":"finish","summary":"worksheet"}', True),
+        ]:
+            with self.subTest(attempted=attempted):
+                task = run(columns=COLUMNS)
+                for msg in [TRIAL, DRAFT]:
+                    self.assertTrue(send(task, msg)["ok"])
+                self.assertFalse(task.accept(attempted)["ok"])
+                self.assertFalse(send(task, DONE)["ok"])
+                self.assertFalse(send(task, {"tool": "inspect", "worksheet": True})["ok"])
+                self.assertNotIn("file", task.context()["requestReview"])
+                if requires_calc:
+                    self.assertFalse(send(task, DRAFT)["ok"])
+                    self.assertTrue(send(task, TRIAL)["ok"])
+                self.assertTrue(send(task, DRAFT)["ok"])
+                self.assertTrue(send(task, DONE)["ok"])
+                self.assertFalse(task.finish()["run"]["incomplete"])
+        result = run().drive(host([TRIAL, DRAFT, {**TRIAL, "focus": ["bad"]},
+                                   {"tool": "finish", "incomplete": True, "message": "修改未生效，原稿待核"}]))
+        self.assertTrue(result["run"]["incomplete"])
+
+    def test_reopen_requires_each_delivery_component_and_the_adopted_calculation(self):
+        spec = bundle()
+        root = Path(self.enterContext(TemporaryDirectory()))
+        folder = root / "result"
+        result = output()
+        cli._save(result, folder)
+        cli.read_result(folder, spec)
+        lineage = folder / "lineage.json"
+        before = lineage.read_bytes()
+        changed = json.loads(before)
+        changed["facts"]["ws2o1"]["value"] = 23
+        lineage.write_text(definition.encode(changed), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "血缘"):
+            cli.read_result(folder, spec)
+        lineage.write_bytes(before)
+        for mistake in ("message", "derive", "stale", "rejected"):
+            with self.subTest(mistake=mistake):
+                report = deepcopy(result["run"])
+                if mistake == "message":
+                    report["message"] = "本次结果 23"
+                elif mistake == "derive":
+                    report["steps"][1]["coreDigest"] = "0" * 64
+                elif mistake == "stale":
+                    report["steps"].insert(-1, report["steps"][1])
+                else:
+                    report["steps"].insert(-1, {"tool": "edit", "ok": False})
+                report.pop("id")
+                report["id"] = fingerprint(report)
+                (folder / "run.json").write_text(definition.encode(report), encoding="utf8")
+                with self.assertRaisesRegex(ValueError, "逐行"):
+                    cli.read_result(folder, spec)
+        (folder / "run.json").write_text(definition.encode(result["run"]), encoding="utf8")
+        (folder / "delivery.xlsx").write_bytes(b"edited")
+        path = root / "source.csv"
+        path.write_bytes(inputs()[0][1])
+        agent = root / "agent.json"
+        agent.write_text(definition.encode(spec), encoding="utf8")
+        args = cli.parser().parse_args(["run", "--agent", str(agent), "--pin", spec["digest"], "--scope", "核对范围",
+            "--input", str(path), "--from-run", str(folder), "--ask", "请复查", "--out", str(root / "new"), "--trial", "--stdio"])
+        with patch.object(cli, "_stdio", side_effect=AssertionError("changed file")), self.assertRaisesRegex(ValueError, "成品"):
+            cli.execute(args)
+
+    def test_bound_workbook_can_be_discussed_but_not_rewritten_by_chat(self):
+        for plan in (None, PLAN):
+            original = output(plan=plan)
+            project = original["project"]
+            task = run(plan=plan, current=project, question="请检查并更改剩余量")
+            self.assertIn("仅供答疑", task.prompt())
+            for msg in [{"tool": "edit", "changes": [{"token": "p1/head", "text": "已重算剩余 1234"}]},
+                        DRAFT, DONE, {"tool": "finish", "message": "已重算剩余 1234"}]:
+                self.assertFalse(send(task, msg)["ok"])
+            self.assertTrue(send(task, {"tool": "answer", "message": "只能复查，请用原输入重新试做。",
+                                        "refs": ["ws2o1"]})["ok"])
+            result = task.finish()
+            self.assertEqual(result["run"]["kind"], "answer")
+            self.assertFalse(result["files"] or result["project"])
+            with self.assertRaises(ValueError):
+                run(plan=plan, current=project)
+            project["pages"][0]["items"][0]["text"] = "已重算剩余 1234"
+            with self.assertRaises(ValueError):
+                review.report(project, bundle(plan)["graph"])
+
+    def test_no_match_is_not_an_unknown_amount(self):
+        draft = deepcopy(DRAFT)
+        del draft["sheet"]["flags"][0]["none"]
+        root = run(columns=COLUMNS)
+        self.assertTrue(send(root, TRIAL)["ok"])
+        for invalid in ("", "  ", None):
+            bad = deepcopy(draft)
+            bad["sheet"]["flags"][0]["none"] = invalid
+            self.assertFalse(send(root, bad)["ok"])
+        result = root.drive(host([draft, DONE]))
+        table, = result["review"]["fileCheck"]["files"]["xlsx"]["tables"]
+        self.assertEqual(table["rows"][0][3], "无")
+        self.assertIn("缺口 无", table["rows"][0][-1])
+        self.assertNotIn("待核", table["rows"][0][-1])
+        self.assertEqual(table["rows"][1][3], "签字")
+        self.assertIsNone(table["rows"][1][1])
+        self.assertIn("剩余 待核", table["rows"][1][-1])
+
+    def test_proposed_flag_conditions_call_out_unobserved_values(self):
+        task = run(plan=None, tabular=True, columns=COLUMNS)
+        self.assertTrue(send(task, PROPOSAL)["ok"])
+        draft = deepcopy(DRAFT)
+        field = draft["sheet"]["flags"][0]["fields"]
+        field["签字"] = False
+        self.assertFalse(send(task, draft)["ok"])
+        field["签字"] = "尚未收到"
+        self.assertTrue(send(task, draft)["ok"])
+        warnings = task.context()["requestReview"]["unmatched"]
+        self.assertIn("签字", warnings[0])
+        self.assertIn("尚未收到", warnings[0])
+        self.assertIn("未收", warnings[0])
+        self.assertTrue(any(i["kind"] == "unmatched" for i in task.checked["issues"]))
+        self.assertTrue(send(task, DRAFT)["ok"])
+        self.assertNotIn("unmatched", task.context()["requestReview"])
+        self.assertTrue(send(task, DONE)["ok"])
+        accepted = task.finish()
+        self.assertEqual(accepted["review"]["fileCheck"]["files"]["xlsx"]["tables"][0]["rows"][1][3], "签字")
+        # A legitimate category may simply be absent from this batch.
+        current = run(DATA.replace("未收", "收到"), plan=None, tabular=True, columns=COLUMNS)
+        result = current.drive(host([PROPOSAL, DRAFT, DONE]))
+        self.assertFalse(result["run"]["incomplete"])
+        self.assertIn("未命中", result["run"]["message"])
+
     def test_every_cell_and_column_identity_checked(self):
         result = output()
         project, view = result["project"], result["view"]
@@ -405,6 +536,18 @@ class MentionTrial(unittest.TestCase):
         self.assertFalse(result["review"]["businessAccepted"])
         self.assertIsNone(result["project"]["records"]["ws2i2"]["value"])
 
+    def test_empty_observed_set_and_unknown_value_are_distinct(self):
+        sheet = deepcopy(self.sheet)
+        del sheet["flags"][0]["none"]
+        task = run(self.data_csv, plan=self.plan)
+        result = task.drive(host([TRIAL, {"tool": "draft", "sheet": sheet}, DONE]))
+        rows = result["review"]["fileCheck"]["files"]["xlsx"]["tables"][0]["rows"]
+        self.assertEqual(rows[1][3], "无")
+        self.assertIn("需核实 无", rows[1][-1])
+        self.assertNotIn("需核实 待核", rows[1][-1])
+        self.assertIsNone(rows[2][1])
+        self.assertEqual(rows[2][3], "评议、测算")
+
     def test_ambiguous_or_inconsistent_marks_never_adopted(self):
         for duplicate in (True, False):
             data = deepcopy(self.data)
@@ -425,5 +568,59 @@ class MentionTrial(unittest.TestCase):
         task = run(self.data_csv, plan=bad)
         self.assertTrue(send(task, TRIAL)["ok"])
         self.assertTrue(send(task, {"tool": "draft", "sheet": self.sheet})["ok"])
+        self.assertEqual(task.checked["status"], "blocked")
+        self.assertFalse(send(task, DONE)["ok"])
+
+    def test_optional_text_cannot_hide_a_failed_joint_assumption(self):
+        plan = deepcopy(self.plan)
+        plan["steps"].append({"name": "备注", "expr": ["if", ["=", "$批次", "取消"], "暂停", None]})
+        plan["outputs"].append({"name": "备注", "type": "text"})
+        data = deepcopy(self.data)
+        data["outputs"]["备注"] = "text"
+        for item in data["records"]:
+            item["y"]["备注"] = "暂停" if item["x"]["批次"] == "取消" else None
+        draft = {"tool": "draft", "sheet": self.sheet}
+        for conflict in [False, True]:
+            if conflict:
+                plan["steps"][4]["expr"][3][3] = ["if", ["and", ["=", "$评议", "未议"], ["=", "$测算", "进行"]],
+                                                   ["+", "$依据值", 1], "$依据值"]
+            for item in data["records"]:
+                self.assertEqual(row_plan.calculate(plan, item["x"]), item["y"])
+            plan["mentions"] = self.compiler.project(data, self.targets, plan)
+            self.assertEqual(plan["mentions"]["assumptions"], self.profile["assumptions"])
+            task = run(self.data_csv, plan=plan)
+            self.assertTrue(send(task, TRIAL)["ok"])
+            self.assertTrue(send(task, draft)["ok"])
+            self.assertEqual(send(task, DONE)["ok"], not conflict)
+            if not conflict:
+                self.assertIn("若评议", task.checked["fileCheck"]["files"]["xlsx"]["tables"][0]["rows"][0][-1])
+            else:
+                self.assertEqual(task.checked["status"], "blocked")
+
+    def test_same_category_with_and_without_mark_has_no_automatic_candidate(self):
+        self.plan["steps"][-1]["expr"][3][3] = [
+            "if", ["or", "$不全", ["=", "$批次", "模拟"]], "预估", "定案"]
+        x = dict(草案=6, 实测=5, 评议="通过", 测算="结束", 批次="模拟")
+        self.data["records"].append(dict(x=x, y=dict(工时=5, 结论="预估"), context=["5", "预估", "无"]))
+        for row in self.data["records"]:
+            self.assertEqual(row_plan.calculate(self.plan, row["x"]), row["y"])
+        self.assertIsNone(self.compiler.project(self.data, self.targets, self.plan))
+
+    def test_known_amount_in_a_partly_withheld_row(self):
+        plan = deepcopy(self.plan)
+        plan["steps"].append({"name": "限额", "expr": "$草案"})
+        plan["outputs"].append({"name": "限额", "type": "number"})
+        draft = {"tool": "draft", "sheet": self.sheet}
+        data = self.data_csv.splitlines()[0] + "\n" + self.data_csv.splitlines()[-1]
+        result = run(data, plan=plan).drive(host([TRIAL, draft, DONE]))
+        cells, = result["review"]["fileCheck"]["files"]["xlsx"]["tables"][0]["rows"]
+        self.assertIsNone(cells[1])
+        self.assertEqual(cells[3], 6)
+        self.assertIn("工时暂不确定", cells[-1])
+        self.assertNotIn("限额暂不确定", cells[-1])
+        plan["steps"][-1]["expr"] = ["if", ["=", "$评议", "未议"], ["+", "$草案", 1], "$草案"]
+        task = run(data, plan=plan)
+        for message in [TRIAL, draft]:
+            self.assertTrue(send(task, message)["ok"])
         self.assertEqual(task.checked["status"], "blocked")
         self.assertFalse(send(task, DONE)["ok"])

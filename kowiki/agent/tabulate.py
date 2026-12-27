@@ -146,7 +146,7 @@ class Calculation:
         return preview
 
 
-def _annotation(trial, row, result):
+def _annotation(trial, row, result, dependencies):
     rule = trial["mentions"]
     if result[rule["by"]] not in rule["active"] + rule["inactive"]:
         return {"fields": [], "note": "未覆盖的新类别，须核对引用范围", "unresolved": True}
@@ -155,8 +155,16 @@ def _annotation(trial, row, result):
         return {"fields": [], "note": ""}
     if not flagged:
         return {"fields": [], "note": "分类与列名引用不一致，须核对新组合", "unresolved": True}
-    unknown = [key for key, value in result.items() if value is None]
-    if unknown:
+    # A missing text label cannot exempt a populated estimate. With mixed
+    # quantities, the known ones may skip the joint check only if none of
+    # their actual inputs would change under the stated assumptions.
+    numbers = [v["name"] for v in trial["outputs"] if v["type"] == "number"]
+    unknown = [k for k in numbers if result[k] is None]
+    changed = set(flagged)
+    for k in flagged:
+        changed.update(rule["assumptions"].get(k, {}).get("fill", {}))
+    affected = any(result[k] is not None and changed.intersection(dependencies[k]) for k in numbers)
+    if unknown and not affected:
         return {"fields": flagged,
                 "note": "、".join(flagged) + "待补，" + "、".join(unknown) + "暂不确定，补齐后重新核算"}
     assumptions = {k: rule["assumptions"][k] for k in flagged if k in rule["assumptions"]}
@@ -234,7 +242,7 @@ def derive(ledger, msg, trial):
     core_digest = fingerprint([[key, *outputs], [[v, *r.values()] for v, r in zip(ids, result, strict=True)]])
     annotations = []
     if trial and "mentions" in trial:
-        annotations = [_annotation(trial, raw, out) for raw, out in zip(rows, result)]
+        annotations = [_annotation(trial, raw, out, deps) for raw, out, deps in zip(rows, result, dependencies, strict=True)]
     calc = Calculation(source, fields, outputs, [{key: v, **r} for v, r in zip(ids, rows)],
                        result, policy, dependencies, core_digest, annotations)
     require(len(encode(calc.preview()).encode()) <= 72000, "试算预览太大，请缩小输入")
@@ -265,6 +273,7 @@ def _validate_fields(calc, flags, aliases):
     # A typo that never matches is otherwise indistinguishable from "no flags".
     trial = calc.policy.get("plan", {})
     classes = calc.classes()
+    unmatched = []
     for item in flags:
         if item.get("use") == "observed":
             continue
@@ -283,22 +292,32 @@ def _validate_fields(calc, flags, aliases):
                     + encode(classes)[:265])
         for name, targets in item["fields"].items():
             seen = list(dict.fromkeys(row[name] for row in calc.rows))
+            kinds = {algebra.kind(algebra.convert(v)) for v in seen if v is not None}
             field = trial.get("inputs", {}).get(name)
+            missed = []
             for val in targets if isinstance(targets, list) else [targets]:
-                if field and field["type"] == "text":
-                    valid = field["nullable"] if val is None else fingerprint(val) in field["categories"]
-                elif not field and type(val) is str:
-                    valid = val not in calc.headers and val not in calc.outputs or val in seen
+                if field:
+                    valid = (field["nullable"] if val is None else
+                             fingerprint(val) in field["categories"] if field["type"] == "text"
+                             else algebra.numeric(val))
                 else:
-                    valid = not isinstance(val, str) or val in seen
-                require(valid, f"flags.fields 的「{name}」须填实际命中值，不能填列名。本批出现 {encode(seen[:12])[:150]}")
+                    valid = val is None or not kinds or algebra.kind(algebra.convert(val)) in kinds
+                    if type(val) is str and (val in calc.headers or val in calc.outputs):
+                        valid = val in seen
+                require(valid, f"flags.fields 的「{name}」须填同类型实际命中值，不能填列名。本批出现 {encode(seen[:12])[:150]}")
+                if not any(_matches(v, val) for v in seen):
+                    missed.append(val)
+            if missed:
+                unmatched.append(f"「{item['name']}」中「{name}」的条件 {encode(missed)[:110]} 本批未命中。"
+                                 f"请核对拼写和类型，本批取值示例 {encode(seen[:12])[:140]}")
+    return unmatched
 
 
 def _flags(spec, env):
     selected = _select(spec["fields"], env)
     if "by" in spec and not spec["show"][env[spec["by"]]]:
         selected = []
-    return "、".join(selected) if selected else scene.short(spec.get("none", ""), 24, empty=True)
+    return selected
 
 
 def _columns(calc, sheet):
@@ -316,6 +335,9 @@ def _columns(calc, sheet):
     require(type(flags) is list and all(type(v) is dict and "name" in v for v in flags), "flags 应为具名标签列数组")
     observed = 0
     for flag in flags:
+        if "none" in flag:
+            # The renderer reserves blank values for unknown results, never an empty set.
+            scene.short(flag["none"], 24)
         if flag.get("use") == "observed":
             observed += 1
             require(calc.annotations and observed == 1 and flag.keys() <= {"name", "use", "none"},
@@ -344,8 +366,8 @@ def _columns(calc, sheet):
     require(len(titles) <= 20 and all(algebra.plain(k) for k in titles) and len(set(titles)) == len(titles)
             and not set(added).intersection(names + calc.headers), "列名须简短且不能重名或覆盖原列，最多二十列")
     require(rename.keys() <= set(names + added), "rename 中有未声明的列，请用 flags 或 explain 明确列的来源")
-    _validate_fields(calc, flags, dict(zip(labels, names)))
-    return title, names, titles
+    unmatched = _validate_fields(calc, flags, dict(zip(labels, names)))
+    return title, names, titles, unmatched
 
 
 def _description(spec, row, env, columns, values, annotation):
@@ -404,7 +426,7 @@ def _draw(title, labels, links, rows):
 
 
 def materialize(ledger, calc, sheet, existing, required):
-    title, names, columns = _columns(calc, sheet)
+    title, names, columns, unmatched = _columns(calc, sheet)
     require(not required or required == columns, "按要求依次填写 " + encode(required) + "，当前 " + encode(columns)
             + "。核对 rename、flags 和 explain 的列名，缺列须明确提供。")
     ref, primary = calc.source["table"], calc.source["key"]
@@ -428,10 +450,10 @@ def materialize(ledger, calc, sheet, existing, required):
             for rule in sheet.get("flags", []):
                 if rule.get("use") == "observed":
                     annotation = calc.annotations[i - 2]
-                    value = "、".join(annotation["fields"]) or rule.get("none", "")
+                    matched = annotation["fields"]
                 else:
-                    value = _flags(rule, env)
-                value = scene.short(value, 360, empty=True)
+                    matched = _flags(rule, env)
+                value = scene.short("、".join(matched) if matched else rule.get("none", "无"), 360)
                 env[rule["name"]] = value
                 values.append(value)
             if "explain" in sheet:
@@ -471,6 +493,8 @@ def materialize(ledger, calc, sheet, existing, required):
     }
     if any(f.get("use") == "observed" for f in sheet.get("flags", [])):
         spec["annotations"] = calc.annotations
+    if unmatched:
+        spec["unmatched"] = unmatched
     spec["pin"] = worksheet.seal(spec, facts)
     return {"formats": ["xlsx"], "pages": _draw(title, columns, links, data)}, spec, facts
 
@@ -481,8 +505,25 @@ def summary(checked, trial):
     require(table["checked"] == table["expected"], "请核对交付行数")
     limits = (f"本次采用学习快照试算，尚未复测的判断有 {trial['untested']} 项。" if trial
               else "本次采用模型提出的逐行推导。")
+    if checked.get("unmatched"):
+        limits += "部分条件在本批未命中，请核对复查清单。"
     return (f"已生成并回读 XLSX 工作表“{table['sheet']}”，共 {table['checked']} 行，"
             f"{len(table['columns'])} 列。{limits}请核对适用范围、假设与缺证事项，尚未经业务签认。")
+
+
+def check_handoff(run, sheet, checked, trial):
+    """Recheck the adopted calculation and actual finish, not just individual file hashes."""
+    if run.get("incomplete") is True:
+        return
+    steps = run["steps"]
+    attempts = [s for s in steps if s["tool"] in ("derive", "draft", "edit", "invalid")]
+    calc = next((s for s in reversed(attempts) if s["tool"] in ("derive", "invalid")), None)
+    require(checked["status"] != "blocked" and run["kind"] == "delivery"
+            and steps and steps[-1]["tool"] == "finish" and steps[-1]["ok"]
+            and calc and calc["tool"] == "derive" and calc["ok"] and calc["coreDigest"] == sheet["coreDigest"]
+            and attempts[-1]["ok"] and attempts[-1]["tool"] == "draft"
+            and run["message"] == summary(checked, trial),
+            "逐行成品与最后采用的推导、出稿记录或完稿摘要不符，请重新试做")
 
 
 def focus(context, calc, project, pending, checked, columns, failures, shown):
@@ -504,6 +545,9 @@ def focus(context, calc, project, pending, checked, columns, failures, shown):
     if not pending and project:
         context["instructions"] += "\n" + FINISH + "\n当前已有工作表，请先核对本轮实际回读。"
         guide["file"] = checked["fileCheck"]["files"]["xlsx"].get("tables", [])
+        if checked.get("unmatched"):
+            guide["unmatched"] = checked["unmatched"][:12]
+            context["instructions"] += "\n先核对 unmatched 中的条件原词，若拼写有误请修正 draft 再提交。"
         if proposal:
             guide["previousSheet"] = project["deliveryPlan"]["worksheet"]["presentation"]
             guide["repair"] = (
