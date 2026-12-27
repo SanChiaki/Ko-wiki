@@ -75,7 +75,12 @@ def main(argv=None):
         if isinstance(result, str):
             print(result)
             return 0
-        print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False, default=str))
+        if getattr(parsed, "studio", None) == "evaluate" and (parsed.host or parsed.stdio):
+            from .agent import host
+
+            host.emit({**result, "done": True})
+        else:
+            print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False, default=str))
         return 1 if result.get("ok") is False else 0
     except (ValueError, OSError, yaml.YAMLError) as exc:
         print(str(exc), file=sys.stderr)

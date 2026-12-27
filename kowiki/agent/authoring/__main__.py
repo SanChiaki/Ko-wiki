@@ -9,8 +9,8 @@ from pathlib import Path
 
 from ...ontology import require
 from ...registry import write_once
-from .. import briefing, definition
-from . import checkpoint_query, evolution, intake, interview, pilots, pipeline, study_inbox
+from .. import briefing, definition, host
+from . import checkpoint_query, evolution, intake, interview, parallel, pilots, pipeline, study_inbox
 from .candidate import candidate
 from .session import Session, start
 
@@ -63,8 +63,8 @@ def summary(session, result):
                                 for p in result["evolution"]]
     if result.get("status") == "registered":
         compact["consent"] = (
-            "仅完成本地登记。若用户尚未明确同意把本批文字和图片发给 dsh，请停在这里询问。"
-            "仅提供学习请求或文件路径不代表同意发送。"
+            "仅完成本地登记。请按用户授权的范围在当前会话学习，读图需另行授权。"
+            "登记不会启动其他模型或发送资料。"
         )
     if "coverage" in result:
         coverage = result["coverage"]
@@ -93,10 +93,28 @@ def summary(session, result):
     return compact
 
 
+def learn_study(session, args):
+    from . import checkpoint_store, checkpoints, collection
+
+    if args.elements:
+        from . import ontology_study
+
+        require(session.manifest.get("collection") and not args.once,
+                "补接要素请使用已建库的自动学习目录，无需 --once")
+        result = ontology_study.attach(session, args.elements)
+    elif session.manifest.get("collection"):
+        result = collection.advance(session, once=args.once, allow_images=args.allow_images)
+    else:
+        result = checkpoints.paired(session, once=args.once, allow_images=args.allow_images)
+        if snapshot := checkpoint_store.latest(session):
+            result["checkpoint"] = snapshot
+    return report(session, result, args.summary)
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="python -m kowiki.agent.authoring",
-        description="用 dsh 通读图文、整理知识、判断案例能否重做，并导出试做定义或目录",
+        description="由当前宿主通读图文、整理知识、判断案例能否重做，并导出试做定义或目录",
     )
     parser.add_argument("--dir", type=Path, required=True)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -131,11 +149,11 @@ def main():
     init.add_argument("--criteria", default="")
     init.add_argument("--format", action="append", choices=briefing.FORMATS, default=[])
     learn = sub.add_parser(
-        "learn", help="让 dsh 根据所选资料归纳候选，有待访谈项时暂停"
+        "learn", help="根据所选资料归纳候选，有待访谈项时暂停"
     )
-    learn.add_argument("--allow-dsh", action="store_true", required=True)
+    host.options(learn)
     learn.add_argument("--allow-images", action="store_true",
-                       help="首次学习时，另行授权 dsh Flash 按需读取获准资料中的图片和局部放大图")
+                       help="首次学习时，另行授权所选宿主按需读取获准资料中的图片和局部放大图")
     learn.add_argument("--once", action="store_true")
     learn.add_argument("--elements", type=Path, action="append", default=[],
                        help="为已完成知识整理的批次补接要素清单，复用通读和读图结果")
@@ -221,6 +239,14 @@ def main():
         )
         if not a.summary and a.agent_name is None:
             return {"status": "registered"}
+    if a.action == "learn":
+        invoke = host.select(a)
+        session = Session(a.dir, invoke=invoke)
+        if invoke:
+            # One outstanding turn per conversation, including streaming intake and nested trials.
+            with parallel.single_lane():
+                return {"done": True, "result": learn_study(session, a)}
+        return learn_study(session, a)
     session = Session(a.dir)
     batch = session if session.manifest.get("collection") else None
     if a.action == "ontology":
@@ -229,11 +255,6 @@ def main():
         require(batch, "请在自动学习目录中查看要素本体")
         return report(batch, ontology_draft.query(batch, at=a.at, element=a.element,
                                                   start=a.start, full=a.graph), False)
-    if a.action == "learn" and a.elements:
-        from . import ontology_study
-
-        require(batch and not a.once, "补接要素请使用已建库的自动学习目录，无需 --once")
-        return report(batch, ontology_study.attach(batch, a.elements), a.summary)
     if a.action == "inbox":
         if a.ack:
             study_inbox.receive(session, a.ack, a.by)
@@ -257,12 +278,8 @@ def main():
 
         if a.action == "impact":
             return collection.impact(batch, a.wiki)
-        if a.action in ("init", "learn", "status"):
-            if a.action == "learn":
-                result = collection.advance(batch, once=a.once, allow_images=a.allow_images)
-            else:
-                result = collection.describe(batch)
-            return report(batch, result, a.summary)
+        if a.action in ("init", "status"):
+            return report(batch, collection.describe(batch), a.summary)
         session = collection.ability(batch)
     require(a.action != "impact", "仅 --materials 学习目录支持反查知识引用")
     if a.action == "check-records":
@@ -316,11 +333,9 @@ def main():
                                  trial_only=a.trial_only)
     if batch:
         return report(batch, collection.describe(batch), a.summary)
-    from . import checkpoint_store, checkpoints
+    from . import checkpoint_store
 
-    if a.action == "learn":
-        result = checkpoints.paired(session, once=a.once, allow_images=a.allow_images)
-    elif (session.path / "progress.json").is_file():
+    if (session.path / "progress.json").is_file():
         result = pipeline.describe(session, session.get("progress")["done"])
     elif (session.path / "reading-progress.json").is_file():
         result = {"status": "incomplete", "activity": session.get("reading-progress")}
@@ -335,7 +350,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         result = main()
-        print(definition.encode(result))
+        host.emit(result)
         if isinstance(result, dict) and result.get("format") == "trial-check/1" and result.get("consistent") is False:
             sys.exit(2)
     except (OSError, ValueError) as exc:

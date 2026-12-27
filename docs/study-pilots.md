@@ -23,7 +23,6 @@
 下面的命令从仓库根目录执行。示例按参数顺序登记两个合成文件。第一份是已核实的项目输入，第二份是已核实的通用说明。独立验收件、混合角色、用途不明的文件和既有 Wiki 页面不能借此取得提前显示的权限。对用途没把握时，省略相应的提前显示选项。目录按工具展开后的顺序编号，不确定顺序时逐份列出路径。
 
 ```sh
-export KOWIKI_MODEL_PROVIDER=dsh
 study=/path/to/new-study
 python3 -m kowiki.agent.authoring --dir "$study" init \
   --materials /path/to/input.xlsx --materials /path/to/guide.md \
@@ -47,10 +46,10 @@ python3 -m kowiki.agent.authoring --dir "$study" init \
 
 指定多份清单时，若其中一份的内容与获准提前查看的用途不符，仍会整理可独立核实的知识。指定清单须一起核准，不能抽取其余部分来确定本体范围或试做。请在 `status --summary` 查看 `route.unconfirmedElements`，核实后在新目录登记。Studio 显示「用途待核」，只有获准查看试点的团队能看到具体编号。
 
-仅登记不会发起模型请求。先核实学习目录中的 `intake.json`，尤其是文件名、摘要、版本编号和试点授权。确认用户授权本批可见内容交给配置的模型后执行下列命令。获准读图时另加 `--allow-images`，续学须沿用同一授权。
+仅登记不会发起模型请求。先核实学习目录中的 `intake.json`，尤其是文件名、摘要、版本编号和试点授权。确认当前会话获准使用本批可见内容后，执行下列命令并[逐轮作答](full-study.md#当前会话如何逐轮作答)。获准读图时另加 `--allow-images`，续学须沿用同一授权。
 
 ```sh
-python3 -m kowiki.agent.authoring --dir "$study" learn --allow-dsh --summary
+python3 -m kowiki.agent.authoring --dir "$study" learn --host --summary
 ```
 
 可在另一终端或有权限的宿主并行查询。`notes` 返回的 `partial` 表示只有所列片段通过了原文位置和引文校验。整份完成后可查单份记录，状态仍可能是全批未完成。下列查看单份记录和检索知识页的示例使用自动登记的目录。显式配对时改用 `--ref in1@1` 并跳过 `pages`，该命令只列自动登记任务的完整单份知识页。引文存在不代表每项解释都正确。

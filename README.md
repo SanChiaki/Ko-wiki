@@ -8,7 +8,7 @@
 
 ## 从零构建 Agent
 
-在 DeepSeek Harness 中打开本仓库，输入 `/kowiki-learn 学习「资料」目录`。授权后，dsh Flash 并发通读图文，提炼带出处的 Markdown 知识。找到同一项目的输入和交付件并核实对应关系后，再继续试做与能力学习。只有书籍、手册或规范也可以学。见[自动判断与续学](docs/full-study.md)和[用候选出稿及独立评测](docs/skill-handoff.md)。
+在 Codex、Pi、OpenCode、Claude Code 或其他 Harness 中打开本仓库，使用 `kowiki-learn` 技能，告诉它「学习『资料』目录」。**谁在运行 Agent，就由谁学习。** 例如当前使用 Codex，Codex 就逐轮阅读和归纳，Ko-wiki 提供材料、核对引文、保存知识和进度。无需安装或启动 dsh。找到同一项目的输入和交付件并核实对应关系后，再继续试做与能力学习。只有书籍、手册或规范也可以学。见[自动判断与续学](docs/full-study.md)和[用候选出稿及独立评测](docs/skill-handoff.md)。
 
 在 Harness [一键构建 Agent](docs/full-study.md#在-studio-接着构建-agent) 时即可登记固定 ID。在获准的工作区执行 `studio link-study` 后，启动 Studio 即可查看学习进度、试用首个能力检查点。更新和后续访谈沿用同一个 Agent。`studio import --from-project` 仍用于创建交付项目。
 

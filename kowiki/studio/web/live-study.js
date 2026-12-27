@@ -88,7 +88,7 @@ function progress(row) {
   return `<div class="ls-title"><h1>${e(row.name)}</h1>${pill(labels[l.state],l.state==='learning'?'blue':'amber')}</div>
     <p class="ls-caption">${caption}</p>
     <section class="card ls-progress">
-      <div class="ls-heading"><h2>学习进度</h2><small>${l.workers ? `dsh Flash · 并发上限 ${count(l.workers)} · 当前调用 ${count(l.inFlight)}` : 'dsh Flash'}</small></div>
+      <div class="ls-heading"><h2>学习进度</h2><small>${l.workers ? `Harness · 并发上限 ${count(l.workers)} · 当前调用 ${count(l.inFlight)}` : 'Harness'}</small></div>
       <div class="ls-meters">
         ${meter('材料就绪', l.ready, l.total, imageText)}
         ${meter('知识整合', cp.covered, l.total, cp.id ? `${e(cp.id)} · ${count(cp.topics)} 个主题 · ${count(cp.conflicts)} 项冲突` : '等待首个知识检查点')}

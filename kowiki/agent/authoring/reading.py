@@ -285,7 +285,7 @@ def check_file(s, meta, views):
     if views is None:
         views = figures.inventory(s.source.blob(ref)[1], meta["format"], data, held=held)
     if views:
-        raise UnreadableImage(f"{meta['name']} 只有图像，请授权 dsh 读图或补充可辨认的原件")
+        raise UnreadableImage(f"{meta['name']} 只有图像，请授权读图或补充可辨认的原件")
 
 
 def require_readable(s, figures_by_ref):
@@ -452,7 +452,7 @@ def persist(s, files, notes, *, inline=False):
         "mode": "inline" if inline else "blocks",
         "files": files,
         "merges": merges,
-        "workers": parallel.workers(),
+        "workers": parallel.width(),
         "notes": notes,
         "cautions": cautions,
         "pointIndex": points,
@@ -549,7 +549,7 @@ def context(s, instruction, data, *, blind=False):
         if size(vision.observations(s.visual, roles)) <= 100_000:
             instruction, data = vision.context(s.visual, instruction, data, roles)
         else:
-            instruction += "\n" + vision.NOTE
+            instruction += "\n" + vision.note(s.visual)
     cautions = [n for n in s.reading.get("cautions", ()) if n["role"] in roles]
     if cautions:
         data = {**data, "cautionNotes": cautions}

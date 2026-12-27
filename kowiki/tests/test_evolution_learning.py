@@ -125,6 +125,21 @@ class IndependentStudy(unittest.TestCase):
         return self.run_cli("approve", "--proposal", self.ident, "--confirmed", "--by", "专家",
                             "--reason", "按签收核对", "--replay", pin, *extra)
 
+    def test_current_session_owns_proposals_and_all_replay_turns(self):
+        from kowiki.agent import host
+
+        def exchange(prompt, images, timeout):
+            self.assertFalse(images)
+            return self.reader(prompt, timeout=timeout)[0].encode()
+
+        with (patch.object(host, "_files", exchange),
+              patch.object(dsh, "run", side_effect=AssertionError("unexpected adapter"))):
+            self.assertTrue(self.run_cli("propose", "--host")["proposals"])
+            result = self.run_cli("replay", "--proposal", self.ident, "--host")
+            self.assertEqual(result["status"], "passed")
+            self.assertEqual(result["runs"][0]["compared"], 2)
+            self.assertEqual(self.run_cli("list")["version"], 0)
+
     def test_automatic_proposals_pinned_questions_and_stale_previous_turn(self):
         self.assertEqual(self.contrasted["evolution"], self.final["evolution"][:1])
         compact = summary(self.source, self.final)

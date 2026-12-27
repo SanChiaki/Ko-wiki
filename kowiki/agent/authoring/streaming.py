@@ -39,7 +39,7 @@ class Document:
 class Stream:
     def __init__(self, s, state, *, incremental=True):
         self.s, self.state = s, state
-        self.limit = parallel.workers()
+        self.limit = parallel.width()
         self.rotation = pilot_reading.Rotation(s, self.limit) if pilots.active(s, "reading") else None
         self.docs = [Document(i, meta) for i, meta in enumerate(s.manifest["files"], 1)]
         self.scan, self.ready, self.illustrated, self.opened = deque(), deque(), deque(), deque()
@@ -315,7 +315,8 @@ def prepare(s, state, *, incremental=True):
     stream.run()
     # Completion order, worker count and cache hits never change source or block order.
     if state["images"] and not s.visual:
-        s.visual = vision.persist(stream.reader.root, [row for doc in stream.docs for row in doc.visuals])
+        s.visual = vision.persist(stream.reader.root, [row for doc in stream.docs for row in doc.visuals],
+                                  hosted=stream.reader.hosted)
         if s.manifest.get("collection"):
             state["vision"] = s.visual["digest"]
             s.put("batch", state)

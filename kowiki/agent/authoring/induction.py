@@ -115,7 +115,7 @@ def catalog(base, decisions):
                 action[field] = list(dict.fromkeys(paths))
             actions.append(action)
             obj["actions"].append(name)
-    # Let dsh correct the whole proposal together. Never strip invalid paths or expand its scope.
+    # Let the model correct the whole proposal together. Never strip invalid paths or expand its scope.
     require(not invalid_scope, "\n".join(invalid_scope) +
             "\n请同时核对所有动作。reads 只取本决策的 inputs 与 depends，result_fields 只取 outputs 与本决策自身。")
     ontology = {

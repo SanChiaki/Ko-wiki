@@ -25,14 +25,14 @@ python3 -m kowiki quality evolution list --dir .kowiki-study/demo
 已完成的旧项目可在获准后执行下一条。日常学习复用访谈回合，按预算选择原文。目录过长时会先省略说明，仍放不下时需另行复查。显式复查会遍历所有原文索引分段与目录分段，大项目会产生多次模型请求。参考材料和历史交付按段、输入表格按表头、输入文档按文字位置检查。要素表只界定范围。分段中依据不全时应保留待核。完成后再次请求复查会新开一轮，已被拒绝的相同提案不会重复入列。
 
 ```sh
-python3 -m kowiki quality evolution propose --dir .kowiki-study/demo --allow-dsh
+python3 -m kowiki quality evolution propose --dir .kowiki-study/demo --host
 ```
 
-用 `list` 中的 `proposal.id` 指定一组，先查看 `preview.changes`、`migrations` 和 `affected`。`preview.blocked` 会给出依赖冲突或基线变化的原因。获准发给 dsh 后才执行回放。
+用 `list` 中的 `proposal.id` 指定一组，先查看 `preview.changes`、`migrations` 和 `affected`。`preview.blocked` 会给出依赖冲突或基线变化的原因。获得本次授权后，由当前会话[逐轮作答](full-study.md#当前会话如何逐轮作答)。同会话回放不能当作独立盲测。
 
 ```sh
 python3 -m kowiki quality evolution list --dir .kowiki-study/demo --proposal "<提案摘要>"
-python3 -m kowiki quality evolution replay --dir .kowiki-study/demo --proposal "<提案摘要>" --allow-dsh
+python3 -m kowiki quality evolution replay --dir .kowiki-study/demo --proposal "<提案摘要>" --host
 ```
 
 `replay` 返回的 `runs` 按顺序列出每组对照。以下命令查看第一组的逐项作答及原文，包含结果没有变化的案例。读取现有回放不会重新调用模型。

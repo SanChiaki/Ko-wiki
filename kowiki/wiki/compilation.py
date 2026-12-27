@@ -1,4 +1,4 @@
-"""Publish dsh-authored articles and their evidence into one private, validated Wiki snapshot."""
+"""Publish the study articles and their evidence into one private, validated Wiki snapshot."""
 from __future__ import annotations
 
 import datetime

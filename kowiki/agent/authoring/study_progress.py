@@ -44,12 +44,13 @@ class Progress:
     def _write(self):
         self.session.put("reading-progress", {
             **self.snapshot, "updatedAt": _now(), "calls": self.calls.copy(),
+            **({"driver": "host"} if self.session.hosted else {}),
             "inFlight": {**{k: v for k, v in self.active.items() if k != "integration" or v},
                          "total": sum(self.active.values())}, "peak": self.peak,
         })
 
     def _invoke(self, *args, **kwargs):
-        """Measure actual calls inside the shared dsh semaphore, excluding render, cache and retries in queue."""
+        """Measure actual calls inside the shared model semaphore, excluding render, cache and retries in queue."""
         kind = "images" if "images" in kwargs else "reading"
         if getattr(self.thread, "integration", False):
             kind = "integration"

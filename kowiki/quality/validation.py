@@ -79,7 +79,7 @@ def replay(store, s, p, cases):
     return exercises(author.project(p), cases, folder)
 
 
-def exercises(brief, cases, folder):
+def exercises(brief, cases, folder, *, invoke=None):
     """Exercise a portable definition, without an application, project or answer sheet."""
     fields, results = schema(brief, outputs=True)
     output = {}
@@ -92,7 +92,7 @@ def exercises(brief, cases, folder):
     for i, obj, key, given in requests:
         try:
             job = _make(brief, fields, results, obj, key, given)
-            output[i] = _run(folder, job)
+            output[i] = _run(folder, job, invoke=invoke)
         except (ValueError, KeyError, TypeError, IndexError) as e:
             output[i] = {"error": str(e)[:280]}
     return output

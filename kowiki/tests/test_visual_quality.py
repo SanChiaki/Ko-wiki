@@ -428,6 +428,39 @@ class EvaluationEntrypoints(unittest.TestCase):
             self.assertIn("现场说明", reader.call_args.args[0])
             self.assertNotIn(str(root), reader.call_args.args[0])
 
+    def test_host_reviews_pages_detail_and_single_contact_sheet_without_a_provider(self):
+        from kowiki.agent import dsh, host
+        from kowiki.quality import cli, vision_model
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        pptx, images, out = root / "two.pptx", root / "pages", root / "result.json"
+        pptx.write_bytes(slides(count=2))
+        images.mkdir()
+        for i, color in enumerate(("red", "green"), 1):
+            Image.new("RGB", (400, 225), color).save(images / f"{i}.png")
+        args = ["visual", "--pptx", str(pptx), "--out", str(out), "--actual-images", str(images),
+                "--host", "--visual-quality"]
+        requests = []
+
+        def exchange(prompt, images, timeout):
+            self.assertEqual(len(images), 1)
+            requests.append(prompt)
+            if "局部放大图" in prompt:
+                self.assertIn('"text"', prompt)
+                return json.dumps({"text": "需重核"}).encode()
+            self.assertNotIn('{"text":"判读结果"}', prompt)
+            return response(prompt, unclear=len(requests) == 1).encode()
+
+        with (patch.object(dsh, "run", side_effect=AssertionError("unexpected adapter")),
+              patch.object(vision_model, "identity", side_effect=AssertionError("unexpected lookup")),
+              patch.object(host, "_files", exchange)):
+            self.assertEqual(cli.execute(cli.arguments().parse_args(args))["modelPages"], 2)
+        review = json.loads(out.read_bytes())["visualQuality"]["modelReview"]
+        self.assertEqual(review["pages"][0]["detail"]["observation"], "需重核")
+        self.assertEqual(review["deckScore"], 100)
+        self.assertIn("各页主题按页序排列", requests[-1])
+        self.assertEqual(len(requests), 4)
+
     def test_workspace_cli_and_authorized_assessment_agree_for_both_modes(self):
         from kowiki.agent.artifacts import fidelity
         from kowiki.quality import cli

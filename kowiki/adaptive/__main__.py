@@ -10,8 +10,8 @@ from pathlib import Path
 
 from .. import registry, sources
 from .._files import publish_directory
-from ..agent import dsh
-from ..agent.authoring import interview, pipeline
+from ..agent import dsh, host
+from ..agent.authoring import interview, parallel, pipeline
 from ..agent.authoring import review as feedback
 from ..agent.authoring.session import Session, save, start
 from ..ontology import require
@@ -21,7 +21,7 @@ from . import author, briefing, cases, execution, exhibit, field_review, pages, 
 
 
 def arguments(argv):
-    top = argparse.ArgumentParser(description="从空白业务定义学习历史交付，使用本机 dsh Flash")
+    top = argparse.ArgumentParser(description="从空白业务定义学习历史交付")
     top.add_argument("--dir", type=Path, required=True, help="独立的本机学习目录")
     ops = top.add_subparsers(dest="op", required=True)
     setup = ops.add_parser("init", help="登记获准学习的材料，不调用模型")
@@ -47,7 +47,7 @@ def arguments(argv):
     study = ops.add_parser("study-unit", help="从可见的同类样例归纳同页交付要求，不直接采纳")
     study.add_argument("--page", action="append", required=True, help="原始页键，如 out1@1/slide:2")
     study.add_argument("--out", type=Path, required=True)
-    study.add_argument("--allow-dsh", action="store_true", required=True)
+    host.options(study)
     audit = ops.add_parser("check-units", help="按独立交付说明检查实际 PPTX，不调用模型")
     audit.add_argument("--units", type=Path, required=True)
     audit.add_argument("--pptx", type=Path, required=True)
@@ -74,7 +74,7 @@ def arguments(argv):
     review.add_argument("--follow-up", action="store_true", help="答复试做后的补访")
     run = ops.add_parser("learn", help="从上次检查点继续，遇到访谈暂停")
     run.add_argument("--step", action="store_true")
-    run.add_argument("--allow-images", action="store_true", help="首次学习时允许 dsh 读取获准材料的图像和局部放大图")
+    run.add_argument("--allow-images", action="store_true", help="首次学习时允许所选宿主读取获准材料的图像和局部放大图")
     write = ops.add_parser("replay", help="在只包含输入的独立工程试做候选")
     write.add_argument("--candidate", default="revised")
     write.add_argument("--out", type=Path, required=True)
@@ -97,9 +97,7 @@ def arguments(argv):
             "--format", action="append", choices=briefing.FORMATS, default=[], help="点名交付格式，可重复"
         )
     for op in (run, write, reflect, case):
-        op.add_argument(
-            "--allow-dsh", action="store_true", required=True, help="已获准交给 dsh 连接的模型服务处理"
-        )
+        host.options(op)
     return top.parse_args(argv)
 
 
@@ -218,9 +216,28 @@ def main(argv=None):
         )
         print("已登记，预置业务定义 0 项")
         return
-    session = Session(folder)
+    invoke = None
     if args.op in ("learn", "replay", "reflect", "case", "study-unit"):
-        require(dsh.configured() and dsh.available(), "请配置 KOWIKI_MODEL_PROVIDER=dsh 并检查 Flash 可用性")
+        invoke = host.select(args)
+        if invoke is None:
+            require(dsh.configured() and dsh.available(), "请配置 KOWIKI_MODEL_PROVIDER=dsh 并检查 Flash 可用性")
+    session = Session(folder, invoke=invoke)
+    if invoke:
+        with parallel.single_lane():
+            _execute(session, args)
+    else:
+        _execute(session, args)
+
+
+def _execute(session, args):
+    folder = session.path
+
+    def report(value):
+        if session.hosted:
+            host.emit({"done": True, "result": value})
+        else:
+            print(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2))
+
     if args.op == "study-unit":
         from ..agent.authoring import unit_learning
 
@@ -229,7 +246,7 @@ def main(argv=None):
         draft = unit_learning.study(session, args.page, key)
         proposal = unit_learning.revise(session, draft, key + "-review")
         registry.write_once(args.out, json.dumps(proposal, ensure_ascii=False, indent=2) + "\n")
-        print(f"同组样例符合 {proposal['matched']}/{len(args.page)}。草案未经确认，尚未应用。")
+        report(f"同组样例符合 {proposal['matched']}/{len(args.page)}。草案未经确认，尚未应用。")
         return
     if args.op == "reply":
         interview.record(
@@ -249,12 +266,13 @@ def main(argv=None):
         if not (child.path / "turns/interview.json").exists():
             feedback.challenge(session, clean)
         if pipeline.waiting(child):
-            print(json.dumps(child.get("turns/interview"), ensure_ascii=False, indent=2))
+            report(child.get("turns/interview"))
         else:
             feedback.finish(session)
-            print("补访后候选 reviewed 已冻结，仍需独立验证")
+            lines = ["补访后候选 reviewed 已冻结，仍需独立验证"]
             for packet in feedback.completed(session)["evolution"]:
-                print("补访本体提案", packet["id"], "· 请用 quality evolution list --reviewed 核对")
+                lines.append(f"补访本体提案 {packet['id']} · 请用 quality evolution list --reviewed 核对")
+            report("\n".join(lines))
         return
     if args.op in ("replay", "case"):
         require(args.candidate in ("initial", "contrasted", "revised", "reviewed"), "请选择已有的候选版本")
@@ -364,8 +382,8 @@ def main(argv=None):
             save(target / "project.json", project)
             require(not output.exists(), "请使用新的输出目录")
             publish_directory(target, output)
-        print(f"已生成 {'、'.join(requested)} 候选试做稿，工作稿共 {len(rendered['pages'])} 页，未经发布")
         require(review["ok"], "成品与工作稿核对有异常，已保存诊断文件 output-review.json，请勿作为正式交付")
+        report(f"已生成 {'、'.join(requested)} 候选试做稿，工作稿共 {len(rendered['pages'])} 页，未经发布")
         return
     if args.op == "learn":
         status = pipeline.advance(session, once=args.step, allow_images=args.allow_images)
@@ -373,18 +391,8 @@ def main(argv=None):
         status = pipeline.describe(session, session.get("progress")["done"])
     else:
         status = {"done": [], "next": "discover"}
-    print(
-        json.dumps(
-            {
-                k: v
-                for k, v in status.items()
-                if k in {"done", "next", "label", "nextLabel", "counts", "waiting", "interview", "version",
-                         "coverage", "vision", "evolution"}
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
+    report({k: v for k, v in status.items()
+            if k in {"done", "next", "label", "nextLabel", "counts", "waiting", "interview", "version", "coverage", "vision", "evolution"}})
 
 
 if __name__ == "__main__":

@@ -78,12 +78,12 @@
 
 ## 可复验的命令
 
-在仓库根目录运行。学习需要已登记的工作目录和已授权的 dsh Flash。这里的两个页键仅示范语法，须替换为项目中的同类历史页。明确隔离的页不能参加学习。
+在仓库根目录运行。使用已登记的工作目录，由获准学习这些页面的当前 Agent [逐轮作答](full-study.md#当前会话如何逐轮作答)。这里的两个页键仅示范语法，须替换为项目中的同类历史页。明确隔离的页不能参加学习。
 
 ```sh
 python3 -m kowiki.adaptive --dir ./study study-unit \
   --page 'out1@1/slide:2' --page 'out1@1/slide:4' \
-  --allow-dsh --out ./proposal.json
+  --host --out ./proposal.json
 ```
 
 用 `--units ./unit.json` 可为 `replay`、`case` 或 `reflect` 指定本次要求。不要把整段历史记录投到新项目。程序只接收说明的已知字段，正文中误带的历史答案仍需开发者清理。

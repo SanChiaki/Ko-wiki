@@ -1,4 +1,4 @@
-"""Agent-owned, evidence-bound figure investigation. Dsh is the only model channel."""
+"""Agent-owned, evidence-bound figure investigation."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from ...ontology import require, text
 from ...registry import digest, write_once
 from ...sources import compact, fingerprint
 from .. import dsh
+from ..host import Host
 from . import figures, parallel
 from .session import encode, load, save
 
@@ -66,7 +67,7 @@ def _reading(raw, zoomed=False):
         result["zoom"] = []
     boxes = result["zoom"]
     if isinstance(boxes, list) and 1 <= len(boxes) <= 4 and all(figures.valid_box(b) for b in boxes):
-        # Dsh sometimes uses an array of rectangles. Inspect their union, never drop a requested detail.
+        # Some models use an array of rectangles. Inspect their union, never drop a requested detail.
         result["zoom"] = [fn(b[i] for b in boxes) for i, fn in enumerate((min, min, max, max))]
     require(result["zoom"] == [] or (not zoomed and figures.valid_box(result["zoom"])), "图像放大范围无效")
     return result
@@ -84,11 +85,24 @@ def image(root, sha):
 
 
 def _request(scope, prompt, pages):
-    return fingerprint([VERSION, dsh.MODEL, dsh.image_config(), scope, prompt, [digest(p) for p in pages]])
+    hashes = [digest(p) for p in pages]
+    if scope.get("driver") == "host":
+        return fingerprint([VERSION, "host", scope, prompt, hashes])
+    return fingerprint([VERSION, dsh.MODEL, dsh.image_config(), scope, prompt, hashes])
 
 
-def _check(prompt, pages, event):
+def _check(prompt, pages, event, *, hosted=False):
     receipt, raw = event.get("receipt"), event.get("answer")
+    if hosted:
+        require(
+            isinstance(raw, str) and raw.strip() and len(raw) <= 3200 and 1 <= len(pages) <= 2
+            and isinstance(receipt, dict) and receipt.get("driver") in ("host", "stdio")
+            and receipt.get("input_sha256") == digest(prompt.encode())
+            and receipt.get("output_sha256") == digest(raw.encode())
+            and receipt.get("image_sha256") == [digest(page) for page in pages],
+            "宿主视觉取证回执与请求不符",
+        )
+        return raw
     require(
         isinstance(raw, str)
         and isinstance(receipt, dict)
@@ -127,7 +141,7 @@ class FigureReader:
 
     def read(self, job):
         # Multiple uploads can each have a worker pool. Bound the number of live high-resolution
-        # originals even when those pools are waiting for the same dsh transport.
+        # originals even when those pools are waiting for the same model transport.
         with parallel.slot("image"):
             return self._read(job)
 
@@ -187,16 +201,29 @@ class FigureReader:
 class Study(FigureReader):
     """No model may supply a file name, reference id, crop path, runtime or permission."""
 
-    def __init__(self, root, goal, *, authorized, invoke=None):
+    def __init__(self, root, goal, *, authorized, invoke=None, hosted=False):
+        self.hosted = hosted or isinstance(invoke, Host)
         require(
-            authorized is True and available(), "请明确授权 dsh Flash 读取所选材料中的图片，并核查附件组件"
+            authorized is True and self._ready(invoke),
+            "请明确授权所选宿主读取材料中的图片，并核查附件组件"
         )
-        self.root, self.goal, self.invoke = Path(root), goal, invoke or dsh.run
+        self.root, self.goal = Path(root), goal
+        self.invoke = dsh.run if invoke is None else invoke
         self.lock = Lock()
         self.limit = int(os.getenv("KOWIKI_STUDY_VISION_CALLS", "0"))
         require(self.limit >= 0, "视觉请求预算不能为负数")
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.calls = 0
+
+    def _ready(self, invoke):
+        return invoke is not None if self.hosted else available()
+
+    def _read(self, job):
+        if not self.hosted:
+            return super()._read(job)
+        scope, raw, item = job
+        row = super()._read(({**scope, "driver": "host"}, raw, item))
+        return {**row, "driver": "host"}
 
     def _call(self, scope, prompt, check, pages):
         correction = prompt + "\n仅输出指定对象。zoom 无需放大请写空数组 []，禁止输出字符串或浮点数。"
@@ -219,9 +246,9 @@ class Study(FigureReader):
                     raise BudgetReached("已达到本轮读图请求预算。已保存有效回执，请再次授权继续。")
                 self.calls += 1
             with parallel.slot():
-                raw, receipt = self.invoke(prompt, timeout=180, images=list(pages))
+                raw, receipt = self.invoke(prompt, timeout=1200 if self.hosted else 180, images=list(pages))
             event = {"answer": raw, "receipt": receipt}
-        answer = _check(prompt, pages, event)
+        answer = _check(prompt, pages, event, hosted=self.hosted)
         try:
             parsed = check(answer)
         except ValueError as exc:
@@ -244,10 +271,11 @@ class Study(FigureReader):
         return parsed, key
 
 
-def report(rows):
+def report(rows, *, empty_model=dsh.MODEL):
+    models = {"host" if r.get("driver") == "host" else dsh.MODEL for r in rows}
     body = {
         "version": VERSION,
-        "model": dsh.MODEL,
+        "model": "mixed" if len(models) > 1 else next(iter(models), empty_model),
         "rows": rows,
         "read": sum(r["state"] == "read" for r in rows),
         "zoomed": sum("crop" in r for r in rows),
@@ -267,7 +295,8 @@ def public(data):
 
 def reader_for(session, *, authorized, reader_type=Study):
     purpose = "核对图示原意及其限制，材料角色待定" if session.manifest.get("collection") else session.goal
-    return reader_type(session.path / "vision", purpose, authorized=authorized, invoke=session.invoke)
+    return reader_type(session.path / "vision", purpose, authorized=authorized, invoke=session.invoke,
+                       hosted=session.hosted)
 
 
 def jobs_for(session, reader, info):
@@ -290,12 +319,12 @@ def prepare(session, *, authorized):
 
     session.progress("images")
     rows = parallel.ordered(reader.read, jobs(), progress=lambda n: session.progress("images", n))
-    data = persist(reader.root, rows)
+    data = persist(reader.root, rows, hosted=reader.hosted)
     session.visual = data
 
 
-def persist(root, rows):
-    data = report(rows)
+def persist(root, rows, *, hosted=False):
+    data = report(rows, empty_model="host" if hosted else dsh.MODEL)
     save(_file(root, data["digest"], ".report.json"), data)
     return data
 
@@ -316,7 +345,9 @@ def copy_evidence(root, dest, rows):
 
 def restore(path, pin):
     data = load(_file(path / "vision", pin, ".report.json"))
-    require(data["digest"] == pin and report(data["rows"]) == data, "读图记录已改变")
+    require(data["digest"] == pin and report(
+        data["rows"], empty_model="host" if data.get("model") == "host" else dsh.MODEL
+    ) == data, "读图记录已改变")
     return data
 
 
@@ -330,6 +361,11 @@ def observations(data, roles):
     ]
 
 
+def note(data):
+    # Preserve the exact prompts for existing Flash receipts.
+    return NOTE if data["model"] == dsh.MODEL else NOTE.replace("dsh", "宿主")
+
+
 def context(data, instruction, payload, roles):
     readings = observations(data, roles)
     gaps = [
@@ -339,7 +375,7 @@ def context(data, instruction, payload, roles):
     ]
     if not readings and not gaps:
         return instruction, payload
-    return instruction + "\n" + NOTE, {**payload, "visualReadings": readings, "visualPending": gaps}
+    return instruction + "\n" + note(data), {**payload, "visualReadings": readings, "visualPending": gaps}
 
 
 def verify(sources, item, data):
@@ -387,7 +423,8 @@ def verify_calls(root, row, original_role, held):
             pages.append(image(root, row["crop"]))
         scope = event["scope"]
         require(
-            scope["ref"] == ref
+            scope.get("driver") == row.get("driver")
+            and scope["ref"] == ref
             and scope["sha"] == row["file"]
             and scope["role"] == original_role
             and scope["where"] == row["where"]
@@ -397,7 +434,7 @@ def verify_calls(root, row, original_role, held):
             and _request(scope, event["prompt"], pages) == key,
             "图片与本轮学习范围不符",
         )
-        checked = _reading(_check(event["prompt"], pages, event), bool(i))
+        checked = _reading(_check(event["prompt"], pages, event, hosted=row.get("driver") == "host"), bool(i))
     require(
         checked["observation"] == row["observation"] and checked["uncertain"] == row["uncertain"],
         "视觉观察与记录不符",

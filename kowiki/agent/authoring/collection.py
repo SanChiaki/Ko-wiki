@@ -190,7 +190,7 @@ def _project(s, state, plan, *, folder=None, knowledge=(), outline=None):
             rows = [{**row, "role": roles[row["ref"]]} for row in s.visual["rows"]]
             if s.manifest.get("collection"):
                 manifest["originalVision"] = s.visual["digest"]
-            progress["visualDigest"] = vision.persist(dest / "vision", rows)["digest"]
+            progress["visualDigest"] = vision.persist(dest / "vision", rows, hosted=s.visual["model"] == "host")["digest"]
         save(dest / "intake.json", manifest)
         save(dest / "progress.json", progress)
 

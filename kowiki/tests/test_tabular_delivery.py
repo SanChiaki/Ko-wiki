@@ -308,7 +308,7 @@ class Tabular(unittest.TestCase):
         agent.write_text(definition.encode(spec), encoding="utf8")
         args = cli.parser().parse_args(["run", "--agent", str(agent), "--pin", spec["digest"], "--scope", "核对范围",
             "--input", str(path), "--from-run", str(folder), "--ask", "请复查", "--out", str(root / "new"), "--trial", "--stdio"])
-        with patch.object(cli, "_stdio", side_effect=AssertionError("changed file")), self.assertRaisesRegex(ValueError, "成品"):
+        with patch.object(cli.host.Host, "__call__", side_effect=AssertionError("changed file")), self.assertRaisesRegex(ValueError, "成品"):
             cli.execute(args)
 
     def test_bound_workbook_can_be_discussed_but_not_rewritten_by_chat(self):

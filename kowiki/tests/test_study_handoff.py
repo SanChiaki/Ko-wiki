@@ -9,7 +9,7 @@ from io import StringIO
 from unittest.mock import patch
 
 from kowiki import _files, cli
-from kowiki.agent import definition
+from kowiki.agent import definition, dsh, host
 from kowiki.agent.authoring import __main__ as author
 from kowiki.agent.authoring import collection
 from kowiki.agent.authoring.session import Session, load, save
@@ -55,6 +55,44 @@ class Handoff(unittest.TestCase):
         repository.initialize(self.store)
         with self.store.connection() as db:
             return db.execute("SELECT count(*) FROM builds").fetchone()[0]
+
+    def test_current_session_owns_learning_trial_and_handoff_without_dsh(self):
+        from kowiki.tests.test_study_checkpoints import Revisions
+
+        model = Revisions()
+
+        def exchange(prompt, images, timeout):
+            raw, _ = model(prompt, timeout=timeout, **({"images": images} if images else {}))
+            return raw.encode()
+
+        self.fx.register()
+        with (patch.object(dsh, "available", return_value=False),
+              patch.object(host, "_files", exchange),
+              patch.dict(os.environ, KOWIKI_STUDY_CHECKPOINT_FILES="2")):
+            state = self.fx.call("learn", "--host", "--summary")["result"]
+            self.assertEqual(state["status"], "waiting")
+            self.assertTrue(model.blind)
+            self.assertNotIn("三件未归还", str(model.blind))
+            self.assertTrue(self.fx.call("checkpoint")["trials"])
+            for path in self.root.rglob("receipts/*.json"):
+                self.assertEqual(load(path)["receipt"]["driver"], "host")
+            fresh, out = self.fx.tmp / "新输入.csv", self.fx.tmp / "结果"
+            fresh.write_text("租约,借出,归还\nA88,9,7\n", encoding="utf-8")
+            result = self.fx.call("trial", "--host", "--input", fresh, "--scope", "本期",
+                                  "--out", out, "--format", "pptx")
+            self.assertTrue(result["ok"])
+            self.assertEqual(load(out / "checkpoint.json")["checkpoint"], state["checkpoint"]["id"])
+            self.assertEqual({r["receipt"]["driver"] for r in load(out / "run.json")["steps"]}, {"host"})
+            for decision, field in state["waiting"]:
+                self.fx.call("answer", "--decision", decision, "--field", field, "--by", "演练",
+                             "--simulated", stdin="模拟答复：需要核实期限。")
+            revised = self.fx.call("learn", "--host", "--summary")["result"]
+            self.assertEqual(revised["version"], "revised")
+            agent = self.read(self.open())
+            self.assertTrue(agent["simulationOnly"])
+            self.assertEqual(agent["growth"]["model"], "host")
+            self.assertEqual({r["receipt"]["model"] for r in agent["studies"].values()}, {"host"})
+            self.fx.mock.assert_not_called()
 
     def test_full_study_to_agent_preserves_evidence_interview_and_trial(self):
         self.fx.put("D.png", bitmap())

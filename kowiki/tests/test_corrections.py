@@ -139,6 +139,26 @@ class CorrectionTest(unittest.TestCase):
             cli.execute(args)
         self.assertFalse(args.out.exists())
 
+    def test_explicit_live_correction_replay_uses_current_session(self):
+        from unittest.mock import patch
+        from kowiki.agent import dsh, host
+        from kowiki.quality import cli
+
+        pipeline.advance(self.s)
+        out = self.root / "host.json"
+        args = cli.arguments().parse_args(["corrections", "--dir", str(self.s.path), "--out", str(out), "--host"])
+
+        def exchange(prompt, images, timeout):
+            self.assertNotIn(PRIVATE, prompt)
+            return self.fake(prompt, timeout=timeout)[0].encode()
+
+        with (patch.object(host, "_files", exchange),
+              patch.object(dsh, "run", side_effect=AssertionError("unexpected adapter"))):
+            self.assertTrue(cli.execute(args)["passed"])
+        report = json.loads(out.read_bytes())
+        self.assertFalse(report["independent"])
+        self.assertEqual({r[k]["receipt"]["driver"] for r in report["rows"] for k in ("before", "after")}, {"host"})
+
     def test_follow_up_freezes_a_separate_replay_for_offline_review(self):
         from kowiki.agent.authoring import review
         from kowiki.quality import corrections

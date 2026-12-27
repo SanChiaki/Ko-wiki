@@ -184,7 +184,8 @@ def _attach(store, s, session, actor):
     version = status["version"]
     # Check the projected rules and citations against the frozen candidate on the private copy.
     induction.freeze(session, session.get(version), version)
-    status.update(source=bridge.source_key(s), by=actor.name, time=now(), model=dsh.MODEL)
+    model = "host" if session.get("progress").get("driver") == "host" else dsh.MODEL
+    status.update(source=bridge.source_key(s), by=actor.name, time=now(), model=model)
     if session.manifest.get("pilot"):
         s["harnessPilot"] = bridge.imported_pilot(s, session.manifest)
     s.update(bridge.package(s, session, status, actor))

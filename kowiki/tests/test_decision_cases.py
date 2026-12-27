@@ -319,6 +319,20 @@ class DecisionHosts(unittest.TestCase):
         key = updated["decisionReports"][0]["id"]
         web = self.get("decisionReport", key=key)
         self.assertEqual(json.loads(report.read_text()), web)
+        from kowiki.agent import host
+
+        args.allow_dsh, args.host = False, True
+        args.out = self.root / "host.json"
+        def exchange(prompt, images, timeout):
+            return self.fake(prompt, timeout=timeout)[0].encode()
+
+        with (patch.object(host, "_files", exchange),
+              patch.object(dsh, "run", side_effect=AssertionError("unexpected adapter"))):
+            cli.execute(args)
+        current = json.loads(args.out.read_text())
+        self.assertEqual(current["summary"], web["summary"])
+        self.assertTrue(all(turn["receipt"]["driver"] == "host"
+                            for phase in current["receipts"].values() for turn in phase.values()))
         self.assertEqual(updated["decisionReports"][0]["sourceTags"]["in1@1"], "一线输入")
         prior = self.get("overview")
         self.post("tagKnowledge", key=updated["growth"]["references"]["in1@1"], tag="产品文档")

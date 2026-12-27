@@ -29,13 +29,13 @@
 ```sh
 python3 -m kowiki.agent.authoring --dir study export --id loan --name 租借核对 \
   --bind-rows --out loan.agent.json
-python3 -m kowiki.agent run --agent loan.agent.json --pin "$PIN" --trial --stdio \
+python3 -m kowiki.agent run --agent loan.agent.json --pin "$PIN" --trial --host \
   --input 当期.csv --scope 当期核对 --format xlsx \
   --column 租约 --column 缺口 --column 依据 --request "按输入顺序列出每份租约的缺口和依据" --out result
 python3 -m kowiki.agent verify --agent loan.agent.json --pin "$PIN" --trial --dir result
 ```
 
-指定 `--stdio` 时宿主每轮读取请求并提交一条工具 JSON。也可在已授权的环境使用 `--allow-dsh`。候选中的 `graph.rowPlan` 锁定学习快照、输入类型、是否出现过空值、历史类别的摘要、步骤、结果列和未复测项数。只能用于试做。导出时重新检查历史配对和回执。经验证交接的私有副本按已经登记的快照校验。类别摘要不能替代资料保密措施。缺列、新类别、未覆盖的空值、错误标记、重复或缺失主键都需核实。允许的单字段值组合起来仍可能违反业务约束，须单独检查。
+使用 `--host` 时，当前 Agent 在本会话[逐轮作答](full-study.md#当前会话如何逐轮作答)。已有双向 JSONL 接入时可改用 `--stdio`。候选中的 `graph.rowPlan` 锁定学习快照、输入类型、是否出现过空值、历史类别的摘要、步骤、结果列和未复测项数。只能用于试做。导出时重新检查历史配对和回执。经验证交接的私有副本按已经登记的快照校验。类别摘要不能替代资料保密措施。缺列、新类别、未覆盖的空值、错误标记、重复或缺失主键都需核实。允许的单字段值组合起来仍可能违反业务约束，须单独检查。
 
 核对时分三步。
 

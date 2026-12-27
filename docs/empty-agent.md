@@ -2,7 +2,7 @@
 
 新建的「从零学习」任务与命令行共享[独立 Agent 内核](portable-agent.md)。网页端可在「运行与反馈」下载版本包。使用导出的包时执行 `python -m kowiki.agent`。本页末尾的旧版对照实验仍使用源码中的研究命令。
 
-适用于获准使用本机 dsh Flash 的团队。新建任务没有业务对象、属性、关系、判断、规则、动作或模板。宿主只提供文件读取、可复算的表格查询、历史对照、模型调用、版本保存、通用图表和审核机制。启用专业应用的团队仍可显式选择已有组件。
+Studio 工作台适用于获准使用本机 dsh Flash 的团队。也可[直接在当前 Agent 会话中学习](#可复现的单项目实验)。新建任务没有业务对象、属性、关系、判断、规则、动作或模板。宿主只提供文件读取、可复算的表格查询、历史对照、模型调用、版本保存、通用图表和审核机制。启用专业应用的团队仍可显式选择已有组件。
 
 ## 本地桌面操作
 
@@ -30,26 +30,27 @@ python -m kowiki studio serve --dir "$BASE/work" --port 8870
 
 ## 可复现的单项目实验
 
+在 Codex 或其他 Harness 中，由当前会话[逐轮处理每个请求](full-study.md#当前会话如何逐轮作答)。源码命令无需配置 dsh 或启动 Studio。每条带 `--host` 的命令运行期间，完成所有作答后再执行下一条。
+
 ```sh
-export KOWIKI_MODEL_PROVIDER=dsh
 learn_delivery() { python -m kowiki.adaptive --dir "$HOME/ko-experiment/session" "$@"; }
 learn_delivery init --goal '给评审人一份带变更依据的交付稿' --input input.xlsx --history accepted.pptx
-learn_delivery learn --allow-dsh
+learn_delivery learn --host
 learn_delivery status
 ```
 
-多份输入重复传 `--input`。普通参考资料用 `--reference`，专家梳理的学习重点用 `--elements`。二者均不充当项目输入或独立验收答案。如需对照，在单独的新目录初始化时传 `--hold out1@1/slide:2`。该项屏蔽指定原件位置的文字和图像，其余页面仍可能描述同类案例。批量调用应分别使用不同工作目录。访谈暂停时逐条写入答复，再执行 `learn`，已完成步骤的回执会复用。
+多份输入重复传 `--input`。普通参考资料用 `--reference`，不充当项目输入或独立验收答案。如需对照，在单独的新目录初始化时传 `--hold out1@1/slide:2`。该项屏蔽指定原件位置的文字和图像，其余页面仍可能描述同类案例。批量调用应分别使用不同工作目录。访谈暂停时逐条写入答复，再执行 `learn`，已完成步骤的回执会复用。
 
 ```sh
 learn_delivery reply --decision "$DECISION" --field D --file answer-D.txt --by "$EXPERT" --simulated
 # 按实际问题继续答复 O、R、A，模拟答复都加 --simulated
-learn_delivery learn --allow-dsh
-learn_delivery replay --allow-dsh --out "$HOME/ko-experiment/first"
-learn_delivery reflect --allow-dsh
+learn_delivery learn --host
+learn_delivery replay --host --out "$HOME/ko-experiment/first"
+learn_delivery reflect --host
 # 新问题使用 reply --follow-up，答完再执行 reflect
-learn_delivery reflect --allow-dsh
-learn_delivery replay --candidate reviewed --allow-dsh --out "$HOME/ko-experiment/second"
-learn_delivery case --candidate reviewed --entity "$ENTITY" --allow-dsh --out "$HOME/ko-experiment/case"
+learn_delivery reflect --host
+learn_delivery replay --candidate reviewed --host --out "$HOME/ko-experiment/second"
+learn_delivery case --candidate reviewed --entity "$ENTITY" --host --out "$HOME/ko-experiment/case"
 ```
 
 `replay` 在只登记本次输入的独立目录出稿，按约定输出可编辑的 PPT、Word 或 Excel，并保存血缘、工程数据和选例记录。`case` 按指定实例独立试算，使用与整稿相同的依赖、原始单元格和算术复核。只允许引用本次已执行的判断。`judgments.json` 保存这些判断，`lineage.json` 可从展示项追到判断及原始证据。单例试算不覆盖整稿的判断记录，验收时应与自主选例分开。对照选项 `--direct` 跳过逐项试算，不提供这层判断血缘。算术校验不能判断业务前提是否成立。判断和动作的描述供模型使用，不能直接执行文件中的代码。
@@ -58,6 +59,6 @@ learn_delivery case --candidate reviewed --entity "$ENTITY" --allow-dsh --out "$
 
 ## 当前范围
 
-- 学习支持 CSV、XLSX、PPTX、DOCX、TXT、Markdown、PDF 及独立 PNG 和 JPEG。允许读图时，dsh 可核对扫描页、嵌图和简单的原生连线示意。独立图片只用于学习。长资料逐块通读，工作台显示每份的文字、分块及读图情况。参见[混合资料的全量学习](full-study.md)。
+- 学习支持 CSV、XLSX、PPTX、DOCX、TXT、Markdown、PDF 及独立 PNG 和 JPEG。允许读图时，Agent 可核对扫描页、嵌图和简单的原生连线示意。独立图片只用于学习。长资料逐块通读，工作台显示每份的文字、分块及读图情况。参见[混合资料的全量学习](full-study.md)。
 - 项目原文可按位置读取或检索。表格可在本地进入只读内存查询。模型接收表头、分布、查询结果及选中实例的有限行。每张表的明细、样本池和上下文均有限，稀有组合可能遗漏。查看入池、已选和未选，勿把样本数当站点总数。
 - 条件试算、引文命中、可追溯路径和版式相似度分别提供不同证据。事实上的批准、适用范围和跨项目迁移仍由独立验收决定。CLI 不替代团队审核。

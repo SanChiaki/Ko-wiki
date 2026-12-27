@@ -111,11 +111,12 @@ def _detail(image, bounds):
     return cut.resize(tuple(max(1, round(n * scale)) for n in cut.size), Image.Resampling.LANCZOS)
 
 
-def read(store, pid, images, task, *, run=False):
+def read(store, pid, images, task, *, run=False, image_host=None):
     """Cache by actual image, criteria, purpose, model and exact prompt. No cross-project reads."""
     if not run and not images:
         return [], None
-    model = vision_model.identity()
+    channel = vision_model.host_options(image_host) if image_host else None
+    model = channel["model"] if channel else vision_model.identity()
     if run:
         require(images, "请先登记成品逐页渲染图，未执行视觉质量评测")
         require(model, "尚未配置视觉模型，未执行视觉质量评测")
@@ -148,11 +149,14 @@ def read(store, pid, images, task, *, run=False):
             if not run:
                 return None
             if reader is None:
-                reader = stack.enter_context(vision_model.reader())
-                require(vision_model.identity() == model, "视觉模型配置已改变，请重试")
+                reader = stack.enter_context(channel["factory"]() if channel else vision_model.reader())
+                if not channel:
+                    require(vision_model.identity() == model, "视觉模型配置已改变，请重试")
                 if path.exists():
                     return inspect(kind, ids, prompt, make_images, criteria)
-            answer = reader(make_images(), prompt, 500)
+            # Page and deck reviews are structured even when only a single PNG is supplied.
+            options = {"plain_text": not criteria} if channel else {}
+            answer = reader(make_images(), prompt, 500, **options)
             result = _parse(answer, criteria) if criteria else {"observation": _text(answer, size=440)}
             if getattr(reader, "receipts", None):
                 result["receipts"] = list(reader.receipts)

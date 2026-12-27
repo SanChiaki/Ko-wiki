@@ -45,9 +45,11 @@
 
 ```sh
 python -m kowiki.agent.authoring --dir study export --name 库存复核 --id stock --version 0.2.0 --binding views.json --out-dir stock-trial
-python -m kowiki.agent run --agent stock-trial/agent.json --pin "$AGENT_PIN" --trial --scope 西库 --input stock.csv --out trial-out --stdio
+python -m kowiki.agent run --agent stock-trial/agent.json --pin "$AGENT_PIN" --trial --scope 西库 --input stock.csv --out trial-out --host
 python -m kowiki.agent verify --agent stock-trial/agent.json --pin "$AGENT_PIN" --trial --dir trial-out --result-pin "$RESULT_PIN"
 ```
+
+示例直接使用输入表，当前 Agent 可用 `--host` [逐轮作答](full-study.md#当前会话如何逐轮作答)，已有程序宿主可用 `--stdio`。只有带 `operation` 的出稿需要另行绑定下文的只读工具。
 
 也可通过 Python 的 `definition.seal` 指定 `delivery={"formats": list(binding["outputs"]), "binding": binding}`。原有页面编排和逐行试算路径继续使用各自协议。绑定交付不混用逐行模式、交付单元或样式样稿。
 
@@ -66,7 +68,7 @@ python -m kowiki.agent verify --agent stock-trial/agent.json --pin "$AGENT_PIN" 
 Python 宿主使用 `Run(..., result_tools={("stock", approved_sha): fn})`。试做宿主 `workspace.agent_host.checkpoint_trial` 也接收相同的只读注册表。网页请求不能携带函数。宿主自行审核实现、限制资源并核对代码版本。定义不提供执行路径，摘要不能证明宿主诚实或实现正确。
 
 - 函数只接收 `{"inputs": {"lots": [原行, ...]}, "options": {"basis": "net"}}` 的独立副本，返回 `{"lots": [结果行, ...]}`。永远不传文件格式、样式、历史交付、评分器和答案。输入列按实际值传入，CSV 数字可能为文字。须按结果类型返回 JSON 数据。
-- JSONL 宿主明确添加 `--result-tool stock@完整摘要`。带 `prompt` 的帧才发送给模型。带 `operation` 的帧由宿主核对工具标识、版本和 `request` 摘要，只调用本机已授权函数，原样带回 `{"request": "本轮摘要", "datasets": {…}}`。不要把这两条通道混用。命令行授权独立于包内声明。
+- 命令行使用 `--stdio --result-tool stock@完整摘要`，沿用当前会话的模型。文件模式 `--host` 不接收业务工具请求。带 `prompt` 的帧才发送给模型。带 `operation` 的帧由宿主核对工具标识、版本和 `request` 摘要，只调用本机已授权函数，原样带回 `{"request": "本轮摘要", "datasets": {…}}`。不要把这两条通道混用。命令行授权独立于包内声明。
 - 模型经 `record` 查询本次原始行，调用 `compute` 选择有限参数，再用 `draft.result` 指定最近一次结果。逐份调用 `inspect.file` 查看实际文件。每轮按 `offset` 连续读取，最后使用 `{"tool":"finish","summary":"bound"}`。修改参数、追加输入或无效改稿都会使既有回读失效。完稿说明从同版绑定生成。已有稿件可答疑，改动需要重新生成整组。
 - 宿主应独立保存首次成功回执中的完整 `resultDigest` 及文件摘要。每份文件可见的短版本号便于人工核对。独立运行时的 `result.json` 和工作稿保留原表，须按原输入授权保管。外发时只选择被批准的成品。
 

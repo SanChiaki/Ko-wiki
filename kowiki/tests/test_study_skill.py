@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from kowiki.agent import dsh
+from kowiki.agent import dsh, host
 from kowiki.agent.authoring import __main__ as author
 from kowiki.tests import test_growth as fx
 from kowiki.tests.test_mixed_study import Capture
@@ -56,9 +56,13 @@ class StudySkill(unittest.TestCase):
         }
         self.write("通用参考/图片.png", bitmap())
         fake = fx.Fake()
-        self.driver.side_effect = lambda prompt, **kw: (
-            flash(prompt, **kw) if "images" in kw else fake(prompt, **kw)
-        )
+
+        def current_agent(prompt, images, timeout):
+            raw, _ = (flash(prompt, images=images, timeout=timeout) if images else fake(prompt, timeout=timeout))
+            return raw.encode()
+
+        self.enterContext(patch.object(host, "_files", current_agent))
+        self.enterContext(patch.object(dsh, "available", return_value=False))
         results = []
         for line in recipe.read_text(encoding="utf-8").splitlines():
             line = line.strip("`")
@@ -70,6 +74,10 @@ class StudySkill(unittest.TestCase):
             with patch.object(sys, "argv", argv[2:]), redirect_stderr(io.StringIO()):
                 results.append(author.main())
         registration, single_step, learned, status = results
+        self.driver.assert_not_called()
+        self.assertTrue(single_step["done"] and learned["done"])
+        single_step, learned = single_step["result"], learned["result"]
+        self.assertEqual(single_step["vision"]["model"], "host")
         self.assertEqual(registration["status"], "registered")
         self.assertEqual(single_step["done"], ["discover"])
         self.assertEqual(single_step["next"], "attempt")

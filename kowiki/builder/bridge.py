@@ -332,7 +332,7 @@ def package(s, session, status, actor):
                 "by": actor.name,
                 "time": now(),
                 "mode": "grow",
-                "receipt": {"model": dsh.MODEL, "version": version},
+                "receipt": {"model": status["model"], "version": version},
             }
         result["studies"] = reviews
     return result
