@@ -31,6 +31,8 @@ CAUSES = {
 def definition(s):
     keys = ("id", "version", "contract", "connector", "items", "componentHash")
     values = [s.get(k) for k in keys]
+    if s.get("evolutionHead"):
+        values.append({"evolutionHead": s["evolutionHead"]})
     if s.get("runtime"):
         values.append({"runtime": s["runtime"]})
     if s.get("capabilityPins"):
@@ -108,6 +110,27 @@ def verified(s):
     return report
 
 
+def input_guards(s):
+    # Guards participate in the portable definition digest. A pending,
+    # failed or declined suggestion must not change that digest.
+    accepted = {
+        c["learning"]["doc"] for c in s.get("changes", {}).values()
+        if c.get("learning") and c["status"] == "merge"
+    }
+    accepted.update(s.get("evolutionDocuments", []))
+    return [
+        {
+            **{k: v for k, v in d.items() if k in ("sha", "content", "equivalents")},
+            "purpose": "sealed" if d["use"] in docs.SEALED else "study",
+        }
+        for d in list(s["docs"].values()) + s.get("retired", [])
+        if d["use"] in ("pastOut", "template", "gold", "rubric", "probes")
+        # Harness excludes all registered references from new project inputs.
+        or (d.get("studyRef") and d["use"] in docs.GENERAL)
+        or d["id"] in accepted
+    ]
+
+
 def snapshot(s):
     payload = {
         k: deepcopy(s[k])
@@ -124,31 +147,17 @@ def snapshot(s):
             "intake",
         )
     }
+    if s.get("evolutionHead"):
+        payload["evolutionHead"] = s["evolutionHead"]
     if s.get("runtime"):
         payload["runtime"] = s["runtime"]
     if s.get("mode") == "grow":
         from ..adaptive.briefing import publishable
 
-        # Guards participate in the portable definition digest. A pending,
-        # failed or declined suggestion must not change that digest.
-        accepted = {
-            c["learning"]["doc"] for c in s.get("changes", {}).values()
-            if c.get("learning") and c["status"] == "merge"
-        }
         payload.update(
             outputPolicy=deepcopy(s.get("outputPolicy", {})),
             styleReference=publishable(s),
-            inputGuards=[
-                {
-                    **{k: v for k, v in d.items() if k in ("sha", "content", "equivalents")},
-                    "purpose": "sealed" if d["use"] in docs.SEALED else "study",
-                }
-                for d in list(s["docs"].values()) + s.get("retired", [])
-                if d["use"] in ("pastOut", "template", "gold", "rubric", "probes")
-                # Harness excludes all registered references from new project inputs.
-                or (d.get("studyRef") and d["use"] in docs.GENERAL)
-                or d["id"] in accepted
-            ],
+            inputGuards=input_guards(s),
             mode="grow",
             learned=deepcopy(s["learned"]),
             simulationOnly=s.get("simulationOnly", False),

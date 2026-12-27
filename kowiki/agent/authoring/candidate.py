@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from ...ontology import require
 from .. import briefing, definition, projection, separation
-from . import pipeline, record_learning
+from . import pipeline, record_learning, review
 
 
-def candidate(session, *, name, agent_id, version, preview=False):
+def candidate(session, *, name, agent_id, version, preview=False, reviewed=False):
     require((session.path / "progress.json").is_file(), "请先执行 learn 形成候选")
     stages = list(pipeline.STAGES)
     done = session.get("progress")["done"]
@@ -16,7 +16,10 @@ def candidate(session, *, name, agent_id, version, preview=False):
     )
     for name_key in record_learning.VERSIONS:
         record_learning.read(session, name_key, receipts=True)
-    draft = pipeline.projection(session, "revised" if done == stages else "contrasted")
+    if reviewed:
+        require(done == stages, "请先完成学习和补访")
+        review.completed(session)
+    draft = pipeline.projection(session, "reviewed" if reviewed else "revised" if done == stages else "contrasted")
     graph = projection.portable_graph(draft)
     guards = []
     for meta in session.manifest["files"]:

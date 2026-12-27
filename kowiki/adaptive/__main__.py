@@ -253,6 +253,8 @@ def main(argv=None):
         else:
             feedback.finish(session)
             print("补访后候选 reviewed 已冻结，仍需独立验证")
+            for packet in feedback.completed(session)["evolution"]:
+                print("补访本体提案", packet["id"], "· 请用 quality evolution list --reviewed 核对")
         return
     if args.op in ("replay", "case"):
         require(args.candidate in ("initial", "contrasted", "revised", "reviewed"), "请选择已有的候选版本")
@@ -376,7 +378,8 @@ def main(argv=None):
             {
                 k: v
                 for k, v in status.items()
-                if k in {"done", "next", "label", "nextLabel", "counts", "waiting", "interview", "version", "coverage", "vision"}
+                if k in {"done", "next", "label", "nextLabel", "counts", "waiting", "interview", "version",
+                         "coverage", "vision", "evolution"}
             },
             ensure_ascii=False,
             indent=2,

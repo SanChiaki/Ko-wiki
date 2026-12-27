@@ -6,6 +6,7 @@ from copy import deepcopy
 from ...ontology import require, text
 from ...sources import fingerprint
 from . import corrections
+from .evolution import learning
 from .induction import catalog, evidence_context
 from .trial import requirements
 
@@ -62,7 +63,12 @@ def prepare(s):
                             "alternatives 仅是假想的分歧，没有已确认的答案。旧试做记录不替代当前候选。"),
         }
 
+    cards = learning.candidate_cards(s, initial)
+    points = learning.window(s)
+    context = learning.context(cards)
+
     def check(resp):
+        learning.packet(cards, resp, points if "ontology" in context else {})
         used = set()
         for index, row in enumerate(resp["sessions"], 1):
             key = row["decision"]
@@ -80,7 +86,7 @@ def prepare(s):
             fields(row)
             used.add(key)
 
-    return s.study(
+    reply = s.study(
         "interview",
         """
 你负责向专家请教。请先核对历史差异、第一次试做与反证查询。能从数据复算的自己解决；某个现场缺值列为补证。
@@ -88,10 +94,12 @@ def prepare(s):
 如果对同一案例有两套都能解释原稿的算法，追问能把它们区分开的反例，确认结果按什么对象和口径验收、哪些要保留为可复算字段。优先对照实例组中相同条件导致不同输出的问题，除非尚无此类反例。不要让统计口径问题挤掉实际业务分歧。
 最多推荐四个优先访谈的决策。没有必要时留空。每项只提出一个需要弄清的分歧，追问留给实际交流。
 输出 {"sessions":[{"decision":"候选决策id","case":"两个具体证据之间的分歧或反例，写出所在位置和初步假设","impact":"不同答案影响什么","focus":"一条最可能改变行动的具体疑问"}],"pending":["应该补取而不是请专家编造的数据"]}。
-""",
-        {"candidate": initial, "history": s.examples, **evidence_context(s), **extra},
+""" + learning.INSTRUCTION,
+        {**context, "evolutionEvidence": points, "candidate": initial, "history": s.examples, **evidence_context(s), **extra},
         check=check,
     )
+    learning.bind(s, "interview", reply, cards, points)
+    return reply
 
 
 def record(s, key, dim, reply, *, simulated, by, origin=None, trial_only=False):
@@ -123,15 +131,20 @@ def record(s, key, dim, reply, *, simulated, by, origin=None, trial_only=False):
     return s.put("responses", entries)
 
 
-def refine(s):
+def refine(s, *, follow_up=False):
     plan = s.get("turns/interview")
     from . import record_learning
 
     result = deepcopy(baseline(s))
+    presented = learning.candidate_cards(s, result) if plan["sessions"] else None
     if not plan["sessions"]:
+        if follow_up:
+            result["guidance"] += "\n" + plan["guidance"]
         result.setdefault("requirements", requirements(s))
         return s.put("revised", result)
     result = record_learning.base_for_revision(s, result)
+    if follow_up:
+        result["guidance"] += "\n" + plan["guidance"]
     result["requirements"] = requirements(s)
     records = s.get("responses")
     keys = {i["decision"] for i in plan["sessions"]}
@@ -144,6 +157,10 @@ def refine(s):
     contract = corrections.propose(s, result, records, plan) if any(text(r.get("focus")) for r in plan["sessions"]) else None
     protected = corrections.clauses(contract) if contract else {}
     simulated = {r["decision"] for r in records if r["simulated"]}
+
+    # Follow-up interviews concern a single project. The answer alone is available for attribution.
+    points = dict(enumerate(learning.answers(records), 1)) if follow_up else learning.window(s, records)
+    context = learning.context(presented)
 
     def change(answer):
         revised = deepcopy(result)
@@ -177,6 +194,9 @@ def refine(s):
         if contract:
             corrections.bind(revised, contract)
         catalog(revised["base"], revised["decisions"])
+        if answer.get("evolution", []) != []:
+            learning.packet(learning.candidate_cards(s, revised), answer, points if "ontology" in context else {},
+                            presented=presented)
         return revised
 
     patch = s.call(
@@ -189,10 +209,14 @@ simulated=false 是人工登记的答复，必须在其明确的适用范围内�
 depends 只追加本判断成立前必须已有结论的上游决策。与原依赖合并后不能形成循环。反馈、背景信息与结果变化后的复核写进 method。
 只输出 {"patches":[{"id":"受访决策id","method":"完整替换的新规则逻辑，约200字","change":"本次修正与保留的分歧","inputs":["需要追加的对象id"],"outputs":["追加的受影响对象id"],"depends":["新增上游决策id"]}],
 "addFields":[{"object":"已有对象id","key":"新属性英文标识","spec":["中文名","string或boolean或number或integer","单位或空串"]}],"unresolved":["仍需核实的具体事项"]}。无需追加则留空数组。
-""",
-        {"original": result, "interviews": plan, "answers": records, "scopedRules": protected},
+""" + learning.INSTRUCTION + "演进提案只引用所给 ontology 中的原标识，宿主会迁移本次追加依赖导致的位置变化。结构修订优先写入 evolution，避免和 addFields 重复。",
+        {**context, "evolutionEvidence": points, "original": result, "interviews": plan, "answers": records,
+         "scopedRules": protected},
         check=change,
     )
     if contract:
         s.put("corrections", contract)
-    return s.put("revised", record_learning.revisit(s, change(patch), contract))
+    revised = record_learning.revisit(s, change(patch), contract)
+    if patch.get("evolution"):
+        learning.bind(s, "distill", patch, learning.candidate_cards(s, revised), points, presented=presented)
+    return s.put("revised", revised)

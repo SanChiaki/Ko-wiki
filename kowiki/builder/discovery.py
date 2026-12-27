@@ -130,7 +130,7 @@ def reading_index(s):
     seen, rows = set(), []
 
     def record(subject, ref, location, excerpt):
-        doc = docs.get(ref)
+        doc = docs.get(ref, ref if ref in s.get("supplements", {}) else None)
         if not doc or doc not in s["docs"] or not excerpt:
             return
         key = (doc, subject, location, excerpt)
@@ -147,6 +147,9 @@ def reading_index(s):
                           *group.get("elements", [])):
             for cite in citations:
                 record(sub, cite.get("ref"), cite.get("location", ""), cite.get("quote"))
+    for sub, rows_ in s.get("ontologySources", {}).items():
+        for point in rows_:
+            record(sub, point.get("ref"), point.get("location", ""), point.get("quote"))
     for item, proof in knowledge.references(s):
         rows.append({"document": proof["ref"], "subject": item.get("target") or item["key"],
                      "location": proof["location"], "excerpt": proof["quote"][:400]})

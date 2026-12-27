@@ -113,7 +113,7 @@ def _public_study(study):
 
 def detail(db, s, actor, *, validation=False):
     from ..agent.provenance import tag
-    from . import bridge, knowledge, overview
+    from . import bridge, evolution, knowledge, overview
 
     actor.check("developer")
     can_study_with_model = study.enabled(s)
@@ -121,7 +121,8 @@ def detail(db, s, actor, *, validation=False):
         k: v
         for k, v in s.items()
         if k
-        not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned", "additionalChecks")
+        not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned",
+                "additionalChecks", "evolutionState", "ontologySources", "evolutionDocuments")
     }
     # A developer can also validate. Only the explicit validation view needs
     # the held-out file metadata, never the learning or trial views.
@@ -132,7 +133,9 @@ def detail(db, s, actor, *, validation=False):
                                      and runs.trial_now(s).get("agentRun") and study.enabled(s))
     public["validationView"] = validation
     if s.get("growth"):
-        public["growth"] = {k: v for k, v in s["growth"].items() if k != "decisionSources"}
+        public["growth"] = {k: v for k, v in s["growth"].items() if k not in ("decisionSources", "evolution")}
+    if s.get("mode") == "grow" and s.get("learned"):
+        public["evolution"] = evolution.public(s)
     from . import correction_checks
 
     if correction_checks.active(s):
@@ -317,6 +320,12 @@ def get(store, b, actor, lab, *, render_local=False):
                 preview = defs.assemble(store, s, s["id"], s["name"])
                 result["plannedOntology"] = preview["selection"]["ontology"]
             return result
+        if op in ("evolution", "evolutionCases"):
+            from . import evolution
+
+            if op == "evolutionCases":
+                return evolution.cases(store, s, b.get("key"), b.get("replay"), b.get("run"))
+            return evolution.detail(store, s, b.get("key"))
         if op == "graph":
             return graph.view(store, db, s, actor, b)
         if op == "overview":

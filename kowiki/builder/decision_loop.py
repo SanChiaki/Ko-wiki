@@ -188,6 +188,9 @@ def proposal(store, s, b, actor):
     with exclusive(("decision-amendment", str(source.path), path)):
         data = remediation.propose(source, source.path / "amendments" / path, s["items"], bundle,
                                    report, audit, proof, notes, selected=selected, returned=returned)
+    if data.get("evolution"):
+        return {"evolution": data["evolution"], "record": {"assessment": rec["id"], "time": now(),
+                "by": actor.name, "asset": runs.put_json(store, s, data)}}
     candidate = _overlay(s, key, data)
     compiled = _package_for(store, runs.snapshot(candidate))
     require(compiled["digest"] != bundle["digest"] or data["proof"] != proof, "尚无可以合入的定义或依据变化")

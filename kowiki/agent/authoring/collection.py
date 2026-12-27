@@ -263,6 +263,12 @@ def impact(s, wiki=None):
             for link in row["matches"]:
                 if link["status"] == "applied":
                     cited.setdefault(link["evidence"]["ref"], set()).add(row["decision"])
+    proposals = {}
+    for p in report.get("evolution", []):
+        for edit in p["operations"]:
+            for ref in {p["evidence"][i-1]["ref"] for i in edit["evidence"]}:
+                proposals.setdefault(ref, []).append({"proposal": p["id"], "op": edit["op"], "kind": edit["kind"],
+                                                      "from": edit["from"], "to": [v["id"] for v in edit["to"]]})
     edges = {}
     if version := report.get("version"):
         for d in s.get("ability/" + version)["decisions"]:
@@ -273,7 +279,7 @@ def impact(s, wiki=None):
         page = meta.get("wikiPage")
         key = page["id"] if page else source_id(meta)
         direct = cited.get(meta["ref"], set())
-        if not direct and not page:
+        if not direct and not page and meta["ref"] not in proposals:
             continue
         affected = set(direct)
         queue = list(direct)
@@ -288,6 +294,8 @@ def impact(s, wiki=None):
             "revision": meta["sha256"] if page else revision,
             "direct": sorted(direct), "downstream": sorted(affected - direct),
         }
+        if meta["ref"] in proposals:
+            row["proposals"] = proposals[meta["ref"]]
         rows.append(row)
     review = set()
     if wiki is not None:

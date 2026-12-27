@@ -3,6 +3,7 @@ import { B, e, ic, btn, date, pill, handlers, forms, fetchData, modal, update, p
   form, hidden, space, cut, area } from './build-base.js';
 import { documentRow, source } from './build-study.js';
 import { addKnowledge, documentTags, studyResult } from './knowledge-intake.js';
+import { evolutionPanel } from './ontology-evolution.js';
 import { address } from './decision-review.js';
 import { toGraph } from './build-graph.js';
 
@@ -66,6 +67,14 @@ export function discoveryView(s) {
   </section>`;
 }
 
+function subject(s,key) {
+  const direct = s.items['decision-'+key] || s.items['object-'+key] || s.items['guidance-'+key] || s.items[key];
+  if (direct) return direct;
+  const path = key.lastIndexOf('.'), owner = key.slice(0,path);
+  const row = s.items['object-'+owner] || s.items['decision-'+owner];
+  const prop = row?.properties?.find(v=>v.key===key.slice(path+1));
+  return prop ? {...row,title:row.title+' · '+prop.label} : null;
+}
 function jumpToQuote(document,location,caption) {
   return btn('readQuote',caption.replace(location,()=>address(location)),'file','slim plain',JSON.stringify([document,location]));
 }
@@ -80,7 +89,7 @@ function libraryDocuments(s) {
     }
     return `<article class="ws-source" data-document="${e(d.id)}">${documentRow(d,false)}${documentTags(d)}${studyResult(d)}
       ${subjects.size?`<details><summary>查看 ${subjects.size} 项引用及原文</summary>${[...subjects].map(([k,refs])=>{
-        const target = s.items['decision-'+k]||s.items['object-'+k]||s.items['guidance-'+k];
+        const target = subject(s,k);
         return `<details><summary>${e(target?.title||'历史依据')} · ${refs.length} 处</summary>
         ${target?btn('exploreGraph','查看定义','graph','slim',target.id):''}
         ${refs.map(r=>`<p>${jumpToQuote(d.id,r.location,r.location)}　${e(r.excerpt)}</p>`).join('')}</details>`;
@@ -97,7 +106,7 @@ function librarySubjects(s) {
   }
   if (!grouped.size) return '<p>还没有带原文引用的定义。</p>';
   return [...grouped].map(([key, refs])=>{
-    const target = s.items['decision-'+key] || s.items['object-'+key];
+    const target = subject(s,key);
     const notes = (s.interviewNotes||[]).filter(r=>r.decision===key || r.decisions?.includes(key));
     return `<details class="ws-subject"><summary>${e(target?.title||'历史定义')} · ${refs.length} 处原文</summary>
       ${target?btn('exploreGraph','查看定义','graph','slim',target.id):''}
@@ -136,6 +145,7 @@ export function knowledgeLibrary(s) {
     <div class="disc-title"><h1>知识</h1><div class="actions">${btn('workPane','管理学习资料','book','slim','learn')}
       ${addKnowledge(s,'slim primary')}</div></div>
     ${s.canConverse?discoveryBanner(s):''}
+    ${evolutionPanel(s)}
     <div class="ws-sources"><section class="card pad"><div class="disc-title"><h2>资料与引用</h2>
       <div class="seg">${btn('libraryBy','按资料','book','slim active','docs')}
         ${btn('libraryBy','按定义','graph','slim','subjects')}</div></div>

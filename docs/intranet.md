@@ -9,8 +9,11 @@
 | 使用已有业务应用 | 对应企业仓的 `run.py` 及锁定的底座 | 打开该应用的模板、工作区与工具 |
 | 让多位业务专家一起开发 | 使用登记了交付组件的宿主，打开 `/builder.html` | 个人账号和团队授权见运行包内 `source/docs/builder.md`。提供知识学习、定义修改、独立验收和团队内版本发布 |
 | 从真实材料学习 | `ko-runtime/batch.py` 或 `python -m kowiki batch` | 按项目隔离的业务证据和待审候选 |
+| 复核自主学习的 Agent 如何变更本体 | Studio 的「知识 → 本体演进」或 `python -m kowiki quality evolution` | 对照对象、属性和关系的五种操作，按历史项目验证依赖迁移 |
 
 站点方案 LLD 应用、站点模板和该应用的案例验收随企业仓维护。通用发行包保留协议、教学资料和回归测试。`blank/` 中没有预设站点结论，正式运行只向学习过程提供本批次批准的材料。
+
+本体演进适用于「从零学习」的 Agent 和 `kowiki.agent.authoring` 形成的能力学习目录。升级后可在旧草稿中复查已有知识。命令行从 `ko-runtime/source` 运行，学习目录、原件和回放记录放在运行包之外。先用 `quality evolution list --dir "<学习目录>"` 核对版本，具体见运行包中的 `source/docs/ontology-evolution.md`。企业仓独立维护的学习脚本和组件字段需要单独接入。
 
 ## 1　安装独立的只读运行目录
 

@@ -324,7 +324,7 @@ def project(p, session=None):
             "functions": functions,
         }
 
-    return {
+    result = {
         "objects": {
             k: {
                 "label": o["label"],
@@ -378,10 +378,24 @@ def project(p, session=None):
             else {}
         ),
         "requirements": {
-            k: v for k, v in agent["questions"].items() if not v.get("decisionRef")
+            k: v for k, v in agent["questions"].items()
+            if not v.get("decisionRef") or v.get("requirement") is True
         },
         "guidance": p["guidance"],
     }
+    # Do not change the three-column relation format used by existing hosts. A
+    # reviewed condition is part of the definition even when both ids stay put.
+    for edge in (*graph["links"].values(), *agent["dependencies"].values()):
+        if not edge.get("includeInBrief"):
+            continue
+        detail = {k: edge[k] for k in ("from", "to", "label", "role", "qualification") if k in edge}
+        ends = [k for k in (edge["from"], edge["to"]) if k in result["decisions"]]
+        if ends:
+            for key in ends:
+                result["decisions"][key].setdefault("relationships", []).append(detail)
+        else:
+            result["objects"][edge["from"]].setdefault("relationships", []).append(detail)
+    return result
 
 
 def portable_graph(p):

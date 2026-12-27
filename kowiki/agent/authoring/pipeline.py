@@ -5,6 +5,7 @@ from copy import deepcopy
 from ... import sources
 from ...ontology import require
 from . import families, induction, interview, reading, record_learning, trial, vision
+from .evolution import learning
 from .session import discover
 
 STAGES = {
@@ -54,7 +55,7 @@ def step(s, stage):
     return stage
 
 
-def host_step(s, done, stage):
+def host_step(s, done, stage, *, transferred=False):
     """Host-managed progress uses the same record pins without running assessment here."""
     step(s, stage)
     stages = [*done, stage]
@@ -69,7 +70,7 @@ def host_step(s, done, stage):
         progress = {**previous, "done": stages}
         record_learning.remember(s, progress, version)
         s.put("progress", progress)
-    return describe(s, stages)
+    return describe(s, stages, transferred=transferred)
 
 
 def prepare_images(s, *, incremental=True):
@@ -119,7 +120,7 @@ def advance(s, *, once=False, allow_images=False):
     return describe(s, progress["done"])
 
 
-def describe(s, done, *, verified_import=False):
+def describe(s, done, *, verified_import=False, transferred=False):
     last = done[-1]
     nxt = next((key for key in STAGES if key not in done), None)
     version = (
@@ -193,6 +194,8 @@ def describe(s, done, *, verified_import=False):
         }
     if (s.path / "responses.json").is_file():
         status["answers"] = s.get("responses")
+    if proposals := list(learning.proposals(s, status, transferred=verified_import or transferred)):
+        status["evolution"] = proposals
     return status
 
 
@@ -200,6 +203,7 @@ def counts(b):
     rows = b["decisions"]
     return {
         "objects": len(b["base"]["objects"]),
+        "properties": sum(len(o["fields"]) for o in b["base"]["objects"]),
         "relations": len(b["base"]["relations"]),
         "decisions": len(rows),
         # Each decision contributes its natural-language logic alongside its checks and calculations.

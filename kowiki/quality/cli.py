@@ -54,6 +54,9 @@ def arguments():
     changes.add_argument("--follow-up", action="store_true", help="改为比较补访前后")
     changes.add_argument("--allow-dsh", action="store_true", help="显式授权重新提交决策定义和合成输入，默认仅读取冻结记录")
     changes.add_argument("--out", type=Path, required=True)
+    from . import evolution_cli
+
+    evolution_cli.arguments(modes, Path)
     trace = modes.add_parser("trace-directory", help="只读核对作业目录中的 PPT、判断与原表")
     trace.add_argument("--dir", required=True, type=Path, help="作业根目录")
     trace.add_argument("--pptx", required=True, help="相对作业目录的 PPTX 路径")
@@ -255,6 +258,10 @@ def exercise(bundle, args, folder):
 
 
 def execute(args):
+    if args.action == "evolution":
+        from . import evolution_cli
+
+        return evolution_cli.execute(args)
     if args.action == "trace-directory":
         from .job_trace import directory
 

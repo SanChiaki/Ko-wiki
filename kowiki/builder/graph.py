@@ -61,7 +61,10 @@ def _item_ids(s, graph, agent):
         original = f"relation-{owner}.{position[owner]}"
         position[owner] += 1
         added = f"relation-{owner}.{edge['name']}"
-        item = items.get(original) or items.get(added)
+        if s.get("evolutionHead"):
+            item = items.get(f"relation-{owner}." + edge["name"].removeprefix("migrated-"))
+        else:
+            item = items.get(original) or items.get(added)
         require(
             item and (item["start"], item["target"]) == (edge["from"], edge["to"]),
             "关系或依赖与当前定义不一致，请重新载入组件",
@@ -319,6 +322,7 @@ def view(store, db, s, actor, params):
         "graph": graph,
         "agent": agent,
         "reading": description,
+        "ontologySources": record.get("ontologySources", {}),
         "itemIds": _item_ids(record, graph, agent),
     }
 
