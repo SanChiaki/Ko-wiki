@@ -75,6 +75,9 @@ def _resume(folder, bundle):
     plan = state["deliveryPlan"]
     if {"binding", "snapshot"} & plan.keys() or "binding" in bundle["delivery"]:
         delivery.check_handoff(previous, state, evaluated, bundle["delivery"].get("binding"))
+        expected = {"delivery." + fmt for fmt in plan["binding"]["outputs"]}
+        observed = {p.name for p in folder.iterdir() if p.name.casefold().startswith("delivery.")}
+        require(observed == expected, "目录内交付件缺失或多出其他版本文件")
         require(fingerprint(_json(folder / "result.json")) == fingerprint(plan["snapshot"])
                 and fingerprint(_json(folder / "lineage.json")) == fingerprint(canvas.resolve(state)),
                 "结构化结果或血缘记录与工作稿不符")

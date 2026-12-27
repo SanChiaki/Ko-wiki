@@ -207,7 +207,7 @@ class Run:
                 "source": previous["source"],
                 "style": briefing.style_only(previous["style"]),
             }
-        self.files = Files(attachments, [*blocked, *extra_guards])
+        self.files = Files(attachments, [*blocked, *extra_guards], literal_tables=bool(self.preferences.get("binding")))
         self.chat = bool(question)
         require(not self.chat or current, "请先指定要讨论的当前交付物")
         self.base = {

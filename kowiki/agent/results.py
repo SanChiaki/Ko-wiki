@@ -134,8 +134,11 @@ def _typed(value, kind):
     if kind == "bool":
         return type(value) is bool
     if kind == "date":
-        return (isinstance(value, str) and "1900-03-01" <= value <= "9999-12-31"
-                and date.fromisoformat(value).isoformat() == value)
+        try:
+            return (isinstance(value, str) and "1900-03-01" <= value <= "9999-12-31"
+                    and date.fromisoformat(value).isoformat() == value)
+        except ValueError:
+            return False
     if kind == "integer":
         return type(value) is int and algebra.numeric(value)
     return algebra.numeric(value) and float(format(value, ".15g")) == value

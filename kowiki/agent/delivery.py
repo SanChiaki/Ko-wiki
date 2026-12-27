@@ -160,17 +160,27 @@ class Session:
             info["next"] = {"tool": "finish", "summary": "bound"}
 
 
+def current_inputs(run, state):
+    """Compare the portable manifest, excluding workspace metadata and non-input uploads."""
+    fields = ("name", "ref", "role", "sha", "ext")
+    manifest = {ref: {k: doc.get(k) for k in fields}
+                for ref, doc in state["docs"].items() if doc.get("role") == "input"}
+    return fingerprint(manifest) == run.get("inputDigest")
+
+
 def check_handoff(run, state, checked, binding):
     """Reconstruct the last selection and every file read from the persisted tool receipts."""
     plan = state["deliveryPlan"]
     require(binding and "binding" in plan and "snapshot" in plan, "缺少对应版本的多件交付绑定")
+    require(current_inputs(run, state), "输入清单已变化，请重新生成整组交付件")
     bindings.validate(state, binding)
     selected = plan["snapshot"]["digest"]
     require(run.get("resultDigest") == selected, "选择的结果版本不同")
     if run["incomplete"]:
         return
     audit = checked["fileCheck"]
-    require(audit["alignment"]["resultDigest"] == selected and audit["alignment"]["matchesResult"]
+    require(audit["alignment"]["definitionDigest"] == fingerprint(binding)
+            and audit["alignment"]["resultDigest"] == selected and audit["alignment"]["matchesResult"]
             and checked["status"] != "blocked" and run["message"] == message(plan),
             "提交说明、回读或结果摘要不符")
     files = audit["files"]

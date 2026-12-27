@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 
-from ..agent import briefing, definition, dsh, review
+from ..agent import briefing, definition, delivery, dsh, review
 from ..agent.runtime import Run
 from ..builder import bridge, materials
 from ..ontology import require
@@ -241,6 +241,8 @@ def status(s):
     if not s.get("agentRun"):
         return {}
     current = s.get("agentReview", {}).get("basis") == review.revision(s)
+    if s["agentRun"].get("resultDigest"):
+        current = current and delivery.current_inputs(s["agentRun"], s)
     counts = s["agentReview"]["counts"]
     display = "待业务复核"
     if not current:
@@ -262,14 +264,14 @@ def status(s):
 
 def frozen_outputs(store, s):
     """An unrelated workspace edit must never produce a different set of downloads."""
-    from ..agent import delivery
     from ..quality.hosts import bound_report
     from ..tasks import material
 
     material.check(s)
-    run, report = s["agentRun"], s["agentReview"]
-    require(run.get("resultDigest") and review.revision(s) == run["basis"] and not run["incomplete"],
+    run, report = s.get("agentRun"), s.get("agentReview")
+    require(run and report and run.get("resultDigest") and review.revision(s) == run["basis"] and not run["incomplete"],
             "必须从同一版已完成的交付下载，工作稿变更请重新生成")
+    require(delivery.current_inputs(run, s), "输入清单已变化，请重新生成整组交付件")
     try:
         files = {fmt: store.blob(s["id"], info["sha256"]) for fmt, info in report["artifacts"].items()}
     except FileNotFoundError:
@@ -339,6 +341,8 @@ def chat(store, s, body, actor):
 def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_step=None):
     """Shared run for a project or a private development conversation, after host authorization."""
     require(spec["digest"] == s["selection"]["agentDigest"], "会话与 Agent 版本不一致")
+    if s["agentRun"].get("resultDigest"):
+        require(delivery.current_inputs(s["agentRun"], s), "输入清单已变化，请另建工作稿")
     question = short(body.get("text"), 2400)
     docs = [s["docs"][ref] for ref in s["bindingProfile"]["inputs"].values()]
     require(all(d["role"] == "input" for d in docs), "只能读取本次已绑定的输入")

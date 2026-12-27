@@ -238,10 +238,21 @@ def powerpoint(s, rendered=None):
     return result
 
 
-def package(s, *, reviewed=None):
+def is_bound_delivery(s):
+    plan = s.get("deliveryPlan") or {}
+    return bool((s.get("agentRun") or {}).get("resultDigest") or {"binding", "snapshot"} & plan.keys())
+
+
+def package(s, *, store=None):
     from ..registry import digest
     from .reading import trace
 
+    reviewed = None
+    if is_bound_delivery(s):
+        from . import agent_host
+
+        require(store is not None, "导出绑定结果须提供保管已核验原件的工作区")
+        reviewed = agent_host.frozen_outputs(store, s)
     r = resolve(s)
     formats = ["pptx"]
     if s.get("deliveryPlan"):

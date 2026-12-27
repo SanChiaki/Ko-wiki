@@ -207,8 +207,9 @@ def preferences(bundle, *, instruction="", formats=(), style=None):
 class Files:
     """An ordered input manifest, independent of the bounded decoded-document cache."""
 
-    def __init__(self, attachments, blocked):
+    def __init__(self, attachments, blocked, *, literal_tables=False):
         self.docs, self.items = {}, {}
+        self.literal_tables = literal_tables
         self._cache = OrderedDict()
         self.checked, self.errors = set(), {}
         self._guards = tuple(blocked)
@@ -247,9 +248,16 @@ class Files:
         meta = self.metadata(ref)
         self.items[ref].verify()
         if ref not in self._cache:
-            data = sources.read_document(self.items[ref], meta["format"])
+            data = sources.read_document(self.items[ref], meta["format"], literal_tables=self.literal_tables)
+            if self.literal_tables and data.get("unreadable"):
+                raise ValueError(data["unreadable"])
             if self._guards and ref not in self.checked:
                 briefing.check_input(meta, data, self._guards)
+                if self.literal_tables and data.get("readAs", meta["format"]) == ".xlsx":
+                    # Existing learning guards include native dates with midnight timestamps
+                    # and may include the workbook's original padding. Check that form too.
+                    original = sources.read_document(self.items[ref], meta["format"])
+                    briefing.check_input(meta, original, self._guards)
             self.checked.add(ref)
             if reason := data.get("unreadable"):
                 self.errors[ref] = reason

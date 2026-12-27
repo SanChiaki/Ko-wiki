@@ -220,9 +220,8 @@ def compare(plan, audit, model):
         "pairs": pairs, "consistent": all(p["shared"] == p["equal"] for p in pairs) if pairs else None,
         "matchesResult": not audit["errors"], "fields": sum(v.get("fields", 0) for v in audit["files"].values()),
     }
-    if "pptx" not in plan["formats"]:
-        # The preview is a directory. Preserve the full set of native document
-        # references, including nullable fields which have no visible characters.
-        audit["projectedRecords"] = sorted({
-            link for view in model["views"].values() for row in view["links"] for link in row
-        })
+    # A deck may omit fields used in other native documents. Keep those links
+    # even when a nullable field has no visible characters.
+    audit["projectedRecords"] = sorted({
+        link for view in model["views"].values() for row in view["links"] for link in row
+    })

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
+from itertools import combinations
 
 from openpyxl.utils import get_column_letter
 
@@ -57,13 +58,16 @@ def schema(binding, requested):
                     and all(t[k] in cols and fields[t[k]].rstrip("?") == "date" for k in ("start", "end"))
                     and [fmt for fmt, selection in outputs.items() if view in selection] == ["xlsx"],
                     "日期轴须为日期主键，起止须引用该表的日期列，时段图目前支持 XLSX")
-    used, shared = set(), set(views)
+    used = set()
     for names in outputs.values():
         require(type(names) is list and names and all(n in views for n in names)
                 and len(set(n.casefold() for n in names)) == len(names), "文件应引用不同的已定义视图")
         used.update(names)
-        shared.intersection_update(names)
-    require(shared and used == views.keys(), "须分配全部视图，且所有交付件至少共用一张表")
+    require(used == views.keys(), "须分配全部视图")
+    # Audiences may see different tables. Match data identities, never presentation labels.
+    datasets = [{views[name]["dataset"] for name in names} for names in outputs.values()]
+    require(all(left & right for left, right in combinations(datasets, 2)),
+            "每两份交付件都应包含可按原始标识对照的结果集")
     if "layout" in binding:
         from .artifacts import bound
 
@@ -191,6 +195,11 @@ def project(binding, snapshot):
             result["views"][name]["timeline"] = {
                 "axis": axis, "start": cols.index(t["start"]), "end": cols.index(t["end"]),
             }
+    views = result["views"]
+    identities = [{(views[k]["dataset"], row[0]) for k in names for row in views[k]["rows"]}
+                  for names in binding["outputs"].values()]
+    require(all(left & right for left, right in combinations(identities, 2)),
+            "筛选后文件间没有共同对象，无法核对交付一致性")
     return result
 
 

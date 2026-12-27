@@ -7,19 +7,22 @@ import subprocess
 import sys
 import unittest
 from copy import deepcopy
+from datetime import date, datetime
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from xlsxwriter import Workbook as CachedWorkbook
 
 from kowiki.agent import bindings, cli, definition, delivery, package, review
 from kowiki.agent.runtime import Run
 from kowiki.registry import digest
 from kowiki.sources import fingerprint
-from kowiki.workspace import agent_host, service
+from kowiki.workspace import agent_host, deck, files as uploads, projects_cli, service
 from kowiki.workspace.store import Store
 
 DATA = "仓库,货号,入库日,数量\n西区,002,,0\n西区,007,2026-04-08,38\n"
@@ -131,7 +134,7 @@ class TestBinding(unittest.TestCase):
         for alteration in [
             {"intro": {**SPEC["intro"], "statement": "手填 42 {{仓库}}"}},
             {"intro": {**SPEC["intro"], "statement": "{{入库日}}"}},
-            {"outputs": {"xlsx": ["明细"], "pptx": ["存量"]}},
+            {"outputs": {"xlsx": ["明细"], "pptx": ["未声明"]}},
             {"views": {"明细": {"dataset": "lots", "columns": ["数量", "货号"]}}},
             {"views": {"明细": {"dataset": "lots", "columns": ["货号"], "where": "数量"}}},
         ]:
@@ -143,6 +146,93 @@ class TestBinding(unittest.TestCase):
             self.assertFalse(runner(inputs=[("新.csv", src.encode())]).accept(COMPUTE)["ok"])
         with self.assertRaises(ValueError):
             runner(tabular=True)
+
+    def test_workbooks_require_literal_values_and_preserve_whole_dates(self):
+        def original(when, amount):
+            buf = BytesIO()
+            book = Workbook()
+            book.active.append(COLUMNS)
+            book.active.append(["西区", "002", when, amount])
+            book.save(buf)
+            return buf.getvalue()
+
+        selected = full(runner(inputs=[("原件.xlsx", original(date(2026, 4, 8), 0))]))
+        value = selected["project"]["deliveryPlan"]["snapshot"]["datasets"]["lots"][0]
+        self.assertEqual((value["入库日"], value["数量"]), ("2026-04-08", 0))
+        partial = runner(inputs=[("原件.xlsx", original(datetime(2026, 4, 8, 12), 3))])
+        self.assertFalse(partial.accept(COMPUTE)["ok"])
+        buf = BytesIO()
+        with CachedWorkbook(buf) as book:
+            sheet = book.add_worksheet()
+            sheet.write_row(0, 0, COLUMNS)
+            sheet.write_row(1, 0, ["西区", "002", "2026-04-08"])
+            sheet.write_formula(1, 3, "=1+1", None, 0)
+        spec = deepcopy(SPEC)
+        spec["source"]["datasets"]["lots"]["fields"]["数量"] = "integer?"
+        for raw in (buf.getvalue(), original(None, "=1+1"), original(None, "#DIV/0!")):
+            for ext in (".xlsx", ".bin"):
+                with self.assertRaisesRegex(ValueError, "D2.*公式或错误值"):
+                    runner(spec, inputs=[("原件" + ext, raw)])
+
+    def test_independent_view_names_and_fields_private_to_a_workbook(self):
+        spec = deepcopy(SPEC)
+        spec["outputs"] = {"xlsx": ["明细"], "docx": ["存量"], "pptx": ["存量"]}
+        result = full(runner(spec))
+        report = result["review"]
+        self.assertTrue(report["fileCheck"]["alignment"]["consistent"])
+        self.assertEqual([p["shared"] for p in report["fileCheck"]["alignment"]["pairs"]], [4, 4, 4])
+        key, = report["pending"]
+        self.assertIn(key, report["active"])
+        self.assertEqual(result["project"]["records"][key]["resultField"], ["lots", "002", "入库日"])
+        spec = host_spec()
+        spec["source"]["datasets"]["lots"]["fields"].update(left="bool", right="bool")
+        spec["views"]["明细"]["where"] = "left"
+        spec["views"]["存量"]["where"] = "right"
+        spec["outputs"] = {"xlsx": ["明细"], "pptx": ["存量"]}
+
+        def split(data):
+            result = compute(data)
+            for i, r in enumerate(result["lots"]):
+                r.update(left=i == 0, right=i == 1)
+            return result
+
+        self.assertFalse(runner(spec, result_tools={TOOLS: split}).accept(HOST)["ok"])
+
+    def test_literal_dates_match_both_historical_and_normalized_input_guards(self):
+        from kowiki import sources
+        from kowiki.agent import briefing, separation
+
+        def book(title):
+            output, wb = BytesIO(), Workbook()
+            wb.active.title = title
+            wb.active.append(COLUMNS)
+            wb.active.append(["西区", "002", date(2026, 4, 8), 2])
+            wb.save(output)
+            return output.getvalue()
+
+        old, copy = book("历史"), book("本次")
+        for literal in (False, True):
+            data = sources._decode(old, ".xlsx", literal_tables=literal)
+            guard = {"sha": digest(old), "purpose": "study", **separation.input_signature(data)}
+            for ext in (".xlsx", ".bin"):
+                files = definition.Files([("新件" + ext, copy)], [guard], literal_tables=True)
+                for _ in range(2):
+                    with self.assertRaisesRegex(ValueError, briefing.CONFLICT):
+                        files.get("in1@1", runtime=True)
+
+    def test_read_only_verification_rejects_leftover_artifacts(self):
+        spec = deepcopy(SPEC)
+        spec["outputs"] = {"xlsx": ["明细", "存量"]}
+        task = runner(spec)
+        for msg in (draft(task), INSPECT[0], DONE):
+            self.assertTrue(task.accept(msg)["ok"])
+        path = Path(self.enterContext(TemporaryDirectory())) / "saved"
+        cli._save(task.finish(), path)
+        cli.read_result(path, bundle(spec))
+        (path / "delivery.docx").write_bytes(full(runner())["files"]["docx"])
+        for read in cli.read_result, cli._resume:
+            with self.assertRaisesRegex(ValueError, "多出其他版本"):
+                read(path, bundle(spec))
 
     def test_non_slide_deliveries_are_independent_of_slide_limits(self):
         spec = deepcopy(SPEC)
@@ -197,6 +287,8 @@ class TestBinding(unittest.TestCase):
             self.assertEqual(mismatch["status"], "blocked", fmt)
         with self.assertRaises(ValueError):
             delivery.check_handoff(result["run"], current, report, spec)
+        with self.assertRaises(ValueError):
+            delivery.check_handoff(result["run"], current, result["review"], spec)
         for bad in ({"pptx": {"maxRows": True}}, {"docx": {"pageBefore": ["无"]}},
                     {"xlsx": {"paper": "letter"}}, {"docx": {"text": "改写"}}):
             with self.assertRaises(ValueError):
@@ -424,18 +516,45 @@ class TestBinding(unittest.TestCase):
         for fmt in downloads:
             self.assertEqual(service.download(store, saved, actor, {"what": fmt})[1], downloads[fmt])
         archive = service.download(store, saved, actor, {"what": "bundle"})[1]
-        with ZipFile(BytesIO(archive)) as z:
-            for fmt in downloads:
-                self.assertEqual(z.read("delivery." + fmt), downloads[fmt])
+        with self.assertRaises(ValueError):
+            deck.package(saved)
+        store.create(deepcopy(saved))
+        args = SimpleNamespace(studio="export", id=saved["id"], out=root / "from-project.zip")
+        projects_cli.command(store, args)
+        for contents in (archive, args.out.read_bytes(), deck.package(saved, store=store)):
+            with ZipFile(BytesIO(contents)) as z:
+                self.assertEqual(fingerprint(json.loads(z.read("evaluation.json"))),
+                                 json.loads(z.read("run.json"))["evaluationDigest"])
+                for fmt in downloads:
+                    self.assertEqual(z.read("delivery." + fmt), downloads[fmt])
         with patch.object(agent_host, "_pinned", return_value=b):
             self.assertEqual(agent_host.check(store, saved), saved["agentReview"])
         changed = deepcopy(saved)
         changed["pages"][0]["items"][1]["text"] = "改写"
         with self.assertRaises(ValueError):
             service.download(store, changed, actor, {"what": "docx"})
+        amended = deepcopy(saved)
+        uploads.register(store, amended, "评分.csv", DATA.encode(), "rubric")
+        self.assertTrue(agent_host.status(amended)["reviewCurrent"])
+        self.assertEqual(agent_host.frozen_outputs(store, amended), downloads)
+        new = uploads.register(store, amended, "库存.csv", DATA.replace("38", "84").encode(), "input")
+        self.assertEqual(new["ref"], "in1@2")
+        amended["rev"] += 1
+        self.assertFalse(agent_host.status(amended)["reviewCurrent"])
+        for fmt in (*downloads, "bundle"):
+            with self.assertRaisesRegex(ValueError, "输入清单"):
+                service.download(store, amended, actor, {"what": fmt})
+        with self.assertRaisesRegex(ValueError, "输入清单"):
+            deck.package(amended, store=store)
+        with self.assertRaisesRegex(ValueError, "输入清单"):
+            delivery.check_handoff(amended["agentRun"], amended, amended["agentReview"], b["delivery"]["binding"])
         with patch.object(store, "blob", side_effect=FileNotFoundError):
             with self.assertRaises(ValueError):
                 service.download(store, saved, actor, {"what": "xlsx"})
+            args.out = root / "missing.zip"
+            with self.assertRaises(ValueError):
+                projects_cli.command(store, args)
+            self.assertFalse(args.out.exists())
         (folder / "result.json").write_text("{}", encoding="utf8")
         with self.assertRaises(ValueError):
             cli.read_result(folder, b)
