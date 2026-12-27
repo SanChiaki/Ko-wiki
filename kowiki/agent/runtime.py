@@ -867,10 +867,18 @@ class Run:
         )
         start = time.monotonic()
         msg = {}
+        invalid_request = False
         try:
             msg = parse(request)
-            if self.tabular and msg["tool"] in ("derive", "draft", "edit", "invalid"):
-                self._invalidate_sheet(recompute=msg["tool"] in ("derive", "invalid"))
+            if self.tabular:
+                invalid_request = not tabulate.valid_request(msg)
+                if invalid_request:
+                    self._invalidate_sheet(recompute=True)
+                    raise ValueError('工具名称或参数不明。每轮只做一件事。请重新 derive，'
+                                     '再用 {"tool":"draft","sheet":{...}} 出稿，不在 finish 或查询里改稿。')
+                change = tabulate.revision(msg)
+                if change and (self.calculation or self.project or msg["tool"] in ("derive", "draft", "edit")):
+                    self._invalidate_sheet(recompute=change == "derive")
             focused = self.definitions.select(msg["focus"]) if "focus" in msg else None
             response = self._apply(msg)
             if not self.chat and isinstance(msg.get("remaining"), str):
@@ -909,9 +917,12 @@ class Run:
             "answer": "回答问题",
         }.get(name, "请求工具")
         step = {"step": len(self.steps) + 1, "tool": name, "label": summary, "ok": ok}
-        if ok and name == "explore":
+        if invalid_request:
+            step["invalidRequest"] = True
+        if name == "explore" and (ok or self.tabular and msg.get("action") == "open"):
             step["action"] = msg.get("action", "list")
-            step["resultDigest"] = fingerprint(response)
+            if ok:
+                step["resultDigest"] = fingerprint(response)
         if (
             ok
             and name in ("record", "inspect")

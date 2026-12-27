@@ -25,6 +25,43 @@ MAX_ROWS = 250
 MAX_CELLS = 8000
 BINDING = re.compile(r"\{\{([^{}]+)\}\}")
 
+# Only a known, unmixed query or completion can preserve an adopted worksheet.
+# Editing and recalculating have their own (stricter) schema checks.
+_FIELDS = {
+    "record": {"items", "nextEffort"},
+    "instances": {"plan"},
+    "inspect": {"worksheet", "offset", "groups", "group", "instance", "properties", "record", "page", "nextEffort"},
+    "explore": {"action", "name", "offset", "ext", "state", "folder", "query", "ref", "refs",
+                "start", "column", "index"},
+    "finish": {"summary", "incomplete", "message"},
+}
+
+
+def valid_request(msg):
+    tool = msg["tool"]
+    if "remaining" in msg and not isinstance(msg["remaining"], str):
+        return False
+    if tool in ("derive", "draft", "edit"):
+        return True
+    if tool not in _FIELDS or not msg.keys() <= _FIELDS[tool] | {"tool", "focus", "remaining"}:
+        return False
+    if tool == "explore":
+        return msg.get("action", "list") in ("list", "folders", "find", "open", "figures", "visual")
+    return tool != "finish" or type(msg.get("incomplete", False)) is bool
+
+
+def revision(event):
+    """Classify a validated request or its persisted step, fail closed on unknown tools."""
+    if event.get("invalidRequest"):
+        return "derive"
+    tool = event["tool"]
+    if tool in ("edit", "draft"):
+        return "draft"
+    if tool in ("finish", "inspect") or (tool == "explore" and event.get("action") != "open"):
+        return None
+    return "derive"
+
+
 SOURCE = """
 本次生成一张逐行 Excel 清单。按顺序调用取证、derive、draft、finish 工具。模型决定本次规则和表述，工具按同一主键批量取数、执行、写表和回读。切勿逐个填写数值、抄写整张表或绘制页面。
 先 {"tool":"record","items":[{"id":"raw","label":"核对原行","sql":"SELECT * FROM T1 LIMIT 20"}]}。job.instanceRequirement 存在且无 population 时还要调用 instances，instances 的 plan.key 是物理列字母（如 A），plan.unmapped 要用一段非空文字说明未绑定属性和原因。只有取证用 record，逐行数量、分类和依据一律用下面两个工具。
@@ -441,8 +478,17 @@ def _draw(title, labels, links, rows):
     return pages
 
 
+def _check_title(title, scope):
+    # This text is also used in the tab name, lineage and final message.
+    # Only the host-provided scope prefix may supply a numeric identifier.
+    require(not any(c.isdigit() for c in title.removeprefix(scope))
+            and "{" not in title and "}" not in title,
+            "标题只写用途，不填写数字或引用。若需编号或日期，可在标题开头原样引用本次范围。")
+
+
 def materialize(ledger, calc, sheet, existing, required):
     title, names, columns, unmatched = _columns(calc, sheet)
+    _check_title(title, ledger.scope)
     require(not required or required == columns, "按要求依次填写 " + encode(required) + "，当前 " + encode(columns)
             + "。核对 rename、flags 和 explain 的列名，缺列须明确提供。")
     ref, primary = calc.source["table"], calc.source["key"]
@@ -531,9 +577,10 @@ def check_handoff(run, sheet, checked, trial):
     """Recheck the adopted calculation and actual finish, not just individual file hashes."""
     if run.get("incomplete") is True:
         return
+    _check_title(sheet["title"], run["scope"])
     steps = run["steps"]
-    attempts = [s for s in steps if s["tool"] in ("derive", "draft", "edit", "invalid")]
-    calc = next((s for s in reversed(attempts) if s["tool"] in ("derive", "invalid")), None)
+    attempts = [s for s in steps if revision(s)]
+    calc = next((s for s in reversed(attempts) if revision(s) == "derive"), None)
     require(checked["status"] != "blocked" and run["kind"] == "delivery"
             and steps and steps[-1]["tool"] == "finish" and steps[-1]["ok"]
             and calc and calc["tool"] == "derive" and calc["ok"] and calc["coreDigest"] == sheet["coreDigest"]

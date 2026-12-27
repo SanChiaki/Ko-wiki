@@ -204,6 +204,15 @@ class Tabular(unittest.TestCase):
             (definition.encode({"tool": "edit", "focus": ["bad"]}), False),
             ('{"tool":"derive","table":', True),
             ('{"tool":"derive","tool":"finish","summary":"worksheet"}', True),
+            (definition.encode({**DRAFT, "tool": "draft.sheet", "sheet": {**SHEET, "title": "修正"}}), True),
+            (definition.encode({**TRIAL, "tool": "derive "}), True),
+            (definition.encode({**DONE, "sheet": {"title": "修正"}}), True),
+            (definition.encode({**DONE, "steps": STEPS, "focus": ["bad"]}), True),
+            (definition.encode({**DONE, "remaining": {"sheet": {"title": "修正"}}}), True),
+            (definition.encode({"tool": "inspect", "page": 1, "changes": []}), True),
+            (definition.encode({"tool": "explore", "action": "list", "outputs": ["剩余"]}), True),
+            (definition.encode({"tool": "instances", "plan": {}}), True),
+            (definition.encode(SOURCE), True),
         ]:
             with self.subTest(attempted=attempted):
                 task = run(columns=COLUMNS)
@@ -223,6 +232,37 @@ class Tabular(unittest.TestCase):
                                    {"tool": "finish", "incomplete": True, "message": "修改未生效，原稿待核"}]))
         self.assertTrue(result["run"]["incomplete"])
 
+    def test_only_read_requests_can_leave_a_verified_draft_intact(self):
+        task = run()
+        for msg in (TRIAL, DRAFT):
+            self.assertTrue(send(task, msg)["ok"])
+        for msg in ({"tool": "inspect", "worksheet": True, "offset": -1},
+                    {"tool": "inspect", "record": "missing"},
+                    {"tool": "explore", "action": "list", "offset": -1}):
+            self.assertFalse(send(task, msg)["ok"])
+        self.assertTrue(send(task, {"tool": "inspect", "worksheet": True})["ok"])
+        self.assertTrue(send(task, DONE)["ok"])
+        self.assertFalse(task.finish()["run"]["incomplete"])
+        task = run()
+        for msg in (TRIAL, DRAFT):
+            self.assertTrue(send(task, msg)["ok"])
+        self.assertFalse(send(task, {"tool": "explore", "action": "open", "ref": "missing"})["ok"])
+        self.assertFalse(send(task, DONE)["ok"])
+        self.assertTrue(send(task, {"tool": "finish", "message": "未能打开新输入", "incomplete": True})["ok"])
+        self.assertTrue(task.finish()["run"]["incomplete"])
+
+    def test_summary_title_accepts_scope_identifier_but_no_handwritten_result(self):
+        spec = bundle()
+        task = Run(spec, inputs(), "T02", pin=spec["digest"], allow_trial=True, columns=COLUMNS)
+        self.assertTrue(send(task, TRIAL)["ok"])
+        for text in ("工作包剩余合计 1234（共 24 行）", "T02 结果 ０", "T020", "{{raw}}"):
+            self.assertFalse(send(task, {**DRAFT, "sheet": {**SHEET, "title": text}})["ok"])
+        self.assertTrue(send(task, {**DRAFT, "sheet": {**SHEET, "title": "T02 计划差额"}})["ok"])
+        self.assertTrue(send(task, DONE)["ok"])
+        result = task.finish()
+        self.assertIn("T02 计划差额", result["run"]["message"])
+        self.assertIn("共 3 行", result["run"]["message"])
+
     def test_reopen_requires_each_delivery_component_and_the_adopted_calculation(self):
         spec = bundle()
         root = Path(self.enterContext(TemporaryDirectory()))
@@ -238,7 +278,7 @@ class Tabular(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "血缘"):
             cli.read_result(folder, spec)
         lineage.write_bytes(before)
-        for mistake in ("message", "derive", "stale", "rejected"):
+        for mistake in ("message", "derive", "stale", "rejected", "unknown", "mixed", "source"):
             with self.subTest(mistake=mistake):
                 report = deepcopy(result["run"])
                 if mistake == "message":
@@ -247,6 +287,12 @@ class Tabular(unittest.TestCase):
                     report["steps"][1]["coreDigest"] = "0" * 64
                 elif mistake == "stale":
                     report["steps"].insert(-1, report["steps"][1])
+                elif mistake == "unknown":
+                    report["steps"].insert(-1, {"tool": "draft.sheet", "ok": False})
+                elif mistake == "mixed":
+                    report["steps"].insert(-1, {"tool": "finish", "ok": False, "invalidRequest": True})
+                elif mistake == "source":
+                    report["steps"].insert(-1, {"tool": "explore", "action": "open", "ok": True})
                 else:
                     report["steps"].insert(-1, {"tool": "edit", "ok": False})
                 report.pop("id")
