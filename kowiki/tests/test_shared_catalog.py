@@ -333,6 +333,29 @@ class SharedCatalog(unittest.TestCase):
                     self.assertNotIn("checks", reply)
             self.assertNotIn(hidden, run.prompt())
 
+    def test_exact_and_range_applicability_survive_event_expiry_in_the_same_project(self):
+        actual = "BOX7 REF V101R010C01"
+        rows = self.versioned(actual, first="A")
+        del rows[0]["versionFloor"]
+        rows[0]["when"]["平台"] = actual
+        run = self.run_project()
+        result = run.accept(dict(tool="record", items=[
+            *CELLS, MATCH, READ,
+            *[dict(item, id=item["id"]+"3", cell=item["cell"][:-1]+"3") for item in CELLS],
+            dict(MATCH, id="p3", refs=["vendor3","model3","rev3"]),
+            dict(READ, id="w3", refs=["p3"])]))
+        self.assertTrue(result["ok"], result)
+        run.memory.clear()
+        records = run.context()["records"]
+        for key, mode in (("w", "exact"), ("w3", "versionFloor")):
+            direct = next(item for item in result["result"] if item["id"] == key)
+            detail = run.accept(dict(tool="inspect", record=key))["result"][key]
+            for view in (direct, detail, records[key]):
+                self.assertEqual(view["catalogSelection"], mode)
+                self.assertEqual(view["checks"], run.ledger.facts[key]["catalog"]["checks"])
+                self.assertEqual("versionSeries" in view, mode == "versionFloor")
+            self.assertNotIn("catalogSelection", run.ledger.facts[key]["catalog"])
+
     def test_unsupported_configuration_points_to_input_without_disclosing_other_options(self):
         self.configure(first="C")
         result = self.run_project().accept(next(transcript()))

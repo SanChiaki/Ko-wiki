@@ -31,9 +31,13 @@ refs 不加入其他列、数量或站点，不能跨行。每行单独匹配一
 保留该行 match 及能读取的其他属性。若 required 项缺失，首次 finish 就要传 incomplete:true。
 若 job.catalog 有 selectionColumns，同一实例同一属性可以有多套配置。每行独立 match、read 同一个 field，
 宿主按该行的原始条件列自动选取唯一适用规格。不要传配置参数、when、variant、值或其他行的匹配记录。
-若 checks 含 minimum，该核对项的 value 是本行实际版本，minimum 是同产品、同制式、同 V 系列的含边界下限。
+成功的 read 已通过本行全部适用条件。catalogSelection 为 exact 时，checks 的每个 value 都与授权原值精确相符，
+包括精确版本。该行可正常取值并计入汇总。只说明限所列原值，不外推后续版本，不能因没有下限或系列名而标为待核。
+仅当 catalogSelection 为 versionFloor 时，含 minimum 的核对项按范围匹配，其他条件仍精确匹配。
+该项的 value 是本行实际版本，minimum 是同产品、同制式、同 V 系列的含边界下限。
 表内写清实际版本。说明范围时照录 versionSeries 作为系列名，R、C 是系列内依次比较的版本号，不能拼入系列名。
 写明限同一系列及含边界的起始版本，不能笼统写“及以上”或推及其他系列。
+不同记录可以分别精确命中、按范围命中或缺失。改稿时依 records 和 catalogGaps 逐项核对，条件未展开时用 inspect 回看原记录。
 未命中只代表锁定目录未授权，不要猜测缺口的版本下限或声称设备不支持。
 即使型号相同也不得跨行复用取值。未命中配置时保留该行待核，不能按型号或配置名称猜数。
 匹配和取值不可手填。先核对 basis 及清单中本行的适用条件，只读取确实适用的属性，不能试读不符合条件的其他配置。
@@ -379,8 +383,11 @@ class Catalog:
         if self.lock["format"] == FORMAT or receipt.get("action") != "read":
             return {}
         detail = {k: deepcopy(receipt[k]) for k in ("basis", "checks") if k in receipt}
+        if detail.get("checks"):
+            detail["catalogSelection"] = "exact"
         for check in detail.get("checks", []):
             if "minimum" in check:
+                detail["catalogSelection"] = "versionFloor"
                 detail["versionSeries"] = release_parts(check["minimum"])[0]
         return detail
 

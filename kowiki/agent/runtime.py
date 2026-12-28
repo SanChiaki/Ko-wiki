@@ -849,6 +849,21 @@ class Run:
             ):
                 for item in event["result"]:
                     records.pop(item["id"], None)
+        if self.catalog:
+            # After read events expire, keep each selected condition available for edits.
+            # Large ledgers still support inspect without duplicating unbounded evidence.
+            remaining = 24_000
+            for key in reversed(records):
+                proof = self.ledger.facts[key].get("catalog")
+                if not proof or not proof.get("checks"):
+                    continue
+                detail = self.catalog.applicability(proof)
+                size = len(encode(detail).encode())
+                if size <= remaining:
+                    records[key].update(detail)
+                    remaining -= size
+                else:
+                    records[key].update(catalogSelection=detail["catalogSelection"], inspect=True)
         context = {
             "protocol": PROTOCOL,
             "instructions": self.instructions
