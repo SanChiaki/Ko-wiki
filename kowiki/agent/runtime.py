@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import attributes, bindings, briefing, canvas, choices, definition, delivery as joint
+from . import adoption, attributes, bindings, briefing, canvas, choices, definition, delivery as joint
 from . import exploration, instances, review, tabulate
 from .artifacts import output_review
 from .artifacts.scene import short
@@ -177,6 +177,7 @@ class Run:
         question="",
         capabilities=None,
         result_tools=None,
+        result_checks=None,
         history=(),
         page=None,
         max_turns=None,
@@ -193,6 +194,8 @@ class Run:
             max_turns = CHAT_TURNS if question else DELIVERY_TURNS
         require(type(max_turns) is int and 1 <= max_turns <= 80, "回合预算超出范围")
         self.bundle = deepcopy(bundle)
+        self._agent_pin = pin
+        self._allow_trial = allow_trial
         self.scope = short(scope, 120)
         self.goal = self.bundle["goal"]
         prior = current.get("deliveryPlan", {}) if current else {}
@@ -234,11 +237,13 @@ class Run:
                 bindings.validate({**current, "docs": self.files.docs}, contract)
                 if choices.stated(contract["source"]):
                     identity = choices.context(self.scope, self.preferences.get("request", ""))
-                    require(identity == prior["snapshot"]["decision"]["context"]
+                    snapshot = prior["snapshot"]
+                    require(identity == (snapshot.get("adoption") or snapshot["decision"])["context"]
                             == choices.context(prior["scope"], prior["instruction"]),
                             "答疑须沿用原判断的范围与委托，新问题请在 question 中提出")
             else:
-                self.bound = joint.Session(contract, result_tools, self.scope, self.preferences.get("request", ""))
+                self.bound = joint.Session(contract, result_tools, self.scope, self.preferences.get("request", ""),
+                                           result_checks)
         self.sheet_chat = bool(prior.get("worksheet"))
         require(not self.sheet_chat or self.chat, "已有逐行工作表仅供答疑，改稿须用原输入另行试做")
         self.tabular = not self.chat and (tabular or bool(self.row_trial))
@@ -336,9 +341,10 @@ class Run:
             "availableSkills": list(self.ledger.capabilities),
         }
         if self.bound:
-            guide, self.job["producer"] = self.bound.guide()
+            guide, producer = self.bound.guide()
+            self.job["producer"] = deepcopy(producer)
             self.instructions = "\n".join([ORIENTATION, exploration.GUIDE, TABLES, guide])
-            self.job["outputs"] = contract["outputs"]
+            self.job["outputs"] = deepcopy(contract["outputs"])
         if suggestion:
             self.job["suggestedInstancePlan"] = suggestion
         if self.tabular:
@@ -558,7 +564,7 @@ class Run:
                 self.ledger, self.calculation, msg["sheet"], existing, self.columns
             )
         if self.bound:
-            pages, facts, bound_plan = self.bound.build(msg, self.files.docs)
+            pages, facts, bound_plan = self.bound.build(msg, self.files.docs, self.ledger)
             plan = briefing.describe(SimpleNamespace(goal=self.goal), {"boundary": self.scope}, self.preferences)
             plan.update(bound_plan)
         elif msg["tool"] == "edit":
@@ -655,10 +661,13 @@ class Run:
                 self.result = self.bound.defer(msg)
                 return self.result
             if tool == "decide":
-                return self.bound.decide(self.ledger, msg)
+                return self.bound.decide(self.ledger, msg, len(self.steps) + 1)
             if tool == "compute":
                 return self.bound.compute(self.ledger, msg)
             if tool == "inspect":
+                if self.bound.pool and "result" in msg:
+                    require(not self.project, "出稿后请按文件格式核对实物")
+                    return self.bound.pool.inspect(msg)
                 require(self.project and review.revision(self.project) == self.checked["basis"],
                         "请先出稿并保持本次版本")
                 return self.bound.inspect(msg, self.checked, self.outputs)
@@ -721,6 +730,9 @@ class Run:
         else:
             message = short(msg.get("message"), 3200)
         details = {}
+        if self.bound and self.bound.pool and msg.get("incomplete") is True:
+            details["gap"] = message
+            message = "未完稿，仅保留工作稿供复核，尚未采用任何方案。"
         if tool == "answer":
             require(
                 self.chat and not self.project,
@@ -914,7 +926,9 @@ class Run:
                 "\n当前逐行工作表仅供答疑。可取证、查看和 answer，不能 draft、edit 或 finish。"
                 "修改请求请说明须用原输入另行试做，不可声称已改稿或完稿。"
             )
-        return context
+        # A Python host can retain and edit nested observations. Never lend it
+        # the run's decision rules, prior evidence, candidates or file reads.
+        return deepcopy(context) if self.bound or self.bound_chat else context
 
     def prompt(self):
         ctx = self.context()
@@ -933,7 +947,8 @@ class Run:
         invalid_request = False
         try:
             msg = parse(request)
-            if self.bound and (action := joint.change(msg, decisions=bool(self.bound.spec))):
+            if self.bound and (action := joint.change(msg, decisions=bool(self.bound.spec),
+                                                      alternatives=bool(self.bound.pool))):
                 self._invalidate_bound(action)
                 invalid_request = action == "invalid"
                 require(not invalid_request, "请遵守单工具协议。先 decide，再引用 decision 计算，禁止直填参数"
@@ -1035,9 +1050,13 @@ class Run:
         if self.bound and self.bound.spec and name == "decide":
             if ok:
                 step.update(decisionDigest=response["digest"], answers=deepcopy(response["answers"]),
-                            decisionMode="policy" if "use" in msg else "answers")
+                            decisionMode=msg.get("use", "answers"))
+                if self.bound.pool:
+                    step["purpose"] = self.bound.selection["purpose"]
             elif proposed := choices.proposal(self.bound.spec, msg):
                 step["proposed"] = proposed
+                if self.bound.unavailable:
+                    step["unavailable"] = list(self.bound.unavailable)
         if self.bound and ok and name == "defer":
             step["questions"] = deepcopy(response["questions"])
         if ok and name == "derive":
@@ -1047,8 +1066,16 @@ class Run:
             if self.bound.spec:
                 step["decisionDigest"] = response["decision"]
         if self.bound and ok and name == "inspect":
-            step.update({k: response[k] for k in ("file", "fileDigest", "offset", "end")})
+            keys = ("candidate", "dataset") if "candidate" in response else ("file", "fileDigest")
+            step.update({k: response[k] for k in (*keys, "offset", "end")})
             step["resultDigest"] = fingerprint(response)
+        if self.bound and self.bound.pool and ok and name == "draft":
+            step.update(adoption=deepcopy(self.bound.snapshot["adoption"]), resultDigest=self.bound.snapshot["digest"])
+        if self.bound and self.bound.pool and not ok and name == "draft":
+            proposed = msg.get("results", [msg.get("result")])
+            if type(proposed) is list and 1 <= len(proposed) <= self.max_turns:
+                step["nominated"] = [self.bound.pool.items[k]["digest"] for k in proposed
+                                     if type(k) is str and k in self.bound.pool.items]
         if ok and name == "inspect" and msg.get("worksheet") is True:
             step.update(worksheet=response["worksheet"], offset=response["offset"], rows=len(response["rows"]),
                         xlsxDigest=response["xlsxDigest"], resultDigest=fingerprint(response))
@@ -1107,6 +1134,12 @@ class Run:
 
     def finish(self):
         require(self.result, "Agent 尚未交付有效结果，未保存任何项目变更")
+        if self.bound:
+            # Preferences and the active binding are working copies. Recheck
+            # the untouched definition against the host's original pin.
+            definition.verify(self.bundle, pin=self._agent_pin, allow_trial=self._allow_trial)
+            binding = self.bundle["delivery"]["binding"]
+            require(fingerprint(self.bound.binding) == fingerprint(binding), "本轮交付条件已改变，请从原定义重试")
         for item in self.files.items.values():
             item.verify()
         if self.project:
@@ -1129,7 +1162,10 @@ class Run:
         if self.project:
             if self.bound:
                 run["resultDigest"] = self.bound.snapshot["digest"]
-                joint.check_handoff(run, self.project, self.checked, self.bound.binding)
+                if self.bound.pool:
+                    run["adoption"] = adoption.disposition(self.bound.snapshot, self.bound.pool.cfg,
+                                                          incomplete=run["incomplete"])
+                joint.check_handoff(run, self.project, self.checked, binding)
             if self.tabular:
                 tabulate.check_handoff(run, self.project["deliveryPlan"]["worksheet"], self.checked, self.row_trial)
             run["basis"] = self.checked["basis"]

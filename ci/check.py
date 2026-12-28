@@ -95,12 +95,12 @@ else:
     from kowiki.tests import (
         test_discovery, test_host_contract, test_portable_agent, test_trial_project,
         test_quality_cli, test_delivery_budget, test_visual_quality, test_tabular_delivery, test_bound_delivery,
-        test_option_decisions,
+        test_option_decisions, test_alternatives,
     )
     modules = (
         test_discovery, test_host_contract, test_portable_agent, test_trial_project,
         test_quality_cli, test_delivery_budget, test_visual_quality, test_tabular_delivery, test_bound_delivery,
-        test_option_decisions,
+        test_option_decisions, test_alternatives,
     )
 loader = unittest.defaultTestLoader
 tests = [loader.loadTestsFromModule(module) for module in modules]

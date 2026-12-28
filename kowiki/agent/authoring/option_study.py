@@ -128,7 +128,7 @@ def prepare(bundle, *, pin, scope, request, originals=None, confirmations=None):
     binding = bundle["delivery"].get("binding", {})
     source = binding.get("source", {})
     spec = choices.stated(source)
-    require(spec and "policy" not in spec, "请从没有预填选参依据的版本开始独立核对")
+    require(spec and not {"adoption", "policy"}.intersection(spec), "请从没有预填选参依据的版本开始独立核对")
     items = _items(bundle, request, originals if originals is not None else {},
                    confirmations if confirmations is not None else {})
     questions = deepcopy(spec["questions"])
@@ -158,25 +158,38 @@ def check_record(binding, record, *, pin):
     source = binding["source"]
     results.schema(source)
     spec = choices.stated(source)
-    require(spec and spec.get("policy") == _projection(record), "业务选择已偏离原始审阅记录")
+    require(spec and (spec.get("policy") or spec.get("adoption", {}).get("advice")) == _projection(record),
+            "业务选择已偏离原始审阅记录")
 
 
-def reconcile(packet, replies, *, pin):
+def reconcile(packet, replies, *, pin, withhold_invalid=False):
     """Validate receipts and return (trial binding, private record). No majority vote or silent fallback."""
     require(pin == fingerprint(packet), "待核材料或提问已变化，请重新核对")
+    require(type(withhold_invalid) is bool, "请明确是否保留未通过格式检查的待核记录")
     require(type(replies) is list and len(replies) == len(packet["prompts"]) == 2, "需要两份独立答复")
     binding = deepcopy(packet["binding"])
     source = binding["source"]
     spec = choices.stated(source)
     questions = spec["questions"]
-    calls = []
+    calls, rejected = [], []
     for prompt, reply in zip(packet["prompts"], replies, strict=True):
         require(type(reply) is dict and set(reply) == {"prompt", "answer"} and reply["prompt"] == prompt,
                 "选参审阅与本版提示不符")
-        calls.append(_check(reply["answer"], packet["evidence"], questions))
+        require(type(reply["answer"]) is str and len(reply["answer"].encode()) <= 48_000, "请返回受限的判断对象")
+        try:
+            calls.append(_check(reply["answer"], packet["evidence"], questions))
+        except ValueError:
+            if not withhold_invalid:
+                raise
+            # Never normalize the answer, borrow missing fields or promote the other reading.
+            rejected.append(len(calls) + 1)
+            calls.append(None)
     rules, pending = {}, {}
     for group in choices.behaviors(source):
         ids = group[0]["answers"].keys()
+        if rejected:
+            pending.update(dict.fromkeys(ids, "审阅答复未通过校验，未采纳本次建议"))
+            continue
         answers = [{k: call[k]["answer"] for k in ids if call[k]} for call in calls]
         if any(row.keys() != ids for row in answers):
             reason = "缺少可区分的依据"
@@ -191,6 +204,40 @@ def reconcile(packet, replies, *, pin):
     record = {"packet": pin, "agent": packet["agent"], "subject": choices.subject(source), "graph": packet["graph"],
               "context": packet["context"], "calls": fingerprint(replies), "readings": calls,
               "evidence": deepcopy(packet["evidence"]), "rules": rules, "pending": pending}
+    if rejected:
+        record["rejectedReadings"] = rejected
     spec["policy"] = _projection(record)
     choices.schema(source)
     return binding, record
+
+
+def alternatives(bundle, *, pin, scope, request, use="proposal", method=None, vary=(), question=None,
+                 check=None, record=None, study_pin=None, required_trials=()):
+    """Create a new trial from an unbound definition. Only a trusted host supplies terms and pins.
+
+    A reconciled study can inform a choice. Neither a study nor a model answer is an authorization.
+    """
+    require(pin and isinstance(scope, str) and scope.strip() == scope and 0 < len(scope) <= 120
+            and isinstance(request, str) and request.strip() == request and len(request) <= 1600,
+            "请核对版本、范围和委托")
+    definition.verify(bundle, pin=pin, allow_trial=True)
+    require(bundle["status"] == "trial", "请另建试做版本设置采用条件")
+    trial = deepcopy(bundle)
+    source = trial["delivery"].get("binding", {}).get("source", {})
+    spec = choices.stated(source)
+    require(spec and not {"adoption", "policy"}.intersection(spec), "须从未绑定的定义开始，不能降低已有约束")
+    require(type(vary) in (list, tuple), "请逐项列出需要对照的业务问题")
+    require(type(required_trials) in (list, tuple), "请逐项列出本次明确要求试算的假设")
+    advice = None
+    if record is not None or study_pin is not None:
+        require(type(record) is dict and fingerprint(record) == study_pin, "与独立保管的建议依据不符")
+        advice = _projection(record)
+    spec["adoption"] = {
+        "agent": pin, "context": choices.context(scope, request), "use": use,
+        "method": {} if method is None else deepcopy(method), "vary": list(vary),
+        "question": question, "check": deepcopy(check), "advice": advice,
+        **({"requiredTrials": deepcopy(list(required_trials))} if required_trials else {}),
+    }
+    trial["digest"] = fingerprint({k: v for k, v in trial.items() if k != "digest"})
+    definition.verify(trial, pin=trial["digest"], allow_trial=True)
+    return trial

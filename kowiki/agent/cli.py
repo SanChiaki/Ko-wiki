@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -100,21 +101,31 @@ def _step(step):
     )
 
 
-def _result_tools(bundle, pin, invoke):
+def _result_tools(bundle, pin, invoke, *, assessment=False):
     if not pin:
         return {}
     op = bundle["delivery"].get("binding", {}).get("source", {}).get("operation")
+    if assessment:
+        op = (op or {}).get("decision", {}).get("adoption", {}).get("check")
     require(invoke and invoke.driver == "stdio" and op and pin == op["id"] + "@" + op["sha256"],
-            "请用 stdio 明确授权本版的只读工具")
+            "请用 stdio 明确授权本版的采用检查" if assessment else "请用 stdio 明确授权本版的只读工具")
 
     def execute(data):
         call = {"id": op["id"], "sha256": op["sha256"], **data}
-        request = fingerprint(call)
-        line = invoke.operation(call, request)
+        if assessment:
+            # The selection itself is reproducible. Each exchange must still
+            # match its own response, including a retry of the same selection.
+            nonce = secrets.token_hex(16)
+            request = fingerprint({"assessment": call, "nonce": nonce})
+            line = invoke.assessment(call, request, nonce)
+        else:
+            request = fingerprint(call)
+            line = invoke.operation(call, request)
+        key = "verdict" if assessment else "datasets"
         reply = json.loads(line, object_pairs_hook=_tool_object)
-        require(type(reply) is dict and set(reply) == {"request", "datasets"} and reply["request"] == request,
+        require(type(reply) is dict and set(reply) == {"request", key} and reply["request"] == request,
                 "宿主响应与只读工具请求不匹配")
-        return reply["datasets"]
+        return reply[key]
 
     return {(op["id"], op["sha256"]): execute}
 
@@ -156,6 +167,7 @@ def parser():
         q.add_argument("--column", action="append", default=[], help="逐行 XLSX 的可选目标列头，可按顺序重复指定")
         q.add_argument("--tabular", action="store_true", help="用同一套逐行推导生成可核对的 XLSX 工作表")
         q.add_argument("--result-tool", help="由 stdio 宿主提供匹配的只读工具，填写 id@sha256")
+        q.add_argument("--result-check", help="另行授权 stdio 宿主的只读采用检查，填写 id@sha256")
         q.add_argument("--request", default="")
         q.add_argument(
             "--format", choices=definition.briefing.FORMATS, action="append", default=[]
@@ -233,15 +245,17 @@ def execute(args, *, blocked=()):
         _, previous, saved, _, report, changed = read_result(args.dir, bundle)
         require(args.result_pin is None or previous.get("resultDigest") == args.result_pin, "与宿主保存的结果摘要不符")
         require(args.run_pin is None or previous["id"] == args.run_pin, "与宿主保存的运行回执不符")
+        if "adoption" in previous:
+            require(args.result_pin and args.run_pin, "核对采用记录须提供宿主另存的 --result-pin 与 --run-pin")
+        ok = (not changed and not previous["incomplete"] and saved["status"] != "blocked"
+              and report["status"] != "blocked")
         return {
-            "ok": not changed
-            and not previous["incomplete"]
-            and saved["status"] != "blocked"
-            and report["status"] != "blocked",
+            "ok": ok,
             "changed": changed,
             "incomplete": previous["incomplete"],
             "recordedStatus": saved["status"],
             "renderedAgain": False,
+            **({"adoption": previous["adoption"]} if ok and "adoption" in previous else {}),
             **review.summary(report),
         }
     require(
@@ -281,6 +295,7 @@ def execute(args, *, blocked=()):
         tabular=args.tabular,
         columns=args.column,
         result_tools=_result_tools(bundle, args.result_tool, invoke),
+        result_checks=_result_tools(bundle, args.result_check, invoke, assessment=True),
         pin=args.pin,
         allow_trial=args.trial,
         max_turns=args.turns,
@@ -307,7 +322,7 @@ def execute(args, *, blocked=()):
         **({"resultDigest": result["run"]["resultDigest"]} if "resultDigest" in result["run"] else {}),
         **{
             key: result["run"][key]
-            for key in ("citations", "unreferencedReason")
+            for key in ("citations", "unreferencedReason", "adoption", "gap")
             if key in result["run"]
         },
         "evaluation": review.summary(checked) if checked else None,

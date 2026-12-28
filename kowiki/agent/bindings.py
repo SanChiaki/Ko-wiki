@@ -10,7 +10,7 @@ from openpyxl.utils import get_column_letter
 
 from ..ontology import require
 from ..sources import fingerprint
-from . import algebra, results
+from . import adoption, algebra, results, selection_views
 from .artifacts import formats, scene
 
 _SLOT = re.compile(r"\{\{([^{}]+)\}\}")
@@ -108,6 +108,7 @@ def _id(source, name, i, field):
 
 def records(binding, snapshot):
     """Every projected cell uses a stable identity, including in the canvas and citations."""
+    binding, snapshot = selection_views.expand(binding, snapshot)
     source = binding["source"]
     facts = {}
     sources = snapshot["sources"]
@@ -151,8 +152,7 @@ def records(binding, snapshot):
     return facts
 
 
-def project(binding, snapshot):
-    """The source contains no audience or file information. One result can be projected again."""
+def _intro(binding, snapshot):
     source, intro = binding["source"], binding["intro"]
     choices = _items(snapshot, intro)
     i, item = choices[0]
@@ -171,6 +171,22 @@ def project(binding, snapshot):
         require(len(result[kind]) <= limit, "结果标题或说明过长，请精简")
         result[kind + "Template"] = _SLOT.sub(
             lambda m: "{{" + _id(source, intro["dataset"], i, m[1]) + "}}", template)
+    return result
+
+
+def preview_statement(binding, snapshot):
+    """A useful trial need not meet the final audience's filters, title or length limits."""
+    try:
+        return _intro(binding, snapshot)["statement"]
+    except ValueError:
+        return "已取得试算结果，可查阅明细。当前结果无法生成所需说明。"
+
+
+def project(binding, snapshot):
+    """The source contains no audience or file information. One result can be projected again."""
+    binding, snapshot = selection_views.expand(binding, snapshot)
+    source = binding["source"]
+    result = _intro(binding, snapshot)
     count = 0
     for name, spec in binding["views"].items():
         ds, cols = spec["dataset"], spec["columns"]
@@ -203,13 +219,22 @@ def project(binding, snapshot):
     return result
 
 
+def _validate_result(binding, snapshot, docs):
+    source = binding["source"]
+    if adoption.settings(source):
+        adoption.validate(snapshot, source, docs)
+    else:
+        results.check(snapshot, source, docs)
+
+
 def materialize(binding, snapshot, docs):
     from .artifacts import bound
 
     schema(binding, list(binding["outputs"]))
-    results.check(snapshot, binding["source"], docs)
-    facts = records(binding, snapshot)
-    pages = bound.pages(binding, project(binding, snapshot), facts)
+    _validate_result(binding, snapshot, docs)
+    shown, view = selection_views.expand(binding, snapshot)
+    facts = records(shown, view)
+    pages = bound.pages(shown, project(shown, view), facts)
     return pages, facts, {"binding": deepcopy(binding), "snapshot": deepcopy(snapshot)}
 
 
@@ -218,12 +243,17 @@ def validate(state, expected=None):
     binding, snapshot = plan["binding"], plan["snapshot"]
     schema(binding, plan["formats"])
     require(expected is None or fingerprint(expected) == fingerprint(binding), "与本版交付定义不符")
-    results.check(snapshot, binding["source"], state["docs"])
-    require(fingerprint(records(binding, snapshot)) == fingerprint(state["records"]),
+    _validate_result(binding, snapshot, state["docs"])
+    if cfg := adoption.settings(binding["source"]):
+        from . import choices
+
+        require(cfg["context"] == choices.context(plan["scope"], plan["instruction"]), "选定方案的委托已变化")
+    shown, view = selection_views.expand(binding, snapshot)
+    require(fingerprint(records(shown, view)) == fingerprint(state["records"]),
             "逐项记录与选定结果不一致")
     from .artifacts import bound
 
-    model = project(binding, snapshot)
-    require(fingerprint(bound.pages(binding, model, state["records"])) == fingerprint(state["pages"]),
+    model = project(shown, view)
+    require(fingerprint(bound.pages(shown, model, state["records"])) == fingerprint(state["pages"]),
             "工作稿与选定结果不一致，请从原始输入重新生成")
     return model

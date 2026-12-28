@@ -22,6 +22,7 @@ def subject(source):
     """Identify the inputs, result types, executable pin and option semantics before rule attachment."""
     unbound = deepcopy(source)
     unbound["operation"]["decision"].pop("policy", None)
+    unbound["operation"]["decision"].pop("adoption", None)
     return fingerprint(unbound)
 
 
@@ -36,7 +37,7 @@ def _phrase(value, size):
 def schema(source):
     op = source["operation"]
     spec = op["decision"]
-    require(type(spec) is dict and spec.keys() - {"policy"} == {"questions", "effects"},
+    require(type(spec) is dict and spec.keys() - {"policy", "adoption"} == {"questions", "effects"},
             "选参须声明区分问题和各选项的作用")
     questions, effects = spec["questions"], spec["effects"]
     require(type(questions) is dict and 1 <= len(questions) <= 32 and type(effects) is dict
@@ -64,11 +65,15 @@ def schema(source):
         assigned.update(ids)
     require(assigned == questions.keys(), "问题未关联工具选项")
     if "policy" in spec:
-        _policy(source, spec)
+        check_study(source, spec["policy"])
+    if "adoption" in spec:
+        from . import adoption
+
+        adoption.schema(source)
 
 
-def _policy(source, spec):
-    policy = spec["policy"]
+def check_study(source, policy):
+    spec = stated(source)
     require(type(policy) is dict and set(policy) == {
         "context", "subject", "agent", "record", "study", "rules", "pending", "trialOnly",
     } and type(policy["trialOnly"]) is bool and policy["subject"] == subject(source)
@@ -91,6 +96,11 @@ def _policy(source, spec):
 def check_bundle(body):
     source = body["delivery"]["binding"]["source"]
     spec = stated(source)
+    if spec and (cfg := spec.get("adoption")):
+        require(body["status"] == "trial" or not cfg["advice"], "含试做建议的版本不能直接发布")
+        original = deepcopy(body)
+        stated(original["delivery"]["binding"]["source"]).pop("adoption")
+        require(cfg["agent"] == fingerprint(original), "定义已变更，请重新核对采用条件")
     if spec and (policy := spec.get("policy")):
         require(body["status"] == "trial" or not (policy["trialOnly"] or policy["pending"]),
                 "试做或待核的选参依据不能直接发布")
@@ -101,7 +111,7 @@ def check_bundle(body):
 
 def check_context(source, identity):
     spec = stated(source)
-    if spec and (policy := spec.get("policy")):
+    if spec and (policy := spec.get("policy") or spec.get("adoption")):
         require(policy["context"] == identity, "本次范围或委托已变化，请重新核对选参依据")
 
 
@@ -134,12 +144,43 @@ def proposal(spec, message):
             if answers.get(key) in item["answers"]}
 
 
+def unavailable(spec, answers):
+    """Return only conflicting answers from a (possibly partial) known method.
+
+    Within each effect group, shrink a contradiction until no more keys can be
+    dropped. Do not suggest a replacement or disable any other behavior.
+    """
+    missing = []
+    for rows in spec["effects"].values():
+        keys = next(iter(rows.values())).keys() & answers.keys()
+
+        def fits(subset):
+            return any(all(row[k] == answers[k] for k in subset) for row in rows.values())
+
+        if not fits(keys):
+            for key in sorted(keys):
+                if not fits(keys - {key}):
+                    keys.remove(key)
+            missing.extend(keys)
+    return sorted(missing)
+
+
+class UnavailableChoice(ValueError):
+    def __init__(self, questions):
+        self.questions = questions
+        super().__init__(f"本工具没有同时实现这些判断的选项 {questions}。重复同一选择无效。"
+                         "若是委托必须的方法，请 defer 列明缺口。若只是假设，可另选行为继续试算。")
+
+
 def resolve(source, answers):
     """All checks precede the host call. Never pick by order, similarity or an enum-name default."""
     spec = stated(source)
     questions = spec["questions"]
     policy = spec.get("policy", {})
     require(not policy.get("pending"), "选参依据仍有待核问题，请 defer 交回确认")
+    if "adoption" in spec and type(answers) is dict and (missing := questions.keys() - answers.keys()):
+        raise ValueError(f"本次 decide 的 answers 缺少 {sorted(missing)}，请对全部问题逐题选择。"
+                         "待试算的假设可能只涉及部分问题，其他答案仍由你决定。")
     require(type(answers) is dict and answers.keys() == questions.keys()
             and all(type(v) is str and v in questions[k]["answers"] for k, v in answers.items()),
             "请用 answers 逐题选择所列业务原词，不填工具参数")
@@ -148,6 +189,8 @@ def resolve(source, answers):
     options = {}
     for name, rows in spec["effects"].items():
         matches = [opt for opt, row in rows.items() if all(answers[k] == v for k, v in row.items())]
+        if not matches and "adoption" in spec:
+            raise UnavailableChoice(unavailable(spec, answers))
         require(len(matches) == 1, f"此组答案不能同时实现，请复核相关问题 {list(next(iter(rows.values())))}")
         options[name] = matches[0]
     return options
@@ -210,17 +253,26 @@ def evidence_pin(ids, observed, sources):
     return fingerprint({"records": ids, "reads": observed})
 
 
-def select(source, sources, identity, answers, *, evidence, mode):
+def select(source, sources, identity, answers, *, evidence, mode, purpose=None, turn=None):
     require(_digest(identity), "缺少本次范围与委托")
     require(_digest(evidence), "缺少本次选参的取证回执")
     check_context(source, identity)
     options = resolve(source, answers)
-    rules = stated(source).get("policy", {}).get("rules", {})
-    require(mode == "answers" or (mode == "policy" and rules == answers),
+    spec = stated(source)
+    rules = spec.get("policy", {}).get("rules", {})
+    cfg = spec.get("adoption")
+    require(mode == "answers" or (mode == "policy" and rules == answers)
+            or (mode == "advice" and cfg and cfg["advice"] and cfg["advice"]["rules"] == answers),
             "业务判断必须注明逐题作答或引用已绑定的完整选择")
     body = {"source": fingerprint(source), "inputs": fingerprint(sources), "context": identity,
             "answers": deepcopy(answers), "options": options, "unbound": sorted(answers.keys() - rules.keys()),
             "evidence": evidence, "mode": mode}
+    if cfg:
+        require(purpose in ("candidate", "explore") and type(turn) is int and turn > 0,
+                "须登记试算目的和实际回合")
+        body.update(purpose=purpose, turn=turn)
+    else:
+        require(purpose is None and turn is None, "本版未开启备选试算")
     return {**body, "digest": fingerprint(body)}
 
 
@@ -230,17 +282,25 @@ def validate(source, sources, options, choice):
         return
     require(type(choice) is dict and _digest(choice.get("context")), "缺少本轮业务判断")
     expected = select(source, sources, choice["context"], choice.get("answers"),
-                      evidence=choice.get("evidence"), mode=choice.get("mode"))
+                      evidence=choice.get("evidence"), mode=choice.get("mode"),
+                      purpose=choice.get("purpose"), turn=choice.get("turn"))
     require(choice == expected and options == expected["options"], "业务判断与输入、工具或执行参数不一致")
 
 
 def check_steps(run, plan):
     """Replay every successful choice and its single use, including superseded calculations."""
+    from . import adoption
+
     snapshot = plan["snapshot"]
     source = plan["binding"]["source"]
-    decision = snapshot["decision"]
-    require(run["scope"] == plan["scope"] and decision["context"] == context(plan["scope"], plan["instruction"]),
+    cfg = adoption.settings(source)
+    identity = context(plan["scope"], plan["instruction"])
+    require(run["scope"] == plan["scope"] and (cfg or snapshot["decision"])["context"] == identity,
             "所选判断与本次委托不符")
+    pool = {}
+    if cfg:
+        require(run.get("adoption") == adoption.disposition(snapshot, cfg, incomplete=run["incomplete"]),
+                "交付用途或待核项不符")
     active = None
     computed = False
     recorded = None
@@ -251,6 +311,9 @@ def check_steps(run, plan):
             require(not s["ok"], "无效请求不能成功")
             active, computed = None, False
             continue
+        if "unavailable" in s:
+            require(cfg and not s["ok"] and tool == "decide" and s.get("proposed")
+                    and s["unavailable"] == unavailable(stated(source), s["proposed"]), "不支持的试算条件与原答不符")
         if s["ok"] and tool in ("finish", "defer"):
             require(tool == "finish" and index == len(run["steps"]), "待核或结束后不能继续交付")
         if tool in ("record", "decide", "defer") or (tool == "explore" and s.get("action") == "open"):
@@ -258,11 +321,14 @@ def check_steps(run, plan):
             computed = False
             if tool in ("record", "explore"):
                 recorded = s if tool == "record" and s["ok"] and s.get("reads") else None
+                if tool == "explore":
+                    pool.clear()
             if tool == "decide" and s["ok"]:
                 require(recorded, "选参前缺少本次取证")
                 evidence = evidence_pin(recorded.get("records"), recorded["reads"], snapshot["sources"])
-                active = select(source, snapshot["sources"], decision["context"], s.get("answers"),
-                                evidence=evidence, mode=s.get("decisionMode"))
+                active = select(source, snapshot["sources"], identity, s.get("answers"),
+                                evidence=evidence, mode=s.get("decisionMode"),
+                                purpose=s.get("purpose"), turn=index if cfg else None)
                 require(s.get("decisionDigest") == active["digest"], "业务判断与取证、答案或选择方式不符")
         if tool == "compute":
             computed = False
@@ -270,8 +336,41 @@ def check_steps(run, plan):
                 require(active and active["digest"] == s.get("decisionDigest")
                         and active["options"] == s.get("options") and _digest(s.get("resultDigest")),
                         "计算未引用最近通过的业务判断")
-                if s["resultDigest"] == snapshot["digest"]:
-                    require(active == decision, "提交的业务判断与计算回执不符")
+                if cfg:
+                    key = s["resultDigest"]
+                    require(key not in pool, "不能重复登记同一次计算")
+                    pool[key] = {"digest": key, "options": s["options"], "decision": active, "rows": s["rows"]}
+                elif s["resultDigest"] == snapshot["digest"]:
+                    require(active == snapshot["decision"], "提交的业务判断与计算回执不符")
                     computed = True
             active = None
+        if cfg and tool == "inspect" and s["ok"] and "candidate" in s:
+            key, name = s["candidate"], s.get("dataset")
+            require(_digest(key) and key in pool and type(name) is str and name in pool[key]["rows"]
+                    and not {"file", "fileDigest"}.intersection(s)
+                    and type(s.get("offset")) is int and type(s.get("end")) is int
+                    and 0 <= s["offset"] < s["end"] <= pool[key]["rows"][name]
+                    and _digest(s.get("resultDigest")), "试算查阅记录不符")
+            for item in snapshot["results"]:
+                if key == item["digest"]:
+                    page = adoption.page(item, name, s["offset"])
+                    require(s["resultDigest"] == fingerprint(page) and s["end"] == page["end"], "试算明细不符")
+        if cfg and tool == "draft":
+            active, computed = None, False
+            if s["ok"]:
+                record = s["adoption"]
+                keys = record["selected"]
+                require(type(keys) is list and keys and all(k in pool for k in keys), "选中的方案缺少计算记录")
+                items = [pool[k] for k in keys]
+                witnesses = adoption.evidence(cfg, pool.values())
+                require(_digest(s.get("resultDigest")) and record == adoption.receipt(
+                    cfg, items, record["assessment"], witnesses=witnesses),
+                        "采用记录与检查不符")
+                if s["resultDigest"] == snapshot["digest"]:
+                    require(record == snapshot["adoption"], "出稿方案与选取顺序不符")
+                    for actual, observed in zip(snapshot["results"], items, strict=True):
+                        require(actual["decision"] == observed["decision"] and
+                                {k: len(v) for k, v in actual["datasets"].items()} == observed["rows"],
+                                "所选策略、结果或行数与计算记录不符")
+                    computed = True
     require(computed, "缺少有效的选参与计算回执")
