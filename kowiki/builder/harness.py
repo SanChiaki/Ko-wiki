@@ -1,7 +1,7 @@
 """Private development and released-agent conversations, independent of any graphical host.
 
-The thread stores a frozen run, not a project grant or a release. A team sees only
-explicitly shared wording. Real projects reuse the same run and refinement routines.
+The thread stays private. Its owner can share one specific delivery without
+sharing the conversation, publishing a version or creating a project grant.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from . import (
     live_study,
     materials,
     preview_access,
+    run_history,
     runs,
 )
 from . import repository as repo
@@ -75,18 +76,10 @@ def _load(store, db, s, version, actor, key):
     r = _latest(db, s, version, actor, key)
     if not r:
         raise Forbidden("找不到你的这次对话")
-    thread = json.loads(store.blob(r["id"], r["asset"]))
-    require(
-        all(
-            thread[k] == r[k]
-            for k in ("id", "agent", "lab", "owner", "version", "serial", "base")
-        ),
-        "对话快照不一致",
-    )
-    return thread
+    return run_history.snapshot(store, r)
 
 
-def _save(store, db, t):
+def _save(store, db, s, t):
     t["serial"] += 1
     if t.get("dora"):
         interview_chat.index(db, t)
@@ -113,6 +106,7 @@ def _save(store, db, t):
             asset,
         ),
     )
+    run_history.index(store, db, s, t)
 
 
 def _listing(db, s, version, actor):
@@ -309,20 +303,6 @@ def _source_tags(p):
     return {ref: tag(p["docs"][ref]) for ref in p["bindingProfile"]["inputs"].values()}
 
 
-def _project_view(store, t):
-    p = t["project"]
-    view = model.resolve(p)
-    result = {k: view[k] for k in ("pages", "trace", "facts")}
-    result.update(
-        revision=t.get("fileRev", p["rev"]),
-        review=review.summary(p["agentReview"]),
-        run=p["agentRun"],
-        sourceTags=_source_tags(p),
-        files=[p["docs"][k]["name"] for k in p["bindingProfile"]["inputs"].values()],
-    )
-    return result
-
-
 def _public(store, db, t, s, snapshot, enabled):
     result = {
         k: t[k]
@@ -384,11 +364,9 @@ def _public(store, db, t, s, snapshot, enabled):
         mergedAt=t.get("mergedAt"),
     )
     if t.get("project"):
-        result["project"] = _project_view(store, t)
-        if not t["version"] and enabled and not stale:
-            result["recorded"] = t.get("recorded")
-            if t.get("sourceScene") and runs.trial_case(s, t):
-                result["trialOffer"] = {"case": t["sourceCase"], "request": t["request"]["request"]}
+        result["project"] = run_history.project_view(t)
+        if not t["version"]:
+            result["runAccess"] = run_history.actions(store, db, s, t, enabled, stale)
     return result
 
 
@@ -473,6 +451,8 @@ def download(store, db, b, actor, lab):
     p = t.get("project")
     require(p and t["serial"] == int(b["serial"]), "请先打开最新的试用稿")
     fmt = b["format"]
+    if fmt == "lineage":
+        return f"{s['id']}-{t['id']}-r{t['fileRev']}-血缘.json", run_history.lineage(t)
     require(fmt in p["deliveryPlan"]["formats"], "此稿未生成指定文件")
     require(review.revision(p) == p["agentReview"]["basis"], "当前稿与检查记录不一致")
     try:
@@ -569,13 +549,15 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
             )
         else:
             require(action in ("send", "interview"), "请先开启一次对话")
+        if action == "recordTrial":
+            actor.check("developer")
+            require(not version and b.get("confirmed") is True, "请确认将本次共享运行纳入版本验证")
+            run_history.verify_shared(db, old, b.get("key"))
     if action in ("send", "summarize", "repeat", "interview", "retryInterview"):
         require(b.get("authorized") is True, "请确认将本次对话及所选输入交给 dsh Flash")
     if not version and action != "interview" and not (old and old.get("dora")):
         gates._check_inputs(s["items"])
     if action == "recordTrial":
-        actor.check("developer")
-        require(not version and b.get("confirmed") is True, "请确认将本稿、要求和依据交给开发团队")
         gates.exercise(s)
         attempt = runs.record_first_draft(store, s, old, actor)
         if b.get("investigate") is True:
@@ -677,14 +659,15 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
         if key and _latest(db, live, pin, actor, key)["serial"] != b["serial"]:
             raise Conflict("对话已从其他窗口更新，未写入")
         if action == "recordTrial":
-            require(not pin and live["status"] == "draft", "仅草稿可登记团队试做")
+            require(not pin and live["status"] == "draft", "仅草稿可纳入版本验证")
+            run_history.verify_shared(db, t, b["key"], attempt["id"])
             t["recorded"] = attempt["id"]
             audit = attempt.pop("_investigation", None)
             if audit:
                 live.setdefault("investigations", []).append(audit)
             live["attempts"].append(attempt)
             live.pop("proof", None)
-            repo.save(db, live, actor, "登记已有工作稿为团队试做 · " + str(attempt["pages"]) + " 页")
+            repo.save(db, live, actor, "将共享运行纳入版本验证 · " + str(attempt["pages"]) + " 页")
         elif action == "confirmInterview":
             interview_chat.confirm(live, t, b, actor)
             if not pin:
@@ -713,7 +696,7 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
             if private is not None:
                 conversation.save(db, p, actor, private)
             t["saved"] = p["id"]
-        _save(store, db, t)
+        _save(store, db, live, t)
     return {
         "id": t["agent"],
         "rev": live.get("rev", 0),

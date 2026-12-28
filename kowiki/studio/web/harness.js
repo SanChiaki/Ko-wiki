@@ -32,7 +32,9 @@ import { artwork } from './drawing.js';
 import { inputCoverage, runText, steps } from './run-details.js';
 import { reviewPanel, selectedEdits, withChatWait } from './harness-review.js';
 import { composeInterview, interviewCanvas, interviewHistory, interviewPicker } from './harness-interview.js';
-import { workspaceTabs, deskStart, myDrafts, restoreBrief } from './authoring-work.js';
+import { workspaceTabs, deskStart, restoreBrief } from './authoring-work.js';
+import { onTrace, runViewer } from './run-lineage.js';
+import { runActions } from './run-history.js';
 
 const state = () => B.harness;
 const page = () => state().page;
@@ -42,6 +44,7 @@ function chatPage() {
   return page() < thread()?.project?.pages.length ? page() : (state().preview?.returnPage ?? 0);
 }
 function pageHint() {
+  if (['runs', 'verify'].includes(state().desk?.pane)) return '对话仍基于我的工作稿 · 第 ' + (chatPage() + 1) + ' 页';
   return state().preview
     ? `预览第 ${page() + 1} 页 · 对话基于当前稿第 ${chatPage() + 1} 页`
     : `正在看第 ${page() + 1} 页`;
@@ -86,11 +89,14 @@ export async function mountDesk(pane, content, target) {
   const s = B.s;
   const h = B.harness = B.harness || B.parked || fresh();
   B.parked = null;
+  // Sharing does not bump the draft revision. Recheck on return even if the
+  // author visited other panes between changing access and reopening the draft.
+  const returning = pane === 'draft' && h.desk?.pane !== 'draft' && h.data?.thread?.runAccess;
   h.desk = {pane, content};
   if (target) {
     return newSession(target.thread, target.trialOf, true);
   }
-  if (!h.data || h.data.rev !== s.rev) {
+  if (!h.data || h.data.rev !== s.rev || returning) {
     return load({id: s.id, thread: h.data?.thread?.id || '', trialOf: h.data?.thread ? '' : h.data?.trialOf?.id || ''}, true);
   }
   render();
@@ -109,6 +115,7 @@ async function load(params, mounting = false) {
   const data = await fetchData('conversation', params);
   if (h !== state()) return;
   h.data = data;
+  h.traceToken = '';
   for (const key of h.edits.keys()) {
     if (!data.thread?.suggestions.some((r) => r.id === key)) h.edits.delete(key);
   }
@@ -294,6 +301,19 @@ function welcome(d) {
   </div>`;
 }
 function evidence(p) {
+  const usage = new Map();
+  for (const [token, tr] of Object.entries(p.trace)) {
+    for (const key of tr.path) {
+      if (!usage.has(key)) usage.set(key, []);
+      usage.get(key).push([token, tr]);
+    }
+  }
+  function links(key) {
+    const matches = usage.get(key);
+    if (!matches) return '<small>本稿没有要素引用此项</small>';
+    return '<div class="actions">' + matches.map(([token,tr]) =>
+      btn('hTrace','P' + tr.page + ' · ' + tr.label, 'flow','slim link',token)).join('') + '</div>';
+  }
   const r = p.review;
   return `<div class="h-evidence">
     <div class="hr-toolbar"><b>成品检查</b>${pill(p.run.incomplete ? '工作稿未完成' : '待业务复核', 'amber')}</div>
@@ -301,18 +321,33 @@ function evidence(p) {
     <small>${e(r.note)}</small>
     ${r.issues.map((it) => `<div class="h-fact">${it.page ? '第 ' + it.page + ' 页 · ' : ''}${e(it.reason)}</div>`).join('')}
     <h3>当前成品依据</h3>
-    ${Object.values(p.facts)
+    ${Object.entries(p.facts)
       .map(
-        (f) => `<details class="h-fact">
+        ([key,f]) => `<details class="h-fact">
       <summary>${e(f.label)} · ${e(f.value)} ${e(f.unit)}</summary>
       <p>${e(f.logic || f.formula || '')}</p>
       ${(f.parents || []).map((id) => `<small>上游 · ${e(p.facts[id]?.label || id)}</small>`).join('')}
       ${(f.evidence || []).map((v) => `<small>${sourceBadge(p.sourceTags?.[v.ref])}${e(v.ref || v.file)} ${e(v.location || v.cell)}</small>`).join('')}
+      ${links(key)}
     </details>`
       )
       .join('')}
     ${steps(p.run, p.facts)}</div>`;
 }
+function chatViewer() {
+  const h = state();
+  return runViewer(thread().project, {host:'chat', page:h.page, token:h.traceToken});
+}
+onTrace('chat', (index, token) => {
+  const h = state();
+  h.page = index;
+  h.traceToken = token;
+  $('#h-art').innerHTML = chatViewer();
+  const hint = $('[data-chat-page]');
+  if (hint) hint.textContent = pageHint();
+  const title = $('.h-deckbar b');
+  if (title) title.textContent = '当前稿 · ' + thread().project.pages[index].title;
+});
 function deck(t) {
   const h = state(),
     p = t.project,
@@ -322,8 +357,10 @@ function deck(t) {
   const current = pages[index];
   const proposal = t.messages.find((m) => m.id === preview?.turn)?.proposal;
   return `<div class="h-deck">
+    ${!preview && t.runAccess ? `<div class="rh-sharing">${runActions(t.runAccess)}
+        ${t.runAccess.reason ? `<small>${e(t.runAccess.reason)}</small>` : ''}</div>` : ''}
     <div class="h-deckbar"><b>${preview ? '候选改稿' : '当前稿'} · ${e(current.title)}</b><span class="push"></span>
-      ${preview ? btn('hCancelPreview', '返回当前稿', 'back', 'slim') : p.review.formats.map((fmt) => btn('hDownload', fmt.toUpperCase(), 'download', 'slim', fmt)).join('')}
+      ${preview ? btn('hCancelPreview', '返回当前稿', 'back', 'slim') : p.review.formats.map((fmt) => btn('hDownload', fmt.toUpperCase(), 'download', 'slim', fmt)).join('') + btn('hDownload','导出血缘','flow','slim','lineage')}
     </div>
     ${!preview && p.run.incomplete ? notice('这份工作稿尚未完成。请核对左侧说明，在对话中补充缺失内容。', 'amber') : ''}
     ${
@@ -335,9 +372,9 @@ function deck(t) {
       <button type="submit" class="btn primary">确认应用到本稿</button></form>`
         : ''
     }
-    <div class="h-artwork">${artwork(current)}</div>
+    ${preview ? `<div class="h-artwork">${artwork(current)}</div>
     <div class="h-paging">${ico('hPrev', 'left', '上一页', '', '', index === 0 ? 'disabled' : '')}
-      <span>${index + 1} / ${pages.length}</span>${ico('hNext', 'right', '下一页', '', '', index === pages.length - 1 ? 'disabled' : '')}</div>
+      <span>${index + 1} / ${pages.length}</span>${ico('hNext', 'right', '下一页', '', '', index === pages.length - 1 ? 'disabled' : '')}</div>` : `<div id="h-art">${chatViewer()}</div>`}
     ${
       proposal
         ? `<section class="h-compare"><b>修改前后${proposal.count > proposal.changes.length ? ' · 仅列出前 ' + proposal.changes.length + ' 处' : ''}</b>
@@ -384,8 +421,6 @@ function tabs() {
     )
     .join('')}
     <div class="push"></div>
-    ${t?.trialOffer && !h.preview ? btn('hOffer', '登记团队试做', 'history', 'slim') : ''}
-    ${t?.recorded && !h.preview ? btn('workPane', '已登记首稿', 'check', 'slim', 'team') : ''}
     ${t?.canSave && !h.preview ? btn('hSave', '保存为项目', 'project', 'slim') : ''}</div>`;
 }
 function canvas() {
@@ -393,7 +428,7 @@ function canvas() {
     d = h.data,
     t = thread();
   if (h.desk?.content) return `<div class="desk-content" tabindex="0">
-    ${h.desk.pane === 'team' ? myDrafts(d) : ''}${h.desk.content}</div>`;
+    ${h.desk.content}</div>`;
   if (t?.dora) return interviewCanvas(h);
   if (h.desk && !t) return `<div class="h-content">${welcome(d)}</div>`;
   const review = t
@@ -433,7 +468,7 @@ function render() {
   const from = interview || d.trialOf;
   const path = route(d.id, d.version, t?.id || (d.trialOf ? 'try/' + d.trialOf.id : ''));
   const selected = B.exploration ? '/' + encodeURIComponent(B.exploration) : '';
-  history.replaceState(null, '', h.desk?.pane==='discoveries' ? '/?agent='+encodeURIComponent(d.id)+'#work/discoveries'+selected : path);
+  if (h.desk?.pane !== 'runs') history.replaceState(null, '', h.desk?.pane==='discoveries' ? '/?agent='+encodeURIComponent(d.id)+'#work/discoveries'+selected : path);
   const released = !h.desk && d.version && !d.previewRev && !d.checkpoint && d.canStart;
   const top = h.desk || released ? '' : `<div class="h-title"><div><h1>${interview ? 'DORA 访谈 · ' + e(interview.title) : e(d.name)}</h1>${pill(label, d.version && !d.previewRev && !d.checkpoint ? 'green' : 'amber')}${badge}</div>
     <div class="actions">${d.checkpoint ? `<a class="btn slim" href="/?agent=${e(d.id)}#work">查看 Agent</a>` : ''}${btn('home', 'Agent 中心', 'cube', 'slim')}</div></div>`;
@@ -519,9 +554,9 @@ async function submit(action, extra = {}, tab) {
   await load({ id: result.id, version: result.version, thread: result.thread });
   if (action === 'confirmInterview') toast(h.data.canShare ? '已保存个人纪要' : '已保存纪要，定义修改需单独确认');
   if (action === 'merge') toast('已合入草稿，原工作稿与发布版保持不变');
-  if (action === 'recordTrial') toast('已登记为团队试做，尚未签认或发布');
   if (action === 'share') toast('已提交选中的说明，等待专家确认');
 }
+B.reloadChat = () => load(scope());
 function inputUI() {
   $('#h-selected').innerHTML = selections();
   $('.h-textbox textarea')?.focus();
@@ -608,17 +643,6 @@ handlers({
   hRevokeNow: (key) => accessChange('revoke', { key, confirmed: true }),
   hHistory: historyPanel,
   hHistoryGo: id => newSession(id),
-  hOffer: () => {
-    const t = thread();
-    modal('将这份首稿登记为团队试做',
-      `<h3>${e(t.name)}</h3><p>历史输入 · ${e(t.trialOffer.case)}　·　${t.project.review.pages} 页</p>
-       <p>以下出稿要求将随成品、依据和检查结果一起提供给开发团队。</p>
-       <blockquote>${e(t.trialOffer.request)}</blockquote>
-       <p>直接沿用本次生成的文件。此稿将成为最新团队记录，需重新签认。其他对话和修改建议保持私有。</p>
-       <label class="tick"><input id="record-investigate" type="checkbox" checked><span>登记后允许 Flash 自主调查本稿、本次输入、同案原件和通用学习资料。仅调查记录共享给团队，另计模型调用。</span></label>
-       ${primary('hRecordTrial', '确认登记', '', 'check')}`, 'small-dialog');
-  },
-  hRecordTrial: () => submit('recordTrial', { confirmed: true, investigate: !!$('#record-investigate')?.checked }),
   hTrial: id => newSession('', id),
   hNew: () => newSession(),
   hPick: () => $('#h-attachments')?.click(),
@@ -648,15 +672,25 @@ handlers({
     state().selection = '';
     inputUI();
   },
+  hTrace: token => {
+    const trace = thread()?.project?.trace[token];
+    if (!trace) return;
+    Object.assign(state(), {page:trace.page - 1, traceToken:token, tab:'work', preview:null});
+    if ($('.desk-view')) canvasOnly();
+    else render();
+    $('#h-art .mini-trace')?.scrollIntoView({block:'nearest'});
+  },
   hTab: (key) => {
     state().tab = key;
     canvasOnly();
   },
   hPrev: () => {
+    state().traceToken = '';
     state().page--;
     canvasOnly();
   },
   hNext: () => {
+    state().traceToken = '';
     state().page++;
     canvasOnly();
   },
@@ -666,11 +700,14 @@ handlers({
     canvasOnly();
   },
   hPreview: async (turn) => {
-    const p = await fetchData('conversationPreview', { ...scope(), turn });
+    if (state().desk?.content) await B.showDesk('draft');
     const h = state();
+    const proposal = thread().messages.find(m => m.id === turn && m.canAccept)?.proposal;
+    if (!proposal) throw Error('此改稿已更新，请重新选择。');
+    const p = await fetchData('conversationPreview', { ...scope(), turn });
     h.preview = { pages: p.pages, turn, returnPage: h.preview?.returnPage ?? h.page };
     h.tab = 'work';
-    const focus = thread().messages.find((m) => m.id === turn).proposal.changes[0]?.page || 1;
+    const focus = proposal.changes[0]?.page || 1;
     h.page = Math.max(0, Math.min(p.pages.length, focus) - 1);
     canvasOnly();
   },

@@ -196,7 +196,7 @@ def statuses(s):
     if not confirmed and (not grow or s.get("runtime")):
         misses[2].append("请检查业务问题和本体，确认当前定义")
     if not trial:
-        misses[3].append("本版还没有团队试做记录" if not s["attempts"] else "定义或输入已变更，请用新版重做")
+        misses[3].append("本版还没有纳入验证的运行" if not s["attempts"] else "定义或输入已变更，请用新版重做")
     elif not runs.replay_ok(s):
         misses[3].append("仍有防错检查或原问题回放未通过")
     if any(runs.amending(i) for i in open_issues):
@@ -277,7 +277,7 @@ def statuses(s):
             {
                 "key": TASK_KEYS[n],
                 "view": _step_view(s, n, cur, explore),
-                "title": ("交付目标", "资料与访谈", "本体图谱", "团队试做", "独立评测", "发布版本")[n]
+                "title": ("交付目标", "资料与访谈", "本体图谱", "版本验证", "独立评测", "发布版本")[n]
                 if grow
                 else name,
                 "criterion": (

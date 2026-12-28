@@ -56,13 +56,26 @@ def _original(record, trial, params):
     return doc, [{"id": d["id"], "name": d["name"]} for d in docs]
 
 
+def _page_review_reason(trial):
+    if trial and "pptx" not in runs.trial_formats(trial):
+        return "页面评测仅支持原始交付中包含 PPTX 的试做稿。本次可查看要素评测或下载原件。"
+    return ""
+
+
+def _page_deck(trial):
+    reason = _page_review_reason(trial)
+    require(not reason, reason)
+    return runs.trial_file(trial, "pptx")
+
+
 def page_file(store, s, params, actor, lab):
     record, trial = _edition(store, s, params, actor, lab)
     require(trial, "请先生成试做稿")
+    deck = _page_deck(trial)
     doc, _ = _original(record, trial, params)
     side = params.get("side")
     require(side == "actual" or (side == "gold" and doc), "请指定试做稿或同项目原稿")
-    sha = trial["deck"] if side == "actual" else doc["sha"]
+    sha = deck if side == "actual" else doc["sha"]
     info = visual.read(store, s["id"], sha)
     n = int(params["number"])
     require(info and 1 <= n <= len(info["pages"]), "此页没有已登记的渲染图")
@@ -72,17 +85,18 @@ def page_file(store, s, params, actor, lab):
 def pages(store, s, params, actor, lab, *, run=False, render=False, quality=False, render_local=False):
     record, trial = _edition(store, s, params, actor, lab)
     require(trial, "请先选择试做稿")
+    deck = _page_deck(trial)
     doc, options = _original(record, trial, params)
     pid = s["id"]
     original = store.blob(pid, doc["sha"]) if doc else None
-    candidate = store.blob(pid, trial["deck"])
+    candidate = store.blob(pid, deck)
     vision = vision_model.status(providers.builder_allowed(record["team"]))
     if run or quality:
         vision_model.authorize(vision, params.get("allowDsh"))
     if run:
         require(doc or not options, "请先选定同项目参考稿")
         require(not doc or visual.read(store, pid, doc["sha"]), "请先离线登记参考稿的逐页图片")
-    if (run or render or quality) and not visual.read(store, pid, trial["deck"]):
+    if (run or render or quality) and not visual.read(store, pid, deck):
         require(render_local and trial.get("agentRun"), "请先登记生成稿的逐页图片或启用 --render-local")
         # Render only a verified original Agent output, never an uploaded reference.
         runs.trial_receipt(store, record, trial)
@@ -162,6 +176,7 @@ def read(store, s, params, actor, lab, *, render_local=False):
             elif entity:
                 targets[key] = {"term": key, "label": str(entity["key"]), "values": [], "count": 1}
     return {**result, "trial": trial and trial["id"], "rev": record["rev"],
+            "pageReviewReason": _page_review_reason(trial),
             "documents": code.get("references", {}),
             "inputDocuments": {ref: d["id"] for ref, d in documents.items()},
             "retest": discovery.retest_context(record, trial),

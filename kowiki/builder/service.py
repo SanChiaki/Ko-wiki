@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from ..agent.artifacts import fidelity
+from ..agent.artifacts import fidelity, scene
 from ..agent.reading import action_text, field_labels, prose
 from ..ontology import require
 from ..quality import capability, policy, reports, rubric, vision_model, visual
@@ -22,6 +22,7 @@ from . import (
     harness_changes,
     interview_chat,
     preview_access,
+    run_history,
     runs,
     study,
     study_panel,
@@ -185,7 +186,8 @@ def detail(db, s, actor, *, validation=False):
                 "caseIndex",
                 "additionalFiles",
             )
-        } | {"replayPassed": runs.passed_attempt(t), "hasOriginalScene": bool(t.get("originalScene"))}
+        } | {"replayPassed": runs.passed_attempt(t), "hasOriginalScene": bool(t.get("originalScene")),
+             "downloadFormats": runs.trial_formats(t)}
         for t in s["attempts"]
     ]
     public["groups"] = [
@@ -300,6 +302,10 @@ def get(store, b, actor, lab, *, render_local=False):
             }
         s = repo.load(db, b["id"], actor, lab)
         actor.check("developer")
+        if op == "runHistory":
+            return run_history.listing(store, db, s, actor)
+        if op == "runDetail":
+            return run_history.detail(store, db, s, b, actor, harness.available(s))
         if op == "edition":
             return _public_cards(repo.published_record(db, actor, lab, b["id"], b["version"]))
         if op == "detail":
@@ -418,6 +424,7 @@ def get(store, b, actor, lab, *, render_local=False):
     if op == "attempt":
         trial = _attempt(s, b)
         view = runs.get_json(store, s, runs.output(trial, b.get("variant"))["rendered"])
+        view["editReasons"] = scene.edit_reasons(view)
         if trial.get("caseReview") or trial.get("mappingReview"):
             from ..adaptive import planning
 
@@ -473,6 +480,8 @@ def download(store, b, actor, lab):
         return agent_host.download(store, payload, archive=what.endswith("Zip"))
     with store.connection() as db:
         s = repo.load(db, b["id"], actor, lab)
+        if what in ("runLineage", "runFile"):
+            return run_history.download(store, db, s, b, actor)
     if what == "trialPage":
         from . import trial_view
 
@@ -485,16 +494,16 @@ def download(store, b, actor, lab):
         return f"{s['name']}-试做-r{t['rev']}-{suffix}", runs.trial_receipt(store, s, t, archive=archive)
     if what in ("docx", "xlsx"):
         t = _attempt(s, b)
-        key = t.get("additionalFiles", {}).get(what)
-        require(key, "本版尚未生成对应附件")
+        key = runs.trial_file(t, what)
         return f"{s['name']}-试做-r{t['rev']}.{what}", store.blob(s["id"], key)
     if what in ("deck", "lineage"):
         t = _attempt(s, b)
-        output = runs.output(t, b.get("variant"))
+        asset = (runs.trial_file(t, "pptx", b.get("variant")) if what == "deck"
+                 else runs.output(t, b.get("variant"))["lineage"])
         label = next(("-" + v["name"] for v in t.get("presentations", []) if v["id"] == b.get("variant")), "")
         return f"{s['name']}-试做-r{t['rev']}" + label + (
             ".pptx" if what == "deck" else "-来源.json"
-        ), store.blob(s["id"], output[what])
+        ), store.blob(s["id"], asset)
     if what == "source":
         d = s["docs"][b["key"]]
         require(d["use"] != "template", "独立版式样本不保留原件")
@@ -574,6 +583,8 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
             return harness.write(store, b, actor, lab, reauthorize, on_step=observe)
     if op == "previewAccess":
         return preview_access.change(store, b, actor, lab, reauthorize)
+    if op in ("shareRun", "withdrawRun"):
+        return run_history.change(store, b, actor, lab, reauthorize)
     if op == "decideSuggestion":
         actor.check("developer")
         with store.connection(write=True) as db:

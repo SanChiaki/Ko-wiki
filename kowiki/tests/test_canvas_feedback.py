@@ -137,6 +137,30 @@ class CanvasFeedback(unittest.TestCase):
         self.assertEqual(feedback["counts"]["error"], 66)
         self.assertEqual(feedback["status"], "blocked")
 
+    def test_edit_reasons_distinguish_unverified_facts_and_real_endpoint_changes(self):
+        self.facts["qty"]["verified"] = False
+        self.draw(
+            {**self.note, "id": "left"},
+            {**self.note, "id": "right", "box": [940, 130, 220, 60]},
+            {"id": "link", "kind": "line", "from": "left", "to": "right"},
+        )
+        view = scene.resolve(self.project, self.facts)
+        trace = deepcopy(view["trace"])
+        reasons = scene.edit_reasons(view)
+        for token in ("p1/left", "p1/right", "p1/link"):
+            self.assertEqual(trace[token]["status"], "edited")
+            self.assertEqual(reasons[token], "unverified")
+        self.assertEqual(view["trace"], trace)
+        del view["trace"]["p1/left"]["origin"]
+        self.assertNotIn("p1/link", scene.edit_reasons(view))
+        for item in self.project["pages"][0]["items"]:
+            if item["id"] == "left":
+                item["origin"] = {"type": "manual"}
+        reasons = scene.edit_reasons(scene.resolve(self.project, self.facts))
+        self.assertEqual(reasons["p1/left"], "modified")
+        self.assertEqual(reasons["p1/link"], "modified")
+        self.assertEqual(reasons["p1/right"], "unverified")
+
     def test_crossing_reports_line_endpoints_and_obstructing_element(self):
         self.draw(
             {**self.note, "id": "left", "box": [48, 160, 128, 42]},

@@ -12,7 +12,6 @@ import {
   e,
   ic,
   btn,
-  ico,
   pill,
   opts,
   date,
@@ -45,7 +44,7 @@ import {
   progress,
 } from './build-base.js';
 import './build-criteria.js';
-import { artwork } from './drawing.js';
+import { onTrace, runViewer } from './run-lineage.js';
 import { docList } from './build-study.js';
 import { toGraph } from './build-graph.js';
 import { editItem, startInterview } from './build-knowledge.js';
@@ -89,47 +88,27 @@ function trialInput() {
       : '';
   const summary = s.intake.map((r) => r.sheets.join('、')).join('、');
   if (growth)
-    return `<div class="trial-input">${title('生成完整试做稿', fallback ? '使用一个项目的历史输入，原交付件和访谈原文不会交给出稿模型。' : '可以选择文件或目录。试做输入只用于本次作业和复核，不加入学习资料。', canEdit() ? btn('upload', '选择其他输入', 'upload', '', 'trial') : '')}
+    return `<div class="trial-input">${title(s.canConverse ? '按登记输入验证版本' : '生成完整试做稿', fallback ? '使用一个项目的历史输入，原交付件和访谈原文不会交给出稿模型。' : '可以选择文件或目录。试做输入只用于本次作业和复核，不加入学习资料。', canEdit() ? btn('upload', '选择其他输入', 'upload', '', 'trial') : '')}
+  ${s.canConverse ? notice('将用登记的输入重新出稿并回放历史问题。输入、要求和结果对开发团队可见，成功后替换当前验证记录，需重新确认。', 'amber') : ''}
   ${docList([s.trialSources.use], canEdit() && !fallback)}
   ${s.simulationOnly ? notice('含模拟答复，仅可试做，发布已关闭。', 'amber') : ''}
   ${ready() ? form('trial', choice + input('scope', '交付范围', latest()?.scope || '当前输入覆盖的全部范围', '交付范围或场景') + requestField(latest()?.request) + additionalFormats(s.outputPolicy?.formats, latest()?.requestedFormats) + check('consent', '允许 dsh Flash 读取本次输入和候选定义。') +
     (s.runtime ? check('allowImages', '允许本次试做按需识别图片和扫描页', false) : '') +
-    (s.runtime ? '<label class="tick"><input name="investigate" type="checkbox" checked><span>成稿后由 Agent 自主调查。可查同案历史原件、通用资料及本次输入，不读取独立验收答案。另计模型调用。</span></label>' : ''), latest() ? '重新生成并复验' : '生成试做稿') : ''}</div>`;
+    (s.runtime ? '<label class="tick"><input name="investigate" type="checkbox"><span>成稿后由 Agent 自主调查。可查同案历史原件、通用资料及本次输入，不读取独立验收答案。另计模型调用。</span></label>' : ''), s.canConverse ? '生成并纳入版本验证' : latest() ? '重新生成并复验' : '生成试做稿') : ''}</div>`;
   return `<div class="trial-input">${title('用一套输入试做', '按工作表名称匹配。需要 ' + summary + '。', canEdit() ? btn('upload', '添加输入表', 'upload', '', 'trial') : '')}
  ${docList(['trial'], canEdit())}
  <details><summary>查看需要的列和单位</summary>${s.intake.map((r) => line('form', r.sheets.join('、'), [...new Set([r.scope, ...r.fields])].filter(Boolean).join('、'))).join('')}</details>
- ${ready() && rows.length ? form('trial', input('scope', scope, latest()?.scope || '', '逐字匹配各输入表中的同一范围'), latest() ? '重新生成并复验' : '生成试做稿', '', 'class="inline"') : !ready() && canEdit() ? notice('请先核对业务定义，确认后再重新试做。', 'amber') + link('step', '去核对定义', 2) : ''}
+ ${ready() && rows.length ? form('trial', input('scope', scope, latest()?.scope || '', '逐字匹配各输入表中的同一范围'), s.canConverse ? '生成并纳入版本验证' : latest() ? '重新生成并复验' : '生成试做稿', '', 'class="inline"') : !ready() && canEdit() ? notice('请先核对业务定义，确认后再重新试做。', 'amber') + link('step', '去核对定义', 2) : ''}
  </div>`;
 }
 function art() {
-  const r = B.trial.data,
-    p = r.pages[B.page] || r.pages[0];
-  const selection = p.items.find((it) => it.token === B.token);
-  const tr = selection ? r.trace[B.token] : null;
-  const facts = tr ? tr.path.map((key) => [key, r.facts[key]]) : [];
-  const direct = facts.filter(([key]) => tr.direct.includes(key));
-  const trial = getTrial();
-  const functionLabels = trial?.functionLabels || {};
-  const references = (x) =>
-    trial?.agentRun
-      ? (x.judgment?.functions || []).map((id) => '本次引用 · ' + (functionLabels[id] || id))
-      : (x.methods || []).map((m) => m.title);
-  const trace = tr
-    ? `<div class="mini-trace"><div class="headrow"><b>${e(tr.label)} · ${e(cut(tr.value || '连接关系', 88))}</b>
- ${canEdit() && currentTrial() ? btn('flag', '标记有误', 'alert', 'warn', tr.id) : ''}</div>
- ${direct.map(([, f]) => `<p>${e(f.label)}　${e(f.formula || f.logic)}</p>`).join('') || '<p>这是模板要素，可标记位置、用词或内容问题。</p>'}
- ${facts.length ? `<details><summary>查看 ${facts.length} 项取值和处理依据</summary>${facts.map(([, x]) => line(x.kind === 'input' ? 'form' : 'fn', x.label + '　' + v(x.value) + (x.unit || ''), [x.logic, ...(x.evidence || []).map((y) => [y.name, y.location].filter(Boolean).join(' · ')), ...references(x)].filter(Boolean).join('　'), ' ', x.kind === 'input' ? 'blue' : 'green')).join('')}</details>` : ''}</div>`
-    : notice('直接点选稿件中的数值、文字或连线，可查看取值依据并标记问题。', 'blue', 'target');
-  return `<div class="headrow"><select id="trial-page" aria-label="查看试做页" name="trialPage">${opts(
-    r.pages.map((p, i) => [i, 'P' + (i + 1) + '　' + p.title]),
-    B.page
-  )}</select>
- <div class="actions">${ico('prev-page', 'back', '上一页')}<small>${B.page + 1} / ${r.pages.length}</small>${ico('next-page', 'arrow', '下一页')}</div></div>
- <div class="paper" id="paper">${artwork(p, selection?.id || '', true)}</div>
- <div class="strip">${r.pages.map((pg, i) => `<button data-act="page" data-arg="${i}" title="${e(pg.title)}" aria-label="第 ${i + 1} 页 ${e(pg.title)}" aria-pressed="${i === B.page}">${artwork(pg)}<span>${i + 1}</span></button>`).join('')}</div>
- <select class="trace-select" name="trialToken" aria-label="选择要素">${opts([['', '按要素名称查阅'], ...p.items.map((row) => [row.token, row.label + '　' + cut(row.value || '', 32)])], selection?.token || '')}</select>
- ${trace}`;
+  const t = getTrial();
+  return runViewer(B.trial.data, {
+    host:'verification', page:B.page, token:B.token, flag:canEdit() && currentTrial(),
+    labels:t.functionLabels || {}, agent:!!t.agentRun,
+  });
 }
+onTrace('verification', jump);
 function jump(n, token = '') {
   if (!seen()) return;
   B.page = Math.max(0, Math.min(B.trial.data.pages.length - 1, Number(n)));
@@ -179,7 +158,7 @@ function issueRow(i) {
  <div class="actions">${i.page ? small('origin', '看原稿', i.id, 'history') : ''}
  ${amend}${open ? btn('fix', '处理问题', 'edit', '', i.id) + who(i.id, '交给同事') + (canClose ? primary('issue-close', '复核并关闭', i.id, 'check') : '') : ''}</div></div>`;
 }
-function incidentRows() {
+export function incidentRows() {
   const issues = Object.values(space().issues).reverse();
   return issues.length
     ? `<section class="card pad">${title('问题回流', '每个原案例都会随新版一同回放。') + issues.map(issueRow).join('')}</section>`
@@ -223,11 +202,18 @@ function caseSelection(data, attempt) {
   </details>`;
 }
 
-export function trial() {
+export function verificationInput() {
+  return `<div class="rh-verify">
+    <div class="rh-caption">${btn('workPane','返回运行记录','back','link slim','runs')}${pill('团队可见','blue')}</div>
+    <section class="card pad">${trialInput()}</section>
+    ${incidentRows()}</div>`;
+}
+
+export function trial({ record = null } = {}) {
   const s = space(),
     t = getTrial();
   const can = ready();
-  const intake = `<article class="card pad">${t ? `<details ${!s.gates.trial ? 'open' : ''}><summary>${ic('form')}试做输入 · ${s.trialSources.count} 份</summary>${trialInput()}</details>` : trialInput()}</article>`;
+  const intake = record ? '' : `<article class="card pad">${t ? `<details ${!s.gates.trial ? 'open' : ''}><summary>${ic('form')}试做输入 · ${s.trialSources.count} 份</summary>${trialInput()}</details>` : trialInput()}</article>`;
   if (!t) return intake + incidentRows();
   const valid = currentTrial();
   const fileKey = t.id + (edition(t) && edition(t) !== t.variant ? '|' + edition(t) : '');
@@ -242,6 +228,24 @@ export function trial() {
     : '';
   const reflect = valid && canEdit() && s.canReflect;
   const latestOK = valid && s.gates.canConfirmTrial;
+  const labels = {pptx:record ? 'PPTX' : '下载 PPT', docx:'Word', xlsx:'Excel'};
+  const docs = t.downloadFormats.map(fmt =>
+    small('file', labels[fmt], (fmt === 'pptx' ? 'deck' : fmt) + '|' + fileKey, 'download')).join('') +
+    small('file', '导出血缘', 'lineage|' + fileKey, 'flow');
+  const analysis = (reflect ? small('inspectTrial', '复盘并补访', '', 'chat') : '') +
+    small('map-trial', '查看项目实例', fileKey, 'graph');
+  const preview = `<div id="art">${seen() ? art() : '正在读取要素和原始血缘…'}</div>`;
+  const history = record
+    ? `<div class="rh-caption"><div><h2>${e(record.name)}</h2>
+        <p>${e(record.owner)} · ${date(record.time)} · 草稿 r${record.base} · ${record.pages} 页</p></div>
+        <div class="actions">${analysis}</div></div>
+       <div class="rh-result"><b>成品与血缘</b><div class="actions">${docs}</div></div>
+       ${variants}${preview}`
+    : title('试做稿 · ' + t.scope, '点击要素查看来源和处理过程。', analysis + docs);
+  const picker = record ? '' : `<div class="headrow">${variants}<select name="attempt" aria-label="验证记录">${opts(
+    [...s.attempts].reverse().map((r) => [r.id, 'r' + r.rev + ' · ' + date(r.time) + ' · ' + r.by]),
+    t.id
+  )}</select>${pill(valid ? '本版' : '历史稿', valid ? 'green' : 'amber')}</div>${preview}`;
   return (
     intake +
     caseSelection(t.caseReview, t.id) +
@@ -249,18 +253,14 @@ export function trial() {
       ? `<article class="card pad"><details><summary>查看交付要求、决策依赖与字段映射</summary><div id="trial-requirements">${trialRequirements()}</div></details></article>`
       : '') +
     `<article class="card pad deck">
- ${title('试做稿 · ' + t.scope, '点击要素查看来源和处理过程。', (reflect ? small('inspectTrial', '复盘并补访', '', 'chat') : '') + small('map-trial', '查看项目实例', fileKey, 'graph') + small('file', '下载 PPT', 'deck|' + fileKey, 'download') + (t.deliveryPlan?.formats ? small('file', 'Word', 'docx|' + fileKey, 'download') + small('file', 'Excel', 'xlsx|' + fileKey, 'download') : '') + small('file', '血缘', 'lineage|' + fileKey, 'flow'))}
+ ${history}
  ${
-   trialRun(t, seen() ? B.trial.data : null) + (t.deliveryPlan?.formats
+   trialRun(t, seen() ? B.trial.data : null, s.proof?.id === t.id) + (t.deliveryPlan?.formats
      ? `<details><summary>交付安排 · ${e(formatNames(t.deliveryPlan))} · ${t.deliveryCoverage?.coverage?.length || 0} 份明细</summary>
  <p>${e(t.deliveryPlan.scope)} ${e(t.request)}</p>${(t.deliveryCoverage?.coverage || []).map((r) => line('form', r.title + ' · ' + r.rows + ' 条', r.scope + (r.checked ? ' · 已核对标识集合' : ' · 范围待核'))).join('')}${(t.deliveryCoverage?.gaps || []).map((r) => notice(r.title + ' · ' + r.reason, 'amber')).join('')}</details>`
      : '')
  }
- <div class="headrow">${variants}<select name="attempt" aria-label="试做记录">${opts(
-   [...s.attempts].reverse().map((r) => [r.id, 'r' + r.rev + ' · ' + date(r.time) + ' · ' + r.by]),
-   t.id
- )}</select>${pill(valid ? '本版' : '历史稿', valid ? 'green' : 'amber')}</div>
- <div id="art">${seen() ? art() : '正在读取要素和原始血缘…'}</div></article>
+ ${picker}</article>
  ${incidentRows()}
  <article class="card pad">${title('防错检查与复验', '这些检查用于发现回归，独立验收另行进行。', s.mode === 'grow' && !t.checks.length && !Object.keys(t.replays).length ? pill('待业务核对', 'amber') : pill(ok(t) ? '全部通过' : '有未通过项', ok(t) ? 'green' : 'red'))}
  ${outputReview(t.outputReview)}
@@ -285,7 +285,7 @@ export async function hydrate() {
     if (B.page >= B.trial.data.pages.length) B.page = 0;
     $('#art').innerHTML = art();
     const receipt = $('.ar-trial');
-    if (receipt && t.agentReview) receipt.outerHTML = trialRun(t, data);
+    if (receipt && t.agentReview) receipt.outerHTML = trialRun(t, data, space().proof?.id === t.id);
     const index = $('.case-audit .kw-case-index');
     if (index) index.innerHTML = exampleIndex();
     const requirements = $('#trial-requirements');
@@ -361,10 +361,6 @@ function fix(id) {
   <div class="actions">${link('k-tab', '查看全部定义', 'definition') + btn('respond', '记录其他处理方式', 'edit', '', id)}</div>`
   );
 }
-document.addEventListener('click', (ev) => {
-  const g = ev.target.closest('#paper [data-id]');
-  if (g && seen()) jump(B.page, B.trial.data.pages[B.page].id + '/' + g.dataset.id);
-});
 handlers({
   flag,
   fix,
@@ -407,9 +403,6 @@ handlers({
     jump(target.page-1,token);
     $('#art')?.scrollIntoView({ block:'center' });
   },
-  page: (i) => jump(i),
-  'prev-page': () => jump(B.page - 1),
-  'next-page': () => jump(B.page + 1),
   origin: async (id) => {
     const i = space().issues[id];
     B.selected = i.attempt;
@@ -473,15 +466,18 @@ watch({
     B.token = '';
     B.go(3, true);
   },
-  trialPage: (el) => jump(el.value),
-  trialToken: (el) => jump(B.page, el.value),
 });
 forms({
   trial: (data) => {
     B.selected = '';
     B.trialEdition = '';
     progress('正在核对输入、生成交付稿并回放原问题…');
-    return update('trial', space().mode === 'grow' ? outputData(data) : data, () => B.go(3));
+    return update('trial', space().mode === 'grow' ? outputData(data) : data, () => {
+      B.selected = latest()?.id || '';
+      B.page = 0;
+      B.token = '';
+      return B.go(3);
+    });
   },
   issue: (data) => update('issue', data, () => B.go(3, true)),
 });

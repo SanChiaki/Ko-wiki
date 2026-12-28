@@ -109,7 +109,7 @@ export function steps(run, facts = {}) {
     </details>`;
 }
 
-export function trialRun(t, view) {
+export function trialRun(t, view, confirmed = false) {
   const r = t?.agentReview,
     run = t?.agentRun;
   if (!r || !run) return '';
@@ -120,7 +120,7 @@ export function trialRun(t, view) {
     if (!target) return '';
     return `<button type="button" data-act="trialProof" data-arg="${e(token)}" class="btn slim link">第 ${target.page} 页 · 核对依据</button>`;
   }
-  return `<section class="ar-trial"><div class="pushrow"><b>Agent 交付检查</b><div class="actions">${pill(r.counts.error ? r.counts.error + ' 项错误' : run.incomplete ? '交付未完成' : '待人工复核', r.counts.error || run.incomplete ? 'red' : 'amber')}
+  return `<section class="ar-trial"><div class="pushrow"><b>Agent 交付检查</b><div class="actions">${pill(r.counts.error ? r.counts.error + ' 项错误' : run.incomplete ? '交付未完成' : confirmed ? '结果已确认' : '待人工复核', r.counts.error || run.incomplete ? 'red' : confirmed ? 'green' : 'amber')}
   ${btn('file', '下载原始回执', 'download', 'slim', 'trialReview|' + t.id)}
   ${t.hasOriginalScene ? btn('file', '离线复核包', 'download', 'slim', 'trialResult|' + t.id) : ''}</div></div>
   ${t.hasOriginalScene ? '<small>复核包包含本次交付、工作稿、事实、血缘与评测，请按项目资料管理。</small>' : ''}

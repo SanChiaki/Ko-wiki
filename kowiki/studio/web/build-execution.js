@@ -221,14 +221,19 @@ export async function mountExecution(initial={}) {
       }catch(err){pair=`<p class="xr-warn">暂不能对照原评测　${e(err.message)}</p>`;}
       if(!root.isConnected||rev!==revision)return;
     }
+    const pageReview=selected && !data.pageReviewReason;
     const tabs=[['decisions','要素评测','score'],...(data.population?[['population','项目实例','cube']]:[]),
-      ...(selected?[['pages','页面评测','ppt']]:[])];
+      ...(pageReview?[['pages','页面评测','ppt']]:[])];
+    const originals=selected && data.pageReviewReason ?
+      `<div class="xr-line xr-summary">${e(data.pageReviewReason)}
+        ${selected.downloadFormats.map(fmt=>btn('file','下载 '+fmt.toUpperCase(),'download','slim',fmt+'|'+selected.id)).join('')}
+      </div>` : '';
     root.innerHTML=`<div class="xr-head xr-line">
       <div class="xr-tabs">${tabs.map(([k,t,i])=>button(k,t,i,false)).join('')}</div>
       ${trials.length?`<select aria-label="选择试做记录" data-trial>${opts(trials.map(x=>[x.id,'r'+x.rev+' · '+x.scope+' · '+x.pages+' 页']),key)}</select>`:'<small>尚无本版试做记录</small>'}
       ${data.archived?'<span class="xr-tag xr-pending">历史版本</span>':''}
       ${selected?.agentRun?.incomplete?'<span class="xr-tag xr-pending">未完稿</span>':''}
-    </div>${data.trial?discoveryBanner(s,data.trial):""}${pair}<div data-panel></div>`;
+    </div>${originals}${data.trial?discoveryBanner(s,data.trial):""}${pair}<div data-panel></div>`;
     const before=root.querySelector('[data-before]');
     if(before)before.onclick=()=>{key=old.id;load();};
     const select=root.querySelector('[data-trial]');
@@ -255,7 +260,7 @@ export async function mountExecution(initial={}) {
           const description=[t.label,...t.values.map(v=>v??'缺值'),t.count+' 项'].join(' · ');
           return `<button type="button" data-target-key="${e(k)}" class="xr-link xr-scope-link">查看实例　${e(description)}</button>`;
         },
-        page:data.trial ? page=>navigate('pages',{page,side:'actual'}) : null,
+        page:pageReview ? page=>navigate('pages',{page,side:'actual'}) : null,
         tools:d=>`<div class="xr-chips">${openLink('查看决策流','graph-key',d.key)}
           ${canEdit()&&!data.archived?btn('benchmarkAsk','发起独立回放','play','slim',JSON.stringify([d.key,''])):''}</div>`,
         source:locate,

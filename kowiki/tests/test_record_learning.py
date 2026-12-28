@@ -324,6 +324,7 @@ class Records(unittest.TestCase):
         from kowiki.agent import dsh
         from kowiki.agent.runtime import Run
         from kowiki.builder import bridge, harness, service
+        from kowiki.workspace.store import Forbidden
 
         x = builder()
         self.addCleanup(x.doCleanups)
@@ -361,16 +362,45 @@ class Records(unittest.TestCase):
         self.assertTrue(t["canRepeat"])
         self.assertNotIn("trialOffer", t)
         self.assertEqual(t["rowStudy"], offer)
+        access = t["runAccess"]
+        self.assertFalse(access["canShare"])
+        self.assertNotIn("offer", access)
+        query = {"id": draft["id"], "key": access["id"]}
+        other = x.actor._replace(name="同组开发者")
+        history = dict(id=draft["id"], op="runHistory")
+        self.assertEqual([r["id"] for r in service.get(x.store, history, x.actor, False)["entries"]],
+                         [access["id"]])
+        detail = dict(query, op="runDetail")
+        observed = service.get(x.store, detail, x.actor, False)
+        self.assertEqual(observed["entry"]["actions"], access)
+        self.assertEqual(observed["project"]["trace"], t["project"]["trace"])
+        with self.assertRaisesRegex(Forbidden, "逐行试算"):
+            service.write(x.store, dict(query, op="shareRun", confirmed=True), x.actor, False, lambda: x.actor)
+        with self.assertRaisesRegex(ValueError, "锁定"):
+            service.write(x.store, dict(scope, rev=draft["rev"], action="recordTrial", key=access["id"],
+                                        serial=t["serial"], confirmed=True), x.actor, False, lambda: x.actor)
+        self.assertEqual(service.get(x.store, history, other, False)["entries"], [])
+        with self.assertRaises(Forbidden):
+            service.get(x.store, detail, other, False)
+        for what in ("runFile", "runLineage"):
+            with self.assertRaises(Forbidden):
+                service.download(x.store, dict(query, what=what, variant="xlsx"), other, False)
+        self.assertEqual(x.load(), draft)
         with x.store.connection() as db:
             _, downloaded = harness.download(x.store, db, {**scope, "serial": t["serial"], "format": "xlsx"},
                                              x.actor, False)
         same = Run(trial, [("当期.csv", data)], "试算", pin=trial["digest"], allow_trial=True, instruction="按约计算",
                    columns=params["columns"]).drive(row_calls())
         self.assertEqual(downloaded, same["files"]["xlsx"])
+        self.assertEqual(service.download(x.store, dict(query, what="runFile", variant="xlsx"),
+                                          x.actor, False)[1], downloaded)
+        _, lineage = service.download(x.store, dict(query, what="runLineage"), x.actor, False)
+        self.assertEqual(json.loads(lineage)["elements"], t["project"]["trace"])
         self.assertEqual(same["review"]["fileCheck"]["files"]["xlsx"]["tables"][0]["rows"], [["P91", 7], ["P92", 0]])
         x.answer(trial=True)
         x.edit("grow", authorized=True)
         self.assertFalse(service.get(x.store, scope, x.actor, False)["thread"]["canRepeat"])
+        self.assertFalse(service.get(x.store, detail, x.actor, False)["entry"]["actions"]["canShare"])
         with self.assertRaisesRegex(ValueError, "更新"):
             send(rev=x.load()["rev"])
         with self.assertRaisesRegex(ValueError, "锁定"):

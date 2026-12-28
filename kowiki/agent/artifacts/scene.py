@@ -358,6 +358,29 @@ def validate_item(row, fact_map):
     require("{{" not in remain and "}}" not in remain, "请用双大括号绑定字段代号")
 
 
+def _modified(origin, endpoints):
+    return (origin.get("type") in ("manual", "model") and not origin.get("reviewed")) or any(
+        end.get("type") in ("manual", "model") for end in endpoints
+    )
+
+
+def edit_reasons(view):
+    """Explain the existing 'edited' flag without rewriting historical traces or receipts."""
+    trace = view["trace"]
+    reasons = {}
+    for token, tr in trace.items():
+        if tr["status"] != "edited":
+            continue
+        origin = tr.get("origin") or {}
+        ends = [trace.get(key, {}).get("origin") or {} for key in tr.get("endpoints", [])]
+        if _modified(origin, ends):
+            reasons[token] = "modified"
+        elif (origin.get("type") and "endpoints" in tr and all(e.get("type") for e in ends)
+              and any(view["facts"].get(k, {}).get("verified") is False for k in tr.get("path", []))):
+            reasons[token] = "unverified"
+    return reasons
+
+
 def resolve(s, f):
     """Produce the single display model used by the browser, native PPTX and trace export."""
     slides, trace = [], {}
@@ -422,14 +445,9 @@ def resolve(s, f):
                 "origin",
                 {"type": "template", "ref": p.get("template", s["kind"] + "@1")},
             )
-            changed = origin.get("type") in ("manual", "model") and not origin.get(
-                "reviewed"
-            )
-            if endpoints and any(
-                shapes[k].get("origin", {}).get("type") in ("manual", "model")
-                for k in (item["start"], item["end"])
-            ):
-                changed = True
+            changed = _modified(origin, (
+                shapes[k].get("origin", {}) for k in (item["start"], item["end"])
+            ) if endpoints else ())
             status = (
                 "pending"
                 if pending

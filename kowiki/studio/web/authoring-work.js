@@ -24,7 +24,7 @@ export function checklistLink(s, row, index) {
       ? link('workPane', '查看知识缺口', 'gaps')
       : link('workPane', '学习资料', 'learn');
   }
-  if (s.canConverse && index === 3) return link('workPane', '团队试做', 'team');
+  if (s.canConverse && index === 3) return link('workPane', '运行记录', 'runs');
   return link('step', row.done ? '查看' : '去处理', index);
 }
 
@@ -38,20 +38,21 @@ export function job() {
     <summary>${ic('target', 17)}<strong>交付目标</strong><span>${e(cut(saved, 85))}</span></summary>
     ${goal}</details>`;
   return `${s.canConverse ? '' : `<div class="job-heading"><h1>工作台</h1>${addKnowledge(s)}
-    ${s.gates.canRunTrial || s.attempts.length ? btn('step', '试做与记录', 'ppt', 'slim', 3) : ''}</div>`}
+    ${s.gates.canRunTrial || s.attempts.length ? btn('step', '运行记录', 'history', 'slim', 3) : ''}</div>`}
     ${!intake ? `<section id="job-brief">${goal}</section>` : summary + (grow ? learning() : materials())}`;
 }
 
 export function workspaceTabs(pane, data, interview) {
+  if (pane === 'verify') pane = 'runs';
   const tab = (id, icon, label, count = 0) =>
     `<button type="button" data-act="workPane" data-arg="${id}" aria-pressed="${pane === id}">
       ${ic(icon, 16)}${label}${count ? `<em>${count}</em>` : ''}</button>`;
   return `<nav class="desk-tabs" aria-label="工作台内容">
-    ${tab('draft', interview ? 'interview' : 'ppt', interview ? '当前访谈' : '工作稿')}
+    ${tab('draft', interview ? 'interview' : 'ppt', interview ? '当前访谈' : '试做')}
+    ${tab('runs', 'history', '运行记录')}
     ${tab('learn', 'book', '学习资料')}
     ${tab('discoveries', 'spark', '调查发现', space()?.investigations?.at(-1)?.findings.length || 0)}
     ${tab('gaps', 'chat', '知识缺口', data.waiting + (space()?.assessmentQuestions?.length || 0))}
-    ${tab('team', 'history', '试做记录')}
     ${addKnowledge(space(),'ki-add')}
   </nav>`;
 }
@@ -60,14 +61,6 @@ function personalRows(threads) {
   return threads.map(r =>
     `<button class="desk-recent" data-act="hHistoryGo" data-arg="${e(r.id)}">${ic('ppt',16)}<b>${e(r.name)}</b>
     <small>r${r.base}　${date(r.updated)}</small>${ic('right',16)}</button>`).join('');
-}
-
-export function myDrafts(d) {
-  const rows = d.threads.filter(r => r.hasOutput);
-  return `<section class="card pad desk-personal">
-    <div class="headrow"><h2>我的工作稿</h2>${btn('hHistory','全部对话','history','slim')}</div>
-    ${rows.length ? personalRows(rows.slice(0, 4)) : '<p>在左侧选用输入并发送交付要求，生成的工作稿只有你能看到。</p>'}
-  </section>`;
 }
 
 export function draftChecks() {
@@ -86,8 +79,8 @@ export function deskStart(d) {
   const recent = d.threads.filter(r => r.hasOutput).slice(0, 3);
   return `<div class="desk-start">
     <div class="desk-kicker">${ic('spark',16)} 当前草稿 · r${s.rev}</div>
-    <h2>用一组输入试做</h2>
-    <p>选择输入，在左侧说明交付要求。生成的工作稿先保存在你的对话中。</p>
+    <h2>新试做</h2>
+    <p>选择输入后，在左侧说明交付要求。成品与血缘默认仅自己可见。</p>
     ${discoveryBanner(s)}
     <div class="desk-files">
       ${d.cases.map((row, n) => `<button type="button" data-act="hSelect" data-arg="${n}">
@@ -100,19 +93,17 @@ export function deskStart(d) {
       <small>${e(s.assessmentQuestions[0].subject)}</small></span>${link('workPane','查看问题','gaps')}</div>` : ''}
     ${d.waiting ? `<div class="desk-gap-line">${ic('interview',18)}<span><b>${d.waiting} 组访谈待完成</b>
       <small>可以先出稿，再核对分歧对结果的影响。</small></span>${link('workPane','查看分歧','gaps')}</div>` : ''}
-    ${recent.length ? `<h3>最近的工作稿</h3>${personalRows(recent)}` : ''}
+    ${recent.length ? `<div class="rh-caption"><h3>最近的工作稿</h3>${btn("workPane","全部运行","right","link slim","runs")}</div>${personalRows(recent)}` : ''}
     <div class="desk-shortcuts">${btn('workPane','管理学习资料','book','slim','learn')}
       ${d.topics.length ? btn('hDoraStart','主动发起访谈','interview','slim') : ''}</div>
   </div>`;
 }
 
-export function deskPanel(pane, team) {
+export function deskPanel(pane, content) {
   if (pane === 'discoveries') return discoveryView(space());
   if (pane === 'gaps') return gaps();
   if (pane === 'learn') return job();
-  if (pane === 'team') return `<div class="desk-team">
-    <div class="desk-note"><b>团队试做</b>下方输入和结果对开发团队可见。用历史输入直接生成的个人首稿也可在预览中登记，无需重新生成。</div>
-    ${team()}</div>`;
+  if (pane === 'runs' || pane === 'verify') return content();
   return '';
 }
 

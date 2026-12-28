@@ -33,6 +33,10 @@ try:
                 return {"tool":"instances","plan":{"object":"business.loan","table":"T1","key":"A",
                         "bindings":{"business.loan.qty":"B"},"fields":{"lent":{"label":"借出","column":"B"}},"views":[]}}
         reply=original(prompt)
+        if reply.get("tool")=="draft" and data["job"]["scope"]=="签收说明":
+            reply["formats"]=["docx"]
+        if reply.get("tool")=="record" and not resume.is_set():
+            reply["items"][-1]["state"]="proposal"
         if reply.get("tool")=="record" and data["job"].get("population"):
             reply["items"].insert(0,{"id":"loans","label":"借出台账","sql":"SELECT A, 借出 FROM T1 ORDER BY _row"})
             reply["items"][-1]["refs"].append("loans")
@@ -42,6 +46,7 @@ try:
         return reply
     fx.task=pause_first_delivery
     dev=account(x.store,'建模人','developer',[fx.history.TEAM])
+    colleague=account(x.store,'同事','developer',[fx.history.TEAM])
     from kowiki.tests.test_page_vision import export, flash
     from kowiki.tests.test_visual_quality import flash as quality
     from kowiki.quality import visual
@@ -55,7 +60,7 @@ try:
     visual._renderers=lambda: iter([("合成渲染",export)])
     http=server.Server(x.store,render_local=True)
     threading.Thread(target=http.serve_forever,daemon=True).start()
-    print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id'],fx.history.fixture.HISTORY]))
+    print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id'],fx.history.fixture.HISTORY,colleague]))
     if sys.stdin.readline().strip()=="resume":
         resume.set()
         sys.stdin.readline()
@@ -100,7 +105,7 @@ async function grab(act, key, filename) {
   if (out) await d.saveAs(out + '/' + filename);
   return fs.readFileSync(await d.path());
 }
-async function authorFromBlank(table, history) {
+async function authorFromBlank(table, history, teammate) {
   await click('create');
   await field('name').fill('全新归还复核');
   assert.equal(await field('mode').inputValue(), 'grow');
@@ -134,6 +139,7 @@ async function authorFromBlank(table, history) {
   assert.equal(await p.locator('.ov-tags .source-badge').count(), 3);
   await p.locator('#job-rail [data-view=work]').click();
   await click('workPane', 'draft');
+  await shot('start');
   await p.locator('.desk-start [data-act=hSelect]').first().click();
   await field('text').fill('这一次只用历史输入试做。');
   await click('workPane', 'gaps');
@@ -161,21 +167,108 @@ async function authorFromBlank(table, history) {
   assert.equal(early.status, 'trial');
   await click('close');
   assert.equal(await p.locator('[data-act=workPane][data-arg=gaps] em').innerText(), '1');
-  await click('workPane', 'team');
-  await p.locator('form[data-form=trial]').waitFor();
+  await p.locator('#h-art [data-id=note]').click();
+  await p.locator('.mini-trace').filter({hasText:'data!B2'}).waitFor();
+  assert.match(await p.locator('.mini-trace').innerText(), /lent-paid/);
+  assert.match(await p.locator('#h-art .rv-head').innerText(), /依据待核/);
+  await p.locator('#h-art [name=trialToken]').selectOption('p1/link');
+  assert.match(await p.locator('#h-art .rv-head').innerText(), /依据待核/);
+  await shot('connector-lineage');
+  await p.locator('#h-art [name=trialToken]').selectOption('p1/note');
+  const ownTrace = JSON.parse(await grab('hDownload','lineage','private-trace.json'));
+  assert.equal(ownTrace.format, 'ko-lineage/1');
+  assert.equal(ownTrace.facts.lent.evidence[0].location,'data!B2');
+  await shot('private-lineage');
+  await click('workPane','runs');
+  await p.locator('.rh-row').filter({hasText:'仅自己'}).waitFor();
+  assert.equal(await p.locator('form[data-form=trial]').count(), 0);
+  const runsURL = p.url();
+  assert.match(runsURL, /#work\/runs$/);
+  await teammate.goto(runsURL);
+  await teammate.locator('.rh-empty').waitFor(navigationWait);
+  await click('filterRuns','team');
+  assert.equal(await p.locator('.rh-row').count(),0);
+  await click('filterRuns','private');
+  assert.equal(await p.locator('.rh-row').count(),1);
   await click('step', '4');
   await click('draftEvidence');
   await p.locator('.h-evidence').waitFor();
-  await click('hTab', 'work');
+  const linked = p.locator('.h-evidence details.h-fact').filter({hasText:'data!B2'}).first();
+  await linked.locator('summary').click();
+  await linked.locator('[data-act=hTrace][data-arg="p1/note"]').click();
+  await p.locator('#h-art .mini-trace').filter({hasText:'data!B2'}).waitFor();
+  assert.equal(await p.locator('[data-act=hOffer]').count(),0);
+  await click('shareRun');
+  await p.locator('dialog[open]').filter({hasText:'保留原有验证'}).waitFor();
+  await shot('share-confirmation');
+  await click('confirmRunVisibility');
+  await closed();
+  await ready();
+  const owner = p;
+  p = teammate;
+  await click('reloadRuns');
+  await p.locator('.rh-row').filter({hasText:'团队可见'}).waitFor();
+  assert.match(await p.locator('.rh-row').innerText(), /未纳入/);
+  await click('openRun');
+  await p.locator('#rh-art .art').waitFor();
+  const sharedURL = p.url();
+  assert.match(sharedURL, /#work\/runs\/run-/);
+  await p.reload();
+  await p.locator('#rh-art .art').waitFor(navigationWait);
+  await p.locator('[name=trialToken]').selectOption('p1/note');
+  await p.locator('.mini-trace').filter({hasText:'data!B2'}).waitFor();
+  assert.equal(await p.locator('[data-act=hOffer],[data-act=withdrawRun],[data-act=shareRun]').count(), 0);
+  assert.ok(!(await p.locator('body').innerText()).includes('这一次只用历史输入试做。'));
+  await shot('shared-lineage');
+  const runKey = sharedURL.split('/').at(-1);
+  const sharedTrace = JSON.parse(await grab('file','runLineage|' + runKey,'shared-trace.json'));
+  assert.deepEqual(sharedTrace.elements,ownTrace.elements);
+  assert.deepEqual(await grab('file','runFile|'+runKey+'|pptx','shared.pptx'),privateDeck);
+  p = owner;
+  await field('text').fill('尚未发出的追问');
+  await click('workPane','runs');
+  await click('openRun',runKey);
+  await click('withdrawRun');
+  await click('confirmRunVisibility');
+  await ready();
+  await click('workPane','learn');
+  await click('workPane','draft');
+  await p.locator('.rh-sharing [data-act=shareRun]').waitFor();
+  assert.match(await p.locator('.rh-sharing').innerText(), /仅自己/);
+  assert.equal(await field('text').inputValue(), '尚未发出的追问');
+  await teammate.reload();
+  await teammate.locator('.rh-empty').waitFor(navigationWait);
+  await click('workPane','runs');
+  await click('openRun',runKey);
+  await click('shareRun');
+  await click('confirmRunVisibility');
+  await ready();
+  await click('workPane','learn');
+  await click('workPane','draft');
+  await p.locator('.rh-sharing [data-act=withdrawRun]').waitFor();
+  assert.match(await p.locator('.rh-sharing').innerText(), /团队可见/);
+  assert.equal(await field('text').inputValue(), '尚未发出的追问');
+  await field('text').fill('');
+  await shot('shared-after-navigation');
   await click('hOffer');
   await p.locator('dialog[open]').filter({hasText:'这一次只用历史输入试做。'}).waitFor();
+  assert.equal(await p.locator('#record-investigate').isChecked(), false);
+  await shot('verify-confirmation');
   await click('hRecordTrial');
   await closed();
   await ready();
-  await click('workPane', 'team');
+  await click('workPane', 'runs');
+  await p.locator('.rh-row').filter({hasText:'本版待确认'}).waitFor();
+  assert.equal(await p.locator('.rh-row').count(), 1);
+  await click('openRun');
   await p.locator('#art .art').first().waitFor();
-  assert.equal(await p.locator('.desk-personal .desk-recent').count(), 1);
-  const deckKey = await p.locator('.desk-team [data-arg^="deck|"]').first().getAttribute('data-arg');
+  assert.deepEqual(await p.locator('.rh-result [data-act=file]').allInnerTexts(), ['PPTX','导出血缘']);
+  await shot('registered-originals');
+  await p.locator('#art [data-id="note"]').click();
+  assert.match(await p.locator('#art .mini-trace').innerText(), /data!B2/);
+  await click('traceClear');
+  assert.equal(p.url(),sharedURL);
+  const deckKey = await p.locator('.rh-history [data-arg^="deck|"]').first().getAttribute('data-arg');
   assert.deepEqual(await grab('file', deckKey, 'shared-trial.pptx'), privateDeck);
   await click('step', '5');
   assert.equal(await p.locator('[data-act=submit]').count(), 0);
@@ -235,6 +328,18 @@ async function authorFromBlank(table, history) {
   await p.locator('.h-artwork .art').waitFor();
   assert.equal(p.url(), trialURL);
   assert.deepEqual(await grab('hDownload', 'pptx', 'original-check.pptx'), initial);
+  await field('text').fill('请改一下标题，强调实物归还。');
+  await submit('hTalk');
+  await button('hPreview').waitFor();
+  await click('workPane', 'runs');
+  await p.locator('.rh-list').waitFor();
+  await click('hPreview');
+  await p.locator('form[data-form=hAccept]').waitFor();
+  assert.match(await p.locator('.h-deckbar').innerText(), /候选改稿/);
+  assert.match(await p.locator('.h-compare').innerText(), /实物归还复查/);
+  await shot('preview-first-click');
+  await click('hCancelPreview');
+  assert.deepEqual(await grab('hDownload', 'pptx', 'preview-cancelled.pptx'), initial);
   await p.locator('.h-trial [data-act=hHistoryGo]').click();
   await click('hTrial');
   await click('hPrior');
@@ -286,8 +391,12 @@ async function authorFromBlank(table, history) {
   await submit('intention');
   await closed();
   await ready();
-  await click('workPane', 'team');
-  await field('scope').fill('R1');
+  await click('workPane','runs');
+  await p.locator('.rh-list').waitFor();
+  await shot('history');
+  await click('workPane','verify');
+  await p.locator('.trial-input [name=scope]').fill('R1');
+  await field('investigate').check();
   await field('consent').check();
   await submit('trial');
   await ready();
@@ -434,10 +543,29 @@ async function authorFromBlank(table, history) {
   await intention('proof', '在发布检查中核对本版试做记录');
   await p.locator('#job-canvas').filter({hasText:'在发布检查中核对本版试做记录'}).waitFor({state:'attached'});
   assert.equal(await p.locator('#job-canvas [data-act=submit]').count(), 0);
+  await click('workPane','runs');
+  await click('workPane','verify');
+  await p.locator('.trial-input [name=scope]').fill('签收说明');
+  await field('consent').check();
+  await submit('trial');
+  await ready();
+  const wordKey = await p.locator('.rh-result [data-arg^="docx|"]').getAttribute('data-arg');
+  const word = await grab('file', wordKey, 'original.docx');
+  pinned.searchParams.set('trial', wordKey.split('|')[1]);
+  pinned.hash = '#work/review/pages';
+  await p.goto(pinned.href);
+  await execution.locator('.xr-row').first().waitFor(navigationWait);
+  assert.match(await execution.innerText(), /页面评测.*PPTX/);
+  assert.equal(await execution.locator('[data-xr-tab=pages],[data-download=deck],[data-xr-page]').count(), 0);
+  assert.deepEqual(await grab('file', wordKey, 'review.docx'), word);
+  await shot('document-review');
+  await execution.locator('[data-trial]').selectOption(receiptKey.split('|')[1]);
+  await execution.locator('[data-xr-tab=pages]').click();
+  await execution.locator('[data-download=deck]').waitFor();
 }
 async function main() {
   const reader = createInterface({ input: server.stdout });
-  const [port, dev, user, table, id, history] = JSON.parse((await once(reader, 'line'))[0]);
+  const [port, dev, user, table, id, history, colleague] = JSON.parse((await once(reader, 'line'))[0]);
   const base = `http://127.0.0.1:${port}`;
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   const login = async (account) => {
@@ -458,8 +586,10 @@ async function main() {
     await signIn(tab, account);
     return tab;
   };
+  const teammate = await login(colleague);
   const developer = await login(dev);
-  await authorFromBlank(table, history);
+  await authorFromBlank(table, history, teammate);
+  await teammate.close();
   await p.goto(base + '/builder.html');
   await click('open', id);
   await intention('submit', '合成流程送审');

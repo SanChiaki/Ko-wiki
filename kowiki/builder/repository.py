@@ -66,9 +66,20 @@ def initialize(store):
                 id TEXT PRIMARY KEY, benchmark TEXT NOT NULL, finding INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS build_conversation_outputs(
                 thread TEXT PRIMARY KEY, interview TEXT);
+            CREATE TABLE IF NOT EXISTS build_runs(
+                id TEXT PRIMARY KEY, thread TEXT NOT NULL, serial INTEGER NOT NULL,
+                file_rev INTEGER NOT NULL, pages INTEGER NOT NULL, shared TEXT, attempt TEXT, created TEXT,
+                UNIQUE(thread, file_rev));
             CREATE TABLE IF NOT EXISTS build_activity(
                 id TEXT NOT NULL, actor TEXT NOT NULL, time INTEGER, step INTEGER, PRIMARY KEY(id,actor));
         """)
+        # An early run index stored only a pointer to a conversation turn. Leave
+        # its timestamps unset for scoped recovery when that history is opened.
+        missing = "SELECT 1 FROM pragma_table_info('build_runs') WHERE name='created'"
+        if not db.execute(missing).fetchone():
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(missing).fetchone():
+                db.execute("ALTER TABLE build_runs ADD COLUMN created TEXT")
 
 
 def teams(actor):
