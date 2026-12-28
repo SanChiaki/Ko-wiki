@@ -187,7 +187,7 @@ def generate(store, s, p, attachments, scope, instructions=None, *, actor=None, 
 
 
 def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, result_tools=None, result_checks=None,
-                     reference_pin=None, reference_reader=None):
+                     reference_pin=None, reference_reader=None, standard_context=False):
     """Run the exact sealed Harness candidate. There are no editable Studio cards yet."""
     spec = s["checkpointTrial"]
     require(bridge.enabled(s) and spec["status"] == "trial" and spec["id"] == s["id"],
@@ -196,11 +196,12 @@ def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, res
     p["selection"].update(agent=s["id"], version=spec["version"])
     return _execute(store, s, p, attachments, scope, instructions, spec, False, None, True, on_step,
                     result_tools=result_tools, result_checks=result_checks,
-                    reference_pin=reference_pin, reference_reader=reference_reader)
+                    reference_pin=reference_pin, reference_reader=reference_reader, standard_context=standard_context)
 
 
 def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step,
-             *, actor=None, result_tools=None, result_checks=None, reference_pin=None, reference_reader=None):
+             *, actor=None, result_tools=None, result_checks=None, reference_pin=None, reference_reader=None,
+             standard_context=False):
     shared = {}
     requested = (instructions or {}).get("catalogDigest")
     if requested:
@@ -222,6 +223,7 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
         result_checks=result_checks,
         reference_pin=reference_pin,
         reference_reader=reference_reader,
+        standard_context=standard_context,
         **shared,
         **_options(instructions or {}),
     )
@@ -293,7 +295,7 @@ def status(s):
     }
 
 
-def frozen_outputs(store, s):
+def frozen_outputs(store, s, *, graph=None):
     """An unrelated workspace edit must never produce a different set of downloads."""
     from ..quality.hosts import bound_report
     from ..tasks import material
@@ -308,7 +310,7 @@ def frozen_outputs(store, s):
     except FileNotFoundError:
         raise ValueError("多件交付中有原件缺失，请重新生成整组") from None
     bound_report(run, report, files, "多件交付")
-    delivery.check_handoff(run, s, report, s["deliveryPlan"].get("binding"))
+    delivery.check_handoff(run, s, report, s["deliveryPlan"].get("binding"), graph=graph)
     return files
 
 
@@ -322,7 +324,7 @@ def check(store, s):
     view = model.resolve(s)
     if "binding" in spec["delivery"] or s["agentRun"].get("resultDigest"):
         require(spec["delivery"].get("binding") == s["deliveryPlan"].get("binding"), "工作稿交付定义与选版不符")
-        exports = frozen_outputs(store, s)
+        exports = frozen_outputs(store, s, graph=graph)
         checked, _, _ = review.report(s, graph, rendered=view, exports=exports)
         require(checked["status"] != "blocked", "原件复核未通过，请重新生成")
         return s["agentReview"]

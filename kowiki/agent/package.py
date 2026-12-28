@@ -152,6 +152,9 @@ investigation.json 记录问题、依据、建议、访谈首问和查证过程�
 delivery.*、evaluation.json、run.json 和 scene.json 是受控的项目材料。用新的输出目录保存改稿。
 如有 result.json，它含原始字段、求解参数及完整结果。与输入同等保管，另存 resultDigest 供 verify --result-pin 核对。
 启用多方案试算时同时另存 run，核对时提供 --run-pin 和 --result-pin。采用检查仅说明本次委托中的指定条件，仍待人工复核。
+多件绑定默认按需展开。委托见 requestReview.request。可给 run 加 --standard-context 从标准视图开始。
+单独用 inspect 的 focus 数组查看对象或决策详情，用 view 指定 standard 或 compact 切换显示。
+已读规则且依据足够时可在 record 指定 view 为 outline。仅凭标题可能漏掉例外。查看定义不能代替读成品。
 如另行授权多方案试做显示历史参考，运行和核对都须提供 --reference-pin。reference 帧仅交宿主，逐轮复核授权及 request 与 reference、nonce。
 宿主只返回 request 和 packet，撤权时 packet 为 null。仅 prompt 交给本次授权的模型。历史正文、私有记录和展示许可均由宿主另存。
 如有 instance-values.json，它包含按标识登记的项目原始行和属性来源。请与输入同等保管，续问时保留原文件。

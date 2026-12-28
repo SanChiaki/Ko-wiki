@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from functools import cached_property
+from itertools import groupby
+
 from ..ontology import require
 from .definition import encode
 
@@ -57,7 +60,7 @@ def _deduplicate(graph):
 
 
 class DefinitionView:
-    """Keep all decision rules visible. Expand structure with the next tool result."""
+    """Index approved knowledge, with reversible display choices for bound delivery."""
 
     def __init__(self, graph):
         self.full = _deduplicate(graph)
@@ -93,6 +96,71 @@ class DefinitionView:
                 "decisions": decisions,
                 "indexed": True,
             }
+
+    @cached_property
+    def delivery(self):
+        """Factor repeated paths in the authorized index without losing their targets."""
+        if self.index is self.full:
+            return self.index
+        decisions = {}
+        for key, row in self.index["decisions"].items():
+            entry = dict(row)
+            if review := row.get("review"):
+                # A label alone cannot distinguish two sources or two answers.
+                # verify_review guarantees that every element result is local
+                # to this decision. Preserve order, including repeated prefixes.
+                labels, types = entry.pop("results"), entry.pop("resultTypes")
+                entry["resultFields"] = {k: [label, types[k]] for k, label in labels.items()}
+                entry["review"] = {
+                    "elements": [
+                        {**e, "results": [p.removeprefix(key + ".") for p in e["results"]]}
+                        for e in review["elements"]
+                    ],
+                    "sourceFields": [
+                        [prefix, [p.rpartition(".")[2] for p in paths]]
+                        for prefix, paths in groupby(review["reads"], lambda p: p.rpartition(".")[0])
+                    ],
+                }
+            decisions[key] = entry
+        brief = {**self.index, "decisions": decisions, "indexed": True, "fieldLinks": "focus"}
+        return brief if _smaller(brief, self.index) else self.index
+
+    @cached_property
+    def progress(self):
+        """Navigation between judgments, never for the initial or final review.
+
+        Only fold nodes we indexed ourselves. Keep the complete guidance,
+        requirements and decision goals. Object/decision IDs remain focusable.
+        """
+        if self.index is self.full:
+            return self.delivery
+        graph = {
+            **self.delivery,
+            "objects": {k: _pick(o, ("label",)) for k, o in self.index["objects"].items()},
+            "decisions": {k: _pick(d, ("label", "goal", "depends")) for k, d in self.index["decisions"].items()},
+            "ruleDetails": "focus",
+        }
+        return graph if _smaller(graph, self.delivery) else self.delivery
+
+    @cached_property
+    def outline(self):
+        """Explicit reader preference. Keep unlabeled entries discoverable, never invent a synopsis."""
+        if self.progress is self.delivery:
+            return self.delivery
+        graph = dict(self.progress)
+        for group in ("objects", "decisions"):
+            rows = {}
+            for key, entry in self.progress[group].items():
+                row = rows[key] = dict(entry)
+                for field in ("functions", "actions"):
+                    source = self.index[group][key].get(field)
+                    if isinstance(source, list) and source:
+                        row[field] = [(v.get("label") or v) if isinstance(v, dict) else v for v in source]
+                    elif source:
+                        row[field] = source
+            graph[group] = rows
+        graph["outline"] = True
+        return graph if _smaller(graph, self.delivery) else self.delivery
 
     def select(self, keys):
         require(
@@ -138,6 +206,40 @@ def recent_events(memory):
             seen_preview = True
         events.append(event)
     return events[::-1]
+
+
+def _smaller(candidate, original):
+    # Compare actual JSON on the wire, including the keys explaining the view.
+    # UTF-8 bytes are not a model-specific token estimate.
+    return len(encode(candidate).encode()) < len(encode(original).encode())
+
+
+def _table(rows):
+    """Factor identical keys only. Never conflate absent, null, false or zero."""
+    if not isinstance(rows, list) or len(rows) < 2 or not isinstance(rows[0], dict):
+        return rows
+    columns = list(rows[0])
+    if not columns or not all(isinstance(r, dict) and list(r) == columns for r in rows):
+        return rows
+    table = {"columns": columns, "rows": [list(r.values()) for r in rows]}
+    return table if _smaller(table, rows) else rows
+
+
+def delivery_events(events):
+    """Change the model view only. File pages, choices, facts and warnings stay intact."""
+    for event in events:
+        result = event["result"]
+        if not event["ok"] or not isinstance(result, dict):
+            continue
+        if event["tool"] == "compute" and "sample" in result:
+            result["sample"] = {k: _table(rows) for k, rows in result["sample"].items()}
+        if event["tool"] == "draft" and result.get("evidenceUsed"):
+            # Bound tools don't accept generated evidence IDs. The preview
+            # and the file reads still carry every issue and displayed value.
+            ids = result["evidenceUsed"]
+            if _smaller({"evidenceIdsInView": len(ids)}, {"evidenceUsed": ids}):
+                del result["evidenceUsed"]
+                result["evidenceIdsInView"] = len(ids)
 
 
 def draft_content(view, *, limit=9_000):
