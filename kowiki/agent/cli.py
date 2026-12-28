@@ -6,15 +6,16 @@ import argparse
 import json
 import os
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .._files import publish_directory
+from .._files import publish_directory, writer
 from ..ontology import require
 from ..registry import digest
 from ..source_catalog import attachments
 from ..sources import fingerprint
-from . import attributes, canvas, definition, delivery, host, review, tabulate
+from . import attributes, canvas, checkpoint, definition, delivery, host, impact, review, tabulate
 from .runtime import Run, _tool_object
 
 
@@ -135,6 +136,7 @@ def parser():
         if cmd in ("verify", "investigate"):
             q.add_argument("--dir", required=True, type=Path)
         if cmd == "verify":
+            q.add_argument("--explain", action="store_true", help="在本地列出待核来源、引用页及前置判断编号，含项目标识")
             q.add_argument("--result-pin", help="宿主独立保存的完整结果摘要")
             q.add_argument("--run-pin", help="宿主独立保存的完整运行回执摘要")
         if cmd in ("run", "investigate"):
@@ -163,6 +165,10 @@ def parser():
         q.add_argument("--style", type=Path)
         q.add_argument("--out", type=Path, required=True)
         q.add_argument("--turns", type=int, help="模型调用上限，默认出稿 48 轮，对话 24 轮")
+        q.add_argument("--diagnostics", type=Path, help="将不含原文的逐轮统计另存为新 JSON 文件，宿主中断时也保留")
+        recovery = q.add_mutually_exclusive_group()
+        recovery.add_argument("--checkpoint", type=Path, help="普通新稿每轮存入单独的受信私有新目录，含原文")
+        recovery.add_argument("--resume-checkpoint", type=Path, help="用同一输入、范围、授权和版本继续普通出稿")
         q.add_argument(
             "--render-check",
             action="store_true",
@@ -230,7 +236,7 @@ def execute(args, *, blocked=()):
     if args.action == "investigate":
         return _investigate(args, bundle)
     if args.action == "verify":
-        _, previous, saved, _, report, changed = read_result(args.dir, bundle)
+        state, previous, saved, _, report, changed = read_result(args.dir, bundle)
         require(args.result_pin is None or previous.get("resultDigest") == args.result_pin, "与宿主保存的结果摘要不符")
         require(args.run_pin is None or previous["id"] == args.run_pin, "与宿主保存的运行回执不符")
         return {
@@ -243,6 +249,9 @@ def execute(args, *, blocked=()):
             "recordedStatus": saved["status"],
             "renderedAgain": False,
             **review.summary(report),
+            **({"impact": impact.explain(canvas.resolve(state), bundle["graph"],
+                                         projected=report["fileCheck"].get("projectedRecords", []))}
+               if getattr(args, "explain", False) and not changed else {}),
         }
     require(
         not args.out.exists() and not args.out.is_symlink(),
@@ -252,6 +261,20 @@ def execute(args, *, blocked=()):
         bool(args.from_run) == bool(args.ask), "对话需要同时指定 --from-run 与 --ask"
     )
     options = {}
+    audit = getattr(args, "diagnostics", None)
+    resume = getattr(args, "resume_checkpoint", None)
+    store = resume or getattr(args, "checkpoint", None)
+    if audit:
+        require(not audit.exists() and not audit.is_symlink()
+                and not audit.resolve().is_relative_to(args.out.resolve())
+                and not args.out.resolve().is_relative_to(audit.resolve())
+                and not (args.from_run and audit.resolve().is_relative_to(args.from_run.resolve())),
+                "诊断须另存为输出目录之外的新文件")
+    if store:
+        root = store.resolve()
+        require(all(not (p.resolve().is_relative_to(root) or root.is_relative_to(p.resolve()))
+                    for p in [args.agent, args.out, args.style, args.from_run, audit, *args.input] if p),
+                "请将检查点与输入、成品、定义和诊断分开保存")
     if args.from_run:
         state, previous, evaluated = _resume(args.from_run, bundle)
         if state["deliveryPlan"].get("binding"):
@@ -273,7 +296,7 @@ def execute(args, *, blocked=()):
     invoke = host.select(args)
     run = Run(
         bundle,
-        attachments(args.input, outside=(args.agent, args.out, args.style, args.from_run)),
+        attachments(args.input, outside=(args.agent, args.out, args.style, args.from_run, audit, store)),
         args.scope,
         instruction=args.request,
         style=args.style.read_bytes() if args.style else None,
@@ -295,8 +318,27 @@ def execute(args, *, blocked=()):
             run.files.docs == options["current"]["docs"],
             "请提供原工作稿的同一份输入，且保持顺序",
         )
-    result = run.drive(invoke) if invoke else run.drive_flash(on_step=_step)
-    _save(result, args.out)
+    session = checkpoint.session(run, store, owner=host.flag(args), resume=bool(resume),
+                                 keep_budget=args.turns is None) if store else nullcontext()
+    with session as save:
+        def on_step(step):
+            if save:
+                save(step)
+            if not invoke:
+                _step(step)
+
+        try:
+            result = run.drive(invoke, on_step=on_step) if invoke else run.drive_flash(on_step=on_step)
+            _save(result, args.out)
+        finally:
+            if audit:
+                try:
+                    with writer(audit, encoding="utf-8") as handle:
+                        handle.write(definition.encode(run.diagnostics()))
+                except OSError:
+                    # An unavailable telemetry sink must not overwrite the host failure
+                    # or turn a successfully published delivery into a failed run.
+                    print("未能另存诊断文件，请检查保存位置。", file=sys.stderr, flush=True)
     checked = result["review"]
     return {
         "done": True,

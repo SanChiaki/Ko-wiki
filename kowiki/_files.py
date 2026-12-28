@@ -29,6 +29,17 @@ def _retry(operation, *args, **kwargs):
     return operation(*args, **kwargs)
 
 
+def lock_handle(handle):
+    """Take a nonblocking single-writer lock, held until this handle closes."""
+    if os.name == "nt":
+        import msvcrt
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def read_bytes(path: Path):
     """An atomic replacement may briefly deny a Windows reader access to the record."""
     return _retry(path.read_bytes)

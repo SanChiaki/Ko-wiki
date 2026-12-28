@@ -8,6 +8,7 @@ from copy import copy
 from datetime import datetime, timezone
 
 from ... import sources
+from ..._files import lock_handle as _lock
 from ...ontology import require, text
 from .. import definition
 from . import vision
@@ -15,16 +16,6 @@ from .session import load, save
 
 ROOT = "checkpoints"
 VERSION = "study-checkpoint/1"
-
-
-def _lock(handle):
-    if os.name == "nt":
-        import msvcrt
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def running(root):

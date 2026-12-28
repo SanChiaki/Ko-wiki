@@ -15,7 +15,8 @@ from . import attributes, instances
 from .artifacts.scene import ancestors, short
 from .citations import _source, query_evidence
 from .definition import encode
-from .evidence import Inputs
+from .evidence import Inputs, sample, shorten
+from .recording import RejectedBatch, compact_queries
 
 _KEY = re.compile(r"[a-z][a-zA-Z0-9_]{0,48}")
 _CELL = re.compile(r"(T[1-9]\d*)!([A-Z]{1,3})([1-9]\d{0,8})")
@@ -183,6 +184,9 @@ class Ledger:
                     "id": name,
                     "label": item["label"],
                     "value": str(item.get("value", ""))[:260],
+                    **({"valueTruncated": True} if len(str(item.get("value", ""))) > 260 else {}),
+                    **({"calculationTruncated": True} if len(substituted) > 460 else {}),
+                    **({"queryBasis": item["queryBasis"]} if item.get("queryBasis") else {}),
                     "unit": item.get("unit", ""),
                     "formula": formula,
                     "calculation": substituted[:460],
@@ -278,7 +282,7 @@ class Ledger:
         return (
             f"决策 {decision} 的记录 {record} 需要先引用上游判断。"
             "核对同范围候选是否适用，勿推测。保留原依据，refs 填上游记录 id。"
-            "修正后整批重提，上游在前。准备顺序 " + " → ".join(steps)
+            "可修正后整批重提，上游在前。准备顺序 " + " → ".join(steps)
         )
 
     def make(self, task, facts):
@@ -313,6 +317,11 @@ class Ledger:
                 logic="读取 " + raw["location"],
             )
             visible["address"] = raw["location"]
+            table = task["cell"].strip().split("!")[0]
+            if "structure" in self.inputs.profile[table]:
+                visible["sourceHeader"] = shorten(raw["header"])
+            if "cellState" in raw:
+                row["cellState"] = visible["cellState"] = raw["cellState"]
         elif mode == "visual":
             ref, loc = task["ref"], task["location"]
             view = self.visual[ref, loc]
@@ -329,20 +338,24 @@ class Ledger:
                 if k in ("sql", "search", "location", "ref", "offset")
             }
             query.update(id=k, purpose=label)
-            result = self.inputs.run([query], limit=40, full=False)[k]
+            result = self.inputs.run([query], limit=40, full=mode == "sql")[k]
             if "error" in result:
                 error = str(result["error"])
-                if mode == "sql" and "no such" in error:
+                if mode == "sql" and "no such table" in error:
+                    error += "。请核对已打开的表号。超出 SQL 列数限制的表可用 cell 按原位置读取。"
+                elif mode == "sql" and "no such" in error:
                     error += "。只用 job.inputs.tables 中该表 columns 列出的真实列字母，先查原行。"
                 if mode == "sql" and "syntax error" in error:
                     error += '。列字母可能是 SQL 关键字，使用双引号包住每个列字母，例如 t."AS"。'
                 raise ValueError(error)
-            require(len(encode(result).encode()) < 64000, "查询内容过长，请缩小选区")
+            oversized = len(encode(result).encode()) >= 64000
             citations = list(
                 query_evidence({"docs": self.files.docs}, self.inputs, result)
             )
             rows = result["rows"]
             scalar = result["complete"] and len(rows) == 1 and len(rows[0]) == 1
+            require(not oversized or (mode == "sql" and rows and not scalar),
+                    "单值或查询内容过长，请缩小选区或分段读取")
             val = (
                 rows[0][0]
                 if scalar
@@ -352,26 +365,28 @@ class Ledger:
                 value=val,
                 evidence=citations,
                 logic=result["sql"] or encode(query),
-                verified=bool(citations and result["complete"]),
+                verified=bool(citations and result["complete"] and rows and val is not None),
                 pending=not rows or val is None,
                 queryId=k,
                 complete=result["complete"],
             )
-            if rows and not scalar:
-                # A bounded, original excerpt survives the model's conversation window.
-                # The result hash in the citation still identifies the full query result.
-                preview = {"columns": result.get("columns", [])[:12],
-                           "rows": [r[:12] for r in rows[:5]],
-                           "partial": not result["complete"] or len(rows) > 5 or len(rows[0]) > 12}
-                if len(encode(preview).encode()) <= 4000:
-                    row["sample"] = preview
-            visible.update(
-                {
-                    q: result[q]
-                    for q in ("columns", "rows", "complete", "next")
-                    if q in result
-                }
-            )
+            if mode == "sql":
+                # Reading a table is not evidence of a source column. Row counts remain
+                # usable. Even a column read can be a predicate, not a projected value.
+                row["queryTables"] = len(self.inputs.tables)
+                columns = {}
+                for table, name in result["reads"]:
+                    columns.setdefault(table, []).append(name)
+                fields = any(self.inputs.read_columns(table, names) for table, names in columns.items())
+                row["queryBasis"] = visible["queryBasis"] = "columnsRead" if fields else "rowSet"
+                row["verified"] = row["verified"] and fields
+            if rows and not scalar and (preview := sample(result)):
+                row["sample"] = preview
+            if oversized:
+                visible.update(row["sample"], complete=result["complete"], previewOnly=True,
+                               next={"tool": "inspect", "record": k, "offset": 0})
+            else:
+                visible.update({q: result[q] for q in ("columns", "rows", "complete", "next") if q in result})
         elif mode == "formula":
             val, refs = arithmetic(task[mode], facts)
             row.update(
@@ -445,6 +460,9 @@ class Ledger:
                 pending=unresolved,
                 claim="pending" if unresolved else "proposal",
             )
+            if unresolved:
+                # Keep the pre-propagation state. Never infer it from a chain of pending parents.
+                row["localState"] = state
             if mode == "decision":
                 ref = short(task["decision"], 180)
                 decision = self.graph["decisions"].get(ref)
@@ -531,7 +549,7 @@ class Ledger:
             **visible,
         }
 
-    def record(self, tasks):
+    def record(self, tasks, *, check_targets=False):
         require(
             isinstance(tasks, list)
             and 1 <= len(tasks) <= 64
@@ -539,42 +557,56 @@ class Ledger:
             "每次请提交 1 至 64 条记录，项目上限 2000 条",
         )
         # Report conflicting shapes together, before any query or host tool runs.
-        modes = []
-        errors = {}
+        modes, errors = [], {}
+        seen = set()
         for i, task in enumerate(tasks, 1):
             require(isinstance(task, dict), "每条记录需使用对象")
+            reason = "record_shape"
             try:
                 modes.append(self._mode(task))
+                k = key(task["id"])
+                reason = "duplicate_id"
+                require(k not in self.facts and k not in seen, f"{k} 已使用，修正时请另起一个 id")
+                seen.add(k)
+                if check_targets and ("decision" in task or "field" in task):
+                    reason = "index_required"
+                    require(self.instances, "先调用 instances 核对标识、属性和来源，再登记逐项取值或判断")
+                    reason = "invalid_targets"
+                    require("targets" in task,
+                            "请明确 targets。逐项或分组判断使用 E 或 G 编号，仅项目级判断或取值可明确填写空数组")
+                if "targets" in task and ("field" in task or modes[-1] == "decision"):
+                    reason = "invalid_targets"
+                    instances.targets(self.instances, task["targets"])
                 if modes[-1] == "decision":
+                    reason = "record_shape"
                     decision = self.graph["decisions"].get(task["decision"])
                     require(decision, "决策必须引用当前版本中的完整 id")
                     if "results" in task:
                         instances.result_fields(decision, task["decision"], task["results"])
-                    if "targets" in task:
-                        instances.targets(self.instances, task["targets"])
-            except ValueError as exc:
-                errors.setdefault(str(exc), []).append(i)
+            except (KeyError, TypeError, ValueError) as exc:
+                detail = str(exc) if isinstance(exc, ValueError) else "请核对 id 和参数类型"
+                errors.setdefault((reason, detail), []).append(i)
         if errors:
             details = " ".join(
                 f"第 {','.join(map(str, indices))} 条 {reason}"
-                for reason, indices in list(errors.items())[:3]
+                for (_, reason), indices in list(errors.items())[:3]
             )
-            raise ValueError("整批未采用，新增 0 条。" + details[:420])
+            issues = sorted(i for positions in errors.values() for i in positions)
+            reason = next(iter(errors))[0]
+            raise RejectedBatch(reason, issues, "整批未采用，新增 0 条。" + details[:420])
         proposed = dict(self.facts)
         result = []
         for i, (task, mode) in enumerate(zip(tasks, modes, strict=True), 1):
             try:
                 result.append(self.make(task, proposed))
             except _MissingUpstream as exc:
-                raise ValueError(
-                    f"整批未采用，新增 0 条。第 {i} 条 {str(exc)[:420]}"
+                raise RejectedBatch(
+                    "missing_upstream", [i], f"整批未采用，新增 0 条。第 {i} 条 {str(exc)[:420]}"
                 ) from exc
             except (KeyError, TypeError, AttributeError, IndexError, ValueError) as exc:
-                raise ValueError(
-                    f"整批未采用，新增 0 条。第 {i} 条 {mode} 记录有误，{str(exc)[:300]}"
+                raise RejectedBatch(
+                    "record_value", [i], f"整批未采用，新增 0 条。第 {i} 条 {mode} 记录有误，{str(exc)[:300]}"
                 ) from exc
-        require(
-            len(encode(result).encode()) <= 110000, "整批未采用，查询过长，请减小批次"
-        )
+        compact_queries(result, proposed)
         self.facts = proposed
         return result

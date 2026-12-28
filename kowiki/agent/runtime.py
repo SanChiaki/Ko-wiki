@@ -16,10 +16,11 @@ from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
 from . import attributes, bindings, briefing, canvas, choices, definition, delivery as joint
-from . import exploration, instances, review, tabulate
+from . import diagnostics, evidence, exploration, instances, recording, review, tabulate
 from .artifacts import output_review
 from .artifacts.scene import short
 from .definition import Files, encode
+from .host import ChannelError
 from .prompt_view import (
     OBSERVATION,
     RESULT_SCOPE,
@@ -284,6 +285,7 @@ class Run:
                                                                 self.files.docs.values(), required=True)
                 else:
                     suggestion = proposed
+        self.instance_inputs = list(self.ledger.inputs.opened) if self.ledger.instances else []
         if self.tabular:
             self.instructions = "\n".join([ORIENTATION, exploration.GUIDE, TABLES, tabulate.SOURCE,
                                            tabulate.TRIAL if self.row_trial else tabulate.PROPOSE])
@@ -308,11 +310,15 @@ class Run:
                 "下一轮的 deliveryProgress 保留最近成功提交的清单、已生成的页名和检查摘要。"
                 "逐批完成交付，避免重新制作已有页。全部完成并核对后直接 finish，不必用完回合。"
             )
+        self.focus = []
         self.remaining = ""
         self.max_turns = max_turns
         self.render_check = render_check
         self.steps = []
+        self.timings = []
+        self.interruptions = []
         self.failures = 0
+        self.repair = None
         self.memory = []
         self.result = None
         self.outputs = {}
@@ -367,7 +373,9 @@ class Run:
 
     def _after_open(self):
         """A table selected later needs the same instance and field checks as a small attachment."""
-        if self.bound or self.current or self.ledger.instances or not self.ledger.inputs.tables:
+        # Eager inputs were fully considered at construction. Re-infer only
+        # for incrementally opened tables, using a consistent suggestion order.
+        if not self.files.lazy or self.bound or self.current or self.ledger.instances or not self.ledger.inputs.tables:
             return
         plan, self.instance_required = attributes.default_plan(self.ledger.inputs, self.graph)
         self.job.pop("suggestedInstancePlan", None)
@@ -397,9 +405,10 @@ class Run:
         compact = len(facts) - 250
         result = {}
         for pos, (k, r) in enumerate(facts.items()):
+            source = {f: r[f] for f in ("queryBasis", "cellState", "complete") if f in r}
             if pos < compact:
                 value = r.get("value")
-                row = {"label": r["label"][:40]}
+                row = {"label": r["label"][:40], **source}
                 if isinstance(value, (float, int)) or (isinstance(value, str) and len(value) <= 48):
                     row["value"] = str(value)
                     if r.get("unit"):
@@ -416,9 +425,11 @@ class Run:
                     row["instance"] = r["instance"]
                 result[k] = row
                 continue
+            text = str(r.get("value"))
             result[k] = {
                 "label": r["label"],
-                "value": str(r.get("value"))[:220],
+                **({"preview": text[:220], "inspect": True} if len(text) > 220 else {"value": text}),
+                **source,
                 "unit": r.get("unit", ""),
                 "pending": r.get("pending"),
                 "decision": r.get("judgment", {}).get("decision"),
@@ -466,27 +477,18 @@ class Run:
             k = short(msg["record"], 65)
             require(k in self.ledger.facts, "找不到记录")
             r = self.ledger.facts[k]
-            return {
-                k: {
-                    f: r.get(f)
-                    for f in (
-                        "label",
-                        "value",
-                        "parents",
-                        "formula",
-                        "unit",
-                        "logic",
-                        "evidence",
-                        "pending",
-                        "scope",
-                        "object",
-                        "field",
-                        "instance",
-                        "sample",
-                        "judgment",
-                    )
-                }
-            }
+            if r.get("queryBasis") and {"offset", "column", "start"} & msg.keys():
+                return {k: {"window": evidence.query_window(self.ledger.inputs, k, r, msg)}}
+            detail = {f: r.get(f) for f in (
+                "label", "value", "parents", "formula", "unit", "logic", "evidence", "pending",
+                "scope", "object", "field", "instance", "sample", "judgment",
+            )}
+            for field in ("queryBasis", "complete", "cellState"):
+                if field in r:
+                    detail[field] = r[field]
+            if r.get("queryBasis") and r.get("sample"):
+                detail["readRows"] = {"tool": "inspect", "record": k, "offset": 0}
+            return {k: detail}
         project = self.project or self.current
         require(project, "尚无工作稿")
         view = self.view or canvas.resolve(project)
@@ -538,6 +540,12 @@ class Run:
                        or (action in ("compute", "draft") and e["tool"] == "decide")
                        or (action == "draft" and e["tool"] == "compute")]
 
+    def _needs_refresh(self):
+        return self.project and (
+            self.project["records"] != self.ledger.facts
+            or (self.ledger.instances is not None and "instancePlan" not in self.project["deliveryPlan"])
+        )
+
     def _preview(self, msg):
         require(not self.sheet_chat, "已有逐行工作表仅供答疑，修改须用原输入另行试做，不可局部改写")
         if not self.current:
@@ -564,8 +572,8 @@ class Run:
         elif msg["tool"] == "edit":
             require(existing, "暂无可供局部修改的稿件")
             if msg.get("refresh") is True:
-                require(self.project and "changes" not in msg and existing["records"] != self.ledger.facts,
-                        "仅在本轮工作稿增加了新依据后可以单独刷新")
+                require("changes" not in msg and self._needs_refresh(),
+                        "仅在本轮工作稿增加了新依据或索引后可以单独刷新")
                 pages = deepcopy(existing["pages"])
             else:
                 pages = canvas.revise(existing["pages"], msg["changes"], self.ledger.facts)
@@ -682,7 +690,10 @@ class Run:
         if tool == "instances":
             require(not self.calculation, "逐行核算已锁定本次实例")
             require(len(encode(msg["plan"]).encode()) <= 40_000, "请精简实例定义")
-            require(not self.current and not self.project and not any(
+            # An ordinary draft can acquire a first, even optional, index. Never
+            # replace a membership or a scope that has already been bound.
+            first_index = not self.ledger.instances and not self.tabular and not self.bound
+            require(not self.current and (not self.project or first_index) and not any(
                 r.get("instance") or r.get("judgment", {}).get("targets") for r in self.ledger.facts.values()
             ), "实例已随稿件或决策固定，重新试做才能更换索引")
             index = attributes.collect(self.ledger.inputs, self.graph, msg["plan"], self.files.docs.values(),
@@ -694,16 +705,16 @@ class Run:
             self.job["population"] = instances.summary(index)
             self.ledger.instances = index
             self.instance_receipt = None
+            self.instance_inputs = list(self.ledger.inputs.opened)
             return result
         if tool == "record":
             require(not (self.tabular and self.project), "试算后修改请直接重新 derive 或 draft.sheet")
-            if self.instance_required or self.ledger.instances:
-                for task in msg["items"]:
-                    if "decision" in task or "field" in task:
-                        require(self.ledger.instances, "先调用 instances 核对标识、属性和来源，再登记逐项取值或判断")
-                        require("targets" in task,
-                                "请明确 targets。逐项或分组判断使用 E 或 G 编号，仅项目级判断或取值可明确填写空数组")
-            return self.ledger.record(msg["items"])
+            reply = self.ledger.record(msg["items"], check_targets=bool(self.instance_required or self.ledger.instances))
+            if self.bound:
+                for row in reply:
+                    if row.get("previewOnly"):
+                        row["next"] = "请缩小查询范围，用新 id 读取。"
+            return reply
         if tool == "inspect":
             return self._inspect(msg)
         if tool in ("draft", "edit"):
@@ -744,8 +755,8 @@ class Run:
                 "成品仍有错误，请修正，或明确标记 incomplete:true 并说明缺口",
             )
             require(
-                self.project["records"] == self.ledger.facts,
-                '有新依据，请重新预览后再交付。仅刷新用 {"tool":"edit","refresh":true}，再 finish。',
+                not self._needs_refresh(),
+                '有新依据或索引，请重新预览后再交付。仅刷新用 {"tool":"edit","refresh":true}，再 finish。',
             )
         self.result = {
             "kind": "answer"
@@ -792,9 +803,10 @@ class Run:
         # Detailed rows are already in the tool results. Only repeat the index
         # for records that have scrolled out of view or belong to an earlier run.
         records = self._index()
+        job = dict(self.job)
         if not self.chat and not self.tabular and not self.bound and self.graph["decisions"]:
             used = {r["object"] for r in self.ledger.facts.values() if r.get("judgment")}
-            self.job["unrecordedDecisions"] = [
+            job["unrecordedDecisions"] = [
                 k for k in self.graph["decisions"] if k not in used
             ][:100]
         for event in events:
@@ -818,14 +830,20 @@ class Run:
                 if self.chat
                 else ""
             ),
-            "job": self.job,
+            "job": job,
             "records": records,
             "events": events,
             "turnsLeft": self.max_turns - len(self.steps),
         }
-        if len(self.ledger.facts) > 250:
+        if any("queryBasis" in r for r in self.ledger.facts.values()):
+            context["queryGuide"] = (
+                "queryBasis 仅说明查询读到列或行集，不证明返回值来自某一字段。previewOnly 表示展示缩略。"
+                + ("需要原值请用新 id 缩小查询。" if self.bound else
+                   '按需用 {"tool":"inspect","record":"q","offset":0} 回看查询结果，按 next 翻页。')
+            )
+        if len(self.ledger.facts) > 250 or any(r.get("inspect") for r in records.values()):
             context["recordGuide"] = (
-                "较早记录保留简明索引。inspect 为 true 表示值未展开，按需用 inspect 加 record 回看。"
+                "记录保留简明索引。preview 仅为片段。inspect 为 true 表示值未展开，按需用 inspect 加 record 回看。"
                 "可直接引用已登记的 id，无需重复登记。"
             )
         if not self.chat and self.steps:
@@ -856,14 +874,19 @@ class Run:
             }
         if self.current and self.ledger.instances and not self.project:
             context["resume"] = "实例已锁定，使用已有编号继续编辑。要增加新页，用 draft 并传 append:true。"
-        if self.project and self.project["records"] != self.ledger.facts:
-            context["requiredBeforeFinish"] = '有新增依据，请编辑或续写。仅需刷新回读用 {"tool":"edit","refresh":true}。'
+        if self._needs_refresh():
+            context["requiredBeforeFinish"] = '有新增依据或索引，请编辑或续写。仅需刷新回读用 {"tool":"edit","refresh":true}。'
+            if self.instance_required and not self.ledger.instances:
+                context["requiredBeforeFinish"] = "新打开的明细需先用 instances 首次建索引。" + context["requiredBeforeFinish"]
+        if self.repair and not (events and isinstance(events[-1]["result"], dict) and "repair" in events[-1]["result"]):
+            context["repair"] = self.repair.notice
         if self.failures:
             context["retry"] = {
                 "consecutiveFailures": self.failures,
                 "savedRecords": len(self.ledger.facts),
                 "hint": (
-                    "只用本次可用的来源工具。先交一小批有效原始取证，不要加判断或引用失败批次。"
+                    "上批仅供修订，不可引用。按 repair 修正，或用 items 重新提交。"
+                    if self.repair else "只用本次可用的来源工具。先交一小批有效原始取证，不要加判断或引用失败批次。"
                     if not self.ledger.facts
                     else "本轮未保存。不得引用失败批次。已有记录可直接用于 draft，无需复制。"
                 ),
@@ -924,7 +947,26 @@ class Run:
             + encode(ctx)
         )
 
-    def accept(self, request, receipt=None):
+    def _rejection(self, msg, exc):
+        tool = msg.get("tool")
+        if isinstance(exc, recording.RejectedBatch):
+            detail = {"reason": exc.reason, "issues": exc.positions, "accepted": 0}
+            items = msg["items"]
+            if exc.reason == "index_required":
+                detail["available"] = recording.available(self.ledger)
+            elif not (self.bound or self.tabular or self.bound_chat or self.sheet_chat) and not any(
+                "skill" in item for item in items
+            ):
+                self.repair = recording.Repair(items, len(self.steps) + 1, exc.positions)
+                detail["repair"] = self.repair.notice
+            if exc.reason == "invalid_targets" and self.ledger.instances:
+                detail["hint"] = '用 inspect 加 instance 查实际标识，或用 groups:[] 列组，核对后填写返回的 id。'
+            return detail
+        if tool == "instances":
+            return {"reason": "instance_plan", "available": recording.available(self.ledger)}
+        return {"reason": "invalid_request" if not msg else "tool_error"}
+
+    def accept(self, request, receipt=None, *, host_seconds=None):
         require(
             not self.result and len(self.steps) < self.max_turns, "已结束或超出回合预算"
         )
@@ -947,12 +989,18 @@ class Run:
                 change = tabulate.revision(msg)
                 if change and (self.calculation or self.project or msg["tool"] in ("derive", "draft", "edit")):
                     self._invalidate_sheet(recompute=change == "derive")
+            if msg["tool"] == "record" and ("repair" in msg or "replace" in msg):
+                require(self.repair, "没有可用的退回批次，请使用 items 完整提交")
+                msg = parse(self.repair.expand(msg))
+            if msg["tool"] in ("record", "instances") or (msg["tool"] == "explore" and msg.get("action") == "open"):
+                self.repair = None
             focused = self.definitions.select(msg["focus"]) if "focus" in msg else None
             response = self._apply(msg)
             if not self.chat and isinstance(msg.get("remaining"), str):
                 self.remaining = msg["remaining"][:1200]
             if focused is not None:
                 self.job["definition"] = focused
+                self.focus = list(msg["focus"])
             ok = True
         except (
             TypeError,
@@ -973,6 +1021,7 @@ class Run:
                 # A malformed envelope cannot tell us which revision was attempted.
                 self._invalidate_sheet(recompute=True)
             response = {
+                **self._rejection(msg, exc),
                 "error": str(exc)[:460]
                 if isinstance(exc, ValueError)
                 else "工具参数或内容无效，请按协议修正 " + str(type(exc).__name__)
@@ -1021,6 +1070,9 @@ class Run:
                     "effort_policy",
                     "preflight_seconds",
                     "headless_seconds",
+                    "attempts",
+                    "first_byte_seconds",
+                    "queue_seconds",
                     "input_bytes",
                     "output_bytes",
                     "seconds",
@@ -1058,6 +1110,7 @@ class Run:
                 step["unchanged"] = self.sheet_repeats
         if not ok:
             step["error"] = response["error"]
+            step["reason"] = response["reason"]
         self.failures = 0 if ok else self.failures + 1
         self.steps.append(step)
         event = {"tool": name, "ok": ok, "result": response}
@@ -1071,7 +1124,9 @@ class Run:
                 }
                 for t in msg["items"]
             ]
-        if not ok and name == "record" and self.failures > 1:
+        if not ok and name == "record" and self.repair:
+            event["retryHint"] = "整批尚未保存，可按位置修订，或直接重交。"
+        elif not ok and name == "record" and self.failures > 1:
             event["retryHint"] = "连续退回，请根据当前可用工具重新组织最小一批。"
         elif not ok:
             event["rejectedRequest"] = encode(msg)[:4500]
@@ -1079,7 +1134,8 @@ class Run:
             event = {
                 "tool": name,
                 "ok": ok,
-                "result": "结果已登记。内容过长，请缩小范围，按 id 使用 inspect 回看。",
+                "result": {"registered": step["records"], "hint": "结果已登记，按 record 编号用 inspect 回看。"}
+                if ok and name == "record" else "内容过长，请缩小范围。",
             }
         if ok and name == "record" and self.bound and self.bound.spec:
             # Hidden oversized replies cannot establish evidence for a subsequent selection.
@@ -1103,7 +1159,15 @@ class Run:
                     "Agent 未确认完稿，请核对缺口后继续补充。"
                 ),
             }
+            if self._needs_refresh():
+                unseen = [k for k, row in self.ledger.facts.items() if self.project["records"].get(k) != row]
+                self.result["unpreviewedRecords"] = unseen
+                self.result["message"] += f"最近的变更尚未回读，其中 {len(unseen)} 条记录未进入保留稿。"
+        self.timings.append((host_seconds, time.monotonic() - start))
         return deepcopy(event)
+
+    def diagnostics(self):
+        return diagnostics.report(self)
 
     def finish(self):
         require(self.result, "Agent 尚未交付有效结果，未保存任何项目变更")
@@ -1139,7 +1203,8 @@ class Run:
         return {
             "run": deepcopy(run),
             "project": self.project,
-            **({"instanceData": self.ledger.instances} if self.project and self.ledger.instances else {}),
+            **({"instanceData": self.ledger.instances}
+               if self.project and self.project["deliveryPlan"].get("instanceData") else {}),
             "review": self.checked,
             "files": self.outputs,
             "view": self.view,
@@ -1182,9 +1247,20 @@ class Run:
         """An adapter returns text or (text, metadata). Provider failure never becomes a canned reply."""
         while not self.result:
             prompt = self.prompt()
-            answer = invoke(prompt)
+            started = time.monotonic()
+            try:
+                answer = invoke(prompt)
+            except BaseException:
+                self.interruptions.append({"step": len(self.steps) + 1, "hostSeconds": time.monotonic() - started})
+                raise
+            wait = time.monotonic() - started
             message, receipt = answer if isinstance(answer, tuple) else (answer, None)
-            self.accept(message, receipt)
+            try:
+                self.accept(message, receipt, host_seconds=wait)
+            except ChannelError:
+                # A host tool (e.g. the image reader) can disconnect inside accept.
+                self.interruptions.append({"step": len(self.steps) + 1, "hostSeconds": wait})
+                raise
             if on_step:
                 on_step(deepcopy(self.steps[-1]))
         return self.finish()
