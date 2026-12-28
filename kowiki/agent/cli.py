@@ -76,7 +76,7 @@ def _resume(folder, bundle):
     )
     plan = state["deliveryPlan"]
     if {"binding", "snapshot"} & plan.keys() or "binding" in bundle["delivery"]:
-        delivery.check_handoff(previous, state, evaluated, bundle["delivery"].get("binding"))
+        delivery.check_handoff(previous, state, evaluated, bundle["delivery"].get("binding"), graph=bundle["graph"])
         expected = {"delivery." + fmt for fmt in plan["binding"]["outputs"]}
         observed = {p.name for p in folder.iterdir() if p.name.casefold().startswith("delivery.")}
         require(observed == expected, "目录内交付件缺失或多出其他版本文件")
@@ -177,6 +177,7 @@ def parser():
             q.add_argument("--out", type=Path, required=True)
         if cmd != "run":
             continue
+        q.add_argument("--standard-context", action="store_true", help="多件绑定从标准上下文开始，不折叠字段映射和样例列名")
         q.add_argument(
             "--input",
             required=True,
@@ -347,6 +348,7 @@ def execute(args, *, blocked=()):
         result_checks=_result_tools(bundle, args.result_check, invoke, assessment=True),
         reference_pin=args.reference_pin,
         reference_reader=_reference_reader(args.reference_pin, invoke),
+        standard_context=args.standard_context,
         pin=args.pin,
         allow_trial=args.trial,
         max_turns=args.turns,
