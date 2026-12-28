@@ -203,6 +203,12 @@ def upgrade(store, pid, b, actor, reauthorize):
         target["team"] == sel["team"] and target.get("ontologyLock"),
         "该版本不能用于本项目",
     )
+    if sel.get("catalog"):
+        from . import catalogs
+
+        with store.connection() as db:
+            catalogs.resume(db, actor, original)
+        require(target.get("runtime"), "请使用能够读取共享目录的版本")
     profile = original.get("bindingProfile", {})
     inputs = []
     for ref in dict.fromkeys(profile.get("inputs", {}).values()):
@@ -231,6 +237,7 @@ def upgrade(store, pid, b, actor, reauthorize):
             inputs,
             actor,
             original["name"][:78] + " · v" + ver,
+            instructions={"catalogDigest": sel["catalog"]["digest"]} if sel.get("catalog") else None,
         )
         created["selection"]["releaseHash"] = fingerprint(target)
     summary = _compare(original, created)
@@ -286,5 +293,7 @@ def upgrade(store, pid, b, actor, reauthorize):
             require(
                 key == created["id"] and store.put(key, blob) == sha, "输入文件复制失败"
             )
+        if sel.get("catalog"):
+            catalogs.resume(db, actor, created)
         repo.attach_project(db, created, actor)
     return {"project": created["id"], "version": ver, "from": pid}

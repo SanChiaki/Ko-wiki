@@ -14,7 +14,7 @@ from ..ontology import require
 from ..registry import digest, identifier, write_once
 from ..source_catalog import Attachment
 from ..sources import fingerprint
-from . import accounts, center
+from . import accounts, catalogs, center
 from .accounts import Actor, Forbidden
 
 __all__ = [
@@ -73,6 +73,7 @@ class Store(accounts.Accounts):
                   name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, role TEXT, projects TEXT);
             """)
             conn.executescript(center.SCHEMA)
+            conn.executescript(catalogs.SCHEMA)
             conn.executescript(accounts.SCHEMA)
         self.db.chmod(0o600)
 

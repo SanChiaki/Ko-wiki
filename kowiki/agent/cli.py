@@ -17,6 +17,7 @@ from ..source_catalog import attachments
 from ..sources import fingerprint
 from . import attributes, canvas, checkpoint, definition, delivery, host, impact, review, tabulate
 from .runtime import Run, _tool_object
+from .catalog import LIMIT as CATALOG_LIMIT
 
 
 def _json(path, limit=64 * 1024 * 1024):
@@ -153,6 +154,8 @@ def parser():
             action="append",
             help="可重复指定文件或目录。仅提供本次项目输入，独立验收答案请另存",
         )
+        q.add_argument("--catalog", type=Path, help="已授权的共享实例目录快照")
+        q.add_argument("--catalog-pin", help="宿主独立核准的目录摘要")
         q.add_argument("--allow-images", action="store_true", help="授权所选宿主按需读取本次输入图片")
         q.add_argument("--scope", required=True)
         q.add_argument("--column", action="append", default=[], help="逐行 XLSX 的可选目标列头，可按顺序重复指定")
@@ -273,7 +276,7 @@ def execute(args, *, blocked=()):
     if store:
         root = store.resolve()
         require(all(not (p.resolve().is_relative_to(root) or root.is_relative_to(p.resolve()))
-                    for p in [args.agent, args.out, args.style, args.from_run, audit, *args.input] if p),
+                    for p in [args.agent, args.out, args.style, args.from_run, args.catalog, audit, *args.input] if p),
                 "请将检查点与输入、成品、定义和诊断分开保存")
     if args.from_run:
         state, previous, evaluated = _resume(args.from_run, bundle)
@@ -296,7 +299,7 @@ def execute(args, *, blocked=()):
     invoke = host.select(args)
     run = Run(
         bundle,
-        attachments(args.input, outside=(args.agent, args.out, args.style, args.from_run, audit, store)),
+        attachments(args.input, outside=(args.agent, args.out, args.style, args.from_run, audit, store, args.catalog)),
         args.scope,
         instruction=args.request,
         style=args.style.read_bytes() if args.style else None,
@@ -308,6 +311,8 @@ def execute(args, *, blocked=()):
         allow_trial=args.trial,
         max_turns=args.turns,
         render_check=args.render_check,
+        catalog=_json(args.catalog, CATALOG_LIMIT) if args.catalog else None,
+        catalog_pin=args.catalog_pin,
         allow_images=args.allow_images,
         extra_guards=blocked,
         image_reader=invoke.read_images if invoke and args.allow_images else None,

@@ -35,6 +35,14 @@ def learned(s):
                             if not d.get("unreadable"))
 
 
+def catalog_sources(draft):
+    """Only shareable structured sources already learned in the sealed authoring revision."""
+    return {k: d for k in learned(draft)
+            if (d := draft["docs"][k])["ext"] in (".xlsx", ".csv")
+            and (d["use"] in ("product", "guide", "standard")
+                 or (d["use"] == "knowledge" and d.get("sourceTag") == "产品文档"))}
+
+
 def folder(store, s, doc):
     return store.root / "knowledge-study" / identifier(s["id"]) / doc["sha"]
 
@@ -80,6 +88,11 @@ def prepare(store, s, b, actor):
         # Do not persist an exception possibly containing a model reply, local path or private input.
         return doc, {**meta, "state": "failed", "suggestions": [],
                      "error": "学习或引用校验未通过。原件已保存，未修改定义。请检查模型和资料范围后重试。"}
+    if doc["ext"] == ".pdf":
+        from .manuals import capture
+
+        capture(store, s, doc, data, visual=visual, suggestions=result.pop("specs", []),
+                skipped=result.pop("skippedSpecs", 0))
     if not doc.get("tagReview"):
         doc["sourceTag"] = result["sourceTag"]
     for row in result["suggestions"]:
@@ -149,7 +162,10 @@ def apply(s, b, actor, prepared):
         if batch["state"] == "failed":
             return "材料已保存，自动学习未完成，可在知识页重试"
         detail = f" · {len(batch['evolution'])} 组本体提案" if batch.get("evolution") else ""
-        return f"已自动学习 · {len(batch['suggestions'])} 条建议" + detail
+        note = f"已自动学习 · {len(batch['suggestions'])} 条建议"
+        if doc.get("manual") and tag(doc) == "产品文档":
+            note += f" · {doc['manual']['count']} 条共享规格候选待核"
+        return note + detail
     doc = _document(s, b["key"])
     if op == "tagKnowledge":
         require(b.get("tag") in TAGS, "请选择一个基础标签")

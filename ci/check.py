@@ -92,15 +92,17 @@ elif suite == "knowledge":
     )
 else:
     assert suite == "contract"
+    from kowiki.tests import test_manual_catalog
     from kowiki.tests import (
         test_discovery, test_host_contract, test_portable_agent, test_trial_project,
         test_quality_cli, test_delivery_budget, test_visual_quality, test_tabular_delivery, test_bound_delivery,
-        test_option_decisions,
+        test_option_decisions, test_catalog_workspace, test_shared_catalog,
     )
     modules = (
+        test_manual_catalog,
         test_discovery, test_host_contract, test_portable_agent, test_trial_project,
         test_quality_cli, test_delivery_budget, test_visual_quality, test_tabular_delivery, test_bound_delivery,
-        test_option_decisions,
+        test_option_decisions, test_catalog_workspace, test_shared_catalog,
     )
 loader = unittest.defaultTestLoader
 tests = [loader.loadTestsFromModule(module) for module in modules]
@@ -298,6 +300,30 @@ def main():
             ["node", "kowiki/tests/agent_browser.cjs"],
             marker="OK release, portable bundle",
             timeout=300,
+        ),
+        run(
+            "共享目录提取、授权、锁版和依据回查",
+            ["node", "kowiki/tests/catalog_browser.cjs"],
+            marker="项目选版、取值、回查与撤权通过",
+            timeout=120,
+        ),
+        run(
+            "同一实例多配置审核、逐行取值和撤权",
+            ["node", "kowiki/tests/catalog_browser.cjs", "--configured"],
+            marker="同一属性多配置审核、自动选值与撤权通过",
+            timeout=120,
+        ),
+        run(
+            "同系列版本范围授权、读取与撤权",
+            ["node", "kowiki/tests/catalog_browser.cjs", "--versioned"],
+            marker="同系列版本下限审核、取值与撤权通过",
+            timeout=120,
+        ),
+        run(
+            "PDF 手册学习、候选复核和发布后引用",
+            ["node", "kowiki/tests/catalog_browser.cjs", "--pdf"],
+            marker="已学习 PDF 原页复核、审批、项目引用与撤权通过",
+            timeout=120,
         ),
         run(
             "同一对话入口、草稿与发布版、改稿和用户建议评审",

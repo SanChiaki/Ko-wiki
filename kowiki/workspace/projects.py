@@ -286,6 +286,16 @@ def bundle_findings(s, graph=None, agent=None):
     for k, v in s["records"].items():
         if v.get("fromMethod"):
             continue
+        if proof := v.get("catalog"):
+            detail = proof["lock"]["id"] + " v" + proof["lock"]["version"] + " · " + proof["subject"]
+            if proof["action"] == "read":
+                detail += " · " + " · ".join(proof[q] for q in ("basis", "edition", "location"))
+            save("rec-" + k, {
+                "id": "rec-" + k, "fact": k, "title": v["label"],
+                "answer": model.display(v["value"]) + v["unit"], "limits": detail,
+                "object": v.get("object"), "basis": "shared" if proof["action"] == "read" else "selection",
+            }, ["shared"])
+            continue
         save(
             "rec-" + k,
             {

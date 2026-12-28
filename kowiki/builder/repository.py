@@ -186,8 +186,10 @@ def edition(db, actor, lab, key, version):
     return payload
 
 
-def published_record(db, actor, lab, key, version):
-    """Inspect the revision sealed at publish time, including after a later fork."""
+def published_build(db, actor, lab, key, version):
+    """Check the same projection that was sealed, including derived guards and style."""
+    from . import runs
+
     actor.check("developer")
     payload = edition(db, actor, lab, key, version)
     rev = db.execute("SELECT rev FROM editions WHERE id=? AND version=?", (key, version)).fetchone()["rev"]
@@ -195,9 +197,16 @@ def published_record(db, actor, lab, key, version):
     require(
         s["status"] == "published"
         and s["published"]["hash"] == fingerprint(payload)
-        and all(s[k] == v for k, v in payload.items()),
+        and runs.snapshot(s) == payload,
         "定版记录不一致",
     )
+    return payload, s
+
+
+def published_record(db, actor, lab, key, version):
+    """Inspect the revision sealed at publish time, including after a later fork."""
+    payload, s = published_build(db, actor, lab, key, version)
+    rev = s["rev"]
     report = s["validation"]
     return {
         **payload,
@@ -336,6 +345,19 @@ def create(db, b, actor, lab):
     s = new_draft(b, actor, lab)
     save(db, s, actor, "创建空白 Agent")
     return s
+
+
+def only_new_own_projects(db, before, current):
+    """A concurrent creation may append private project IDs to the same signed-in user."""
+    if (not isinstance(current, type(before)) or current.name != before.name or current.role != before.role
+            or current.projects[:len(before.projects)] != before.projects):
+        return False
+    added = current.projects[len(before.projects):]
+    return bool(added) and all(
+        pid.startswith("project-") and db.execute(
+            "SELECT 1 FROM versions WHERE project=? AND rev=1 AND actor=?", (pid, before.name)
+        ).fetchone() for pid in added
+    )
 
 
 def attach_project(db, project, actor):

@@ -26,7 +26,7 @@ import {
   modal,
   close,
 } from './ui.js';
-import { evidenceLink, sourceName, addrArg } from './sources.js';
+import { catalogEvidence, catalogIdentity, factLabel, evidenceLink, sourceName, addrArg } from './sources.js';
 export { dora } from './dora.js';
 const category = {
   ...words,
@@ -38,6 +38,8 @@ const category = {
   record: '决定记录',
   interview: '访谈记录',
   mapping: '映射统计',
+  shared: '共享事实',
+  selection: '选用关系',
 };
 const typeLabel = (t) =>
   pill(
@@ -52,7 +54,7 @@ const typeLabel = (t) =>
   );
 const lib = () => U.s.knowledge;
 const title = (k) =>
-  ({ functions: '已选规则定义', interviews: '专家访谈', all: '全部资料', orphan: '未绑定原件' })[k] ||
+  ({ shared: '共享实例目录', functions: '已选规则定义', interviews: '专家访谈', all: '全部资料', orphan: '未绑定原件' })[k] ||
   sourceName(k);
 const allRefs = () =>
   Object.keys(lib().index).sort(
@@ -142,7 +144,8 @@ function article() {
    .trim()
    .replace(/^#+ (.+)$/gm, '<b>$1</b>')}</div></section>
  ${limits ? `<section><h4>${interview ? '评审状态' : '依据与适用边界'}</h4><p class="prose">${esc(display(limits))}</p></section>` : ''}
- ${evid.length ? `<section><h4>原始依据　${evid.length}</h4>${evid.map(evidenceLink).join('')}</section>` : !isFunction && !interview ? tip('没有可以直接打开的原文位置，请结合项目记录复核。', 'warn') : ''}
+ ${catalogEvidence(fact?.catalog)}
+ ${evid.length ? `<section><h4>原始依据　${evid.length}</h4>${evid.map(evidenceLink).join('')}</section>` : !fact?.catalog && !isFunction && !interview ? tip('没有可以直接打开的原文位置，请结合项目记录复核。', 'warn') : ''}
  ${counter.length ? `<section><h4>反例与冲突　${counter.length}</h4>${counter.map(evidenceLink).join('')}</section>` : ''}
  <div class="actions">${fact ? btn('openFact', '查看影响', 'flow', '', e.fact) : ''}${interview ? btn('doraThread', '打开访谈', 'interview', '', e.id) : ''}
  ${!interview && o ? btn('askEntry', '就此访谈', 'interview', '', e.id) : ''}
@@ -160,10 +163,50 @@ function article() {
  }
  </article>`;
 }
+function sharedEntries() {
+  const lock = U.s.selection?.catalog;
+  if (!lock) return '';
+  const groups = new Map(), firstCells = new Map();
+  for (const [id, row] of Object.entries(U.s.facts)) {
+    // Only show a row label already verified in this project. The first column
+    // is display context, never a match key or a substitute for a selector.
+    const cell = row.kind === 'input' && row.verified && !row.pending &&
+      !row.staleBy && !row.supersededBy && row.evidence?.[0];
+    if (cell?.header && /^A\d+$/.test(cell.address) && cell.value != null)
+      firstCells.set(JSON.stringify([cell.ref,cell.sheet,cell.address]), cell);
+    const proof = row.catalog;
+    if (proof?.action !== 'read') continue;
+    const key = JSON.stringify([proof.subject, proof.input.ref, proof.input.sheet, proof.input.row]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push([id,row]);
+  }
+  const cards = [...groups.values()].map(items => {
+    const proof = items[0][1].catalog;
+    const {ref, sheet, row} = proof.input;
+    const first = firstCells.get(JSON.stringify([ref, sheet, 'A'+row]));
+    const label = first ? first.header + ' ' + display(first.value) : '';
+    const identity = catalogIdentity(proof);
+    const checks = new Map();
+    for (const [,fact] of items)
+      for (const check of fact.catalog.checks || []) checks.set(check.address, check.value);
+    return '<article class="card boxed catalog-group"><div class="pushrow"><h3>' +
+      esc(label && identity !== label ? label + ' · ' + identity : identity) + '</h3>' + pill(items.length+' 条规格') + '</div><p>' +
+      esc(sourceName(ref)) + ' / ' + esc(sheet) + ' 第 ' + esc(row) + ' 行</p>' +
+      (checks.size ? '<p class="catalog-selection">' + [...checks.values()].map(v=>esc(v)).join(' · ') + '</p>' : '') +
+      items.map(([id,fact]) => '<section class="catalog-spec"><div class="pushrow"><b>' +
+        esc(factLabel(fact)) + '</b>' + btn('openFact', '反查影响', 'flow', 'slim', id) + '</div>' +
+        '<strong>' + esc(display(fact.value)) + ' ' + esc(fact.unit) + '</strong>' +
+        catalogEvidence(fact.catalog,true) + '</section>').join('') +
+      '<small>共享实例 · ' + esc(proof.subject) + '</small></article>';
+  });
+  return '<h3>共享实例目录 · ' + esc(lock.id) + ' v' + esc(lock.version) + '</h3>' +
+    (cards.length ? '<div class="catalog-groups">'+cards.join('')+'</div>' : '<p>此稿尚未读取目录属性。</p>');
+}
+
 export function knowledge() {
   if (!lib())
-    return `${titlebar('知识总览', '当前身份可查看项目采用的本体和规则。', btn('nav', '去本体图谱', 'graph', '', 'graph'))}
- <div class="scroll vstack" style="padding:0 var(--pad) var(--pad)"><div>${tip('历史原件与学习记录仅开发者可查看。下方只展示项目已选用的规则定义。')}</div>${
+    return `${titlebar('知识总览', '当前身份可查看项目采用的规则和获准共享的规格。', btn('nav', '去本体图谱', 'graph', '', 'graph'))}
+ <div class="scroll vstack" style="padding:0 var(--pad) var(--pad)"><div>${tip('历史原件与学习记录仅开发者可查看。')}</div>${sharedEntries()}${
    Object.entries(U.s.graph.functions)
      .map(
        ([k, m]) =>
