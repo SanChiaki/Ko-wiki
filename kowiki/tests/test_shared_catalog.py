@@ -181,6 +181,17 @@ class SharedCatalog(unittest.TestCase):
         with self.assertRaises(ValueError):
             extract(self.spec, "手册.xlsx", raw, mapping)
 
+    def test_reopen_rechecks_input_quantity_even_when_the_total_was_also_changed(self):
+        project = self.deliver(self.run_project())["project"]
+        records = project["records"]
+        records["qty"]["value"] = 30
+        records["total"]["value"] = 711
+        with self.assertRaisesRegex(ValueError, "输入单元格"):
+            self.run_project(current=project, question="检查用量")
+        records["qty"]["evidence"][0]["value"] = 30
+        with self.assertRaisesRegex(ValueError, "输入单元格"):
+            self.run_project(current=project, question="检查用量")
+
     def test_quantity_wrapped_in_formula_still_uses_its_input_row(self):
         run = self.run_project()
         answer = run.accept(dict(tool="record", items=[

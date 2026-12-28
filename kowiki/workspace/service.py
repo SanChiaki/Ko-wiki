@@ -399,8 +399,6 @@ def modify(store, pid, body, actor, *, reauthorize=None):
             if (body["kind"] != "chat" or not data["selection"].get("catalog")
                     or not only_new_own_projects(db, actor, current)):
                 raise Forbidden("身份已改变，本次请求未采用")
-        if data["selection"].get("catalog"):
-            catalogs.check_project(db, actor, data)
         applications.pin_for_write(data)
         action = _transition(store, data, body, actor, db, chat)
         if suggestions is not None:

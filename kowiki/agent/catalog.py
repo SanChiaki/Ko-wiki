@@ -380,7 +380,8 @@ class Catalog:
 
     def applicability(self, receipt):
         """Return only the selected assertion's applicability, including singleton overrides."""
-        if self.lock["format"] == FORMAT or receipt.get("action") != "read":
+        # A v1 singleton can carry exact row conditions without a variants array.
+        if receipt.get("action") != "read" or (self.lock["format"] == FORMAT and not receipt.get("checks")):
             return {}
         detail = {k: deepcopy(receipt[k]) for k in ("basis", "checks") if k in receipt}
         if detail.get("checks"):
@@ -392,7 +393,17 @@ class Catalog:
         return detail
 
     def verify_records(self, ledger):
+        tables = {(v["ref"], v["sheet"]): k for k, v in ledger.inputs.profile.items()}
         for key, row in ledger.facts.items():
+            # A recomputed formula alone cannot detect a simultaneous edit to a quantity
+            # and its total. Reopen direct cell inputs as well as the catalog matches.
+            if row.get("kind") == "input" and not row.get("queryId"):
+                for ev in row["evidence"]:
+                    if "address" in ev:
+                        table = tables.get((ev["ref"], ev.get("sheet")))
+                        require(table and ledger.cell(table + "!" + ev["address"]) == ev
+                                and fingerprint(row["value"]) == fingerprint(ev["value"]),
+                                "工作稿的输入单元格或取值已变化")
             path = f"{row.get('object')}.{row.get('field')}" if row.get("field") else None
             proof = row.get("catalog")
             if proof or path in self.fields:

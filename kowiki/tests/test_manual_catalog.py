@@ -477,6 +477,17 @@ class ManualTests(unittest.TestCase):
         out = project().drive(lambda _: next(steps))
         checks = out["run"]["catalogReceipts"]["w"]["checks"]
         self.assertEqual([(r["address"], r["value"]) for r in checks], [("F2","M-10"), ("G2","B7")])
+        self.assertEqual(snapshot["format"], "ko-catalog/1")
+        run = project()
+        reply = run.accept(next(rru.transcript()))
+        read = next(item for item in reply["result"] if item["id"] == "w")
+        detail = run.accept(dict(tool="inspect", record="w"))["result"]["w"]
+        prior = project(current=out["project"], question="回查依据")
+        for record in (read, detail, prior.context()["records"]["w"]):
+            self.assertEqual(record["catalogSelection"], "exact")
+            self.assertEqual(record["checks"], checks)
+            self.assertNotIn("versionSeries", record)
+        self.assertNotIn("catalogSelection", out["run"]["catalogReceipts"]["w"])
         self.assertEqual(out["project"]["records"]["total"]["value"], 71.1)
         with self.assertRaises(ValueError):
             project(first="M-10,B8", current=out["project"], question="回查依据")

@@ -146,6 +146,16 @@ class WorkspaceCatalog(unittest.TestCase):
             x.post(dict(self.edition, op="catalogRevoke", checked=True, digest=self.preview["digest"]))
             return draft
 
+        from kowiki.workspace import investigations
+
+        params["investigate"] = True
+        with patch.object(builder.runs, "release_project", revoke), patch.object(investigations, "inspect") as inspect:
+            with self.assertRaises(Forbidden):
+                finish(fresh)
+            inspect.assert_not_called()
+        again = x.post(dict(self.edition, op="catalogPreview", digest=self.preview["digest"]))
+        x.post(dict(self.edition, op="catalogPublish", checked=True, digest=self.preview["digest"], proof=again["proof"]))
+        params["investigate"] = False
         with patch.object(builder.runs, "release_project", revoke), self.assertRaises(Forbidden):
             finish(fresh)
         self.assertEqual(fresh().projects, before.projects + (first, second))
@@ -179,9 +189,107 @@ class WorkspaceCatalog(unittest.TestCase):
             x.post(dict(self.edition, op="catalogRevoke", checked=True, digest=self.preview["digest"]))
             return draft
 
-        with patch.object(agent_host, "chat", revoke), self.assertRaises(Forbidden):
-            send(current)
+        from kowiki.builder import harness_changes
+
+        with patch.object(agent_host, "chat", revoke), patch.object(harness_changes, "summarize") as summarize:
+            with self.assertRaises(Forbidden):
+                send(current)
+            summarize.assert_not_called()
         self.assertEqual(x.store.get(pid), saved)
+
+    def test_upgrade_rechecks_both_catalog_grants_before_saving_previews_or_inputs(self):
+        from kowiki.builder import repository
+        from kowiki.workspace import versions
+
+        self.publish()
+        x = self.x
+        self.enterContext(patch.object(fixture, "task", task))
+        pid = self.use()
+        actor = x.store.session_actor(x.user_session)
+        x.seal_fixture("1.1.0")
+        with x.store.connection() as db:
+            target = repository.edition(db, x.expert, False, self.edition["id"], "1.1.0")
+        spec = agent_host._package_for(x.store, target)
+        digest = self.preview["digest"]
+        body = dict(mode="preview", version="1.1.0", rev=1)
+
+        def review(op, **kwargs):
+            with x.store.connection(write=True) as db:
+                return catalogs.review(db, x.expert, target, spec, dict(op=op, digest=digest, **kwargs))
+
+        def grant_target():
+            review("catalogPublish", proof=review("catalogPreview")["proof"], checked=True)
+
+        def upgrade():
+            return commands.project(x.store, actor, pid, "upgrade", body, write=True, reauthorize=lambda: actor)
+
+        compare = versions._compare
+
+        def revoke(before, after):
+            result = compare(before, after)
+            if body["mode"] == "preview":
+                review("catalogRevoke", checked=True)
+            else:
+                x.post(dict(self.edition, op="catalogRevoke", checked=True, digest=digest))
+            return result
+
+        grant_target()
+        with patch.object(versions, "_compare", revoke), patch.object(x.store, "put", wraps=x.store.put) as put:
+            with self.assertRaises(Forbidden):
+                upgrade()
+            put.assert_not_called()
+        with x.store.connection() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM upgrade_previews").fetchone()[0], 0)
+        grant_target()
+        body.update(mode="create", checked=True, proof=upgrade()["proof"])
+        with patch.object(versions, "_compare", revoke), patch.object(x.store, "put", wraps=x.store.put) as put:
+            with self.assertRaises(Forbidden):
+                upgrade()
+            put.assert_not_called()
+        self.assertEqual(x.store.session_actor(x.user_session), actor)
+        again = x.post(dict(self.edition, op="catalogPreview", digest=digest))
+        x.post(dict(self.edition, op="catalogPublish", checked=True, digest=digest, proof=again["proof"]))
+        created = x.store.get(upgrade()["project"])
+        self.assertEqual(created["selection"]["catalog"]["digest"], digest)
+        self.assertEqual(created["records"]["quota"]["value"], 12)
+
+    def test_revoked_during_investigation_does_not_store_or_return_feedback(self):
+        from kowiki.workspace import investigations
+
+        self.publish()
+        x = self.x
+        self.enterContext(patch.object(fixture, "task", task))
+        pid = self.use()
+        actor = x.store.session_actor(x.user_session)
+        inspect = investigations.inspect
+
+        def revoke(*args):
+            inspect(*args)
+            x.post(dict(self.edition, op="catalogRevoke", checked=True, digest=self.preview["digest"]))
+
+        body = dict(action="investigate", rev=1, serial=0, authorized=True)
+        with patch.object(investigations, "inspect", revoke), self.assertRaises(Forbidden):
+            commands.project(x.store, actor, pid, "conversation", body, write=True, reauthorize=lambda: actor)
+        with x.store.connection() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM project_conversations WHERE project=?", (pid,)).fetchone())
+
+    def test_revoked_during_assessment_does_not_store_or_return_report(self):
+        self.publish()
+        x = self.x
+        self.enterContext(patch.object(fixture, "task", task))
+        pid = self.use()
+        actor = x.expert._replace(projects=x.expert.projects + (pid,))
+        score = service.assessment.score
+
+        def revoke(*args, **kwargs):
+            report = score(*args, **kwargs)
+            x.post(dict(self.edition, op="catalogRevoke", checked=True, digest=self.preview["digest"]))
+            return report
+
+        with patch.object(service.assessment, "score", revoke), self.assertRaises(Forbidden):
+            commands.project(x.store, actor, pid, "assess", {"rev": 1}, write=True, reauthorize=lambda: actor)
+        with x.store.connection() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM reports WHERE project=?", (pid,)).fetchone())
 
     def test_workspace_portable_parity_reuse_and_revocation(self):
         self.publish()
