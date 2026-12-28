@@ -30,6 +30,8 @@ em{font-style:normal;font-size:12px;color:#667994;float:right}
 @media print{aside,nav{display:none}.wrap{display:block}article{padding:8px 0}}
 """
 BASIS = {
+    "shared": "共享事实",
+    "selection": "选用关系",
     "fact": "原始事实",
     "record": "决定记录",
     "observed": "案例观察",
@@ -103,6 +105,17 @@ def trace(s, resolved):
         row = facts[key]
         value = display(row["value"]) + (row.get("unit", "") if row.get("value") is not None else "")
         citations = "".join(_ev(e, s["docs"]) for e in row.get("evidence", []))
+        if proof := row.get("catalog"):
+            details = [proof["subject"], proof["lock"]["id"], proof["lock"]["version"]]
+            if proof["action"] == "read":
+                details.extend(proof[k] for k in ("basis", "edition", "location", "assertion"))
+                if proof.get("variant"):
+                    details.append("匹配配置 " + proof["variant"][:16])
+                for check in proof.get("checks", []):
+                    details.append(f"{check['address']} {check['header']}={check['value']}")
+                    if "minimum" in check:
+                        details.append(f"同系列版本下限 {check['minimum']}（含） · 原文 {check['quote']}")
+            citations += '<div class="evidence">共享目录 · ' + h(" · ".join(details)) + "</div>"
         return (
             f'<div class="path"><a href="#field-{h(key)}">{i:02}　{h(row["label"])}　{h(value)}</a>'
             f"<p>{h(row.get('logic') or '')}</p>{citations}</div>"
@@ -160,7 +173,7 @@ def knowledge(s, visible):
     docs = visible["docs"]
     entries = lib["entries"]
     index = lib["index"]
-    labels = {"interviews": "专家访谈", "functions": "已选规则定义", "orphan": "尚未关联原件"}
+    labels = {"shared": "共享实例目录", "interviews": "专家访谈", "functions": "已选规则定义", "orphan": "尚未关联原件"}
     sources = {k: list(v) for k, v in index.items()}
     seen = {k for ids in index.values() for k in ids}
     if any(k not in seen for k in entries):

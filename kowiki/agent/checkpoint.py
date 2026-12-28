@@ -51,6 +51,8 @@ def _key(run, owner):
         "guards": run.files._guards, "renderCheck": run.render_check, "history": run.job.get("history", []),
         "images": ("host" if reader.callback else "dsh") if reader else None,
         "tools": {k: v[0] for k, v in run.ledger.capabilities.items()},
+        # Preserve the original key of checkpoints made without a shared catalog.
+        **({"catalog": run.catalog.lock} if run.catalog else {}),
     })
 
 
@@ -87,6 +89,7 @@ def _save(run, root, key):
                   "inputs": run.instance_inputs} if index else None,
         "required": run.instance_required,
         "facts": run.ledger.facts, "project": run.project, "review": run.checked,
+        **({"catalogGaps": list(run.catalog.gaps.values())} if run.catalog else {}),
         "repair": [ticket.items, ticket.turn, ticket.notice["issues"]] if ticket else None,
     }
     raw = encode({"id": digest(encode(body).encode()), "state": body}).encode()
@@ -104,6 +107,7 @@ def _candidate(run, root, body):
             and all(run.ledger.facts.get(k) == v for k, v in project["records"].items()),
             "检查点的工作稿、输入或核对依据不一致")
     plan = project["deliveryPlan"]
+    require(plan.get("catalog") == (run.catalog.lock if run.catalog else None), "工作稿锁定的共享目录不一致")
     require(not plan.get("binding") and not plan.get("worksheet"), "不能恢复其他交付模式")
     if plan.get("instanceData"):
         require(run.ledger.instances and run.instance_receipt == plan["instanceData"]
@@ -125,7 +129,7 @@ def _restore(run, root, key, *, keep_budget):
     saved = json.loads(_read(root / "state.json", _MAX_STATE))
     body = saved["state"]
     require(saved["id"] == digest(encode(body).encode()) and body["format"] == FORMAT and body["key"] == key,
-            "检查点已变化，或定义、输入顺序、授权宿主、范围及交付要求不一致")
+            "检查点已变化，或定义、输入顺序、授权宿主、范围、共享目录及交付要求不一致")
     steps = body["steps"]
     if keep_budget:
         run.max_turns = body["budget"]
@@ -144,7 +148,7 @@ def _restore(run, root, key, *, keep_budget):
             run.ledger.inputs.open(ref)
         run._after_open()
         require(run.ledger.inputs.opened == state["inputs"], "建立索引时的原件顺序与上次不同")
-        index = attributes.collect(run.ledger.inputs, run.graph, state["plan"], run.files.docs.values(),
+        index = attributes.collect(run.ledger.inputs, run.input_graph, state["plan"], run.files.docs.values(),
                                    required=body["required"])
         require(attributes.receipt(index) == state["receipt"], "恢复后实例、属性或物理行与保存记录不符")
         run.instance_receipt, run.instance_inputs = state["receipt"], state["inputs"]
@@ -167,6 +171,13 @@ def _restore(run, root, key, *, keep_budget):
     run._after_open()
     require(run.instance_required == body["required"], "实例要求与中断前不一致")
     run.ledger.facts = body["facts"]
+    if run.catalog:
+        run.catalog.verify_records(run.ledger)
+        for gap in body["catalogGaps"]:
+            run.catalog.gaps[gap["table"], gap["row"], gap["field"]] = gap
+    else:
+        require("catalogGaps" not in body and not any("catalog" in v for v in run.ledger.facts.values()),
+                "检查点包含未授权的共享目录记录")
     _candidate(run, root, body)
     run.focus = body["focus"]
     run.job["definition"] = run.definitions.select(run.focus)

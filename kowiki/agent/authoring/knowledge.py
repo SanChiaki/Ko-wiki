@@ -13,7 +13,7 @@ from ..artifacts.scene import short
 from ..definition import encode
 from ..provenance import TAGS
 from ..reading import prose
-from . import parallel, refinement
+from . import manual, parallel, refinement
 from .evolution import learning
 from .session import load, save
 
@@ -51,11 +51,12 @@ def _windows(entries):
         yield group
 
 
-def _parse(raw, targets, passages):
+def _parse(raw, targets, passages, *, pdf=False):
     try:
         value = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip()))
     except (ValueError, RecursionError):
         raise ValueError("学习结果格式不完整") from None
+    specs = value.pop("specs", []) if pdf and isinstance(value, dict) else []
     require(isinstance(value, dict) and set(value) - {"evolution"} == {"tag", "reason", "support", "reply", "changes"},
             "学习结果需要包含标签、理由、原文序号、摘要和建议")
     require(value["tag"] in (*TAGS, ""), "请选择一种基础标签，无法判定时留空")
@@ -64,8 +65,26 @@ def _parse(raw, targets, passages):
             and all(type(n) is int and n in passages for n in cited), "标签缺少本次资料依据")
     result = refinement.attributed_changes(value, targets, passages, "建议必须引用本次提供的原文序号")
     require(all(len(r["evidence"]) <= 8 for r in result["changes"]), "每条建议最多引用 8 处原文")
+    if pdf:
+        result["specs"], result["skippedSpecs"] = manual.hints(specs, passages)
     return {**result, "evolution": value.get("evolution", []), "tag": value["tag"], "reason": short(value["reason"], 600),
             "support": [passages[n] for n in dict.fromkeys(cited)]}
+
+
+def _specification_fields(cards):
+    """Limit search hints to the draft schema. Do not send instances or suggested values."""
+    fields, remaining = [], 24_000
+    for card in cards.values():
+        if card["kind"] != "object":
+            continue
+        for prop in card.get("properties", ()):
+            field = {"object": card["title"], "label": prop.get("label") or prop.get("key"),
+                     "type": prop.get("type", ""), "unit": prop.get("unit", "")}
+            remaining -= len(encode(field).encode()) + 1
+            if remaining < 0:
+                return fields
+            fields.append(field)
+    return fields
 
 
 def learn(goal, cards, document, entries, *, invoke=None, visual=None, cache=None):
@@ -80,6 +99,10 @@ def learn(goal, cards, document, entries, *, invoke=None, visual=None, cache=Non
         "goal": goal, "source": {k: document[k] for k in ("name", "edition", "scope")},
         "targets": {key: {k: v for k, v in item.items() if k != "id"} for key, item in targets.items()},
     }
+    pdf = document.get("ext") == ".pdf"
+    if pdf:
+        context["specificationTask"] = manual.PROMPT
+        context["specificationFields"] = _specification_fields(cards)
     if visual:
         from . import vision
 
@@ -95,11 +118,21 @@ def learn(goal, cards, document, entries, *, invoke=None, visual=None, cache=Non
     context.update(learning.context(cards, max(0, 284_000 - len(encode(context).encode()))))
 
     def analyze(passages):
-        prompt = INSTRUCTIONS + encode({**context, "passages": passages})
+        payload = {**context, "passages": passages}
+        if pdf:
+            # The optional table index duplicates source text. Budget its encoded size
+            # after the original passages and ontology, keeping complete tables only.
+            remaining = 400_000 - len((INSTRUCTIONS + encode(payload)).encode()) - len(',"specificationTables":[]')
+            for table in manual.table_index(passages):
+                remaining -= len(encode(table).encode()) + 1
+                if remaining < 0:
+                    break
+                payload.setdefault("specificationTables", []).append(table)
+        prompt = INSTRUCTIONS + encode(payload)
         require(len(prompt.encode()) <= 400_000, "当前定义和资料过长，请先缩小范围")
 
         def parse(raw):
-            value = _parse(raw, targets, passages)
+            value = _parse(raw, targets, passages, pdf=pdf)
             if value["evolution"] != []:
                 require("ontology" in context, "没有本次可修改的定义")
                 points = {n: {**r, "ref": document.get("id", document["name"]), "sha": document.get("sha", ""),
@@ -134,6 +167,7 @@ def learn(goal, cards, document, entries, *, invoke=None, visual=None, cache=Non
         return result
 
     notes, changes, seen, packets = [], [], {}, []
+    specs, skipped = [], 0
     for part in parallel.ordered(analyze, _windows(entries)):
         for row in part.pop("changes"):
             key = (row["target"], row["title"], row["body"])
@@ -145,8 +179,12 @@ def learn(goal, cards, document, entries, *, invoke=None, visual=None, cache=Non
                 evidence.extend(item for item in row["evidence"] if item not in evidence)
         if proposal := part.pop("evolution"):
             packets.append(proposal)
+        specs.extend(part.pop("specs", ()))
+        skipped += part.pop("skippedSpecs", 0)
         notes.append(part)
     require(notes, "没有可核实的文字或图像观察，请检查授权和原件")
     tags = {row["tag"] for row in notes if row["tag"]}
     return {"sourceTag": next(iter(tags)) if len(tags) == 1 else "",
-            "notes": notes, "suggestions": changes, **({"evolution": packets} if packets else {})}
+            "notes": notes, "suggestions": changes,
+            **({"evolution": packets} if packets else {}),
+            **({"specs": specs, "skippedSpecs": skipped} if pdf else {})}

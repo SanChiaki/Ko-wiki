@@ -14,7 +14,7 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ _files common ontology registry sources source_catalog source_text source_grids source_documents source_pdf",
-    "agent": "__init__ __main__ cli host definition decision_review runtime checkpoint diagnostics impact prompt_view briefing separation tools recording evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices adoption selection_views historical",
+    "agent": "__init__ __main__ cli host definition decision_review catalog runtime checkpoint diagnostics impact prompt_view briefing separation tools recording evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices adoption selection_views historical",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement figures layout_view parallel vision",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word worksheet bound readback visibility",
 }

@@ -19,6 +19,7 @@ from ..tasks import changes, goals, material
 from . import (
     applications,
     bindings,
+    catalogs,
     confirmation,
     deck,
     files,
@@ -39,10 +40,15 @@ def assessor(s, actor):
     return actor.role == "developer" and actor.allows(s["id"])
 
 
-def authorize(s, actor):
+def authorize(s, actor, store=None):
     if not actor.allows(s["id"]):
         raise Forbidden("未获授权访问该项目")
     applications.for_state(s)
+    if s.get("selection", {}).get("catalog"):
+        if not store:
+            raise Forbidden("共享目录项目须核对当前权限")
+        with store.connection() as db:
+            catalogs.check_project(db, actor, s)
 
 
 def doc_allowed(s, actor, ref):
@@ -59,7 +65,7 @@ def state(store, s, actor):
     from ..agent.decision_review import object_evidence
     from ..agent.reading import reading
 
-    authorize(s, actor)
+    authorize(s, actor, store)
     admin = assessor(s, actor)
     can_use_model = assistant.available(s)
     public = {
@@ -335,7 +341,7 @@ def _transition(store, s, body, actor, db, chat):
 
 def modify(store, pid, body, actor, *, reauthorize=None):
     s = store.get(pid)
-    authorize(s, actor)
+    authorize(s, actor, store)
     if body.get("rev") != s["rev"]:
         raise Conflict("项目已有新版本，请刷新后重试")
     chat = None
@@ -384,8 +390,15 @@ def modify(store, pid, body, actor, *, reauthorize=None):
         chat = agent_host.check(store, {**s,"rev":s["rev"]+1})
 
     def update(data, db):
-        if reauthorize and reauthorize() != actor:
-            raise Forbidden("身份已改变，本次请求未采用")
+        current = reauthorize() if reauthorize else actor
+        if current != actor:
+            from ..builder.repository import only_new_own_projects
+
+            # Another tab can finish creating this user's next project during a long chat.
+            # Keep the original scope and recheck the actual catalog grant under this write lock.
+            if (body["kind"] != "chat" or not data["selection"].get("catalog")
+                    or not only_new_own_projects(db, actor, current)):
+                raise Forbidden("身份已改变，本次请求未采用")
         applications.pin_for_write(data)
         action = _transition(store, data, body, actor, db, chat)
         if suggestions is not None:
@@ -405,7 +418,7 @@ def modify(store, pid, body, actor, *, reauthorize=None):
 
 
 def assess(store, s, body, actor):
-    authorize(s, actor)
+    authorize(s, actor, store)
     actor.check("developer")
     if body.get("rev") != s["rev"]:
         raise Conflict("版本已更新，请重新读取")
@@ -481,7 +494,7 @@ def office_export(store, s, actor, body):
     """POST-only operation. No file paths, implicit reuse or model calls."""
     from ..adaptive import office_template, template_export
 
-    authorize(s,actor)
+    authorize(s, actor, store)
     actor.check("developer","user")
     if body.get("rev") != s["rev"]:
         raise Conflict("项目已经变化，请重新核对填充区域")
@@ -499,7 +512,7 @@ def office_export(store, s, actor, body):
 
 
 def download(store, s, actor, params):
-    authorize(s, actor)
+    authorize(s, actor, store)
     what = params["what"]
     title = f"{s['id']}-r{s['rev']}"
     if what == "bundle":

@@ -1205,3 +1205,20 @@ button.ev-link:hover,
     font-size: 11px;
   }
 }
+
+.catalog-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 395px), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.catalog-group, .catalog-evidence { min-width: 0; overflow-wrap: anywhere; }
+.catalog-group h3 { font-size: 17px; color: #204d84; }
+.catalog-group .pushrow > :first-child { min-width: 0; }
+.catalog-group .pushrow > :last-child { flex-shrink: 0; }
+.catalog-group > p { margin: 6px 0 14px; color: #556887; }
+.catalog-group .catalog-selection { font-size: 14px; color: #155381; background: #edf4fe; font-weight: 600; padding: 6px 9px; border-radius: 6px; }
+.catalog-spec { border-top: 1px solid var(--line); padding: 12px 0; }
+.catalog-spec > strong { color: #164b9c; display: block; font-size: 16px; margin: 3px 0; }
+.catalog-checks { color: #145343; background: #ecf7f2; padding: 6px 9px; border-radius: 6px; }
+.catalog-evidence small, .catalog-group > small { font-size: 12px; color: #596e89; }

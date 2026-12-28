@@ -10,7 +10,8 @@ from ..ontology import require
 from ..quality import capability, policy, reports, rubric, vision_model, visual
 from ..quality import validation as evidence_review
 from ..tasks import catalog as capabilities
-from ..workspace import providers as assistant
+from ..sources import fingerprint
+from ..workspace import catalogs, providers as assistant
 from ..workspace.store import Forbidden
 from . import (
     criteria,
@@ -21,6 +22,7 @@ from . import (
     harness,
     harness_changes,
     interview_chat,
+    manuals,
     preview_access,
     run_history,
     runs,
@@ -159,6 +161,8 @@ def detail(db, s, actor, *, validation=False):
         k: {**d, "sourceTag": tag(d), "learned": k in learned} if d["use"] in docs.SOURCES else d
         for k, d in s["docs"].items() if validation or d["use"] not in docs.SEALED
     }
+    if any(d["ext"] == ".pdf" for d in s["docs"].values()):
+        public["manuals"] = manuals.listing(s)
     public["supplements"] = knowledge.public(s)
     public["canLearnMore"] = bool(s["status"] == "draft" and s["contract"] and bridge.enabled(s))
     public["sizes"] = overview.counts(s)
@@ -287,6 +291,8 @@ def get(store, b, actor, lab, *, render_local=False):
                 draft.pop("connector", None)
             for release in listing["releases"]:
                 release["canConverse"] = not lab and harness.available(release, released=True)
+                if release.get("runtime") and release.get("ontology"):
+                    release["catalogs"] = catalogs.choices(db, actor, release["team"], lab, release["hash"])
             if actor.role == "user":
                 return {**listing, "roles": repo.ROLES}
             from .bridge import enabled
@@ -300,6 +306,31 @@ def get(store, b, actor, lab, *, render_local=False):
                 "uses": docs.USES,
                 "causes": runs.CAUSES,
             }
+        if op in ("catalogManual", "catalogManualPage"):
+            from ..workspace import agent_host
+
+            current = repo.load(db, b["id"], actor, lab)
+            spec = None
+            if b.get("version"):
+                release, _ = repo.published_build(db, actor, lab, b["id"], b["version"])
+                require(current["team"] == release["team"], "手册和授权版本不属于同一团队")
+                spec = agent_host._package_for(store, release)
+            return manuals.view(store, current, b, spec)
+        if op == "catalogs":
+            from ..agent import attributes
+            from ..workspace import agent_host
+
+            from .knowledge import catalog_sources
+
+            release, draft = repo.published_build(db, actor, lab, b["id"], b["version"])
+            spec = agent_host._package_for(store, release)
+            docs_available = catalog_sources(draft)
+            current = repo.load(db, b["id"], actor, lab)
+            require(current["team"] == release["team"], "请核对团队")
+            return {"sources": {k: {"name": d["name"], "edition": d["edition"]} for k, d in docs_available.items()},
+                    "manuals": manuals.listing(current),
+                    "fields": attributes.catalog(spec["graph"]),
+                    "catalogs": catalogs.choices(db, actor, release["team"], lab, fingerprint(release), manage=True)}
         s = repo.load(db, b["id"], actor, lab)
         actor.check("developer")
         if op == "runHistory":
@@ -576,6 +607,46 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         if reauthorize() != actor:
             raise Forbidden("身份已改变，请重新打开")
         return result
+    if op in ("catalogPreview", "catalogPublish", "catalogRevoke"):
+        from ..agent.authoring.catalog import extract
+        from ..workspace import agent_host
+        from .knowledge import catalog_sources
+
+        with store.connection() as db:
+            release, draft = repo.published_build(db, actor, lab, b["id"], b["version"])
+            if "manualId" in b:
+                current = repo.load(db, b["id"], actor, lab)
+                require(current["team"] == release["team"], "请核对团队")
+        spec = agent_host._package_for(store, release)
+        reserved = [d for d in [*draft["docs"].values(), *draft["retired"]]
+                    if d["use"] in docs.SEALED or d["use"] in docs.HISTORY or d["use"] in ("trial", "template")]
+        candidate = review = None
+        if "manualId" in b:
+            reserved.extend(d for d in [*current["docs"].values(), *current["retired"]]
+                            if d["use"] in docs.SEALED or d["use"] in docs.HISTORY or d["use"] in ("trial", "template"))
+            candidate, review = manuals.approved(store, current, b, spec)
+            source = current["docs"][review["document"]]
+            require(not any(docs.equivalent(d, source) for d in reserved),
+                    "手册与历史项目、试做或验收资料相同，无法共享")
+        elif "table" in b or "sourceId" in b:
+            require(b.get("authorized") is True, "请确认有权提取并共享所选字段")
+            mapping = b["mapping"]
+            if "sourceId" in b:
+                source = catalog_sources(draft).get(b["sourceId"])
+                require(source and "table" not in b, "请选择定版时已学习的产品规格表")
+                name, raw = source["name"], store.attachment(b["id"], source).read()
+                mapping = {**mapping, "edition": source["edition"]}
+            else:
+                name, raw = b["table"]["name"], docs.raw_bytes(b["table"]["data"])
+            candidate = extract(spec, name, raw, mapping, reserved=reserved)
+        with store.connection(write=op != "catalogPreview" or bool(review)) as db:
+            if reauthorize() != actor:
+                raise Forbidden("登录状态或团队授权已变化")
+            require(repo.edition(db, actor, lab, b["id"], b["version"]) == release, "请核对发布版")
+            if review:
+                require(repo.load(db, b["id"], actor, lab)["rev"] == current["rev"], "手册有更新，请重新核对")
+            return catalogs.review(db, actor, release, spec, b, candidate=candidate, manual=review,
+                                   excluded={item["sha"] for item in reserved})
     if op == "conversation":
         from . import progress
 
@@ -622,14 +693,19 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
 
             private = investigations.on_creation(store, p, actor)
         with store.connection(write=True) as db:
-            if reauthorize() != actor:
-                raise Forbidden("当前授权已变更，请刷新后重试")
+            current = reauthorize()
+            if current != actor:
+                if (trial or not repo.only_new_own_projects(db, actor, current)
+                        or repo.edition(db, current, lab, b["id"], b["version"]) != payload):
+                    raise Forbidden("当前授权已变更，请刷新后重试")
             if trial:
                 require(assistant.trial_allowed(payload["team"]) and _trial(db, b, actor, lab) == payload,
                         "试用授权或草稿已变化，请重新核对")
-            repo.attach_project(db, p, actor)
+            if p["selection"].get("catalog"):
+                catalogs.resume(db, current, p)
+            repo.attach_project(db, p, current)
             if private is not None:
-                conversation.save(db, p, actor, private)
+                conversation.save(db, p, current, private)
         return {"project": p["id"]}
     actor.check("developer")
     require(type(b.get("rev")) is int and b["rev"] > 0, "操作需要绑定当前版本")

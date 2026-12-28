@@ -9,7 +9,7 @@ from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
 from . import applications, center, model
-from .store import Conflict, Forbidden, Store, encode
+from .store import Conflict, Forbidden, encode
 
 
 def changes(old, new):
@@ -203,6 +203,12 @@ def upgrade(store, pid, b, actor, reauthorize):
         target["team"] == sel["team"] and target.get("ontologyLock"),
         "该版本不能用于本项目",
     )
+    if sel.get("catalog"):
+        from . import catalogs
+
+        with store.connection() as db:
+            catalogs.resume(db, actor, original)
+        require(target.get("runtime"), "请使用能够读取共享目录的版本")
     profile = original.get("bindingProfile", {})
     inputs = []
     for ref in dict.fromkeys(profile.get("inputs", {}).values()):
@@ -231,6 +237,7 @@ def upgrade(store, pid, b, actor, reauthorize):
             inputs,
             actor,
             original["name"][:78] + " · v" + ver,
+            instructions={"catalogDigest": sel["catalog"]["digest"]} if sel.get("catalog") else None,
         )
         created["selection"]["releaseHash"] = fingerprint(target)
     summary = _compare(original, created)
@@ -238,16 +245,22 @@ def upgrade(store, pid, b, actor, reauthorize):
     if target.get("runtime"):
         parts.append(fingerprint(created))
     proof = fingerprint(parts)
+
+    def recheck(db):
+        if reauthorize() != actor:
+            raise Forbidden("授权已变化，请刷新后重新比较")
+        if store._load_for_write(db, pid, actor)["rev"] != original["rev"]:
+            raise Conflict("项目已更新，请重新比较")
+        if sel.get("catalog"):
+            require(created["selection"].get("catalog", {}).get("digest") == sel["catalog"]["digest"],
+                    "升级稿必须沿用原目录")
+            catalogs.resume(db, actor, created)
+
     if mode == "preview":
         if target.get("runtime"):
-            if reauthorize() != actor:
-                raise Forbidden("授权已变化，请刷新后重新比较")
-            asset = store.put(pid, encode(created).encode())
             with store.connection(write=True) as db:
-                require(
-                    Store._load(db, pid)["rev"] == original["rev"],
-                    "项目已更新，请重新比较",
-                )
+                recheck(db)
+                asset = store.put(pid, encode(created).encode())
                 db.execute(
                     "INSERT OR REPLACE INTO upgrade_previews VALUES(?,?,?,?,?,?)",
                     (pid, actor.name, original["rev"], target_hash, proof, asset),
@@ -264,10 +277,7 @@ def upgrade(store, pid, b, actor, reauthorize):
         "proof": proof,
     }
     with store.connection(write=True) as db:
-        if actor != reauthorize():
-            raise Forbidden("授权已变化，请刷新后重新比较")
-        if Store._load(db, pid)["rev"] != original["rev"]:
-            raise Conflict("项目已更新，请重新比较")
+        recheck(db)
         if db.execute(
             "SELECT 1 FROM versions WHERE rev=1 AND json_extract(data,'$.upgradedFrom.proof')=?",
             (proof,),

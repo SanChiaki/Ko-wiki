@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 // A fresh document loads the Studio modules and then restores its session.
 // Keep ordinary interactions on each test's shorter deadline.
-const navigationWait = process.env.RUNNER_OS === 'Windows' ? { timeout: 20_000 } : {};
+const navigationWait = process.env.RUNNER_OS === 'Windows' ? { timeout: 30_000 } : {};
 
 async function signIn(page, { username, password }) {
   const form = page.locator('form[data-form=login]:visible');

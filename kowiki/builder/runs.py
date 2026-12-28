@@ -197,7 +197,7 @@ def generate(store, definition, scope, files_in, actor, name=None, *, sealed_id=
         from ..workspace import agent_host
 
         return agent_host.generate(
-            store, definition, p, files_in, scope, instructions,
+            store, definition, p, files_in, scope, instructions, actor=actor,
             sealed=bool(sealed_id), on_scene=on_scene, keep_files=keep_files, on_step=on_step,
         )
     if definition.get("mode") == "grow":
@@ -795,6 +795,8 @@ def issue_ok(s, issue):
 
 def _project(store, payload, b, actor):
     files_in = b.get("inputs")
+    require(not b.get("catalogDigest") or (payload.get("runtime") and payload.get("ontologyLock")),
+            "只有已发布的独立 Agent 可使用共享目录")
     require(isinstance(files_in, list) and files_in, "请选择新项目的输入资料")
     return generate(
         store,
@@ -808,6 +810,7 @@ def _project(store, payload, b, actor):
             "format": b.get("formats", []),
             "style": b.get("style"),
             "allowImages": b.get("allowImages") is True,
+            "catalogDigest": b.get("catalogDigest"),
         },
     )
 

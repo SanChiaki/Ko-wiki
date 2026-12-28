@@ -12,7 +12,7 @@ from ..ontology import require
 from ..registry import identifier, write_once
 from ..sources import fingerprint
 from ..workspace import providers
-from . import center, files, model
+from . import catalogs, center, files, model
 from .store import encode, now, short, uid
 
 
@@ -113,6 +113,7 @@ def _run(store, s, p, runtime, *, sealed, on_step=None):
             runtime.files.docs,
             runtime.scope,
             runtime.preferences,
+            *([runtime.catalog.lock] if runtime.catalog else []),
         ]
     )
     target = store.root / "deliveries" / identifier(s["id"]) / "agent" / (key + ".json")
@@ -122,7 +123,8 @@ def _run(store, s, p, runtime, *, sealed, on_step=None):
             record = json.loads(store.blob(s["id"], sha))
             require(
                 record["key"] == key
-                and record["run"]["agent"]["digest"] == runtime.bundle["digest"],
+                and record["run"]["agent"]["digest"] == runtime.bundle["digest"]
+                and record["run"].get("catalog") == (runtime.catalog.lock if runtime.catalog else None),
                 "独立验收稿与当前版本不一致",
             )
             require(not record["run"]["incomplete"], "独立交付未完成，不能将部分工作稿用于验收")
@@ -150,6 +152,8 @@ def set_review(p, report):
 def install(p, result):
     project = result["project"]
     require(project and project["id"] == p["id"], "Agent 未返回本项目工作稿")
+    require(p["selection"].get("catalog") == project["deliveryPlan"].get("catalog") == result["run"].get("catalog"),
+            "候选稿与项目锁定的共享目录不一致")
     for k in ("pages", "records", "deliveryPlan"):
         p[k] = deepcopy(project[k])
     if p.get("agentRun"):
@@ -172,14 +176,14 @@ def _keep_files(store, result):
         )
 
 
-def generate(store, s, p, attachments, scope, instructions=None, *, sealed=False, on_scene=None, keep_files=False, on_step=None):
+def generate(store, s, p, attachments, scope, instructions=None, *, actor=None, sealed=False, on_scene=None, keep_files=False, on_step=None):
     # An explicitly enabled release must work on a run-only host with no authoring grants.
     allowed = (s.get("ontologyLock") and not s.get("lab")
                and providers.release_allowed(s["team"], s["id"], s["version"]))
     require(allowed or bridge.enabled(s), "当前团队未启用 dsh Flash，未生成替代稿")
     require(not sealed or (on_scene is None and not keep_files and on_step is None), "独立验收的封存稿不得转作试做附件")
     spec = bundle(s, p)
-    return _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step)
+    return _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step, actor=actor)
 
 
 def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, result_tools=None, result_checks=None,
@@ -196,7 +200,13 @@ def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, res
 
 
 def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step,
-             *, result_tools=None, result_checks=None, reference_pin=None, reference_reader=None):
+             *, actor=None, result_tools=None, result_checks=None, reference_pin=None, reference_reader=None):
+    shared = {}
+    requested = (instructions or {}).get("catalogDigest")
+    if requested:
+        require(s.get("ontologyLock") and actor, "请使用已授权的发布版读取共享目录")
+        with store.connection() as db:
+            shared = catalogs.authorized(db, actor, s["team"], s["lab"], fingerprint(s), spec["digest"], requested)
     reserved = (instructions or {}).get("reservedInputs", [])
     runtime = Run(
         spec,
@@ -212,9 +222,12 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
         result_checks=result_checks,
         reference_pin=reference_pin,
         reference_reader=reference_reader,
+        **shared,
         **_options(instructions or {}),
     )
     result = _run(store, s, p, runtime, sealed=sealed, on_step=on_step)
+    if runtime.catalog:
+        p["selection"]["catalog"] = runtime.catalog.lock
     if keep_files or (not sealed and runtime.bound):
         _keep_files(store, result)
     if on_scene is not None:
@@ -376,6 +389,8 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_s
         for m in s["messages"][-8:]
         if m.get("role") in ("assistant", "user") and m.get("by") == actor.name
     ]
+    with store.connection() as db:
+        shared = catalogs.resume(db, actor, s)
     engine = Run(
         spec,
         inputs,
@@ -393,6 +408,7 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_s
         question=question,
         allow_images=body.get("allowImages") is True,
         extra_guards=s.get("reservedInputs", ()),
+        **shared,
     )
     require(
         fingerprint(engine.files.docs) == s["agentRun"]["inputDigest"],
@@ -447,6 +463,8 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_s
 
 
 def accept(store, s, body, actor):
+    with store.connection() as db:
+        catalogs.resume(db, actor, s)
     row = next((m for m in s["messages"] if m["id"] == body.get("turn")), None)
     require(
         row and (row.get("proposal") or {}).get("kind") == "agentDraft"
@@ -476,6 +494,8 @@ def accept(store, s, body, actor):
 
 
 def proposal(store, s, turn, actor):
+    with store.connection() as db:
+        catalogs.resume(db, actor, s)
     row = next((v for v in s["messages"] if v["id"] == turn), {})
     draft = row.get("proposal") or {}
     require(

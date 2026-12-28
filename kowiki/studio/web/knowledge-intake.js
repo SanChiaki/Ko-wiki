@@ -3,6 +3,7 @@ import { consent, visualRows, completed, submitFiles } from './study-progress.js
 import { B, e, space, canEdit, modal, btn, area, form, hidden, input, check,
   select, notice, handlers, forms, progress, update, date, pill, watch, send } from './build-base.js';
 import { inputData, inputName, selectedFiles } from './input-upload.js';
+import { withChatWait } from './harness-review.js';
 import { sourceBadge } from './ui.js';
 
 export function addKnowledge(s, cls = 'slim soft') {
@@ -125,10 +126,10 @@ forms({
       selectedFiles(f.elements.attachment.files);
     if (!files.length) throw Error('请至少选择一份资料');
     const items = files.map(file=>({file,name:inputName(file)}));
-    const replies = await submitFiles(items, async ({file,name}, revision) => send({
+    const replies = await withChatWait(submitFiles(items, async ({file,name}, revision) => send({
       op:'addKnowledge', ...revision, name, data:await inputData(file), authorized, edition, scope,
       allowImages: mode==='file' && allowImages,
-    }), 'dsh Flash 正在学习并核对证据');
+    }), 'dsh Flash 正在学习并核对证据'));
     const first = replies.find(result => result.reply)?.reply;
     if (first) await library(first.document);
     completed(items, replies, '已学习', reply => space().supplements[reply.document]?.error);
@@ -136,7 +137,7 @@ forms({
   tagKnowledge: data=>update('tagKnowledge',data,()=>library(data.key)),
   retryKnowledge: data=>{
     progress('正在重新学习资料并校验引用…');
-    return update('retryKnowledge',data,()=>library(data.key));
+    return withChatWait(update('retryKnowledge',data,()=>library(data.key)));
   },
   reviewKnowledge: (data,form,submitter)=>{
     const outcome = submitter?.value==='dismiss' || !form.elements.body ? 'dismiss' : 'merge';
