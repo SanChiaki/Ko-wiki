@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import sys
 from contextlib import nullcontext
 from pathlib import Path
@@ -102,23 +103,50 @@ def _step(step):
     )
 
 
-def _result_tools(bundle, pin, invoke):
+def _result_tools(bundle, pin, invoke, *, assessment=False):
     if not pin:
         return {}
     op = bundle["delivery"].get("binding", {}).get("source", {}).get("operation")
+    if assessment:
+        op = (op or {}).get("decision", {}).get("adoption", {}).get("check")
     require(invoke and invoke.driver == "stdio" and op and pin == op["id"] + "@" + op["sha256"],
-            "请用 stdio 明确授权本版的只读工具")
+            "请用 stdio 明确授权本版的采用检查" if assessment else "请用 stdio 明确授权本版的只读工具")
 
     def execute(data):
         call = {"id": op["id"], "sha256": op["sha256"], **data}
-        request = fingerprint(call)
-        line = invoke.operation(call, request)
+        if assessment:
+            # The selection itself is reproducible. Each exchange must still
+            # match its own response, including a retry of the same selection.
+            nonce = secrets.token_hex(16)
+            request = fingerprint({"assessment": call, "nonce": nonce})
+            line = invoke.assessment(call, request, nonce)
+        else:
+            request = fingerprint(call)
+            line = invoke.operation(call, request)
+        key = "verdict" if assessment else "datasets"
         reply = json.loads(line, object_pairs_hook=_tool_object)
-        require(type(reply) is dict and set(reply) == {"request", "datasets"} and reply["request"] == request,
+        require(type(reply) is dict and set(reply) == {"request", key} and reply["request"] == request,
                 "宿主响应与只读工具请求不匹配")
-        return reply["datasets"]
+        return reply[key]
 
     return {(op["id"], op["sha256"]): execute}
+
+
+def _reference_reader(pin, invoke):
+    if pin is None:
+        return None
+    require(invoke and invoke.driver == "stdio", "历史参考须单独授权 stdio 宿主")
+
+    def read(query):
+        nonce = secrets.token_hex(16)
+        request = fingerprint({"reference": query, "nonce": nonce})
+        raw = invoke.reference(query, request, nonce)
+        reply = json.loads(raw, object_pairs_hook=_tool_object)
+        require(type(reply) is dict and set(reply) == {"request", "packet"} and reply["request"] == request,
+                "宿主响应与本轮历史参考请求不符")
+        return reply["packet"]
+
+    return read
 
 
 def parser():
@@ -134,6 +162,8 @@ def parser():
         q.add_argument("--agent", type=Path, required=True)
         q.add_argument("--pin", required=cmd != "inspect", help="宿主认可的定义摘要")
         q.add_argument("--trial", action="store_true", help="显式允许开发者试做")
+        if cmd in ("run", "verify"):
+            q.add_argument("--reference-pin", help="宿主独立核准的试做历史参考摘要")
         if cmd in ("verify", "investigate"):
             q.add_argument("--dir", required=True, type=Path)
         if cmd == "verify":
@@ -161,6 +191,7 @@ def parser():
         q.add_argument("--column", action="append", default=[], help="逐行 XLSX 的可选目标列头，可按顺序重复指定")
         q.add_argument("--tabular", action="store_true", help="用同一套逐行推导生成可核对的 XLSX 工作表")
         q.add_argument("--result-tool", help="由 stdio 宿主提供匹配的只读工具，填写 id@sha256")
+        q.add_argument("--result-check", help="另行授权 stdio 宿主的只读采用检查，填写 id@sha256")
         q.add_argument("--request", default="")
         q.add_argument(
             "--format", choices=definition.briefing.FORMATS, action="append", default=[]
@@ -242,15 +273,21 @@ def execute(args, *, blocked=()):
         state, previous, saved, _, report, changed = read_result(args.dir, bundle)
         require(args.result_pin is None or previous.get("resultDigest") == args.result_pin, "与宿主保存的结果摘要不符")
         require(args.run_pin is None or previous["id"] == args.run_pin, "与宿主保存的运行回执不符")
+        if "adoption" in previous:
+            require(args.result_pin and args.run_pin, "核对采用记录须提供宿主另存的 --result-pin 与 --run-pin")
+        if "historicalReference" in previous or args.reference_pin is not None:
+            require(args.run_pin and args.reference_pin
+                    and previous.get("historicalReference", {}).get("pin") == args.reference_pin,
+                    "核对历史参考须提供宿主另存的 --reference-pin 与 --run-pin")
+        ok = (not changed and not previous["incomplete"] and saved["status"] != "blocked"
+              and report["status"] != "blocked")
         return {
-            "ok": not changed
-            and not previous["incomplete"]
-            and saved["status"] != "blocked"
-            and report["status"] != "blocked",
+            "ok": ok,
             "changed": changed,
             "incomplete": previous["incomplete"],
             "recordedStatus": saved["status"],
             "renderedAgain": False,
+            **({"adoption": previous["adoption"]} if ok and "adoption" in previous else {}),
             **review.summary(report),
             **({"impact": impact.explain(canvas.resolve(state), bundle["graph"],
                                          projected=report["fileCheck"].get("projectedRecords", []))}
@@ -307,6 +344,9 @@ def execute(args, *, blocked=()):
         tabular=args.tabular,
         columns=args.column,
         result_tools=_result_tools(bundle, args.result_tool, invoke),
+        result_checks=_result_tools(bundle, args.result_check, invoke, assessment=True),
+        reference_pin=args.reference_pin,
+        reference_reader=_reference_reader(args.reference_pin, invoke),
         pin=args.pin,
         allow_trial=args.trial,
         max_turns=args.turns,
@@ -354,7 +394,7 @@ def execute(args, *, blocked=()):
         **({"resultDigest": result["run"]["resultDigest"]} if "resultDigest" in result["run"] else {}),
         **{
             key: result["run"][key]
-            for key in ("citations", "unreferencedReason")
+            for key in ("citations", "unreferencedReason", "adoption", "gap", "historicalReference")
             if key in result["run"]
         },
         "evaluation": review.summary(checked) if checked else None,

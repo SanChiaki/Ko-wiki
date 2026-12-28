@@ -19,7 +19,7 @@ from pptx import Presentation
 
 from ...ontology import require
 from ...sources import fingerprint
-from .. import bindings
+from .. import bindings, selection_views
 from . import bound, visibility, word
 
 
@@ -156,7 +156,7 @@ def _pptx(raw, expected, keys, model, layout):
 
 
 def inspect(raw, fmt, plan, model, out):
-    binding = plan["binding"]
+    binding, snapshot = selection_views.expand(plan["binding"], plan["snapshot"])
     keys = binding["outputs"][fmt]
     expected = [model[k] for k in ("title", "statement", "version")]
     layout = binding.get("layout", {}).get(fmt, {})
@@ -169,7 +169,7 @@ def inspect(raw, fmt, plan, model, out):
         spec = binding["views"][name]
         require(table["columns"] == spec.get("labels", spec["columns"]) and table["rows"], f"{name} 表头或行数不符")
         # Re-select independently of the renderer. Compare with the original typed fields.
-        rows = [r for r in plan["snapshot"]["datasets"][spec["dataset"]]
+        rows = [r for r in snapshot["datasets"][spec["dataset"]]
                 if "where" not in spec or r[spec["where"]] is True]
         for i, actual in enumerate(table["rows"], table["start"]):
             require(len(actual) == len(spec["columns"]) and seen[name] < len(rows), f"{name} 范围不符")
@@ -184,10 +184,10 @@ def inspect(raw, fmt, plan, model, out):
     out["errors"].extend(mismatches[:20])
 
 
-def _values(plan, tables):
+def _values(binding, tables):
     values = {}
     for table in tables:
-        view = plan["binding"]["views"][table["name"]]
+        view = binding["views"][table["name"]]
         ds = view["dataset"]
         for row in table["rows"]:
             for col, value in zip(view["columns"], row, strict=True):
@@ -199,10 +199,11 @@ def compare(plan, audit, model):
     """Use the observed key. Count absent, conflicting and repeated values as gaps."""
     reads = {}
     targets = {}
-    for fmt, keys in plan["binding"]["outputs"].items():
+    binding, _ = selection_views.expand(plan["binding"], plan["snapshot"])
+    for fmt, keys in binding["outputs"].items():
         data = audit["files"][fmt]
-        reads[fmt] = _values(plan, data.get("readback", []))
-        targets[fmt] = set(_values(plan, [model["views"][k] for k in keys]))
+        reads[fmt] = _values(binding, data.get("readback", []))
+        targets[fmt] = set(_values(binding, [model["views"][k] for k in keys]))
     pairs = []
     for a, b in combinations(sorted(reads), 2):
         keys = targets[a] & targets[b]

@@ -10,7 +10,7 @@ from math import ceil
 from lxml import etree
 
 from ...ontology import require
-from .. import bindings, canvas
+from .. import bindings, canvas, selection_views
 from . import native, scene, word
 
 
@@ -243,7 +243,7 @@ def _sheet(model, tables, layout):
 
 def render(project, fmt):
     plan = project["deliveryPlan"]
-    binding = plan["binding"]
+    binding, _ = selection_views.expand(plan["binding"], plan["snapshot"])
     require(fmt in binding["outputs"], "未为本文件选择视图")
     model = bindings.validate(project)
     layout = binding.get("layout", {}).get(fmt, {})

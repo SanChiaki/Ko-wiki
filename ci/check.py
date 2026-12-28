@@ -81,6 +81,9 @@ elif suite == "study":
     modules = (test_complete_study, test_multimodal_study, test_unified_study, test_streaming_study,
                test_study_checkpoints, test_verify_resume, test_ontology_study, test_record_learning,
                test_study_pilots, test_pilot_host, test_study_inquiry, test_current_host)
+elif suite == "catalog":
+    from kowiki.tests import test_manual_catalog, test_catalog_workspace, test_shared_catalog
+    modules = (test_manual_catalog, test_catalog_workspace, test_shared_catalog)
 elif suite == "knowledge":
     from kowiki.tests import (
         test_decision_cases, test_knowledge, test_live_study, test_reading, test_study_references,
@@ -92,17 +95,15 @@ elif suite == "knowledge":
     )
 else:
     assert suite == "contract"
-    from kowiki.tests import test_manual_catalog
     from kowiki.tests import (
         test_discovery, test_host_contract, test_portable_agent, test_trial_project,
         test_quality_cli, test_delivery_budget, test_visual_quality, test_tabular_delivery, test_bound_delivery,
-        test_option_decisions, test_catalog_workspace, test_shared_catalog,
+        test_option_decisions, test_alternatives, test_historical_reference,
     )
     modules = (
-        test_manual_catalog,
         test_discovery, test_host_contract, test_portable_agent, test_trial_project,
         test_quality_cli, test_delivery_budget, test_visual_quality, test_tabular_delivery, test_bound_delivery,
-        test_option_decisions, test_catalog_workspace, test_shared_catalog,
+        test_option_decisions, test_alternatives, test_historical_reference,
     )
 loader = unittest.defaultTestLoader
 tests = [loader.loadTestsFromModule(module) for module in modules]
@@ -185,12 +186,13 @@ def isolated():
             )
         shutil.rmtree(root / "kowiki/studio")
         shutil.rmtree(root / "kowiki/viewer")
-        # Keep the 200 s deadline per process. Knowledge and ontology tests together
-        # with the execution contract can exceed it on Windows.
+        # Keep the 200 s deadline per process. The catalog and delivery suites
+        # together can exceed it, so run each in the same host-free tree.
         checks = [
             run(label, [*PYTHON, "-I", "-c", HEADLESS, suite], cwd=root, marker=marker)
             for suite, label, marker in (
                 ("contract", "移除 Studio 后构建、回放、运行、双入口逐项对照和独立评测", "逐项一致"),
+                ("catalog", "移除 Studio 后验证手册、共享目录与项目授权", "完全移除 Studio 目录后通过"),
                 ("knowledge", "移除 Studio 后验证知识引用、决策回放、学习进度和本体演进", "完全移除 Studio 目录后通过"),
                 ("conversation", "移除 Studio 后验证对话、访谈与画布反馈", "完全移除 Studio 目录后通过"),
                 ("study", "移除 Studio 后图文通读、知识建库和能力分流", "完全移除 Studio 目录后通过"),
