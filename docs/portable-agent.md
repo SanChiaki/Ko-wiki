@@ -126,6 +126,8 @@ python -m kowiki.agent run --agent agent.json --pin "$PIN" --host \
 
 包中有 `requiredOperation` 时，出稿需要[已授权的只读业务工具](bound-delivery.md#接业务工具)。独立核对工具标识和摘要后，在 `--stdio` 之外明确传入 `--result-tool id@sha256`。只把 `prompt` 交给当前模型。收到 `operation` 时由已登记的工具计算，返回同一 `request` 和 `datasets`，禁止让模型代答。没有所需工具时停止。
 
+启用[多方案试算](alternatives.md)且包中有 `requiredCheck` 时，另行授权 `--result-check id@sha256`。只把 `assessment` 交给核对过的检查函数，并独立留存运行与所选结果的摘要。
+
 1. 读一行 `{"done":false,"prompt":"…"}`。将 prompt 作为该轮完整上下文交给宿主模型。宿主不需要额外拼接历史资料。若显式授权 `--allow-images`，图像判读轮还会带 `images` 数组，每项是 Base64 编码的图像。宿主用同一请求中的图片和提示词返回一行判读 JSON。未授权时没有该字段。
 2. 回写一行模型生成的工具请求，例如 `{"tool":"inspect","page":1}`。运行时验证参数与已有权限，把结果或拒绝原因放进下一轮。
 3. 重复直到 `done:true`。检查退出码、`kind`、`ok` 与成品评测。标准错误用于诊断。不要把模型的输出当成可执行命令。

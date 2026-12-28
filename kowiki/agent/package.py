@@ -14,7 +14,7 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ _files common ontology registry sources source_catalog source_text source_grids source_documents source_pdf",
-    "agent": "__init__ __main__ cli host definition decision_review runtime checkpoint diagnostics impact prompt_view briefing separation tools recording evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices",
+    "agent": "__init__ __main__ cli host definition decision_review runtime checkpoint diagnostics impact prompt_view briefing separation tools recording evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices adoption selection_views historical",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement figures layout_view parallel vision",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word worksheet bound readback visibility",
 }
@@ -82,6 +82,8 @@ def entries(bundle):
     if operation:
         del manifest["dsh"], manifest["host"]
         manifest["requiredOperation"] = {k: operation[k] for k in ("id", "sha256")}
+        if guard := operation.get("decision", {}).get("adoption", {}).get("check"):
+            manifest["requiredCheck"] = {k: guard[k] for k in ("id", "sha256", "description")}
     content = {
         "agent.json": definition.encode(bundle).encode(),
         "AGENTS.md": DIRECTORY_GUIDE.encode(),
@@ -103,6 +105,12 @@ def entries(bundle):
                   "stdio 的 prompt 帧交给模型，operation 帧只交给获准的只读工具。工具读取 inputs 与 options。\n"
                   "只回传一个含原 request 摘要及 datasets 的 JSON 对象。禁止执行定义或模型指定的路径。")
         flags = "--stdio --result-tool " + operation["id"] + "@" + operation["sha256"]
+        if "requiredCheck" in manifest:
+            guard = manifest["requiredCheck"]
+            flags += " --result-check " + guard["id"] + "@" + guard["sha256"]
+            launch += ("\n另行核对 requiredCheck。assessment 帧仅交给获准的检查工具，用 inputs 和 candidates 核对目标，"
+                       "逐次核对 request 对应本帧的 assessment 和 nonce，返回原 request 和 verdict。"
+                       "verdict 含 status（satisfied、rejected 或 unproven）及简短的 detail。")
     else:
         launch = ("由当前 Agent 会话运行以下命令。--host 每轮输出一个 JSON 事件，保持进程运行并继续读取输出。\n"
                   "遇到 done 为 false，读取 promptFile 全文和 images 列出的 PNG，按本轮提示亲自作答。\n"
@@ -143,6 +151,9 @@ investigation.json 记录问题、依据、建议、访谈首问和查证过程�
 如外部技能未注册，模型只能提示缺口。宿主通过 Python 接口 Run(..., capabilities=...) 绑定审核过的只读工具。
 delivery.*、evaluation.json、run.json 和 scene.json 是受控的项目材料。用新的输出目录保存改稿。
 如有 result.json，它含原始字段、求解参数及完整结果。与输入同等保管，另存 resultDigest 供 verify --result-pin 核对。
+启用多方案试算时同时另存 run，核对时提供 --run-pin 和 --result-pin。采用检查仅说明本次委托中的指定条件，仍待人工复核。
+如另行授权多方案试做显示历史参考，运行和核对都须提供 --reference-pin。reference 帧仅交宿主，逐轮复核授权及 request 与 reference、nonce。
+宿主只返回 request 和 packet，撤权时 packet 为 null。仅 prompt 交给本次授权的模型。历史正文、私有记录和展示许可均由宿主另存。
 如有 instance-values.json，它包含按标识登记的项目原始行和属性来源。请与输入同等保管，续问时保留原文件。
 """
     content["README.md"] = guide.encode()

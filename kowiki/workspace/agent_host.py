@@ -87,12 +87,23 @@ def _keep_instances(store, pid, result):
                 "实例取值与本次工作稿的摘要不一致")
 
 
+class ClarificationRequired(ValueError):
+    """Return a host-visible gap and question IDs without creating a project or issuing a new approval."""
+
+    def __init__(self, run):
+        super().__init__(run["message"])
+        self.run = deepcopy(run)
+        self.questions = list(run["questions"])
+        self.gap = run.get("gap")
+        self.run_id = run["id"]
+
+
 def _run(store, s, p, runtime, *, sealed, on_step=None):
     """Freeze a blind submission once. Human grading must not cause a second generation."""
     if not sealed:
         result = runtime.drive_flash(on_step=on_step)
         if result["run"].get("kind") == "clarification":
-            raise ValueError(result["run"]["message"])
+            raise ClarificationRequired(result["run"])
         _keep_instances(store, p["id"], result)
         return result
     key = fingerprint(
@@ -171,7 +182,8 @@ def generate(store, s, p, attachments, scope, instructions=None, *, sealed=False
     return _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step)
 
 
-def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, result_tools=None):
+def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, result_tools=None, result_checks=None,
+                     reference_pin=None, reference_reader=None):
     """Run the exact sealed Harness candidate. There are no editable Studio cards yet."""
     spec = s["checkpointTrial"]
     require(bridge.enabled(s) and spec["status"] == "trial" and spec["id"] == s["id"],
@@ -179,11 +191,12 @@ def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, res
     p = model.empty(uid("project"), scope)
     p["selection"].update(agent=s["id"], version=spec["version"])
     return _execute(store, s, p, attachments, scope, instructions, spec, False, None, True, on_step,
-                    result_tools=result_tools)
+                    result_tools=result_tools, result_checks=result_checks,
+                    reference_pin=reference_pin, reference_reader=reference_reader)
 
 
 def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step,
-             *, result_tools=None):
+             *, result_tools=None, result_checks=None, reference_pin=None, reference_reader=None):
     reserved = (instructions or {}).get("reservedInputs", [])
     runtime = Run(
         spec,
@@ -196,6 +209,9 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
         revision=p["rev"],
         extra_guards=reserved,
         result_tools=result_tools,
+        result_checks=result_checks,
+        reference_pin=reference_pin,
+        reference_reader=reference_reader,
         **_options(instructions or {}),
     )
     result = _run(store, s, p, runtime, sealed=sealed, on_step=on_step)

@@ -200,12 +200,13 @@ def check_datasets(source, inputs, tables):
             require(keys == [r[column] for r in inputs[table]], "结果必须逐项覆盖原始主键并保持顺序")
 
 
-def decide(ledger, source, identity, answers, *, records, reads, mode):
+def decide(ledger, source, identity, answers, *, records, reads, mode, purpose=None, turn=None):
     schema(source)
     require(choices.stated(source), "当前工具未声明业务判断")
     sources = _capture(ledger, source["inputs"])
     evidence = choices.evidence_pin(records, reads, sources)
-    choice = choices.select(source, sources, identity, answers, evidence=evidence, mode=mode)
+    choice = choices.select(source, sources, identity, answers, evidence=evidence, mode=mode,
+                            purpose=purpose, turn=turn)
     _check_inputs(source, sources, ledger.files.docs, choice["options"])
     return choice
 
