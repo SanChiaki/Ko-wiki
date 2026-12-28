@@ -390,8 +390,15 @@ def modify(store, pid, body, actor, *, reauthorize=None):
         chat = agent_host.check(store, {**s,"rev":s["rev"]+1})
 
     def update(data, db):
-        if reauthorize and reauthorize() != actor:
-            raise Forbidden("身份已改变，本次请求未采用")
+        current = reauthorize() if reauthorize else actor
+        if current != actor:
+            from ..builder.repository import only_new_own_projects
+
+            # Another tab can finish creating this user's next project during a long chat.
+            # Keep the original scope and recheck the actual catalog grant under this write lock.
+            if (body["kind"] != "chat" or not data["selection"].get("catalog")
+                    or not only_new_own_projects(db, actor, current)):
+                raise Forbidden("身份已改变，本次请求未采用")
         if data["selection"].get("catalog"):
             catalogs.check_project(db, actor, data)
         applications.pin_for_write(data)

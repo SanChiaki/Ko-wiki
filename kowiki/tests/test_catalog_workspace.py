@@ -150,6 +150,39 @@ class WorkspaceCatalog(unittest.TestCase):
             finish(fresh)
         self.assertEqual(fresh().projects, before.projects + (first, second))
 
+    def test_catalog_chat_rechecks_project_and_grant_during_parallel_creation(self):
+        self.publish()
+        x = self.x
+        self.enterContext(patch.object(fixture, "task", task))
+        pid = self.use()
+        before = x.store.session_actor(x.user_session)
+        other_pid = self.use()
+        current = x.store.session_actor(x.user_session)
+        self.assertEqual(current.projects, before.projects + (other_pid,))
+
+        def send(fresh):
+            return service.modify(x.store, pid, dict(kind="chat", rev=x.store.get(pid)["rev"],
+                                  text="改标题", model=True), before, reauthorize=lambda: fresh)
+
+        reply = send(current)
+        self.assertEqual(reply["messages"][-1]["proposal"]["kind"], "agentDraft")
+        saved = x.store.get(pid)
+        for changed in (current._replace(projects=self.user.projects + (other_pid,)),
+                        current._replace(projects=before.projects + ("team-other",)),
+                        current._replace(role="developer"), current._replace(name="另一个人")):
+            with self.assertRaises(Forbidden):
+                send(changed)
+        original = agent_host.chat
+
+        def revoke(*args, **kwargs):
+            draft = original(*args, **kwargs)
+            x.post(dict(self.edition, op="catalogRevoke", checked=True, digest=self.preview["digest"]))
+            return draft
+
+        with patch.object(agent_host, "chat", revoke), self.assertRaises(Forbidden):
+            send(current)
+        self.assertEqual(x.store.get(pid), saved)
+
     def test_workspace_portable_parity_reuse_and_revocation(self):
         self.publish()
         x = self.x
