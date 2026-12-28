@@ -182,7 +182,8 @@ def generate(store, s, p, attachments, scope, instructions=None, *, sealed=False
     return _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step)
 
 
-def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, result_tools=None, result_checks=None):
+def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, result_tools=None, result_checks=None,
+                     reference_pin=None, reference_reader=None):
     """Run the exact sealed Harness candidate. There are no editable Studio cards yet."""
     spec = s["checkpointTrial"]
     require(bridge.enabled(s) and spec["status"] == "trial" and spec["id"] == s["id"],
@@ -190,11 +191,12 @@ def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, res
     p = model.empty(uid("project"), scope)
     p["selection"].update(agent=s["id"], version=spec["version"])
     return _execute(store, s, p, attachments, scope, instructions, spec, False, None, True, on_step,
-                    result_tools=result_tools, result_checks=result_checks)
+                    result_tools=result_tools, result_checks=result_checks,
+                    reference_pin=reference_pin, reference_reader=reference_reader)
 
 
 def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step,
-             *, result_tools=None, result_checks=None):
+             *, result_tools=None, result_checks=None, reference_pin=None, reference_reader=None):
     reserved = (instructions or {}).get("reservedInputs", [])
     runtime = Run(
         spec,
@@ -208,6 +210,8 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
         extra_guards=reserved,
         result_tools=result_tools,
         result_checks=result_checks,
+        reference_pin=reference_pin,
+        reference_reader=reference_reader,
         **_options(instructions or {}),
     )
     result = _run(store, s, p, runtime, sealed=sealed, on_step=on_step)

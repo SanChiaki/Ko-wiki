@@ -241,3 +241,32 @@ def alternatives(bundle, *, pin, scope, request, use="proposal", method=None, va
     trial["digest"] = fingerprint({k: v for k, v in trial.items() if k != "digest"})
     definition.verify(trial, pin=trial["digest"], allow_trial=True)
     return trial
+
+
+def reference(bundle, *, pin, record, study_pin, scope, request, attachments, refs, reading=None):
+    """Prepare a private display for independent host review, never an option or a permission.
+
+    The host checks the surrounding clauses, contrary evidence, wording and
+    distribution rights before pinning this packet. No model replies are mined.
+    """
+    from .. import historical
+
+    require(pin, "请核对试做版本")
+    definition.verify(bundle, pin=pin, allow_trial=True)
+    docs = definition.Files(attachments, bundle["guards"], literal_tables=True).docs
+    target = historical.target(bundle, docs, choices.context(scope, request))
+    check_record(bundle["delivery"]["binding"], record, pin=study_pin)
+    require(record["graph"] == fingerprint(bundle["graph"]), "历史参考与候选知识不符")
+    items = record["evidence"]
+    require(type(refs) is list and 1 <= len(refs) <= 6
+            and all(type(key) is str and key in items and items[key]["kind"] == "原件" for key in refs),
+            "仅可引用本次独立核对过的历史原件")
+    if reading is None:
+        lines = [items[key] for key in refs]
+        first = lines[0]
+        require(all(row["source"] == first["source"] and row["line"] == first["line"] + i
+                    for i, row in enumerate(lines)), "引用原话时请按原顺序连续选择同一份原件")
+        display = {"refs": refs, "quote": "\n".join(row["text"] for row in lines)}
+    else:
+        display = {"refs": refs, "reading": reading}
+    return {"target": target, "display": historical.checked(display)}

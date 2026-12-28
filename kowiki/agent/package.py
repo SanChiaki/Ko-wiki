@@ -14,7 +14,7 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ _files common ontology registry sources source_catalog source_text source_grids source_documents source_pdf",
-    "agent": "__init__ __main__ cli host definition decision_review runtime prompt_view briefing separation tools evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices adoption selection_views",
+    "agent": "__init__ __main__ cli host definition decision_review runtime prompt_view briefing separation tools evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices adoption selection_views historical",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement figures layout_view parallel vision",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word worksheet bound readback visibility",
 }
@@ -147,6 +147,8 @@ investigation.json 记录问题、依据、建议、访谈首问和查证过程�
 delivery.*、evaluation.json、run.json 和 scene.json 是受控的项目材料。用新的输出目录保存改稿。
 如有 result.json，它含原始字段、求解参数及完整结果。与输入同等保管，另存 resultDigest 供 verify --result-pin 核对。
 启用多方案试算时同时另存 run，核对时提供 --run-pin 和 --result-pin。采用检查仅说明本次委托中的指定条件，仍待人工复核。
+如另行授权多方案试做显示历史参考，运行和核对都须提供 --reference-pin。reference 帧仅交宿主，逐轮复核授权及 request 与 reference、nonce。
+宿主只返回 request 和 packet，撤权时 packet 为 null。仅 prompt 交给本次授权的模型。历史正文、私有记录和展示许可均由宿主另存。
 如有 instance-values.json，它包含按标识登记的项目原始行和属性来源。请与输入同等保管，续问时保留原文件。
 """
     content["README.md"] = guide.encode()

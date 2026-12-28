@@ -78,3 +78,40 @@ result = run.drive(invoke)
 在 `deliveryProgress` 中，`recentChecks` 提示最近至多六组尚未通过的选择。每条都对应有序的方案标识。两案一起未通过不影响任一方案用于其他选择。`untriedByGroup` 只列各组选项中尚未观察的行为，无须逐项尝试。若有新依据，允许原样再检。已出稿的 `assessment` 告知 Agent 本次已核对的结果目标，仍需检查文件内容，Agent 可以保留异议。
 
 单独保存结束帧的 `run` 和 `resultDigest`，用 `verify --run-pin "$RUN" --result-pin "$RESULT"` 复核。回放核对实际文件、口径、每次判断、选中的计算、采用检查及交付用途，依赖另存的可信摘要，不重新执行宿主检查。摘要不能证明工具可靠或宿主有权授权。授予人、决策标准、证明能力和最终发布均由宿主负责。双入口回归及反例见 `kowiki/tests/test_alternatives.py`。
+
+## 可选的历史参考
+
+适用于同一 Agent 有审阅记录的多方案试做。没有单独授权时，原提示和工具调用不变。历史参考只在核对本次原表后、选择或比较方案时显示。它不填参数、不调整顺序、不触发计算，不影响已绑定的方法、检查、必需试算和用途。整组未决的建议仍不能用 `use:advice` 执行。
+
+### 准备和核准
+
+先按[选参依据](option-decisions.md)取得私有记录及独立保存的摘要，再从同一未绑定候选调用 `alternatives(..., record=private_record, study_pin=study_pin)`。使用实际获准的本次输入和顺序。下面的编号仅作示意，应由宿主从 `private_record["evidence"]` 的原件中挑选完整条款。
+
+```python
+from kowiki.agent.authoring import option_study
+from kowiki.sources import fingerprint
+
+packet = option_study.reference(
+    agent, pin=agent_pin, record=private_record, study_pin=study_pin,
+    scope=scope, request=request, attachments=inputs, refs=["E2", "E3"],
+    reading={
+        "when": "只在月末已关账的范围内",
+        "preference": "现存量排除预报库存",
+        "limits": "未说明平时清点的口径",
+    },
+)
+```
+
+- 省略 `reading` 则逐行取审阅时登记的原文，仅限同一来源且行号连续的片段。登记阶段已去掉行首尾空白。两种表达均只允许一至六个原件编号，正文合计至多 480 字。过长时应缩小主题，保留必要限定。
+- 由有权人员在项目内核对出处、版本、完整条件、未决范围、反例与展示权。保存私有复核记录及经核准的 `fingerprint(packet)`，不要从待验请求中现算授权摘要。若补充新判断，请另行访谈。引文连续和摘要一致无法证明解读正确。运行时不会从无效答复提取建议。
+- 参考同时绑定试做定义、审阅、范围、委托和本次原表的登记摘要。换一项就要重新核对。原件、解读、批准记录和授权回调均在便携包外。
+
+### 展示与核对
+
+Python 的 `Run` 和工作区的 `checkpoint_trial` 接受独立的 `reference_pin` 与 `reference_reader`。每次准备显示参考都会重新调用 `reference_reader(query)`。宿主核对当前操作者、模型、材料、用途、有效期、目标以及摘要。获准后返回封存的 `packet`，已撤权或暂不展示则返回 `None`，仍可正常试算。返回包不符或通道出错时停止本次请求，不静默改用别的材料。
+
+便携运行须另加 `--reference-pin "$HISTORY"`，仅限 `--stdio`。宿主接到 `reference` 帧时核对 `request == fingerprint({"reference": frame["reference"], "nonce": frame["nonce"]})`。其中 `reference` 是上述 query，含 packet 的 target 各字段、pin 和当前 step。每次复核授权后只返回原 `request` 和 `packet`，无权时 packet 为 null。仅把 `prompt` 帧交给模型。
+
+回执的 `historicalReference` 记录摘要和每次形成上下文的轮次、是否展示。同一轮重复读取会重新授权并分别记录。宿主另存各帧、运行摘要及结果摘要。核对实物须同时提供 `--reference-pin`、`--run-pin` 和 `--result-pin`。可在授权范围内按相同输入、历史授权响应和原始工具答复离线重建提示，核对各轮的 `input_sha256`。展示不能证明 Agent 采纳或理解过参考。
+
+提示和宿主日志可能含有获准的原话。运行时不把参考自动写入事件、结构化结果、工作稿或交付文件。展示后发生错误时不回显原始失败请求。撤回展示权只能阻止未来再次分发，不能收回已发出的内容。模型仍可能自行复述，需复核它写的自由文本、取证记录及宿主日志，不应传入无权让本次模型看到的文字。

@@ -16,7 +16,7 @@ from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
 from . import adoption, attributes, bindings, briefing, canvas, choices, definition, delivery as joint
-from . import exploration, instances, review, tabulate
+from . import exploration, historical, instances, review, tabulate
 from .artifacts import output_review
 from .artifacts.scene import short
 from .definition import Files, encode
@@ -178,6 +178,8 @@ class Run:
         capabilities=None,
         result_tools=None,
         result_checks=None,
+        reference_pin=None,
+        reference_reader=None,
         history=(),
         page=None,
         max_turns=None,
@@ -244,6 +246,11 @@ class Run:
             else:
                 self.bound = joint.Session(contract, result_tools, self.scope, self.preferences.get("request", ""),
                                            result_checks)
+        self._disclosure = None
+        if reference_pin is not None or reference_reader is not None:
+            require(self.bound and not current, "历史参考仅在新建试做时提供")
+            target = historical.target(self.bundle, self.files.docs, self.bound.identity)
+            self._disclosure = historical.Disclosure(reference_pin, reference_reader, target)
         self.sheet_chat = bool(prior.get("worksheet"))
         require(not self.sheet_chat or self.chat, "已有逐行工作表仅供答疑，改稿须用原输入另行试做")
         self.tabular = not self.chat and (tabular or bool(self.row_trial))
@@ -919,6 +926,9 @@ class Run:
                 )
         if self.bound:
             self.bound.focus(context, self.checked)
+            if (self._disclosure and self.bound.recorded and not self.bound.selection
+                    and self.bound.read is None):
+                self._disclosure.present(context, len(self.steps) + 1)
         if self.bound_chat:
             context["instructions"] += "\n本组交付件仅供答疑，修改须从本次输入重新生成整组。"
         if self.sheet_chat:
@@ -993,7 +1003,10 @@ class Run:
                 else "工具参数或内容无效，请按协议修正 " + str(type(exc).__name__)
             }
             ok = False
+        protect_retry = not ok and self._disclosure and self._disclosure.exposed
         name = msg.get("tool", "invalid")[:28]
+        if protect_retry and name not in joint._ALLOWED:
+            name = "invalid"
         summary = {
             "explore": "查阅项目资料",
             "instances": "建立项目实例与分组",
@@ -1100,7 +1113,9 @@ class Run:
             ]
         if not ok and name == "record" and self.failures > 1:
             event["retryHint"] = "连续退回，请根据当前可用工具重新组织最小一批。"
-        elif not ok:
+        elif not ok and not protect_retry:
+            # A rejected call may repeat a previously authorized passage. Never
+            # replay its raw body after disclosure, even on a later revoked turn.
             event["rejectedRequest"] = encode(msg)[:4500]
         if len(encode(event).encode()) > 104000:
             event = {
@@ -1157,6 +1172,7 @@ class Run:
             "inputDigest": fingerprint(self.files.docs),
             "inputCoverage": self.explorer.report(),
             "steps": self.steps,
+            **({"historicalReference": self._disclosure.receipt()} if self._disclosure else {}),
             **self.result,
         }
         if self.project:

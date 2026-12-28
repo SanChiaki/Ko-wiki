@@ -113,6 +113,11 @@ class Host:
         require(self.driver == "stdio", "只读业务工具需要已获授权的 JSONL 宿主")
         return self._exchange(_stdio, {"operation": call, "request": request})
 
+    def reference(self, query, request, nonce):
+        """Only the host may release a historical reference, or withhold it for this turn."""
+        require(self.driver == "stdio", "历史参考需要已获授权的 JSONL 宿主")
+        return self._exchange(_stdio, {"reference": query, "nonce": nonce, "request": request})
+
     def assessment(self, call, request, nonce):
         """Adoption checks are a separate host capability, never delegated to a model."""
         require(self.driver == "stdio", "采用检查需要已获授权的 JSONL 宿主")
