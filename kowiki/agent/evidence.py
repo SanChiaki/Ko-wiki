@@ -10,6 +10,8 @@ from collections import Counter
 from contextlib import closing, nullcontext
 from functools import partial
 
+from openpyxl.utils import column_index_from_string
+
 from ..ontology import require, text
 from ..source_documents import DOCUMENTS, passages
 from ..source_grids import native_location
@@ -32,6 +34,61 @@ def shorten(value, n=110):
     return value
 
 
+def sample(result):
+    """An explicitly partial preview, bounded even for wide columns of long text."""
+    rows, cols = result["rows"], result["columns"]
+    for height, width, size in ((5, 12, 210), (3, 5, 60), (1, 2, 40)):
+        cells = [r[:width] for r in rows[:height]]
+        part = {"columns": [shorten(c, size) for c in cols[:width]],
+                "rows": [[shorten(v, size) for v in r] for r in cells]}
+        clipped = [[i, j] for i, r in enumerate(cells) for j, v in enumerate(r) if v != part["rows"][i][j]]
+        headers = [j for j, name in enumerate(part["columns"]) if name != cols[j]]
+        if clipped:
+            part["shortenedCells"] = clipped
+        if headers:
+            part["shortenedColumns"] = headers
+        part["partial"] = (not result["complete"] or len(rows) > height or len(cols) > width
+                           or part["columns"] != cols or cells != part["rows"])
+        if len(json.dumps(part, ensure_ascii=False).encode()) <= 4000:
+            return part
+
+
+def query_window(inputs, key, fact, msg):
+    """Re-read only the registered SQL window, bound to its exact content and read trail."""
+    require(fact.get("queryBasis") and fact.get("queryId") == key, "该记录没有可回读的 SQL 结果")
+    query = {"id": key, "sql": fact["logic"], "purpose": fact["label"]}
+    result = inputs.run([query], limit=40, full=True, table_count=fact["queryTables"])[key]
+    require("digest" in result and fact["evidence"] and all(
+        ev["resultSha"] == result["digest"] for ev in fact["evidence"]
+    ), "查询无法按原摘要回读，请核对原件、顺序和查询")
+    rows, cols = result["rows"], result["columns"]
+    i, j = _offset(msg.get("offset", 0)), _offset(msg.get("column", 0))
+    require(i < len(rows) and j < len(cols), "超出已登记的查询行列范围")
+    action = {"tool": "inspect", "record": key, "offset": i, "column": j}
+    page = {"offset": i, "column": j, "complete": result["complete"], "registeredRows": len(rows)}
+    if "start" in msg:
+        start, value = _offset(msg["start"]), rows[i][j]
+        require(isinstance(value, str) and start < len(value), "请核对长文本位置")
+        page.update(start=start, text=value[start:start + 8000], length=len(value))
+        if start + 8000 < len(value):
+            page["next"] = {**action, "start": start + 8000}
+        return page
+    page.update(columns=[shorten(c, 160) for c in cols[j:j + 12]],
+                rows=[r[j:j + 12] for r in rows[i:i + 5]])
+    if len(json.dumps(page, ensure_ascii=False).encode()) > 64000:
+        page["longCells"] = [
+            [i + a, j + b] for a, row in enumerate(page["rows"]) for b, v in enumerate(row)
+            if isinstance(v, str) and len(v) > 140
+        ]
+        page["rows"] = [[shorten(v, 140) for v in row] for row in page["rows"]]
+        page["hint"] = "longCells 为截短的 [offset,column]，按该位置 inspect 加 start:0 分段读取原值。"
+    if j + 12 < len(cols):
+        page["next"] = {**action, "column": j + 12}
+    elif i + 5 < len(rows):
+        page["next"] = {**action, "offset": i + 5, "column": 0}
+    return page
+
+
 def _offset(n):
     require(type(n) is int and 0 <= n <= 2**31 - 1, "续读 offset 必须为非负整数")
     return n
@@ -51,6 +108,27 @@ def describe(rows):
             [shorten(v, 85) for v, count in values.most_common(3)],
         ]
     return headers
+
+
+def structure(rows):
+    """Physical observations only. Short and wide rows can both be intentional."""
+    groups = {}
+    for i, header in enumerate(rows[0], 1):
+        if isinstance(header, str) and header.strip():
+            groups.setdefault(header.casefold(), []).append(column(i))
+    repeated = [cols[:12] for cols in groups.values() if len(cols) > 1]
+    notes = {"duplicateHeaders": repeated[:8]} if repeated else {}
+    width = len(rows[0])
+    for n, row in enumerate(rows, 1):
+        if len(row) != width:
+            issue = notes.setdefault("shortRows" if len(row) < width else "wideRows", {"count": 0, "examples": []})
+            issue["count"] += 1
+            if issue["count"] <= 5:
+                issue["examples"].append(n)
+    if notes:
+        notes["headerWidth"] = width
+        notes["hint"] = "列出重名列和行宽差异样例。按物理列和原行核对；超出表头的列不进入 SQL，不推断移位。"
+    return notes
 
 
 FULL_RESULT_BYTES = 8 * 1024**2
@@ -104,7 +182,7 @@ def _header_aliases(headers):
 
 
 def sql_columns(headers):
-    """Map real SQL read names to column letters. Synthetic columns and '*' are not evidence."""
+    """Map actual source columns, including unambiguous quoted header aliases."""
     letters = {letter: letter for letter in map(column, range(1, len(headers) + 1))}
     return {**letters, **_header_aliases(headers)}
 
@@ -180,6 +258,8 @@ class Inputs:
                 "rows": len(rows) - 1,
                 "columns": describe(rows),
             }
+            if notes := structure(rows):
+                self.profile[key]["structure"] = notes
             if name in data.get("origins", {}):
                 bands = data["origins"][name]
                 self.profile[key]["native"] = {
@@ -212,12 +292,11 @@ class Inputs:
         address = f"{col}{row}"
         location = f"{sheet}!{address}"
         if sheet in data.get("origins", {}):
-            from openpyxl.utils import column_index_from_string
-
             location = native_location(
                 data, sheet, int(row), column_index_from_string(col)
             )
         value, header = locate(data, location)
+        absent = len(self.tables[table][int(row) - 1]) < column_index_from_string(col)
         return {
             "ref": ref,
             "sheet": sheet,
@@ -225,12 +304,13 @@ class Inputs:
             "location": location,
             "header": header,
             "value": value,
+            **({"cellState": "absent" if absent else "blank"} if value is None else {}),
         }
 
     def read_columns(self, table, names):
         """Resolve the authorizer's read trail, never an output alias or guessed neighboring column."""
         columns = sql_columns(self.tables[table][0])
-        return list(dict.fromkeys(columns[name] for name in names if name != "*" and name in columns))
+        return list(dict.fromkeys(columns[name] for name in names if name in columns))
 
     def read(self, ref, location):
         """An exact read. No history, reference material, arbitrary paths or external resources."""
@@ -435,16 +515,23 @@ class Inputs:
             "evidence": evidence,
         }
 
-    def db(self, reads=None, derived=None):
+    def db(self, reads=None, derived=None, *, table_count=None):
         cn = sqlite3.connect(":memory:", cached_statements=0)
         try:
             cn.execute("pragma temp_store=memory")
-            for key, rows in self.tables.items():
+            for index, (key, rows) in enumerate(self.tables.items()):
+                if index == table_count:  # T numbers are assigned once, in opening order.
+                    break
                 n = len(rows[0])
+                aliases = _header_aliases(rows[0])
+                if hasattr(cn, "getlimit") and n + len(aliases) + 1 > cn.getlimit(sqlite3.SQLITE_LIMIT_COLUMN):
+                    # Leave physical cells accessible. One such sheet must not
+                    # prevent a query against an unrelated, representable table.
+                    continue
                 cols = ",".join(f'"{column(i + 1)}"' for i in range(n))
                 # Expose unambiguous original headers as read-only aliases. The header is
                 # always quoted as an identifier, never interpolated into an expression.
-                for name, letter in _header_aliases(rows[0]).items():
+                for name, letter in aliases.items():
                     header = name.replace('"', '""')
                     cols += f',"{header}" GENERATED ALWAYS AS ("{letter}") VIRTUAL'
                 cn.execute(f"create table {key} (_row integer primary key,{cols})")
@@ -480,6 +567,9 @@ class Inputs:
                 )
             )
             return cn
+        except sqlite3.Error as exc:
+            cn.close()
+            raise ValueError(f"无法将输入表载入只读查询，请核对列或读取原始单元格。{str(exc)[:200]}") from exc
         except BaseException:
             cn.close()
             raise
@@ -488,7 +578,11 @@ class Inputs:
         if op == sqlite3.SQLITE_SELECT:
             return sqlite3.SQLITE_OK
         if op == sqlite3.SQLITE_READ and table in self.tables and db in (None, "main"):
-            reads.add((table, col or "*"))
+            # Keep the legacy '*' marker unless it could be a literal header.
+            # SQLite reports an empty column name for a row-set-only read.
+            if not col:
+                col = "" if "*" in self.tables[table][0] else "*"
+            reads.add((table, col))
             if origin:
                 derived.add(origin)
             return sqlite3.SQLITE_OK
@@ -506,7 +600,7 @@ class Inputs:
             return sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
 
-    def run(self, queries, *, limit=70, full=False):
+    def run(self, queries, *, limit=70, full=False, table_count=None):
         """Only the host can request unabridged fields. Bound the entire batch, not just each row."""
         require(
             isinstance(queries, list) and len(queries) <= 25, "每批至多 25 个只读查询"
@@ -524,7 +618,7 @@ class Inputs:
 
         result, reads, derived = {}, set(), set()
         with (
-            closing(self.db(reads, derived))
+            closing(self.db(reads, derived, table_count=table_count))
             if any("sql" in q for q in queries)
             else nullcontext() as db
         ):

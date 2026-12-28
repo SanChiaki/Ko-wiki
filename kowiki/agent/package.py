@@ -14,7 +14,7 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ _files common ontology registry sources source_catalog source_text source_grids source_documents source_pdf",
-    "agent": "__init__ __main__ cli host definition decision_review runtime prompt_view briefing separation tools evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices",
+    "agent": "__init__ __main__ cli host definition decision_review runtime checkpoint diagnostics impact prompt_view briefing separation tools recording evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement figures layout_view parallel vision",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word worksheet bound readback visibility",
 }
@@ -123,6 +123,11 @@ def entries(bundle):
 --input 可以直接指定目录，也可重复提供文件和目录。目录保留相对路径，Agent 按需查阅。
 仅给本次输入，验收答案和评分资料单独保管。普通运行只保存作业，学习请另行发起。
 图片与扫描页经授权后加 --allow-images。参考样式用 --style，不能作为事实。输出目录须为新路径。
+可选 --diagnostics 新文件.json，另存逐轮统计。普通新稿可加 --checkpoint 私有新目录 保存中断进度。
+恢复时保持本次输入、顺序、授权宿主、范围和要求，改用 --resume-checkpoint 原私有目录 并指定新输出目录。
+已用轮次仍计入 --turns 总数。检查点含业务原文、取证和未交付工作稿，请与原件同等保护，不随诊断转交。
+仅从受信目录恢复。上限用尽后可原样重导已有条件稿。对话、逐行模式和多件绑定使用各自原有入口。
+verify 可加 --explain 在本地查看待核来源、前置判断与引用页，包含项目标识，不能当作脱敏统计转交。
 在原交付完成后，可用同一份输入和已生成的工作稿另行调查。先确认允许模型读取这些内容。
 
 ```sh

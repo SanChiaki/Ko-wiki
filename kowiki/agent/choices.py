@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from ..ontology import require
 from ..sources import column, fingerprint
-from .evidence import shorten, sql_columns
+from .evidence import sql_columns
 
 
 def stated(source):
@@ -163,12 +163,13 @@ def _shown(table, names, reply):
         return False
     columns = sql_columns(table[0])
     positions = {column(i + 1): i for i in range(len(table[0]))}
+    clipped = {tuple(cell) for cell in reply.get("shortenedCells", [])}
     for index, name in enumerate(reply["columns"]):
-        if name not in names or name not in columns:
+        if name not in names or name not in columns or index in reply.get("shortenedColumns", []):
             continue
         pos = positions[columns[name]]
-        seen = {r[index] for r in reply["rows"] if _present(r[index])}
-        if seen and any(pos < len(row) and shorten(row[pos], 210) in seen for row in table[1:]):
+        seen = {r[index] for i, r in enumerate(reply["rows"]) if (i, index) not in clipped and _present(r[index])}
+        if seen and any(pos < len(row) and row[pos] in seen for row in table[1:]):
             return True
     return False
 

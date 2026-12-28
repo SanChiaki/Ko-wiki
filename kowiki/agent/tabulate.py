@@ -43,6 +43,8 @@ def valid_request(msg):
         return False
     if tool in ("derive", "draft", "edit"):
         return True
+    if tool == "inspect" and "record" in msg and ("column" in msg or "start" in msg):
+        return msg.keys() <= {"tool", "record", "offset", "column", "start", "focus", "remaining", "nextEffort"}
     if tool not in _FIELDS or not msg.keys() <= _FIELDS[tool] | {"tool", "focus", "remaining"}:
         return False
     if tool == "explore":

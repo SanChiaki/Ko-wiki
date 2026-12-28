@@ -169,6 +169,37 @@ class HostContract(unittest.TestCase):
             ["模型请求", "决策与事实"],
         )
 
+    def test_repaired_batch_and_reopened_sql_have_identical_receipts(self):
+        original = fixture.task
+
+        def corrected(prompt):
+            data = json.loads(prompt.split(fixture.MARK, 1)[1])
+            events = data["events"]
+            if not events:
+                request = original(prompt)
+                request["items"].insert(0, {"id": "rows", "sql": "SELECT _row,A,B FROM T1 ORDER BY _row"})
+                request["items"][1]["cell"] = "T9!A2"
+                return request
+            last = events[-1]
+            if not last["ok"]:
+                self.assertEqual(last["result"]["issues"], [2])
+                self.assertEqual(data["records"], {})
+                return {"tool": "record", "repair": last["result"]["repair"]["id"],
+                        "replace": {"2": {"id": "ticket", "label": "租约", "cell": "T1!A2"}}}
+            if last["tool"] == "record":
+                return {"tool": "inspect", "record": "rows", "offset": 0}
+            if last["tool"] == "inspect":
+                self.assertTrue(last["result"]["rows"]["window"]["rows"])
+                return original(fixture.MARK + json.dumps({**data, "events": events[:-1]}))
+            return original(prompt)
+
+        with patch.object(fixture, "task", corrected):
+            standalone, workspace = self.standalone(), self.workspace()
+        for name, expected, observed in zip(CHECKS, standalone, workspace, strict=True):
+            with self.subTest(dimension=name):
+                self.assertEqual(observed, expected, name)
+        self.assertEqual(standalone[3]["rows"]["queryBasis"], "columnsRead")
+
     def test_directory_and_selected_evidence_survive_export_and_project_reload(self):
         import base64
         from kowiki.agent import cli

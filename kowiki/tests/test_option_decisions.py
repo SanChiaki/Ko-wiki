@@ -376,6 +376,27 @@ class Decisions(unittest.TestCase):
             self.assertEqual(task.steps[-1]["reads"][0]["id"], f"raw{i}")
             advance(task, confirm)
 
+    def test_a_wide_preview_only_counts_fully_visible_original_cells(self):
+        cfg = spec()
+        columns = cfg["source"]["inputs"]["lots"] + [f"note{i}" for i in range(6)]
+        cfg["source"]["inputs"]["lots"] = columns
+        cfg, _ = agreed(prepare(cfg))
+        padded = ["x" * 300] * 6
+        rows = [["R", f"K{i}", "", "0", *padded] for i in range(40)]
+        # If truncation is ignored, the first visible prefix can match a real,
+        # different value from the end of the table.
+        rows[-1][4] = "x" * 60 + "…"
+        data = "\n".join(",".join(row) for row in [columns, *rows])
+        task = runner(cfg, inputs=[("rows.csv", data.encode())], result_tools={TOOLS: compute})
+        confirm = {"tool": "decide", "use": "policy"}
+        for key, selected in [("unseen", "E,F,G,H,I,J"), ("seen", "A,B,C,D,E,F,G,H,I,J")]:
+            advance(task, {"tool": "record", "items": [{"id": key, "sql": f"SELECT {selected} FROM T1"}]})
+            page = task.memory[-1]["result"][0]
+            self.assertTrue(page["previewOnly"])
+            self.assertIn("shortenedCells", page)
+            self.assertEqual(bool(task.steps[-1]["reads"]), key == "seen")
+            self.assertEqual(task.accept(confirm)["ok"], key == "seen")
+
     def test_hidden_oversize_query_does_not_count_towards_choice(self):
         cfg, _ = agreed(prepare(spec()))
         task = runner(cfg, result_tools={TOOLS: compute})
