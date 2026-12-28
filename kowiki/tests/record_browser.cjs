@@ -106,6 +106,23 @@ async function run() {
   assert.match(download.suggestedFilename(), /\.xlsx$/);
   assert.equal(require('node:fs').readFileSync(await download.path()).subarray(0,2).toString(),'PK');
   assert.equal(await page.locator('[data-act=hRecordTrial]').count(), 0);
+  const sharing = '[data-act=shareRun],[data-act=hOffer],[data-act=withdrawRun]';
+  assert.equal(await page.locator(sharing).count(), 0);
+  await page.locator('#h-art .art [data-id="gridr2c1"]').click();
+  assert.match(await page.locator('#h-art .rv-head').innerText(), /依据待核/);
+  await page.locator('[data-act=workPane][data-arg=runs]:visible').first().click();
+  await page.locator('.rh-row').filter({hasText:'仅自己'}).click();
+  await page.locator('#rh-art .art').first().waitFor();
+  assert.equal(await page.locator(sharing).count(), 0);
+  assert.match(await page.locator('.rh-notice').innerText(), /逐行试算/);
+  await page.locator('#rh-art .art [data-id="gridr2c0"]').click();
+  assert.match(await page.locator('#rh-art .rv-head').innerText(), /原文可查/);
+  await page.locator('#rh-art .art [data-id="gridr2c1"]').click();
+  const trace = page.locator('#rh-art .mini-trace');
+  assert.match(await trace.locator('.rv-head').innerText(), /依据待核/);
+  assert.equal(await trace.locator('.rv-value').innerText(), '0');
+  assert.match(await trace.innerText(), /B3/);
+  assert.match(await trace.innerText(), /C3/);
   assert.deepEqual(errors, []);
   console.log('OK paired records, persisted trial only');
 }

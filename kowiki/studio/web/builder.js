@@ -48,7 +48,8 @@ import {
 import { checklistLink, deskPanel, draftChecks, job, openBrief, swapCanvas } from './authoring-work.js';
 import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
 import { knowledge, mountKnowledge } from './build-knowledge.js';
-import { trial, acceptance, archivedReport, release, hydrate } from './build-verification.js';
+import { trial, acceptance, archivedReport, release, hydrate, verificationInput, incidentRows } from './build-verification.js';
+import { records, resetHistory, readHistory, historyPath } from './run-history.js';
 import { assessmentOverview, benchmarkPanel, openReport } from './build-benchmark.js';
 import { executionShell, mountExecution } from './build-execution.js';
 
@@ -148,6 +149,7 @@ function showHome() {
  </main>`;
 }
 function resetDesk() {
+  resetHistory();
   stopStudy();
   B.harness = B.parked = B.nextConversation = null;
   B.workPane = 'draft';
@@ -211,7 +213,9 @@ async function open(id, n) {
     n = 2;
   }
   B.tab = 'map';
-  B.selected = '';
+  const runsRoute = /^runs(?:\/([a-z0-9-]+))?$/.exec(focus);
+  if (runsRoute && B.s.runtime) n = 3;
+  B.selected = runsRoute?.[1] || '';
   B.query = '';
   B.listFilter = 'all';
   B.trial = null;
@@ -374,19 +378,25 @@ async function go(step, keep = false) {
     if (s !== space()) return;
     s = B.s = scoped;
   }
+  const historyView = step === 3 && s.runtime;
+  if (historyView) {
+    await readHistory();
+    if (space()?.id !== s.id) return;
+    s = space();
+  }
   const g = s.gates;
   const same = B.step === step;
   const scroll = keep && same ? window.scrollY : 0;
-  if (step === 3) B.workPane = 'team';
+  if (step === 3) B.workPane = 'runs';
   else if (step < 2 && (!s.canConverse || step === 0)) B.workPane = 'learn';
   else if (step === 1 && !keep) B.workPane = 'draft';
   if (B.openInvestigations) { B.workPane = 'discoveries'; B.openInvestigations = false; }
   B.step = step;
   const r = g.steps[step];
-  const url = '/?agent=' + encodeURIComponent(s.id) + '#work' + (B.overview ? '/overview' : B.library ? '/knowledge' : '');
+  const url = '/?agent=' + encodeURIComponent(s.id) + '#work' + (historyView ? historyPath() : B.overview ? '/overview' : B.library ? '/knowledge' : '');
   if (location.pathname + location.search + location.hash !== url) history.replaceState(null, '', url);
   document.title = `${s.name} · 工作台 · Ko-wiki`;
-  const redirect = !['open', 'preview'].includes(r.view);
+  const redirect = !historyView && !['open', 'preview'].includes(r.view);
   if (r.view === 'preview') B.tab = 'map';
   const pane = step === 2 && !redirect && s.connector;
   const isGraph = pane && B.tab === 'map';
@@ -397,7 +407,8 @@ async function go(step, keep = false) {
     <div class="actions">${primary('step', g.steps[g.step].title, g.step)}</div></div>`;
   const review = validation && s.runtime && Object.values(s.items).some(it=>it.kind==='decision');
   const assessment = validation ? assessmentOverview() + benchmarkPanel() : '';
-  const existing = B.overview ? overviewPage(s) : B.library ? knowledgeLibrary(s) : desk ? '<div id="desk-host"></div>' : redirect
+  const runContent = () => B.workPane === 'verify' ? verificationInput() : records(trial, incidentRows);
+  const existing = B.overview ? overviewPage(s) : B.library ? knowledgeLibrary(s) : desk ? '<div id="desk-host"></div>' : historyView ? runContent() : redirect
     ? assessment + blocked + (r.view === 'archived' ? archivedReport() : '')
     : (pane || step < 2 ? '' : `<div class="top-title"><h1>${validation ? '评测' : e(r.title)}</h1>${r.done ? pill('已完成', 'green') : ''}</div>`) +
       assessment + (validation ? draftChecks() : '') + surfaces[step]();
@@ -412,7 +423,7 @@ async function go(step, keep = false) {
   if (desk) {
     const target = B.nextConversation;
     B.nextConversation = null;
-    await mountDesk(B.workPane, deskPanel(B.workPane, trial), target);
+    await mountDesk(B.workPane, deskPanel(B.workPane, runContent), target);
   }
   showPresence();
   if (review) {
@@ -430,7 +441,8 @@ B.go = go;
 B.showDesk = (pane, target = null) => {
   B.workPane = pane;
   B.nextConversation = target;
-  return go(pane === 'team' ? 3 : 1, true);
+  if (pane === 'runs') B.selected = '';
+  return go(pane === 'runs' ? 3 : 1, true);
 };
 async function presence() {
   if (!B.s || document.hidden) return;

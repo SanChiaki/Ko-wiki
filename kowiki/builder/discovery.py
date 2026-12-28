@@ -60,7 +60,7 @@ def investigate(store, s, b, actor, *, trial=None):
             and (s.get("growth") or {}).get("source") == bridge.source_key(s), "需要已授权的当前草稿和学习资料")
     if trial is None:
         trial = runs.trial_now(s)
-        require(trial and trial["id"] == b.get("key"), "请选用当前版本最近一次团队试做")
+        require(trial and trial["id"] == b.get("key"), "请选择本版当前的验证记录")
     require(trial.get("agentRun") and trial["definition"] == runs.definition(s), "该记录与当前定义不一致")
     require(not any(r["trial"] == trial["id"] for r in s.get("investigations", [])), "该试做已有调查，请查看记录")
     bundle = _package_for(store, runs.snapshot(s))
@@ -235,7 +235,7 @@ def rerun(store, s, key, actor):
     case = old.get("historicalCase")
     if mode["history"]:
         inputs = [v for v in inputs if v["case"] == case]
-    require(inputs == old["inputs"], "输入已变化，请通过试做记录选择新的比较范围")
+    require(inputs == old["inputs"], "输入已变化，请在运行记录中选择新的比较范围")
     args = {"scope": old["scope"], "request": old["request"], "formats": old["requestedFormats"],
             "historicalCase": case}
     new = runs.trial(store, s, args, actor)

@@ -3,7 +3,9 @@
 import base64
 import json
 import os
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from unittest.mock import patch
 
@@ -15,7 +17,7 @@ from kowiki.registry import digest
 from kowiki.tests import agent_fixture as fixture
 from kowiki.workspace import agent_host, commands
 from kowiki.workspace import service as projects
-from kowiki.workspace.store import Forbidden
+from kowiki.workspace.store import Forbidden, Store
 
 TEXT = "后续核对归还时，缺少到期日要单列待核，不能直接断言逾期。"
 UPDATED = "缺少到期日时，单列待核并说明缺少依据，不得认定为逾期。"
@@ -296,33 +298,339 @@ class Conversations(unittest.TestCase):
         self.assertTrue(self.get(op="detail")["gates"]["canRunTrial"])
         self.assertFalse(self.get(op="detail")["gates"]["prepared"])
 
+    def visibility(self, t, *, op="shareRun", actor=None, confirmed=True):
+        return self.x.post({"op": op, "key": t["runAccess"]["id"], "id": self.ident,
+                            "confirmed": confirmed}, actor)
+
+    def test_only_explicitly_shared_delivery_is_readable_and_revocable(self):
+        colleague = self.x.assessor
+        self.x.approve_definition()
+        self.x.edit("trial", scope="S1", consent=True)
+        self.x.edit("proof", checked=True, why="已有的确认")
+        before = self.x.load()
+        discussion = self.do(text="客户限制只留在私人对话中")
+        unused = {"name": "不相关的原件.log", "data": base64.b64encode(b"private").decode()}
+        t = self.do(**self.key(discussion), inputs=[*SAMPLE, unused], text="私人出稿要求")
+        key = t["runAccess"]["id"]
+        query = {"id": self.ident, "key": key}
+        self.assertFalse(t["runAccess"]["shared"])
+        self.assertEqual(len(self.get(op="runHistory")["entries"]), 2)
+        legacy, = self.get(colleague, op="runHistory")["entries"]
+        observed = self.get(colleague, op="runDetail", key=legacy["id"])
+        self.assertEqual(observed["entry"], legacy)
+        self.assertTrue(legacy["confirmed"])
+        self.assertEqual(observed["project"]["trace"], self.get(op="attempt", key=legacy["id"])["trace"])
+        for what, fmt, stored in (("runFile", "pptx", "deck"), ("runLineage", "", "lineage")):
+            _, raw = service.download(self.store, dict(query, key=legacy["id"], what=what, variant=fmt),
+                                      colleague, False)
+            self.assertEqual(raw, self.store.blob(self.ident, before["attempts"][-1][stored]))
+
+        def denied(actor):
+            with self.assertRaises(Forbidden):
+                self.get(actor, op="runDetail", key=key)
+            for what in ("runLineage", "runFile"):
+                with self.assertRaises(Forbidden):
+                    service.download(self.store, dict(query, what=what, variant="pptx"), actor, False)
+
+        denied(colleague)
+        with self.assertRaises(ValueError):
+            self.visibility(t, confirmed=False)
+        with self.assertRaises(Forbidden):
+            self.visibility(t, actor=colleague)
+        with self.assertRaises(Forbidden):
+            service.write(self.store, dict(query, op="shareRun", confirmed=True), self.dev, False, lambda: colleague)
+        with patch.object(dsh, "run", side_effect=AssertionError("共享不调用模型")):
+            self.visibility(t)
+        denied(self.user)
+        denied(self.dev._replace(projects=("team-other",)))
+        with self.assertRaises(Forbidden):
+            service.get(self.store, dict(query, op="runDetail"), colleague, True)
+        with self.assertRaises(Forbidden):
+            self.get(colleague, thread=t["id"])
+        with self.assertRaises(Forbidden):
+            self.visibility(t, actor=colleague, op="withdrawRun")
+        shared = self.get(colleague, op="runDetail", key=key)
+        visible = self.get(colleague, op="runHistory")["entries"]
+        self.assertEqual(len(visible), 2)
+        self.assertNotIn("actions", shared["entry"])
+        self.assertEqual(shared["project"]["trace"], t["project"]["trace"])
+        self.assertEqual(shared["project"]["facts"]["lent"]["evidence"][0]["location"], "data!B2")
+        _, raw = service.download(self.store, dict(query, what="runLineage"), colleague, False)
+        export = json.loads(raw)
+        self.assertEqual(export["elements"], t["project"]["trace"])
+        self.assertEqual(export["facts"], shared["project"]["facts"])
+        for text in ("私人出稿要求", "客户限制", "合成项目原话", "不相关的原件", t["id"], "messages", "suggestions"):
+            self.assertNotIn(text, str((shared, visible, export)))
+        original = service.download(self.store, dict(query, what="runFile", variant="pptx"), colleague, False)
+        self.assertEqual(original[1], service.download(self.store,
+            dict(id=self.ident, what="conversation", format="pptx", **self.key(t)), self.dev, False)[1])
+        edited = self.do(**self.key(t), text="改标题")
+        self.assertEqual(len(self.get(op="runHistory")["entries"]), 2)
+        newer = self.do(**self.key(edited), action="accept", turn=edited["messages"][-1]["id"], confirmed=True)
+        self.assertFalse(newer["runAccess"]["shared"])
+        self.assertNotEqual(key, newer["runAccess"]["id"])
+        self.assertEqual(len(self.get(op="runHistory")["entries"]), 3)
+        self.assertEqual(self.get(colleague, op="runDetail", key=key), shared)
+        self.assertEqual(self.get(colleague, op="runHistory")["entries"], visible)
+        self.visibility(t, op="withdrawRun")
+        denied(colleague)
+        self.assertEqual(len(self.get(colleague, op="runHistory")["entries"]), 1)
+        self.assertEqual(before, self.x.load())
+
+    def test_shared_lineage_only_exposes_the_linked_value_and_its_citations(self):
+        original = fixture.task
+
+        def with_table(prompt):
+            reply = original(prompt)
+            if reply["tool"] == "record":
+                reply["items"].append({"id": "table", "label": "核对清单", "sql": "SELECT * FROM T1"})
+            elif reply["tool"] == "draft":
+                reply["pages"][0]["items"][0]["refs"].append("table")
+            return reply
+
+        source = "租约,借出,归还,备注\nR1,8,5,例子A\nR2,3,3,未在成品展示的备注\n"
+        with patch.object(fixture, "task", with_table):
+            t = self.do(inputs=[{"name": "归还.csv", "data": base64.b64encode(source.encode()).decode()}])
+        key = t["runAccess"]["id"]
+        self.visibility(t)
+        query = {"id": self.ident, "key": key, "what": "runLineage"}
+        owner = self.get(op="runDetail", key=key)["project"]["facts"]
+        self.assertIn("未在成品展示的备注", str(owner["table"]["sample"]))
+        self.assertEqual(json.loads(service.download(self.store, query, self.dev, False)[1])["facts"], owner)
+        peer = self.x.assessor
+        detail = self.get(peer, op="runDetail", key=key)
+        export = json.loads(service.download(self.store, query, peer, False)[1])
+        self.assertNotIn("未在成品展示的备注", str((detail, export)))
+        facts = detail["project"]["facts"]
+        self.assertEqual(export["facts"], facts)
+        self.assertNotIn("sample", facts["table"])
+        self.assertEqual(facts["table"]["value"], "2 行")
+        self.assertEqual(facts["table"]["logic"], owner["table"]["logic"])
+        self.assertEqual(facts["table"]["evidence"][0]["resultSha"], owner["table"]["evidence"][0]["resultSha"])
+        self.assertEqual(facts["lent"]["evidence"][0]["location"], "data!B2")
+        self.assertNotIn("value", facts["lent"]["evidence"][0])
+        self.assertNotIn("cells", facts["audit"]["judgment"])
+        self.assertEqual(facts["audit"]["judgment"]["functions"], owner["audit"]["judgment"]["functions"])
+
     def test_offer_team_trial_keeps_exact_file_and_never_replays_or_shares_private_discussion(self):
         previous = self.x.load()
         private = self.do(inputs=SAMPLE)
         discussed = self.do(text="私人讨论")
         discussed = self.do(**self.key(discussed), case="S1")
         for t in (private, discussed):
-            self.assertNotIn("trialOffer", t)
+            self.visibility(t)
+            access = self.get(thread=t["id"])["thread"]["runAccess"]
+            self.assertNotIn("offer", access)
+            self.assertTrue(access["reason"])
             with self.assertRaises(ValueError):
-                self.do(**self.key(t), action="recordTrial", confirmed=True)
+                self.do(**self.key(t), action="recordTrial", key=access["id"], confirmed=True)
         t = self.do(case="S1", text="直接出稿")
-        self.assertEqual(t["trialOffer"], {"case": "S1", "request": "直接出稿"})
+        key = t["runAccess"]["id"]
+        self.assertNotIn("offer", t["runAccess"])
+        with self.assertRaisesRegex(ValueError, "先将这次运行共享"):
+            self.do(**self.key(t), action="recordTrial", key=key, confirmed=True)
+        self.visibility(t)
+        access = self.get(thread=t["id"])["thread"]["runAccess"]
+        self.assertEqual(access["offer"], {"case": "S1", "request": "直接出稿", **self.key(t)})
         with self.assertRaises(ValueError):
-            self.do(**self.key(t), action="recordTrial")
+            self.do(**self.key(t), action="recordTrial", key=key)
+        with self.assertRaises(ValueError):
+            self.do(**self.key(t), action="recordTrial", key=private["runAccess"]["id"], confirmed=True)
         self.assertEqual(self.x.load(), previous)
         with patch.object(dsh, "run", side_effect=AssertionError("登记已有工作稿不得再次调用模型")):
-            saved = self.do(**self.key(t), action="recordTrial", confirmed=True)
+            saved = self.do(**self.key(t), action="recordTrial", key=key, confirmed=True)
         live = self.x.load()
         attempt = live["attempts"][-1]
-        self.assertNotIn("trialOffer", saved)
-        self.assertEqual(saved["recorded"], attempt["id"])
+        self.assertNotIn("offer", saved["runAccess"])
+        self.assertEqual(saved["runAccess"]["attempt"], attempt["id"])
+        entries = self.get(self.x.assessor, op="runHistory")["entries"]
+        self.assertEqual(len(entries), 3)
+        self.assertTrue(next(r for r in entries if r["id"] == key)["current"])
         self.assertEqual(attempt["deck"], attempt["agentReview"]["artifacts"]["pptx"]["sha256"])
         self.assertEqual(attempt["agentRun"]["id"], t["project"]["run"]["id"])
         self.assertTrue(runs.trial_receipt(self.store, live, attempt, archive=True))
         self.assertNotIn("私人讨论", str(live))
         self.assertNotIn("proof", live)
         with self.assertRaises(ValueError):
-            self.do(**self.key(saved), action="recordTrial", confirmed=True)
+            self.do(**self.key(saved), action="recordTrial", key=key, confirmed=True)
+        with self.assertRaisesRegex(ValueError, "保留复核依据"):
+            self.visibility(saved, op="withdrawRun")
+
+    def test_registered_downloads_match_only_the_original_files_for_both_ids(self):
+        original = fixture.task
+        peer = self.x.assessor
+
+        def download(what, key, **args):
+            return service.download(self.store, dict(id=self.ident, what=what, key=key, **args), peer, False)[1]
+
+        def with_formats(prompt):
+            reply = original(prompt)
+            if reply["tool"] == "draft":
+                reply["formats"] = formats
+            return reply
+
+        for formats in (["pptx"], ["docx"], ["xlsx"], ["pptx", "docx", "xlsx"]):
+            with self.subTest(formats=formats), patch.object(fixture, "task", with_formats):
+                t = self.do(case="S1")
+                self.assertCountEqual(t["project"]["review"]["formats"], formats)
+                self.visibility(t)
+                key = t["runAccess"]["id"]
+                saved = self.do(**self.key(t), action="recordTrial", key=key, confirmed=True)
+                attempt = saved["runAccess"]["attempt"]
+                trial = self.get(peer, op="detail")["attempts"][-1]
+                self.assertCountEqual(trial["downloadFormats"], formats)
+                overview = self.get(peer, op="trialOverview", key=attempt)
+                self.assertEqual(bool(overview["pageReviewReason"]), "pptx" not in formats)
+                if "pptx" not in formats:
+                    with self.assertRaisesRegex(ValueError, "PPTX"):
+                        self.get(peer, op="trialPages", key=attempt)
+                for fmt in ("pptx", "docx", "xlsx"):
+                    what = "deck" if fmt == "pptx" else fmt
+                    if fmt in formats:
+                        raw = download("runFile", key, variant=fmt)
+                        self.assertEqual(download("runFile", attempt, variant=fmt), raw)
+                        self.assertEqual(download(what, attempt), raw)
+                    else:
+                        for ident in (key, attempt):
+                            with self.assertRaises(ValueError):
+                                download("runFile", ident, variant=fmt)
+                        with self.assertRaises(ValueError):
+                            download(what, attempt)
+
+    def test_migration_preserves_first_output_and_historical_registration_times(self):
+        generated, registered, asked = ("2026-" + d + "T11:00:00+00:00" for d in ("01-04", "01-05", "05-01"))
+        with patch("kowiki.builder.harness.now", return_value=generated):
+            t = self.do(case="S1")
+        self.visibility(t)
+        with patch("kowiki.builder.runs.now", return_value=registered):
+            saved = self.do(**self.key(t), action="recordTrial", key=t["runAccess"]["id"], confirmed=True)
+        with patch("kowiki.builder.harness.now", return_value=asked):
+            last = self.do(**self.key(saved), text="请解释核对依据")
+        self.assertEqual(t["project"]["revision"], last["project"]["revision"])
+        for first in (self.x.assessor, self.dev):
+            with self.subTest(first=first.name):
+                with self.store.connection(write=True) as db:
+                    db.execute("DELETE FROM build_runs")
+                for actor in (first, self.dev, self.x.assessor):
+                    entry, = self.get(actor, op="runHistory")["entries"]
+                    self.assertEqual(entry["time"], generated)
+                    self.assertEqual(entry["shared"], registered)
+                    self.assertEqual(entry["attempt"], saved["runAccess"]["attempt"])
+                    self.assertEqual(entry["revision"], t["project"]["revision"])
+                    by_attempt = self.get(actor, op="runDetail", key=entry["attempt"])["entry"]
+                    self.assertEqual(by_attempt, entry)
+
+    def test_concurrent_first_visits_to_old_history_share_a_single_run(self):
+        t = self.do(case="S1")
+        self.visibility(t)
+        saved = self.do(**self.key(t), action="recordTrial", key=t["runAccess"]["id"], confirmed=True)
+        self.do(**self.key(saved), text="请解释核对依据")
+        attempt = saved["runAccess"]["attempt"]
+        with self.store.connection(write=True) as db:
+            db.execute("DELETE FROM build_runs")
+        barrier = threading.Barrier(6)
+
+        def visit(n):
+            actor = self.dev if n % 2 else self.x.assessor
+            barrier.wait(timeout=10)
+            if n % 3:
+                entry, = self.get(actor, op="runHistory")["entries"]
+            else:
+                entry = self.get(actor, op="runDetail", key=attempt)["entry"]
+            self.assertEqual("thread" in entry, actor == self.dev)
+            self.assertEqual(entry["attempt"], attempt)
+            return entry["id"]
+
+        with ThreadPoolExecutor(max_workers=barrier.parties) as pool:
+            keys = set(pool.map(visit, range(barrier.parties)))
+        self.assertEqual(len(keys), 1)
+        with self.store.connection() as db:
+            self.assertEqual([row["serial"] for row in db.execute("SELECT serial FROM build_runs")], [1])
+
+    def test_reopening_an_early_index_keeps_ids_and_manual_visibility(self):
+        generated = "2026-01-04T11:00:00+00:00"
+        registered = "2026-01-05T11:00:00+00:00"
+        shared = "2026-02-02T11:00:00+00:00"
+        with patch("kowiki.builder.harness.now", return_value=generated):
+            first = self.do(case="S1")
+            public = self.do(inputs=SAMPLE)
+            private = self.do(inputs=SAMPLE)
+        self.visibility(first)
+        with patch("kowiki.builder.runs.now", return_value=registered):
+            saved = self.do(**self.key(first), action="recordTrial", key=first["runAccess"]["id"], confirmed=True)
+        with patch("kowiki.builder.run_history.now", return_value=shared):
+            self.visibility(public)
+            self.visibility(private)
+            self.visibility(private, op="withdrawRun")
+        for t in (saved, public, private):
+            self.do(**self.key(t), text="请解释核对依据")
+        # The first index format could select the last private turn and use the import time.
+        with self.store.connection(write=True) as db:
+            db.execute("ALTER TABLE build_runs RENAME TO previous_runs")
+            db.execute("""CREATE TABLE build_runs(
+                id TEXT PRIMARY KEY, thread TEXT NOT NULL, serial INTEGER NOT NULL, file_rev INTEGER NOT NULL,
+                pages INTEGER NOT NULL, shared TEXT, attempt TEXT, UNIQUE(thread, file_rev))""")
+            db.execute("""INSERT INTO build_runs
+                SELECT id,thread,(SELECT max(serial) FROM build_conversations WHERE id=thread),file_rev,pages,
+                CASE WHEN attempt IS NULL THEN shared ELSE '2026-12-28T00:00:00+00:00' END,attempt FROM previous_runs""")
+        self.store = Store(self.store.root)
+        peer = self.x.assessor
+        expected = {first["runAccess"]["id"]: registered, public["runAccess"]["id"]: shared}
+        for actor in (peer, self.dev, peer):
+            entries = self.get(actor, op="runHistory")["entries"]
+            self.assertEqual({row["id"]: row["shared"] for row in entries},
+                             expected if actor == peer else {**expected, private["runAccess"]["id"]: None})
+            self.assertEqual({row["time"] for row in entries}, {generated})
+        with self.assertRaises(Forbidden):
+            self.get(peer, op="runDetail", key=private["runAccess"]["id"])
+
+    def test_history_recovers_legacy_drafts_without_sharing_edits_or_duplicating_verification(self):
+        t = self.do(case="S1")
+        self.visibility(t)
+        saved = self.do(**self.key(t), action="recordTrial", key=t["runAccess"]["id"], confirmed=True)
+        change = self.do(**self.key(saved), text="改标题")
+        updated = self.do(**self.key(change), action="accept", turn=change["messages"][-1]["id"], confirmed=True)
+        other = self.do(inputs=SAMPLE)
+        # Simulate an installation with conversation outputs and attempts but no run index.
+        with self.store.connection(write=True) as db:
+            db.execute("DELETE FROM build_runs")
+        colleague = self.x.assessor
+        self.assertEqual(len(self.get(colleague, op="runHistory")["entries"]), 1)
+        opened = self.get(thread=updated["id"])["thread"]
+        self.assertFalse(opened["runAccess"]["shared"])
+        history = self.get(op="runHistory")["entries"]
+        self.assertEqual(len(history), 3)
+        self.assertEqual(sum(bool(r["shared"]) for r in history), 1)
+        self.assertEqual(self.get(op="runHistory")["entries"], history)
+        visible = self.get(colleague, op="runHistory")["entries"]
+        self.assertEqual(len(visible), 1)
+        self.assertEqual(visible[0]["attempt"], saved["runAccess"]["attempt"])
+        self.assertEqual(visible[0]["revision"], t["project"]["revision"])
+        self.assertEqual(self.get(colleague, op="runDetail", key=visible[0]["id"])["project"]["trace"],
+                         t["project"]["trace"])
+        for thread in (other["id"], updated["id"]):
+            self.assertTrue(any(r["thread"] == thread and not r["shared"] for r in history))
+
+    def test_withdrawal_while_verifying_prevents_the_attempt_from_being_committed(self):
+        discussion = self.do(text="请先讨论")
+        with self.assertRaises(ValueError):
+            self.do(**self.key(discussion), action="recordTrial", key="not-a-run", confirmed=True)
+        t = self.do(case="S1")
+        self.visibility(t)
+        before = self.x.load()
+        record = runs.record_first_draft
+
+        def withdraw(*args):
+            attempt = record(*args)
+            self.visibility(t, op="withdrawRun")
+            return attempt
+
+        with patch.object(runs, "record_first_draft", side_effect=withdraw):
+            with self.assertRaisesRegex(ValueError, "先将这次运行共享"):
+                self.do(**self.key(t), action="recordTrial", key=t["runAccess"]["id"], confirmed=True)
+        self.assertEqual(self.x.load(), before)
+        self.assertEqual(self.get(self.x.assessor, op="runHistory")["entries"], [])
+        self.assertFalse(self.get(thread=t["id"])["thread"]["runAccess"]["attempt"])
 
     def test_inflight_progress_is_owner_scoped_content_free_and_removed_even_on_failure(self):
         token = "a7" * 16
@@ -358,7 +666,8 @@ class Conversations(unittest.TestCase):
         with patch("kowiki.agent.runtime.DELIVERY_TURNS", 2):
             t = self.do(case="S1")
             self.assertTrue(t["project"]["run"]["incomplete"])
-            self.assertNotIn("trialOffer", t)
+            self.assertNotIn("offer", t["runAccess"])
+            self.assertIn("尚未完成", t["runAccess"]["reason"])
             _, raw = service.download(
                 self.store,
                 dict(what="conversation", id=self.ident, format="pptx", **self.key(t)),
@@ -636,7 +945,7 @@ class Conversations(unittest.TestCase):
         t = self.do(self.user, **args, inputs=SAMPLE)
         self.assertFalse(t["canSave"])
         self.assertEqual(t["project"]["run"]["agent"]["status"], "trial")
-        self.assertNotIn("trialOffer", t)
+        self.assertNotIn("runAccess", t)
         with self.assertRaises(Forbidden):
             self.do(self.user, action="recordTrial", confirmed=True, **args, **self.key(t))
         with self.assertRaises(ValueError):

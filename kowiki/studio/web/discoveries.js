@@ -28,7 +28,7 @@ export function discoveryBanner(s, key) {
   if(!a&&!action)return '';
   const source=s.attempts.find(t=>t.id===(a?.trial||last(s)?.id));
   return `<div class="disc-banner">${ic('spark',19)}
-    <div><b>${a?'Agent 发现 · '+a.findings.length+' 项':'让 Agent 自主调查'}　<small>团队试做 r${e(source?.rev)} · ${e(cut(source?.scope||'',55))}</small></b>
+    <div><b>${a?'Agent 发现 · '+a.findings.length+' 项':'让 Agent 自主调查'}　<small>版本验证 r${e(source?.rev)} · ${e(cut(source?.scope||'',55))}</small></b>
     <small>${a ? e((a.current?'':'旧版 · ')+cut(a.summary,104)) :
       e(last(s)?.investigationError||'从本次交付出发查证原因，建议由你复核。')}</small></div>
     ${a?btn('exploreShow','查看发现','right','slim',a.id):''}${rerun(s,a)}${action}</div>`;
@@ -63,7 +63,7 @@ export function discoveryView(s) {
       ${btn('exploreEvidence','调查过程','flow','slim',a.id)}${btn('exploreReport','对应评测','score','slim',a.trial)}${rerun(s,a)}</div>
     </article>
     ${a.findings.map((f,i)=>finding(s,a,f,i)).join('')||'<p>本次未提出新线索，仍以独立评测为准。</p>'}`:
-    `<p>${e(last(s)?.investigationError||'完成团队试做后，Agent 可以自主核查交付和依据。无需先选决策。')}</p>${btn('workPane','试做记录','history','slim','team')}`}
+    `<p>${e(last(s)?.investigationError||'将运行纳入版本验证后，Agent 可以自主核查交付和依据。无需先选决策。')}</p>${btn('workPane','运行记录','history','slim','runs')}`}
   </section>`;
 }
 
@@ -198,7 +198,7 @@ handlers({
   exploreRetest: key=>{
     const s=space(), a=s.investigations.find(v=>v.id===key), t=s.attempts.find(v=>v.id===a.trial);
     modal('按原输入复验', form('exploreRetest',hidden('retestInvestigation',key)+
-      `<p>团队试做 r${e(t.rev)} → 当前草稿 r${e(s.rev)}</p><p>${e(t.scope)}</p><blockquote>${e(t.request||'沿用当时的交付要求')}</blockquote>
+      `<p>版本验证 r${e(t.rev)} → 当前草稿 r${e(s.rev)}</p><p>${e(t.scope)}</p><blockquote>${e(t.request||'沿用当时的交付要求')}</blockquote>
       <p>系统会校验输入与原件一致。原稿、调查结论和本次对话不参与出稿。两次结果分别保存。</p>`+
       check('consent','允许 Flash 使用当前定义、原输入和原要求重新出稿。')+
       '<label class="tick"><input type="checkbox" name="investigate" checked><span>成稿后另行自主调查本稿、同案历史交付和通用资料。</span></label>',

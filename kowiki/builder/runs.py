@@ -238,6 +238,23 @@ def proof_value(rendered, issue):
     return str(tr["value"]).strip()
 
 
+def trial_formats(attempt):
+    """Only files in the Agent receipt are originals, even if an older host made extra exports."""
+    report = attempt.get("agentReview")
+    if report:
+        return list(report.get("artifacts", {}))
+    return ["pptx", *attempt.get("additionalFiles", {})]
+
+
+def trial_file(attempt, fmt, variant=None):
+    require(fmt in trial_formats(attempt), "此稿未生成指定文件")
+    asset = output(attempt, variant)["deck"] if fmt == "pptx" else attempt.get("additionalFiles", {}).get(fmt)
+    require(asset, "本版尚未生成对应附件")
+    if report := attempt.get("agentReview"):
+        require(asset == report["artifacts"][fmt]["sha256"], "试做附件与原始回执不一致")
+    return asset
+
+
 def trial_receipt(store, s, attempt, *, archive=False):
     """Send the immutable record server-side, avoiding browser JSON number conversion."""
     from ..quality.hosts import bound_report, result_zip
@@ -358,6 +375,8 @@ def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, fro
         from ..adaptive.companion import export
 
         for ext in ("docx", "xlsx"):
+            if reused_files is not None and ext not in reused_files:
+                continue
             raw = reused_files[ext] if reused_files and ext in reused_files else export(p, ext)
             companions[ext] = store.put(s["id"], raw)
         for gap in p.get("deliveryCoverage", {}).get("gaps", []):
@@ -388,7 +407,7 @@ def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, fro
             tuple(original.get("requestedFormats", [])),
         )
         if key not in cached:
-            require(reused_files is None, "有历史问题需要回放，请从团队试做重新生成")
+            require(reused_files is None, "有历史问题需要回放，请用登记的输入重新验证")
             prior = generate(
                 store,
                 snapshot(s),
@@ -452,30 +471,36 @@ def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, fro
     return attempt
 
 
-def trial_case(s, t):
-    """Only a first draft from one complete, still-registered team case is reusable."""
+def trial_blocker(s, t):
+    """Explain the exact reuse policy to any host. Sharing never relaxes it."""
     p = t.get("project")
-    if (
-        not p or t["version"] or t.get("recorded") or t.get("merged")
-        or t["request"].get("history") or t["request"].get("format")
-        or len(t["messages"]) != 2 or len(t["request"]["request"]) > 1600
-        or p["agentRun"].get("mode") != "create" or p["agentRun"].get("incomplete") or p.get("presentation")
-        or docs.reserved(s, t["name"]) or docs.pick(s, {"trial"})
-        or any(i["origin"] == "trial" for i in s["issues"].values())
-    ):
-        return []
+    if not p or t["version"] or t.get("recorded") or t.get("merged"):
+        return "此稿已固定，请用当前草稿重新试做。"
+    if p["agentRun"].get("incomplete"):
+        return "这份工作稿尚未完成。"
+    if t["request"].get("history") or len(t["messages"]) != 2 or p["agentRun"].get("mode") != "create":
+        return "验证需使用直接生成的首稿，不能带入额外对话或改稿。"
+    if t["request"].get("format") or len(t["request"]["request"]) > 1600 or p.get("presentation"):
+        return "交付要求或格式需要单独复验。"
+    if docs.reserved(s, t["name"]):
+        return "此范围已保留用于独立验收。"
+    if docs.pick(s, {"trial"}) or any(i["origin"] == "trial" for i in s["issues"].values()):
+        return "已有专用验证输入或历史问题，请按登记输入重新验证并回放。"
+    if not t.get("sourceCase") or not t.get("sourceScene"):
+        return "直接纳入验证需在新对话中选用一组历史输入生成首稿。"
     inputs = [d for d in docs.pick(s, {"pastIn"}) if d["case"] == t.get("sourceCase")]
     actual = [p["docs"][ref] for ref in p["bindingProfile"]["inputs"].values()]
-    if [(d["name"], d["sha"]) for d in inputs] != [(d["name"], d["sha"]) for d in actual]:
-        return []
-    return inputs
+    if not inputs or [(d["name"], d["sha"]) for d in inputs] != [(d["name"], d["sha"]) for d in actual]:
+        return "历史输入已变化，请重新试做。"
+    return ""
 
 
 def record_first_draft(store, s, t, actor):
     from ..quality.hosts import bound_report
 
-    inputs = trial_case(s, t)
-    require(inputs and t.get("sourceScene"), "仅能登记用历史输入直接生成、未经改写的个人工作稿")
+    blocker = trial_blocker(s, t)
+    require(not blocker, blocker)
+    inputs = [d for d in docs.pick(s, {"pastIn"}) if d["case"] == t["sourceCase"]]
     p = t["project"]
     scene = store.blob(t["id"], t["sourceScene"])
     require(fingerprint(json.loads(scene)) == p["agentRun"]["sceneDigest"], "原工作稿与运行回执不一致")
