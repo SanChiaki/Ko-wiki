@@ -49,6 +49,41 @@ const spec = {
 };
 export const sourceName = (r) => U.s.docs[r]?.name || r;
 export const addrArg = (r, l) => JSON.stringify([r, l]);
+// Show the authorized cells that established this match. Never guess a model from the project name.
+export function catalogIdentity(receipt) {
+  const match = receipt.action === 'match' ? receipt : U.s.facts[receipt.parents[0]]?.catalog;
+  if (match?.action !== 'match' || match.subject !== receipt.subject) return receipt.subject;
+  const cells = match.parents.map(key=>U.s.facts[key]?.evidence?.[0]);
+  return cells.length && cells.every(c=>c && c.value != null && c.header)
+    ? cells.map(c=>c.header + ' ' + display(c.value)).join(' · ') : receipt.subject;
+}
+
+export function factLabel(fact) {
+  const receipt = fact.catalog;
+  if (!receipt) return fact.label;
+  if (receipt.action === 'match') return '匹配共享实例';
+  const path = receipt.field, at = path.lastIndexOf('.');
+  return U.s.graph.objects[path.slice(0,at)]?.properties?.[path.slice(at+1)]?.label || path;
+}
+
+export function catalogEvidence(receipt, grouped = false) {
+  if (!receipt) return '';
+  const {lock, input, subject, action, basis, edition, location, assertion} = receipt;
+  const identity = catalogIdentity(receipt);
+  const source = action === 'read' ? '<p>' + esc(basis) + ' · 来源 ' + esc(edition) +
+    ' · ' + esc(location) + (receipt.rawUnit ? ' · 原值 ' + esc(receipt.rawValue) + ' ' + esc(receipt.rawUnit) : '') + '</p>' : '';
+  const title = grouped ? '' : '<b>' + esc(identity) + '</b><p>' + esc(lock.id) + ' v' + esc(lock.version) +
+    ' · ' + esc(sourceName(input.ref)) + ' / ' + esc(input.sheet) + ' 第 ' + esc(input.row) + ' 行</p>';
+  const ids = (grouped ? '' : '共享实例 · ' + esc(subject)) +
+    (assertion ? (grouped ? '' : '　') + '事实 ' + esc(assertion.slice(0,16)) : '') +
+    (receipt.variant ? '　配置 ' + esc(receipt.variant.slice(0,12)) : '');
+  return '<section class="prose catalog-evidence">' + title + source +
+    (receipt.checks?.length ? '<p class="catalog-checks">' +
+      (receipt.variant ? '<b>按本行自动匹配</b>　' : '') + '已核对 ' + receipt.checks.map(r =>
+      esc(r.address) + ' ' + esc(r.header) + '=' + esc(r.value) +
+      (r.minimum ? '<br>同系列版本下限　' + esc(r.minimum) + '（含）' : '')).join('，') + '</p>' : '') +
+    '<small>' + ids + '</small></section>';
+}
 export function evidenceLink(e) {
   const value = e.value ?? e.quote;
   const has = e.ref && Object.hasOwn(U.s.docs, e.ref);

@@ -14,7 +14,7 @@ from ..ontology import require
 from ..registry import digest, identifier, write_once
 from ..source_catalog import Attachment
 from ..sources import fingerprint
-from . import accounts, center
+from . import accounts, catalogs, center
 from .accounts import Actor, Forbidden
 
 __all__ = [
@@ -73,6 +73,7 @@ class Store(accounts.Accounts):
                   name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, role TEXT, projects TEXT);
             """)
             conn.executescript(center.SCHEMA)
+            conn.executescript(catalogs.SCHEMA)
             conn.executescript(accounts.SCHEMA)
         self.db.chmod(0o600)
 
@@ -191,6 +192,15 @@ class Store(accounts.Accounts):
         require(fingerprint(data) == item["hash"], "工作区版本校验失败")
         return center.hydrate(conn, data)
 
+    def _load_for_write(self, db, pid, actor):
+        """Recheck the current project's grant inside the transaction committing the result."""
+        live = self._load(db, pid)
+        if live.get("selection", {}).get("catalog"):
+            from . import catalogs
+
+            catalogs.check_project(db, actor, live)
+        return live
+
     def get(self, pid, rev=None):
         with self.connection() as db:
             return self._load(db, pid, rev)
@@ -229,7 +239,7 @@ class Store(accounts.Accounts):
     def mutate(self, pid, rev, actor, update):
         """Update using a server-owned transition, never a client-supplied state object."""
         with self.connection(write=True) as db:
-            state = self._load(db, pid)
+            state = self._load_for_write(db, pid, actor)
             if type(rev) is not int or state["rev"] != rev:
                 raise Conflict("有人已更新项目。请刷新后重试，本次操作没有覆盖新内容。")
             locked = "ontology" in state["selection"]
@@ -261,7 +271,7 @@ class Store(accounts.Accounts):
 
     def save_report(self, pid, rev, actor, report):
         with self.connection(write=True) as db:
-            if self._load(db, pid)["rev"] != rev:
+            if self._load_for_write(db, pid, actor)["rev"] != rev:
                 raise Conflict("评测过程中项目已更新，请按新版本重测")
             parent = report.get("reviewParent")
             if (

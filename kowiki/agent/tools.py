@@ -35,6 +35,7 @@ _MODES = {
     "search",
     "location",
     "skill",
+    "catalog",
     "statement",
 }
 
@@ -60,7 +61,7 @@ def references(keys, facts, *, label="记录"):
     return unique
 
 
-def arithmetic(expression, facts):
+def arithmetic(expression, facts, *, catalog=None):
     """Interpret only decimal literals and references. No Python bytecode or field access."""
 
     def bounded(n):
@@ -113,9 +114,10 @@ def arithmetic(expression, facts):
             "算式至少要引用一项本次输入或推导记录。formula 不接受纯常量。"
             '直接展示已有记录用 {{记录id}}，推导示例 {"id":"total","formula":"qty*2"}，其中 qty 是已有数值 id',
         )
-        return int(value) if value == int(value) else float(value), list(
-            dict.fromkeys(refs)
-        )
+        refs = list(dict.fromkeys(refs))
+        if catalog:
+            catalog.check_formula(facts, refs, node.body)
+        return int(value) if value == int(value) else float(value), refs
     except (
         DecimalException,
         ArithmeticError,
@@ -131,9 +133,10 @@ class _MissingUpstream(ValueError):
 
 
 class Ledger:
-    def __init__(self, files, graph, scope, *, initial=None, capabilities=None, selected=None):
+    def __init__(self, files, graph, scope, *, initial=None, capabilities=None, selected=None, catalog=None):
         self.files = files
         self.inputs = Inputs(files, selected=selected)
+        self.catalog = catalog
         self.visual = {}
         self.instances = None
         self.graph = graph
@@ -179,8 +182,11 @@ class Ledger:
                             points.append(
                                 {"ref": location[0], "location": str(location[1])[:150]}
                             )
+            shared = [self.facts[k]["catalog"] for k in ancestors(self.facts, [name])
+                      if self.facts[k].get("catalog", {}).get("action") == "read"]
             result.append(
                 {
+                    **({"catalog": shared} if shared else {}),
                     "id": name,
                     "label": item["label"],
                     "value": str(item.get("value", ""))[:260],
@@ -388,7 +394,7 @@ class Ledger:
             else:
                 visible.update({q: result[q] for q in ("columns", "rows", "complete", "next") if q in result})
         elif mode == "formula":
-            val, refs = arithmetic(task[mode], facts)
+            val, refs = arithmetic(task[mode], facts, catalog=self.catalog)
             row.update(
                 value=val,
                 parents=refs,
@@ -396,6 +402,17 @@ class Ledger:
                 verified=all(facts[n]["verified"] for n in refs),
                 formula=task[mode],
             )
+        elif mode == "catalog":
+            require(self.catalog, "本次作业未授权共享目录")
+            require(task.keys() <= {"id", "catalog", "refs", "field", "targets", "label", "scope", "unit", "why"},
+                    "目录取值只接受本行匹配记录和属性，不能指定数值或配置条件")
+            refs = references(task.get("refs"), facts)
+            require(task["refs"] == refs and not task.get("targets") and not task.get("unit"),
+                    "目录引用须唯一，属性的范围和单位由匹配结果确定")
+            row.update(self.catalog.resolve(self, facts, k, task[mode], refs, task.get("field")))
+            scalar = task[mode] == "read"
+            visible["subject"] = row["catalog"]["subject"]
+            visible.update(self.catalog.applicability(row["catalog"]))
         elif mode == "skill":
             name = short(task["skill"], 100)
             require(name in self.capabilities, "宿主没有授权该版本的只读工具")
@@ -526,7 +543,9 @@ class Ledger:
                     },
                 )
         if "field" in task:
-            require(scalar and mode in ("cell", "sql", "formula", "skill"),
+            require(not self.catalog or task["field"] not in self.catalog.fields or mode == "catalog",
+                    "已声明的共享属性只能通过目录匹配和读取取得")
+            require(scalar and mode in ("cell", "sql", "formula", "skill", "catalog"),
                     "只有单元格、完整的单值查询、计算或工具结果可以绑定对象属性")
             require(mode != "cell" or not re.fullmatch(r"[A-Z]+1", row["evidence"][0]["address"]),
                     "表头不能作为对象属性的取值")

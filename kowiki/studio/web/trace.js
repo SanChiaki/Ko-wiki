@@ -21,14 +21,22 @@ import {
   byId,
   empty,
 } from './ui.js';
-import { evidenceLink } from './sources.js';
+import { catalogEvidence, catalogIdentity, factLabel, evidenceLink } from './sources.js';
 import { artwork, tokenItem } from './drawing.js';
 const traces = () => Object.values(U.s.trace);
-const fval = (v) => display(v.value) + (v.value == null ? '' : v.unit || '');
+const fval = (v) => v.catalog?.action === 'match' ? catalogIdentity(v.catalog) :
+  display(v.value) + (v.value == null ? '' : v.unit || '');
 const related = (k) => traces().filter((t) => t.path.includes(k));
 const objLabel = (k) => subject(k)?.label || k;
 const stateWord = (t) => (t.status === 'linked' ? '已关联' : words[t.status] || t.status);
-const rawTitle = (t) => t.value || t.endpoints.map((k) => U.s.trace[k]?.label).join(' → ') || t.label;
+// A generated table can reuse a bound header as its column label. Keep the
+// original binding in the expression view and show the resolved header here.
+function shownLabel(t) {
+  const key = /^\{\{([\w.-]+)\}\}$/.exec(t?.label)?.[1];
+  const field = key && Object.hasOwn(U.s.facts, key) && U.s.facts[key];
+  return field?.verified && !field.pending && field.value != null ? display(field.value) : t?.label;
+}
+const rawTitle = (t) => t.value || t.endpoints.map((k) => shownLabel(U.s.trace[k])).join(' → ') || shownLabel(t);
 function focus(t) {
   if (!U.traceFocus) return true;
   let { kind, id } = U.traceFocus;
@@ -46,12 +54,15 @@ function matches(t) {
     search &&
     ![
       t.label,
+      shownLabel(t),
       t.id,
       t.value,
       byId(t.pageId)?.title,
       ...t.path.map(
         (k) =>
-          U.s.facts[k].label + ' ' + (U.s.facts[k].evidence || []).map((e) => [e.name, e.location]).join(' ')
+          [U.s.facts[k].label, U.s.facts[k].catalog?.subject, U.s.facts[k].catalog?.location,
+           ...(U.s.facts[k].catalog?.checks || []).map(c=>[c.address, c.header, c.value, c.minimum].join(' ')),
+           ...(U.s.facts[k].evidence || []).map((e) => [e.name, e.location])].join(' ')
       ),
     ]
       .join(' ')
@@ -80,7 +91,7 @@ function pickList() {
      (
        t
      ) => `<button class="tr-target ${U.trace === t.id ? 'current' : ''}" data-act="trSelect" data-arg="${esc(t.id)}">
- <i class="dot ${t.status}"></i><div><b class="ellip">${esc(rawTitle(t))}</b><small class="ellip">${esc(t.label)} · ${stateWord(t)}</small></div>${ic('right', 14)}</button>`
+ <i class="dot ${t.status}"></i><div><b class="ellip">${esc(rawTitle(t))}</b><small class="ellip">${esc(shownLabel(t))} · ${stateWord(t)}</small></div>${ic('right', 14)}</button>`
    )
    .join('')}</div>`
     ).join('') || empty('没有匹配的要素', '换一个页面、状态或关键词。', 'search')
@@ -111,8 +122,8 @@ function factSource(k) {
   const evidence = v.evidence || [],
     tr = related(k);
   const replaced = evidence.find((e) => e.replaced)?.replaced;
-  return `<article class="source-box"><div class="pushrow"><b>${esc(v.label)}</b><strong>${esc(cut(fval(v), 80))}</strong></div>
- ${evidence.length ? evidence.map((e) => evidenceLink(e)).join('') : tip('没有绑定原文。' + (v.logic || ''), 'warn')}
+  return `<article class="source-box"><div class="pushrow"><b>${esc(factLabel(v))}</b><strong>${esc(cut(fval(v), 80))}</strong></div>
+ ${v.catalog ? catalogEvidence(v.catalog) : evidence.length ? evidence.map((e) => evidenceLink(e)).join('') : tip('没有绑定原文。' + (v.logic || ''), 'warn')}
  ${replaced ? `<details><summary>修订前的原文</summary>${evidenceLink(replaced)}</details>` : ''}
  <div class="pushrow"><small>${v.verified ? '已核对位置' : v.pending ? '待核实' : '需人工复核'} · ${esc(v.scope)}</small>
  ${btn('openFact', '影响 ' + tr.length + ' 项', 'arrow', 'link slim', k)}</div></article>`;
@@ -122,10 +133,10 @@ function factPath(k) {
     v = f[k];
   const parents = v.parents?.map((x) => f[x]).filter(Boolean) || [];
   return `<article class="calc-step">
- <div class="pushrow"><div class="inline">${badge(v.kind)}<b>${esc(cut(v.label, 80))}</b></div>${v.object && subject(v.object) ? btn('openObject', cut(objLabel(v.object), 18), 'graph', 'link slim', v.object) : ''}</div>
- ${parents.length ? `<div class="operand">${parents.map((p) => `<span>${esc(p.label)} <b>${esc(cut(fval(p), 35))}</b></span>`).join('')}</div>` : ''}
+ <div class="pushrow"><div class="inline">${v.catalog ? pill('共享目录') : badge(v.kind)}<b>${esc(cut(factLabel(v), 80))}</b></div>${v.object && subject(v.object) ? btn('openObject', cut(objLabel(v.object), 18), 'graph', 'link slim', v.object) : ''}</div>
+ ${parents.length ? `<div class="operand">${parents.map((p) => `<span>${esc(factLabel(p))} <b>${esc(cut(fval(p), 35))}</b></span>`).join('')}</div>` : ''}
  ${v.formula ? `<div class="lp-formula">${esc(v.formula)}</div>` : ''}
- <p class="prose">${esc(v.logic || '按选定定义读取项目记录。')}</p>
+ ${v.formula && v.formula === v.logic ? '' : `<p class="prose">${esc(v.logic || '按选定定义读取项目记录。')}</p>`}
  <div class="outcome"><span>得到</span><strong>${esc(cut(fval(v), 500))}</strong>${btn('openFact', '反查影响', 'arrow', 'link slim', k)}</div>
  ${
    v.judgment?.functions?.length
@@ -152,6 +163,7 @@ function factPath(k) {
          .join('')}</div>`
      : ''
  }
+ ${catalogEvidence(v.catalog)}
  ${v.evidence?.length ? v.evidence.map((e) => evidenceLink(e)).join('') : ''}</article>`;
 }
 function detail(t) {
@@ -160,10 +172,10 @@ function detail(t) {
   const page = byId(t.pageId),
     i = tokenItem(t.id),
     o = t.origin;
-  const inputs = t.path.filter((k) => U.s.facts[k].kind === 'input'),
+  const inputs = t.path.filter((k) => U.s.facts[k].kind === 'input' || U.s.facts[k].catalog?.action === 'read'),
     derived = t.path.filter((k) => !inputs.includes(k));
   const sourceCount = new Set(
-    t.path.flatMap((k) => U.s.facts[k].evidence?.map((e) => e.ref).filter(Boolean) || [])
+    t.path.flatMap((k) => U.s.facts[k].catalog?.source || U.s.facts[k].evidence?.map((e) => e.ref).filter(Boolean) || [])
   ).size;
   const output = rawTitle(t);
   const edited = o.type === 'manual' || o.type === 'model';
@@ -179,7 +191,7 @@ function detail(t) {
  <article class="card tr-output"><div class="tr-lead">
  <div class="inline">${pill('第 ' + t.page + ' 页 · ' + cut(page.title, 32), 'blue')}${badge(t.status)}</div>
  <h2>${esc(cut(output, 160))}</h2>
- <p>${esc(t.label)}　·　${sourceCount} 份依据　·　${derived.length} 步处理</p>
+ <p>${esc(shownLabel(t))}　·　${sourceCount} 份依据　·　${derived.length} 步处理</p>
  <div class="actions">${btn('openSlide', '定位到画布', 'next', 'primary', t.id)}${btn('trInfo', '要素明细', 'info', '', t.id)}</div>
  </div>
  <button class="tr-art" data-act="openSlide" data-arg="${esc(t.id)}" title="在画布中查看">${artwork(page, i.id)}</button>
@@ -279,7 +291,7 @@ function byFact() {
        `<button class="fact-row" data-act="trDoc" data-arg="${esc(d.ref)}"><span>${esc(d.name)}</span><small>${esc(d.ref)}</small>${ic('right', 15)}</button>`
    )
    .join('')}
- <h3>输入与判断</h3><div>${f.map(([k, v]) => `<button class="fact-row" data-act="openFact" data-arg="${esc(k)}"><span>${esc(v.label)}</span><strong>${esc(cut(fval(v), 38))}</strong>${pill(related(k).length + ' 项')}${ic('right', 13)}</button>`).join('')}</div></div>`
+ <h3>输入与判断</h3><div>${f.map(([k, v]) => `<button class="fact-row" data-act="openFact" data-arg="${esc(k)}"><span>${esc(factLabel(v))}</span><strong>${esc(cut(fval(v), 38))}</strong>${pill(related(k).length + ' 项')}${ic('right', 13)}</button>`).join('')}</div></div>`
   );
 }
 act({
@@ -295,7 +307,7 @@ act({
       i = tokenItem(k);
     modal(
       '要素明细',
-      `<div class="vstack"><h3>${esc(t.label)}</h3><div class="prose">${esc(rawTitle(t))}</div>
+      `<div class="vstack"><h3>${esc(shownLabel(t))}</h3><div class="prose">${esc(rawTitle(t))}</div>
  <small>PowerPoint 对象名</small><code>kw:${esc(t.id)}</code>
  <p>修订 r${U.s.rev}　·　${esc(t.scope.join('、') || '页面模板')}　·　${esc(i.kind)}</p>
  <p>${i.points ? '端点　' + i.points.join('，') : '坐标　' + i.x + '，' + i.y + '　尺寸　' + i.w + ' × ' + i.h}</p>

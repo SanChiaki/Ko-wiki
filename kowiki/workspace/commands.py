@@ -112,7 +112,7 @@ def project(store, actor, pid, op, body, *, write, reauthorize, render_local=Fal
     if write and op == "op":
         return service.modify(store, pid, body, actor, reauthorize=reauthorize)
     s = store.get(pid, int(body["rev"]) if not write and body.get("rev") else None)
-    applications.for_state(s)
+    service.authorize(s, actor, store)
     if write and op == "conversation":
         from . import conversation
 

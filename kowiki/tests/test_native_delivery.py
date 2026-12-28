@@ -225,6 +225,17 @@ class NativeDelivery(unittest.TestCase):
             lines, _, _ = deck.wrap(word, mixed)
             self.assertEqual("".join(lines), word)
 
+    def test_narrow_caption_breaks_before_the_unit_if_both_lines_fit(self):
+        box = dict(kind="box", keepWords=True, scriptSpacing=True, textPadding=12,
+                   w=144, h=50, size=19)
+        title = "每组物料总量（件）"
+        lines, size, overflow = deck.wrap(title, box)
+        self.assertEqual(lines, ["每组物料总量", "（件）"])
+        self.assertFalse(overflow)
+        self.assertGreaterEqual(size, 17)
+        self.assertEqual(deck.wrap(title, dict(box, w=240))[0], [title])
+        self.assertEqual("".join(deck.wrap(title, dict(box, w=89))[0]), title)
+
     def test_many_conditions_flow_to_measured_pages_with_sources(self):
         from kowiki.adaptive import writing
 

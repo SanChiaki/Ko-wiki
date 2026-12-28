@@ -326,7 +326,7 @@ async function main() {
   await p.goto(base + '/builder.html');
   await p.getByText('受邀试用', { exact: false }).first().waitFor();
   await p.locator('[data-chat-entry][href*="preview-"]').first().click();
-  await p.locator('.h-workspace').waitFor();
+  await p.locator('.h-workspace').waitFor(navigationWait);
   assert.equal(await p.locator('[data-act=hCase]').count(), 0);
   assert.equal(await p.locator('[data-act=hInvite]').count(), 0);
   await field('text').fill('以后应说明待核事项的影响。');

@@ -87,13 +87,17 @@ function libraryDocuments(s) {
       if(!subjects.has(v.subject)) subjects.set(v.subject,[]);
       subjects.get(v.subject).push(v);
     }
-    return `<article class="ws-source" data-document="${e(d.id)}">${documentRow(d,false)}${documentTags(d)}${studyResult(d)}
+    const manual = s.manuals?.[d.id];
+    return `<article class="ws-source" data-document="${e(d.id)}">${documentRow(d,false)}${documentTags(d)}
+      ${manual ? `<div class="manual-entry">${btn('manualStart','手册规格候选' + (manual.count == null ? '' : ' · ' + manual.count + ' 条'),
+        'cube','slim soft',JSON.stringify({id:s.id,manualId:d.id}))}<small>对照 PDF 原页核实后，可为已发布的 Agent 版本授权。</small></div>` : ''}
+      ${studyResult(d)}
       ${subjects.size?`<details><summary>查看 ${subjects.size} 项引用及原文</summary>${[...subjects].map(([k,refs])=>{
         const target = subject(s,k);
         return `<details><summary>${e(target?.title||'历史依据')} · ${refs.length} 处</summary>
         ${target?btn('exploreGraph','查看定义','graph','slim',target.id):''}
         ${refs.map(r=>`<p>${jumpToQuote(d.id,r.location,r.location)}　${e(r.excerpt)}</p>`).join('')}</details>`;
-      }).join('')}</details>`:'<small>暂无可定位的引用</small>'}</article>`;
+      }).join('')}</details>`:'<small>暂无已合入定义的引用</small>'}</article>`;
   }).join('')||'<p>还没有可查看的资料。</p>';
 }
 

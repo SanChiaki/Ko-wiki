@@ -122,7 +122,7 @@ export async function submitFiles(items, work, label) {
   async function worker() {
     while (next < items.length) {
       const index = next++, item = items[index];
-      progress(`${label} · 已处理 ${done} / ${items.length}　${item.name}`);
+      progress(items.length === 1 ? `${label} · ${item.name}` : `${label} · 已处理 ${done} / ${items.length}　${item.name}`);
       try {
         outcomes[index] = {reply:await work(item, {id:draft.id, rev})};
       } catch (err) {

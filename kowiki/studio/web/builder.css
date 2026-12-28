@@ -1778,3 +1778,81 @@ dialog #progress {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+.catalog-pair, .catalog-field {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.catalog-field {
+  grid-template-columns: minmax(0, 1fr) 76px minmax(0, 1fr) auto;
+  align-items: end;
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+}
+.catalog-field .tick { margin-bottom: 10px; }
+dialog.catalog-review { width: min(1060px, 96vw); }
+.catalog-list {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,380px),1fr));
+  gap: 14px; max-height: max(270px, calc(89dvh - 350px)); overflow: auto; margin: 12px 0; align-items: start;
+}
+.catalog-item { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }
+.catalog-item > b { font-size: 17px; color: #235797; }
+.catalog-mode { color: #156249; font-weight: 600; }
+.catalog-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)); gap: 9px; margin-top: 8px; }
+.catalog-options > section { padding: 9px 10px; border-radius: 8px; border: 1px solid #cedeed; background: #f8fbff; }
+.catalog-options > section strong { font-size: 21px; margin: 0; }
+.catalog-item div { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.catalog-item strong { display: block; color: #164b9c; margin-top: 3px; }
+.catalog-item small.catalog-when { background: #ecf7f2; color: #175d47; padding: 5px 8px; border-radius: 5px; }
+.catalog-item small, .catalog-hash { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+@media (max-width: 620px) {
+  .catalog-field, .catalog-pair { grid-template-columns: minmax(0, 1fr); }
+}
+
+dialog.manual-dialog { width: min(1140px, 96vw); }
+.manual-head { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin: 6px 0 14px; }
+.manual-head b { margin-right: auto; overflow-wrap: anywhere; }
+.manual-entry, .manual-nav { display: flex; gap: 8px; align-items: center; margin-bottom: 9px; }
+.manual-entry { margin-left: 44px; flex-wrap: wrap; }
+.manual-nav select { flex: 1; min-width: 0; text-overflow: ellipsis; }
+.manual-nav button { flex-shrink: 0; }
+.manual-head span { color: #526882; font-size: 13px; }
+.manual-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.manual-dialog .catalog-pair .field { margin-bottom: 0; }
+.manual-dialog .modal-body { padding-top: 6px; }
+.manual-dialog .modal-head { padding-block: 10px; }
+#manual-pdf, #manual-candidates {
+  min-width: 0; height: clamp(300px, 48vh, 690px); overflow: auto; border: 1px solid var(--line);
+  border-radius: 10px; scrollbar-width: thin;
+}
+#manual-pdf { background: #e5ebf2; text-align: center; padding: 8px; }
+#manual-pdf img { max-height: 100%; max-width: 100%; box-shadow: 0 1px 6px #0e274225; cursor: zoom-in; }
+#manual-pdf.zoomed img { max-height: none; max-width: none; width: 143%; cursor: zoom-out; }
+#manual-candidates { padding: 0 16px; scroll-padding-block: 8px 62px; }
+.manual-item { padding: 16px 0; overflow-wrap: anywhere; }
+.manual-item .field, .manual-item .tick { margin: 9px 0; }
+.manual-item .actions {
+  position: sticky; bottom: 0; margin: 0 -8px -16px; padding: 5px 8px;
+  background: white; border-top: 1px solid var(--line);
+}
+.manual-item .field > span { margin-bottom: 4px; font-size: 13px; }
+.manual-item textarea { line-height: 1.4; }
+.manual-version { background: #eef5ff; padding: 10px 12px; margin: 12px 0; border-radius: 7px; }
+.manual-version .tick { margin: 0 0 5px; font-weight: 600; color: #234d89; }
+.manual-version small { display: block; line-height: 1.5; color: #405772; }
+#manual-candidates:has(input[name^=keep]:checked) { border-color: #358264; }
+.manual-item b { color: #235797; }
+.manual-item:has(input[name^=keep]:checked) b { color: #226a50; }
+.manual-value { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; font-size: 16px; }
+.manual-item blockquote {
+  margin: 8px 0; color: #374d6a; background: #f3f7fb; font-size: 13px; line-height: 1.5;
+  padding: 10px 12px; border-left: 3px solid #7999c6; border-radius: 4px;
+}
+.manual-item mark { background: #ffe6a4; color: #493007; }
+.manual-item blockquote small { display: block; margin-top: 5px; color: #715015; }
+#manual-count { margin-right: auto; }
+@media (max-width: 760px) {
+  .manual-grid { grid-template-columns: minmax(0,1fr); }
+  #manual-pdf { height: 32vh; }
+}

@@ -1,3 +1,4 @@
+import { withChatWait } from './harness-review.js';
 import { followStudy, stopStudy } from './live-study.js';
 import { projectChoices, scopeButton, switchContext } from './workspace-shell.js';
 import { openDirectoryTrace } from './directory-trace.js';
@@ -6,6 +7,7 @@ import { overviewPage, mountOverview } from './overview.js';
 import { accessButton, chatEntry, mountDesk, openChat, parkChat } from './harness.js';
 import { agentLabel, exportsFor, runtimeButton } from './build-runtime.js';
 import { inputRows, selectedFiles } from './input-upload.js';
+import { catalogChoice, mountCatalogs } from './build-catalog.js';
 import { projectFields, projectOptions } from './adaptive.js';
 import { accountActions, accountForms, accountInfo, connectionError, destination, setupAccount } from './account.js';
 import { versionStrip } from './version-summary.js';
@@ -129,7 +131,7 @@ function showHome() {
   const releaseCard = (
     a
   ) => `<article class="card agent-card"><div class="headrow">${iconTile('play', 'green')}${pill('v' + a.version, 'green')}</div><h2>${e(a.name)}</h2><p>${e(a.contract.deliver)}</p>
- <small>${e(a.contract.boundary)}</small>${versionStrip(a.ontology, '引用本体')}<div class="actions between"><small>${e(a.team)} · ${date(a.time)}</small></div><div class="actions">${use ? '' : link('edition', '查看定版记录', a.id + '|' + a.version)}${chatEntry(a, a.version)}${a.ontology ? btn('use', '新建工作稿','add',a.canConverse ? '' : 'primary',a.id + '|' + a.version) : pill('历史版，请重新发布', 'amber')}</div>${exportsFor(a)}</article>`;
+ <small>${e(a.contract.boundary)}</small>${versionStrip(a.ontology, '引用本体')}<div class="actions between"><small>${e(a.team)} · ${date(a.time)}</small></div><div class="actions">${use ? '' : link('edition', '查看定版记录', a.id + '|' + a.version)}${!use && a.catalogs ? link('catalogs', '共享实例目录', a.id + '|' + a.version, 'cube') : ''}${chatEntry(a, a.version)}${a.ontology ? btn('use', '新建工作稿','add',a.canConverse ? '' : 'primary',a.id + '|' + a.version) : pill('历史版，请重新发布', 'amber')}</div>${exportsFor(a)}</article>`;
   $('#root').innerHTML =
     logoHead() +
     `<main class="center">
@@ -540,6 +542,7 @@ function newProject(key, sameRelease = false, trial = null) {
         ) +
         (!trial && r.mode==='grow' && r.canConverse
           ? '<label class="tick"><input type="checkbox" name="investigate" checked><span>生成后允许 Flash 自主调查本次输入和工作稿。结果仅自己可见，另计模型调用。</span></label>' : '') +
+        catalogChoice(r) +
         (r.mode === 'grow' ? projectFields(r.requiredFormats) : `<label class="field"><span>选择全部输入表</span><input type="file" required multiple name="files" accept=".xlsx,.csv"></label>
   <small>按工作表名称识别，请提供一套完整输入。<br>${e(expected)}</small>
   <details><summary>核对列名与单位</summary>${r.intake.map((t) => line('form', t.sheets.join('、'), [...new Set([t.scope, ...t.fields])].filter(Boolean).join('、'))).join('')}</details>`),
@@ -651,7 +654,8 @@ forms({
     const options = await projectOptions(data, f);
     const inputs = await inputRows(files);
     const start = data.trialRev ? { op: 'useTrial', rev: Number(data.trialRev) } : { op: 'use', version };
-    const result = await send({ ...start, id, name, scope, inputs, investigate:!!data.investigate, ...options });
+    const result = await withChatWait(send({ ...start, id, name, scope, inputs, catalogDigest:data.catalogDigest,
+      investigate:!!data.investigate, ...options }));
     localStorage.koProject = result.project;
     location.assign('/#work');
   },
@@ -662,6 +666,7 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) presence();
 });
+mountCatalogs(home);
 setupAccount(' Agent 中心', clearWorkspace);
 destination('agent');
 run(() => boot().catch(connectionError));

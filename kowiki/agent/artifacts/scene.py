@@ -251,6 +251,10 @@ def _technical_lines(part, width, capacity, *, mixed=False, split=False):
             if total - taken <= capacity:
                 # Prefer a balanced final pair of lines with a natural clause break.
                 bonus = 3 if tokens[end - 1][-1] in "，、。；" else 0
+                # In a narrow label, prefer to move the entire parenthetical unit
+                # to the next line instead of splitting the last word of the label.
+                if mixed and end < len(tokens) and tokens[end] == "（" and tokens[-1].endswith("）"):
+                    bonus = max(bonus, 2)
                 penalty = abs(taken - total * 0.53) - bonus
                 if best is None or penalty < best[0]:
                     best = penalty, taken, end

@@ -30,6 +30,8 @@ def run_agent(
     ask=None,
     render_check=False,
     read_images=None,
+    catalog=None,
+    catalog_pin=None,
 ):
     """Run a trusted program with a host-approved definition and input selection."""
     if bool(previous) != bool(ask):
@@ -53,6 +55,10 @@ def run_agent(
         "--out",
         str(Path(out).absolute()),
     ]
+    if catalog is not None or catalog_pin is not None:
+        if not catalog or not re.fullmatch(r"[0-9a-f]{64}", catalog_pin or ""):
+            raise ValueError("请同时提供共享目录文件和经核准的摘要")
+        cmd += ["--catalog", str(Path(catalog).absolute()), "--catalog-pin", catalog_pin]
     if trial:
         cmd.append("--trial")
     if request:

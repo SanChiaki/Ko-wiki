@@ -317,7 +317,7 @@ def prepare(store, s, b, actor, raw=None):
         if reason and "equivalents" not in old and old["use"] != "template":
             legacy = input_signature(read(store, s, old))
             require(not equivalent(legacy, signature), reason)
-    return {
+    doc = {
         "id": uid("file"),
         "name": name,
         "ext": ext,
@@ -337,6 +337,11 @@ def prepare(store, s, b, actor, raw=None):
         "shared": use in GENERAL and b.get("shared") is True,
         "sheets": list(data.get("tables", {})) if isinstance(data, dict) else [],
     }
+    if ext == ".pdf" and use in ("product", "guide", "standard") and not doc.get("unreadable"):
+        from .manuals import capture
+
+        capture(store, s, doc, data)
+    return doc
 
 
 def reserved(s, scope):

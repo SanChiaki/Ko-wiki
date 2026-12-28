@@ -6,7 +6,7 @@ import json
 
 from ..builder import harness_changes, repository
 from ..ontology import require
-from . import center, investigations, providers
+from . import catalogs, center, investigations, providers
 from .store import Conflict, Forbidden, encode
 
 
@@ -24,6 +24,9 @@ def _edition(db, p):
 
 
 def _read(db, p, actor):
+    # Optional investigation and summary calls can follow a long model turn.
+    if p["selection"].get("catalog"):
+        catalogs.check_project(db, actor, p)
     row = db.execute(
         "SELECT data FROM project_conversations WHERE project=? AND owner=? AND rev<=? ORDER BY serial DESC LIMIT 1",
         (p["id"], actor.name, p["rev"]),
@@ -119,7 +122,7 @@ def update(store, p, actor, b, reauthorize):
     with store.connection(write=True) as db:
         if reauthorize() != actor:
             raise Forbidden("身份已变更")
-        live = store._load(db, p["id"])
+        live = store._load_for_write(db, p["id"], actor)
         require(live["rev"] == p["rev"], "项目已更新，请刷新")
         if action not in ("summarize", "investigate"):
             thread = _read(db, live, actor)
