@@ -127,6 +127,12 @@ def _check_inputs(source, sources, docs, options):
             require(all(map(_text, keys)) and len(set(keys)) == len(keys), f"{name} 原始标识必须是非空且不重复的文字")
 
 
+def check_sources(ledger, source, saved):
+    """Check the actual rows and links, not just the file manifest."""
+    require(fingerprint(_capture(ledger, source["inputs"])) == fingerprint(saved),
+            "选案内的来源取值或位置与本次原表不符")
+
+
 def _typed(value, kind):
     if value is None:
         return kind.endswith("?")
@@ -200,12 +206,16 @@ def check_datasets(source, inputs, tables):
             require(keys == [r[column] for r in inputs[table]], "结果必须逐项覆盖原始主键并保持顺序")
 
 
+def evidence(ledger, source, *, records, reads):
+    sources = _capture(ledger, source["inputs"])
+    return sources, choices.evidence_pin(records, reads, sources)
+
+
 def decide(ledger, source, identity, answers, *, records, reads, mode, purpose=None, turn=None):
     schema(source)
     require(choices.stated(source), "当前工具未声明业务判断")
-    sources = _capture(ledger, source["inputs"])
-    evidence = choices.evidence_pin(records, reads, sources)
-    choice = choices.select(source, sources, identity, answers, evidence=evidence, mode=mode,
+    sources, basis = evidence(ledger, source, records=records, reads=reads)
+    choice = choices.select(source, sources, identity, answers, evidence=basis, mode=mode,
                             purpose=purpose, turn=turn)
     _check_inputs(source, sources, ledger.files.docs, choice["options"])
     return choice

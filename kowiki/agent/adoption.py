@@ -25,7 +25,7 @@ def settings(source):
 def schema(source):
     spec = choices.stated(source)
     cfg, qs = spec["adoption"], spec["questions"]
-    require(type(cfg) is dict and cfg.keys() - {"requiredTrials"} == {
+    require(type(cfg) is dict and cfg.keys() - {"requiredTrials", "passage"} == {
         "agent", "context", "use", "method", "vary", "question", "check", "advice",
     } and all(choices._digest(cfg[k]) for k in ("agent", "context"))
         and type(cfg["use"]) is str and cfg["use"] in USES
@@ -64,6 +64,10 @@ def schema(source):
                 and choices._digest(guard["sha256"]) and choices._phrase(guard["description"], 360),
                 "采用检查须明确能力、版本与检查目标")
     require(cfg["use"] != "baseline" or method or guard, "采用基线须有明确的检查目标或指定方法")
+    if "passage" in cfg:
+        info = cfg["passage"]
+        require(cfg["advice"] is None and type(info) is dict and set(info) == {"study", "display"}
+                and all(choices._digest(v) for v in info.values()), "只读条款不能兼作可执行的建议")
     if cfg["advice"] is not None:
         advice = cfg["advice"]
         choices.check_study(source, advice)

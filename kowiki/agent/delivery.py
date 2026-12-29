@@ -9,7 +9,7 @@ from ..registry import digest
 from ..sources import fingerprint
 from . import adoption, bindings, choices, results
 from .artifacts.scene import short
-from .definition import encode
+from .definition import RUN, encode
 
 _READ = '先核对本轮原始资料。目录输入可用 explore 打开。取证示例 {"tool":"record","items":[{"id":"raw","label":"查原行","sql":"SELECT _row,A FROM T1"}]}。按需列全相关列。星号可能重复列出原列和别名。可一次查询多张表，每项 id 不同。'
 INPUT_GUIDE = """
@@ -244,6 +244,16 @@ class Session:
         return {"kind": "clarification", "questions": ids, "incomplete": True,
                 "message": "需确认后再计算。" + " ".join(self.spec["questions"][k]["prompt"] for k in ids)}
 
+    def can_reference(self, ledger):
+        """Only ask the host after a usable observation of this operation's sources."""
+        if not self.recorded or self.selection or self.read is not None:
+            return False
+        try:
+            results.evidence(ledger, self.source, **self.recorded)
+        except ValueError:
+            return False
+        return True
+
     def decide(self, ledger, msg, turn=None):
         require(self.recorded, "先用 record 核对本轮原表，直接读取有值的原列或单元格")
         if self.pool and "use" in msg:
@@ -288,13 +298,14 @@ class Session:
                 "statement": statement, "rows": {k: len(v) for k, v in data.items()},
                 "sample": {k: v[:12] for k, v in data.items()} if len(encode(data).encode()) <= 64000 else {}}
 
-    def build(self, msg, docs, ledger=None):
+    def select_result(self, msg, ledger):
+        """Freeze the choice independently of document layout and publication."""
         if self.pool:
             self.snapshot = self.pool.choose(msg, ledger)
-            return bindings.materialize(self.binding, self.snapshot, docs)
-        require(self.snapshot and msg.get("result") == self.snapshot["digest"][:16],
-                "请先 compute 再用当前结果标识 draft，不能传其他值")
-        return bindings.materialize(self.binding, self.snapshot, docs)
+        else:
+            require(self.snapshot and msg.get("result") == self.snapshot["digest"][:16],
+                    "请先 compute 再用当前结果标识 draft，不能传其他值")
+        return self.snapshot
 
     def previewed(self, checked):
         self.read = {fmt: 0 for fmt in self.binding["outputs"]} if checked["status"] != "blocked" else None
@@ -432,8 +443,34 @@ def _check_presentations(steps, graph):
                     "查阅的对象或决策不属于当前定义")
 
 
+def check_selection(run, snapshot, binding, docs, *, graph, scope, instruction):
+    """Structural checks only. External readers also need the host pins and original inputs."""
+    require(run.keys() - {"historicalReference"} == {
+        "format", "protocol", "agent", "ontology", "scope", "mode", "inputDigest", "inputCoverage",
+        "steps", "kind", "incomplete", "businessAccepted", "message", "resultDigest", "adoption", "id",
+    } and run["id"] == fingerprint({k: v for k, v in run.items() if k != "id"})
+        and run["format"] == RUN and run["mode"] == "create" and run["agent"]["status"] == "trial"
+        and adoption.settings(binding["source"]), "选案回执须是独立的新建多方案试做记录")
+    steps = run["steps"]
+    require(run["kind"] == "selection" and run["incomplete"] is True and run["businessAccepted"] is False
+            and run["scope"] == scope and run["inputDigest"] == fingerprint(docs)
+            and run["resultDigest"] == snapshot["digest"]
+            and steps and steps[-1]["tool"] == "draft" and steps[-1]["ok"]
+            and steps[-1]["resultDigest"] == snapshot["digest"]
+            and all(not ({"file", "fileDigest", "preview"} & s.keys()) for s in steps)
+            and all(not s["ok"] or s["tool"] in {"explore", "record", "inspect", "decide", "compute"}
+                    for s in steps[:-1]), "选案试验只能保存首次采用的观察，不能登记成品")
+    adoption.validate(snapshot, binding["source"], docs)
+    _check_presentations(steps, graph)
+    choices.check_steps(run, {"scope": scope, "instruction": instruction, "binding": binding,
+                              "snapshot": snapshot})
+
+
 def check_handoff(run, state, checked, binding, *, graph=None):
     """Reconstruct the last selection and every file read from the persisted tool receipts."""
+    require(run.get("kind") == "delivery" and "businessAccepted" not in run
+            and any(s.get("ok") and s["tool"] == "draft" and "preview" in s for s in run["steps"]),
+            "须使用实际生成并预览的交付稿，不能使用选案观察")
     plan = state["deliveryPlan"]
     require(binding and "binding" in plan and "snapshot" in plan, "缺少对应版本的多件交付绑定")
     require(current_inputs(run, state), "输入清单已变化，请重新生成整组交付件")

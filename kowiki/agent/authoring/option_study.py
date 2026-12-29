@@ -147,6 +147,9 @@ def prepare(bundle, *, pin, scope, request, originals=None, confirmations=None):
 
 def _projection(record):
     # The portable receipt commits to the private study AND the exact public decision.
+    require(type(record) is dict and record.keys() - {"rejectedReadings"} == {
+        "packet", "agent", "subject", "graph", "context", "calls", "readings", "evidence", "rules", "pending",
+    }, "只接受独立选参审阅记录，不能混用轻量阅读")
     public = {k: deepcopy(record[k]) for k in ("agent", "subject", "context", "rules")}
     public.update(study=fingerprint(record), pending=sorted(record["pending"]), trialOnly=True)
     return {**public, "record": fingerprint(public)}
@@ -212,7 +215,7 @@ def reconcile(packet, replies, *, pin, withhold_invalid=False):
 
 
 def alternatives(bundle, *, pin, scope, request, use="proposal", method=None, vary=(), question=None,
-                 check=None, record=None, study_pin=None, required_trials=()):
+                 check=None, record=None, study_pin=None, required_trials=(), passage=None):
     """Create a new trial from an unbound definition. Only a trusted host supplies terms and pins.
 
     A reconciled study can inform a choice. Neither a study nor a model answer is an authorization.
@@ -228,14 +231,20 @@ def alternatives(bundle, *, pin, scope, request, use="proposal", method=None, va
     require(spec and not {"adoption", "policy"}.intersection(spec), "须从未绑定的定义开始，不能降低已有约束")
     require(type(vary) in (list, tuple), "请逐项列出需要对照的业务问题")
     require(type(required_trials) in (list, tuple), "请逐项列出本次明确要求试算的假设")
-    advice = None
-    if record is not None or study_pin is not None:
+    advice, reference_only = None, {}
+    if passage is not None:
+        from . import passages
+
+        display = passages.display(record, pin=study_pin, agent=pin, scope=scope, key=passage)
+        reference_only["passage"] = {"study": study_pin, "display": fingerprint(display)}
+    elif record is not None or study_pin is not None:
         require(type(record) is dict and fingerprint(record) == study_pin, "与独立保管的建议依据不符")
         advice = _projection(record)
     spec["adoption"] = {
         "agent": pin, "context": choices.context(scope, request), "use": use,
         "method": {} if method is None else deepcopy(method), "vary": list(vary),
         "question": question, "check": deepcopy(check), "advice": advice,
+        **reference_only,
         **({"requiredTrials": deepcopy(list(required_trials))} if required_trials else {}),
     }
     trial["digest"] = fingerprint({k: v for k, v in trial.items() if k != "digest"})
@@ -255,6 +264,15 @@ def reference(bundle, *, pin, record, study_pin, scope, request, attachments, re
     definition.verify(bundle, pin=pin, allow_trial=True)
     docs = definition.Files(attachments, bundle["guards"], literal_tables=True).docs
     target = historical.target(bundle, docs, choices.context(scope, request))
+    if "display" in target:
+        from . import passages
+
+        require(reading is None and type(refs) is list and len(refs) == 1, "轻量阅读只展示核准的一条完整原文")
+        cfg = choices.stated(bundle["delivery"]["binding"]["source"])["adoption"]
+        display = passages.display(record, pin=study_pin, agent=cfg["agent"], scope=scope, key=refs[0])
+        require(study_pin == target["study"] and fingerprint(display) == target["display"],
+                "试做版本与选定的条款不同")
+        return {"target": target, "display": display}
     check_record(bundle["delivery"]["binding"], record, pin=study_pin)
     require(record["graph"] == fingerprint(bundle["graph"]), "历史参考与候选知识不符")
     items = record["evidence"]

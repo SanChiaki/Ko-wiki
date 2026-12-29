@@ -97,7 +97,8 @@ def check_bundle(body):
     source = body["delivery"]["binding"]["source"]
     spec = stated(source)
     if spec and (cfg := spec.get("adoption")):
-        require(body["status"] == "trial" or not cfg["advice"], "含试做建议的版本不能直接发布")
+        require(body["status"] == "trial" or not (cfg["advice"] or "passage" in cfg),
+                "含试做建议或历史参考的版本不能直接发布")
         original = deepcopy(body)
         stated(original["delivery"]["binding"]["source"]).pop("adoption")
         require(cfg["agent"] == fingerprint(original), "定义已变更，请重新核对采用条件")

@@ -69,7 +69,7 @@ with session(run, directory, owner=authorized_scope, resume=resume, keep_budget=
 
 单独指定 `--diagnostics counts.json` 即可。正常交付、用尽轮次和驱动捕获到宿主中断时都会尝试写入新文件。进程被强制终止时，最后一次导出可能来不及执行。Python 调用 `run.diagnostics()` 得到同样的内容。
 
-`stop` 区分 `submitted`、`submitted_incomplete`、`host_interrupted`、`turn_limit` 和仍在进行的 `open`。`firstPreview` 记录第一次成功回读的轮号。`unpreviewedRecords` 记录尚未进入最近稿件的记录数。`hostSeconds` 统计已得到答复的轮次中等待宿主的时间。中断尝试另在 `interruptions`，不与工具退回混算。预检、推理和重试可能已经包含在宿主时间内，不能重复相加。未知的尝试次数和用量不补零。提供方用量按原口径分列。
+`stop` 区分 `submitted`、`submitted_incomplete`、`host_interrupted`、`turn_limit`、`selection`、`clarification` 和仍在进行的 `open`。`firstPreview` 记录第一次成功回读的轮号。仅保存选案或出稿前暂停时该值为空。`unpreviewedRecords` 记录尚未进入最近稿件的记录数。`hostSeconds` 统计已得到答复的轮次中等待宿主的时间。中断尝试另在 `interruptions`，不与工具退回混算。预检、推理和重试可能已经包含在宿主时间内，不能重复相加。未知的尝试次数和用量不补零。提供方用量按原口径分列。
 
 诊断只保留固定类别、计数和计时，排除模型原文、错误原文、文件名、路径及项目标识。传出前仍须依本地规则核对。要分享文本时只复制经过批准的统计，勿附 `state.json`、`run.json` 或成品文件。
 
