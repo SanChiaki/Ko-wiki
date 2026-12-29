@@ -17,22 +17,28 @@ from ..registry import digest
 from ..source_catalog import attachments
 from ..sources import fingerprint
 from . import attributes, canvas, checkpoint, definition, delivery, host, impact, review, tabulate
-from .runtime import Run, _tool_object
+from .runtime import Run, _tool_object, verify_selection
 from .catalog import LIMIT as CATALOG_LIMIT
 
 
 def _json(path, limit=64 * 1024 * 1024):
     require(path.is_file() and path.stat().st_size <= limit, "文件不存在或过大")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_tool_object)
 
 
 def _save(result, path):
+    if "selection" in result or result["run"].get("kind") == "selection":
+        require("selection" in result and result["run"]["kind"] == "selection"
+                and not any(result.get(k) for k in ("project", "files", "review", "view")),
+                "选案须单独保存，不能包含交付件")
     require(not path.exists(), "输出目录已存在，请新建目录保存本次记录")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with TemporaryDirectory(dir=path.parent) as temp:
         dest = Path(temp) / "result"
         dest.mkdir(mode=0o700)
         docs = {"run": result["run"]}
+        if "selection" in result:
+            docs["selection"] = result["selection"]
         if result["project"]:
             docs.update(
                 scene=result["project"],
@@ -58,6 +64,8 @@ def _save(result, path):
 
 def _resume(folder, bundle):
     previous = _json(folder / "run.json")
+    require(previous.get("kind") in ("delivery", "proposal") and not (folder / "selection.json").exists(),
+            "只能从实际交付稿继续，选案观察须独立保存")
     require(
         previous["agent"]["digest"] == bundle["digest"]
         and previous["id"]
@@ -154,6 +162,7 @@ def parser():
     sub = p.add_subparsers(dest="action", required=True)
     for cmd, desc in (
         ("run", "执行项目或对话"),
+        ("verify-selection", "核对首次选案及原表，不作业务验收"),
         ("verify", "重读实际交付文件"),
         ("investigate", "用原始输入和已提交工作稿自主调查，输出建议"),
         ("inspect", "检查版本与摘要"),
@@ -162,14 +171,19 @@ def parser():
         q.add_argument("--agent", type=Path, required=True)
         q.add_argument("--pin", required=cmd != "inspect", help="宿主认可的定义摘要")
         q.add_argument("--trial", action="store_true", help="显式允许开发者试做")
-        if cmd in ("run", "verify"):
+        if cmd in ("run", "verify", "verify-selection"):
             q.add_argument("--reference-pin", help="宿主独立核准的试做历史参考摘要")
-        if cmd in ("verify", "investigate"):
+        if cmd in ("verify", "verify-selection", "investigate"):
             q.add_argument("--dir", required=True, type=Path)
+        if cmd in ("verify", "verify-selection"):
+            q.add_argument("--result-pin", required=cmd == "verify-selection", help="宿主独立保存的完整结果摘要")
+            q.add_argument("--run-pin", required=cmd == "verify-selection", help="宿主独立保存的完整运行回执摘要")
         if cmd == "verify":
             q.add_argument("--explain", action="store_true", help="在本地列出待核来源、引用页及前置判断编号，含项目标识")
-            q.add_argument("--result-pin", help="宿主独立保存的完整结果摘要")
-            q.add_argument("--run-pin", help="宿主独立保存的完整运行回执摘要")
+        if cmd == "verify-selection":
+            q.add_argument("--scope", required=True)
+            q.add_argument("--request", default="")
+            q.add_argument("--input", required=True, type=Path, action="append", help="试做时的原表，保持原顺序")
         if cmd in ("run", "investigate"):
             host.options(q)
         if cmd == "investigate":
@@ -178,6 +192,7 @@ def parser():
         if cmd != "run":
             continue
         q.add_argument("--standard-context", action="store_true", help="多件绑定从标准上下文开始，不折叠字段映射和样例列名")
+        q.add_argument("--stop-at-selection", action="store_true", help="仅多方案试做，首次通过采用检查即停，未交付")
         q.add_argument(
             "--input",
             required=True,
@@ -270,6 +285,16 @@ def execute(args, *, blocked=()):
         }
     if args.action == "investigate":
         return _investigate(args, bundle)
+    if args.action == "verify-selection":
+        require({p.name for p in args.dir.iterdir()} == {"run.json", "selection.json"},
+                "请单独提供选案目录，不能混入交付稿或其他文件")
+        checked = verify_selection(
+            bundle, attachments(args.input, outside=(args.agent, args.dir)),
+            _json(args.dir / "run.json"), _json(args.dir / "selection.json"),
+            pin=args.pin, scope=args.scope, instruction=args.request, run_pin=args.run_pin,
+            result_pin=args.result_pin, reference_pin=args.reference_pin, extra_guards=blocked,
+        )
+        return {"done": True, "verified": True, **checked}
     if args.action == "verify":
         state, previous, saved, _, report, changed = read_result(args.dir, bundle)
         require(args.result_pin is None or previous.get("resultDigest") == args.result_pin, "与宿主保存的结果摘要不符")
@@ -305,6 +330,9 @@ def execute(args, *, blocked=()):
     audit = getattr(args, "diagnostics", None)
     resume = getattr(args, "resume_checkpoint", None)
     store = resume or getattr(args, "checkpoint", None)
+    stop = getattr(args, "stop_at_selection", False)
+    require(not stop or (args.trial and not (store or args.from_run or args.render_check)),
+            "选案试验限新试做，不接受续稿、检查点或渲染检查")
     if audit:
         require(not audit.exists() and not audit.is_symlink()
                 and not audit.resolve().is_relative_to(args.out.resolve())
@@ -348,7 +376,8 @@ def execute(args, *, blocked=()):
         result_checks=_result_tools(bundle, args.result_check, invoke, assessment=True),
         reference_pin=args.reference_pin,
         reference_reader=_reference_reader(args.reference_pin, invoke),
-        standard_context=args.standard_context,
+        standard_context=getattr(args, "standard_context", False),
+        stop_at_selection=stop,
         pin=args.pin,
         allow_trial=args.trial,
         max_turns=args.turns,
@@ -390,6 +419,7 @@ def execute(args, *, blocked=()):
     return {
         "done": True,
         "ok": not result["run"]["incomplete"],
+        **({"observed": "selection" in result, "delivered": False, "businessAccepted": False} if stop else {}),
         "run": result["run"]["id"],
         "kind": result["run"]["kind"],
         "message": result["run"]["message"],

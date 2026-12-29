@@ -102,6 +102,8 @@ def _run(store, s, p, runtime, *, sealed, on_step=None):
     """Freeze a blind submission once. Human grading must not cause a second generation."""
     if not sealed:
         result = runtime.drive_flash(on_step=on_step)
+        if runtime.stop_at_selection:
+            return result
         if result["run"].get("kind") == "clarification":
             raise ClarificationRequired(result["run"])
         _keep_instances(store, p["id"], result)
@@ -187,7 +189,7 @@ def generate(store, s, p, attachments, scope, instructions=None, *, actor=None, 
 
 
 def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, result_tools=None, result_checks=None,
-                     reference_pin=None, reference_reader=None, standard_context=False):
+                     reference_pin=None, reference_reader=None, standard_context=False, stop_at_selection=False):
     """Run the exact sealed Harness candidate. There are no editable Studio cards yet."""
     spec = s["checkpointTrial"]
     require(bridge.enabled(s) and spec["status"] == "trial" and spec["id"] == s["id"],
@@ -196,12 +198,14 @@ def checkpoint_trial(store, s, attachments, scope, instructions, on_step, *, res
     p["selection"].update(agent=s["id"], version=spec["version"])
     return _execute(store, s, p, attachments, scope, instructions, spec, False, None, True, on_step,
                     result_tools=result_tools, result_checks=result_checks,
-                    reference_pin=reference_pin, reference_reader=reference_reader, standard_context=standard_context)
+                    reference_pin=reference_pin, reference_reader=reference_reader, standard_context=standard_context,
+                    stop_at_selection=stop_at_selection)
 
 
 def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_scene, keep_files, on_step,
              *, actor=None, result_tools=None, result_checks=None, reference_pin=None, reference_reader=None,
-             standard_context=False):
+             standard_context=False, stop_at_selection=False):
+    require(not sealed or not stop_at_selection, "独立交付不能提前停止")
     shared = {}
     requested = (instructions or {}).get("catalogDigest")
     if requested:
@@ -224,10 +228,13 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
         reference_pin=reference_pin,
         reference_reader=reference_reader,
         standard_context=standard_context,
+        stop_at_selection=stop_at_selection,
         **shared,
         **_options(instructions or {}),
     )
     result = _run(store, s, p, runtime, sealed=sealed, on_step=on_step)
+    if stop_at_selection:
+        return result
     if runtime.catalog:
         p["selection"]["catalog"] = runtime.catalog.lock
     if keep_files or (not sealed and runtime.bound):

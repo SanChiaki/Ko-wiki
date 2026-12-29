@@ -159,6 +159,14 @@ delivery.*、evaluation.json、run.json 和 scene.json 是受控的项目材料�
 宿主只返回 request 和 packet，撤权时 packet 为 null。仅 prompt 交给本次授权的模型。历史正文、私有记录和展示许可均由宿主另存。
 如有 instance-values.json，它包含按标识登记的项目原始行和属性来源。请与输入同等保管，续问时保留原文件。
 """
+    if trial and "adoption" in bundle["delivery"].get("binding", {}).get("source", {}).get(
+            "operation", {}).get("decision", {}):
+        guide += """
+新多方案试做可在 run --trial 后加 --stop-at-selection。退出 1 且 kind=selection、observed=true 时，
+run.json 与 selection.json 只是首次选案观察。clarification 是暂停，无选案。两者均未交付，未经业务验收。
+verify-selection 使用原有 --trial、--agent、--pin、--scope、--input、--request 及 --dir，
+须传宿主独立保存的 --run-pin、--result-pin 和适用时的 --reference-pin。复核通过不能用于交付或续稿。
+"""
     content["README.md"] = guide.encode()
     manifest["files"] = {name: digest(data) for name, data in content.items()}
     content["manifest.json"] = definition.encode(manifest).encode()

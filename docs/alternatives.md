@@ -117,3 +117,43 @@ Python 的 `Run` 和工作区的 `checkpoint_trial` 接受独立的 `reference_p
 回执的 `historicalReference` 记录摘要和每次形成上下文的轮次、是否展示。同一轮重复读取会重新授权并分别记录。宿主另存各帧、运行摘要及结果摘要。核对实物须同时提供 `--reference-pin`、`--run-pin` 和 `--result-pin`。可在授权范围内按相同输入、历史授权响应和原始工具答复离线重建提示，核对各轮的 `input_sha256`。展示不能证明 Agent 采纳或理解过参考。
 
 提示和宿主日志可能含有获准的原话。运行时不把参考自动写入事件、结构化结果、工作稿或交付文件。展示后发生错误时不回显原始失败请求。撤回展示权只能阻止未来再次分发，不能收回已发出的内容。模型仍可能自行复述，需复核它写的自由文本、取证记录及宿主日志，不应传入无权让本次模型看到的文字。
+
+## 试做时只保留候选原文
+
+已有完整、获准的短条款，但没有足够依据给出整套参数时，可选这条路径。没有值得保留的内容可直接运行普通试做。对需要生成可执行建议、裁决冲突或涉及正式承诺的知识，仍需原有审阅与批准。以下示例中的 `base` 是没有政策或选案约束的试做定义。摘要从独立保管的记录读取。
+
+```python
+from kowiki.agent.authoring import option_study, passages
+from kowiki.sources import fingerprint
+
+# 每个来源项须包含完整适用条件和例外。先在项目内核对来源、范围及展示权。
+batch = passages.prepare(base, pin=base_pin, scope=scope, originals=originals)
+# 宿主发出请求时记录批次摘要。原始答复跟随该请求返回，模型只写 keep 和 review。
+batch_pin = fingerprint(batch)
+reply = {"packet": batch_pin, "answer": current_session(batch["prompt"])}
+record = passages.reconcile(batch, reply, pin=batch_pin)
+record_pin = fingerprint(record)
+# 分开保存私有原件、批次、答复和记录摘要。宿主另行核实本次需要引用的完整条款。
+terms = dict(scope=scope, request=request, record=record, study_pin=record_pin)
+agent = option_study.alternatives(base, pin=base_pin, passage=approved_id, **terms)
+trial_pin = agent["digest"]
+packet = option_study.reference(agent, pin=trial_pin, attachments=inputs,
+                               refs=[approved_id], **terms)
+```
+
+- 以宿主发送时登记的批次为准。已有阅读中若能确认同一原文、编号、范围与试做版本，可复用当时绑定的答复。不能按收到答复时碰巧在用的批次补签。协议能发现串批，无法证明人的审核质量。已经核准且可直接使用的条款无需单独请模型筛选。
+- 答复仅分 `keep` 与 `review` 两个编号列表，可同时为空。每个来源项的首行编号代表整项。一个批次最多 500 行，编号及原文记录最多 120000 字节。单项 1 至 6 个非空行，可用 LF 或 CRLF 换行，保留原有空格缩进，连同换行最多 480 个字符，超长或必须跨项解释的条款改用原审阅流程，不可截断。自动程序不能证明原文完整、无冲突或真实有效。
+- 私有记录可在同一试做版本、同一范围内用于不同委托。每个委托重新核准一条原文、目标试做和输入，并按上节的 `reference_pin` 与 `reference_reader` 逐次授权。可省略引用或后续拒绝展示。撤权无法抹除此前已见的文字。摘要用于核对内容，不能替代人员授权。
+- 条款不能产生选项建议或登记为正式版本。试做不会把原句写进定义、计算或选案结果。原件、私有记录、包含原句的提示和诊断须留在授权环境。当前范围仅覆盖已有多方案工具的试做，未引入跨 Agent 共享、自动检索或自动升级。
+
+## 仅观察首次通过检查的选案
+
+新建多方案试做可向 `run --trial` 加 `--stop-at-selection`，或向 `Run` 和工作区 `checkpoint_trial` 传 `stop_at_selection=True`。选案与历史参考可分别启用。不能用于发布版、续稿、检查点、渲染检查或独立交付。原有提示和工具顺序保持不变，Agent 可探索、比较与暂停。首次 `draft` 通过用途、试算、方法与采用检查之后，立即保存采用回执及结构化结果，不调用出件。这一观察早于成品格式验证，不能预测 Agent 见到工作稿后会否改选。
+
+命令行仍以退出码 1 和 `ok=false` 标明交付未完成。`kind=selection` 且 `observed=true` 才表示取得观察，目录中只保存 `run.json`、`selection.json`。暂停不生成选案。工作区入口返回运行结果，既不登记项目也不保存交付文件。选案从不算业务验收、正式基线或成品，不能交给交付 `verify`。独立评测器应分别用本次目标检查所选决策、用原输入复算结构化结果。出件评测仍须另行完成整条流程，检查文件及最终改选。
+
+工作区和 Python 在提前停止模式下直接返回结果。检查 `result["run"]["kind"]`，仅 `selection` 有 `result["selection"]`。`clarification` 表示暂停，保留问题与缺口。观察模式不抛工作区正常出件路径的 `ClarificationRequired`，也不存项目。原表、选案、错误诊断和历史授权记录均按受控材料保管。
+
+单独用 `python3 -m kowiki.agent verify-selection` 复核观察。提供 `--trial --agent ... --pin ... --dir ... --scope ... --input ... --run-pin ... --result-pin ...`，原有委托用 `--request`，有历史授权时补 `--reference-pin`。各摘要必须由宿主在原作业中另存，多份输入按原顺序重复传入。也可调用 `kowiki.agent.runtime.verify_selection`。复核会重读原表、核对选定版本、步骤和采用记录，不重新运行工具或模型。退出 0、`verified=true` 仅表示观察与宿主保管的记录相符，仍是 `delivered=false`、`businessAccepted=false`。自行从待查目录计算摘要不能证明其来源。
+
+评测时分别看本次授权目标下的实际选择、原表推导出的业务对象及属性、最终交付文件与最后选择的对应。若看到初稿后改选，保留每次成功的 `draft`，首末分别评分。已试算未选用、重复提交同版和改选后又选回都要区分。文件忠实表达了错误结果时，错误归到对应业务层。自然语言含义不能客观核对时另列待判读，避免依靠几个词直接判定通过。

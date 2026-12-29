@@ -21,9 +21,11 @@ NOTICE = ("以下是往次材料，只供参考。核对条件和例外，以本
 def target(bundle, docs, identity):
     source = bundle["delivery"].get("binding", {}).get("source", {})
     cfg = adoption.settings(source)
-    require(bundle["status"] == "trial" and cfg and cfg["advice"] and cfg["context"] == identity,
+    require(bundle["status"] == "trial" and cfg and (cfg["advice"] or cfg.get("passage"))
+            and cfg["context"] == identity,
             "历史参考仅限同一委托且带原审阅记录的多方案试做")
-    return {"format": FORMAT, "trial": bundle["digest"], "study": cfg["advice"]["study"],
+    subject = cfg.get("passage") or {"study": cfg["advice"]["study"]}
+    return {"format": FORMAT, "trial": bundle["digest"], **subject,
             "context": identity, "inputs": fingerprint(docs)}
 
 
@@ -37,8 +39,11 @@ def checked(display):
             and len(set(refs)) == len(refs), "请引用受控的历史依据编号")
     if "quote" in display:
         quote = display["quote"]
-        require(type(quote) is str and len(quote.split("\n")) == len(refs)
-                and all(choices._phrase(s, 480) for s in quote.split("\n")), "历史原文须完整可读")
+        # Validate line breaks without altering the original quote or its digest.
+        lines = quote.replace("\r\n", "\n").split("\n") if type(quote) is str else []
+        require(len(lines) == len(refs) and all(
+            s.strip() and s.replace("　", " ").isprintable() for s in lines
+        ), "历史原文须完整可读")
         size = len(quote)
     else:
         item = display["reading"]
@@ -47,6 +52,19 @@ def checked(display):
         size = sum(map(len, item.values()))
     require(size <= 480, "历史参考过长，请重新核对完整条款")
     return deepcopy(display)
+
+
+def check_receipt(run, pin):
+    """The host's independent run pin covers all offers, including repeated views of one turn."""
+    receipt = run.get("historicalReference")
+    require(choices._digest(pin) and type(receipt) is dict and set(receipt) == {"pin", "offers"}
+            and receipt["pin"] == pin and type(receipt["offers"]) is list, "请核对历史参考的授权摘要")
+    prev = 2
+    for item in receipt["offers"]:
+        require(type(item) is dict and set(item) == {"step", "shown"} and type(item["shown"]) is bool
+                and type(item["step"]) is int and prev <= item["step"] <= len(run["steps"]),
+                "历史参考展示轮次不符")
+        prev = item["step"]
 
 
 class Disclosure:
@@ -62,12 +80,16 @@ class Disclosure:
 
     def present(self, context, step):
         query = {**self.subject, "pin": self.pin, "step": step}
-        packet = self.reader(query)
+        packet = self.reader(deepcopy(query))
         if packet is not None:
             require(type(packet) is dict and packet.keys() == {"target", "display"}
                     and packet["target"] == self.subject and fingerprint(packet) == self.pin,
                     "历史参考与授权范围或摘要不符")
-            context["historicalReference"] = {"notice": NOTICE, **checked(packet["display"])}
+            display = checked(packet["display"])
+            if "display" in self.subject:
+                require("quote" in display and fingerprint(display) == self.subject["display"],
+                        "展示内容与本次试做的完整条款不符")
+            context["historicalReference"] = {"notice": NOTICE, **display}
             self.exposed = True
         # This records what was rendered, not what the model read, believed or used.
         self.offers.append({"step": step, "shown": packet is not None})

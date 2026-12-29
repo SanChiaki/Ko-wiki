@@ -61,7 +61,9 @@ def report(run):
     facts = run.ledger.facts
     preview = run.project or run.current or {}
     records = preview.get("records", {})
-    if run.result and run.result.get("stopReason") != "turn_limit":
+    if run.result and run.result.get("kind") in ("selection", "clarification"):
+        stop = run.result["kind"]
+    elif run.result and run.result.get("stopReason") != "turn_limit":
         stop = "submitted_incomplete" if run.result.get("incomplete") else "submitted"
     elif len(run.steps) >= run.max_turns:
         stop = "turn_limit"
@@ -73,7 +75,7 @@ def report(run):
         "format": "ko-delivery-diagnostics/1",
         "stop": stop,
         "budget": run.max_turns,
-        "firstPreview": next((r["step"] for r in turns if r["ok"] and r["tool"] in ("draft", "edit")), None),
+        "firstPreview": next((s["step"] for s in run.steps if s["ok"] and "preview" in s), None),
         "records": len(facts),
         "pending": sum(bool(f.get("pending")) for f in facts.values()),
         "pendingCauses": impact.counts(facts),

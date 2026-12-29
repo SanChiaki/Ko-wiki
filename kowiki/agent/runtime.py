@@ -16,7 +16,7 @@ from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
 from . import adoption, attributes, bindings, briefing, canvas, choices, definition, delivery as joint
-from . import diagnostics, evidence, exploration, historical, instances, recording, review, tabulate
+from . import diagnostics, evidence, exploration, historical, instances, recording, results, review, tabulate
 from .artifacts import output_review
 from .artifacts.scene import short
 from .catalog import Catalog, GUIDE as CATALOG_GUIDE
@@ -194,6 +194,7 @@ class Run:
         reference_pin=None,
         reference_reader=None,
         standard_context=False,
+        stop_at_selection=False,
         catalog=None,
         catalog_pin=None,
         history=(),
@@ -268,6 +269,10 @@ class Run:
             else:
                 self.bound = joint.Session(contract, result_tools, self.scope, self.preferences.get("request", ""),
                                            result_checks)
+        require(type(stop_at_selection) is bool and (not stop_at_selection or
+                (allow_trial and self.bundle["status"] == "trial" and self.bound and self.bound.pool
+                 and not current and not self.chat and not render_check)), "仅多方案新试做可停在选案处，不能同时检查渲染")
+        self.stop_at_selection = stop_at_selection
         self._disclosure = None
         if reference_pin is not None or reference_reader is not None:
             require(self.bound and not current, "历史参考仅在新建试做时提供")
@@ -621,7 +626,12 @@ class Run:
                 self.ledger, self.calculation, msg["sheet"], existing, self.columns
             )
         if self.bound:
-            pages, facts, bound_plan = self.bound.build(msg, self.files.docs, self.ledger)
+            chosen = self.bound.select_result(msg, self.ledger)
+            if self.stop_at_selection:
+                self.result = {"kind": "selection", "incomplete": True, "businessAccepted": False,
+                               "message": "仅记录首次通过采用检查的方案，未制作或提交文件，未经业务验收。"}
+                return {"selection": chosen["digest"]}
+            pages, facts, bound_plan = bindings.materialize(self.bound.binding, chosen, self.files.docs)
             plan = briefing.describe(SimpleNamespace(goal=self.goal), {"boundary": self.scope}, self.preferences)
             plan.update(bound_plan)
         elif msg["tool"] == "edit":
@@ -1020,8 +1030,7 @@ class Run:
                 )
         if self.bound:
             self.bound.focus(context, self.checked)
-            if (self._disclosure and self.bound.recorded and not self.bound.selection
-                    and self.bound.read is None):
+            if self._disclosure and self.bound.can_reference(self.ledger):
                 self._disclosure.present(context, len(self.steps) + 1)
         if self.bound_chat:
             context["instructions"] += "\n本组交付件仅供答疑，修改须从本次输入重新生成整组。"
@@ -1148,6 +1157,13 @@ class Run:
             ok = False
         protect_retry = not ok and self._disclosure and self._disclosure.exposed
         name = msg.get("tool", "invalid")[:28]
+        if protect_retry and name == "record" and response["reason"] in ("record_value", "record_shape", "duplicate_id"):
+            # Even SQLite's diagnostic may quote an identifier copied from a prior passage.
+            response["error"] = "整批未采用。" + {
+                "record_value": "请按出错位置核对单元格或 job.inputs.tables 内的表和 columns。SQL 列字母用双引号包住。",
+                "record_shape": "请核对 id 和取证方式，每项仅用 cell 或 sql 中的一种。",
+                "duplicate_id": "存在已用或重复的 id，请在出错位置另用新 id。",
+            }[response["reason"]]
         if protect_retry and name not in joint._ALLOWED:
             name = "invalid"
         summary = {
@@ -1158,7 +1174,7 @@ class Run:
             "decide": "核对业务取舍并绑定工具行为",
             "defer": "暂停并列出待核的判断",
             "compute": "调用已选工具取得结构化结果",
-            "draft": "生成并回读成品",
+            "draft": "记录试做选案" if self.stop_at_selection else "生成并回读成品",
             "edit": "局部修改并回读",
             "inspect": "查看依据与页面",
             "finish": "提交复核",
@@ -1241,7 +1257,7 @@ class Run:
         if ok and name == "inspect" and msg.get("worksheet") is True:
             step.update(worksheet=response["worksheet"], offset=response["offset"], rows=len(response["rows"]),
                         xlsxDigest=response["xlsxDigest"], resultDigest=fingerprint(response))
-        if ok and name in ("draft", "edit"):
+        if ok and name in ("draft", "edit") and not self.stop_at_selection:
             step["preview"] = response["preview"]
             if self.sheet_repeats:
                 step["unchanged"] = self.sheet_repeats
@@ -1347,6 +1363,13 @@ class Run:
             **({"historicalReference": self._disclosure.receipt()} if self._disclosure else {}),
             **self.result,
         }
+        selected = {}
+        if run["kind"] == "selection":
+            require(self.stop_at_selection and not self.project and not self.outputs, "试做选案不得产生交付稿")
+            snapshot = self.bound.snapshot
+            run["resultDigest"] = snapshot["digest"]
+            run["adoption"] = adoption.disposition(snapshot, self.bound.pool.cfg, incomplete=True)
+            selected["selection"] = deepcopy(snapshot)
         if self.catalog:
             records = self.project["records"] if self.project else self.ledger.facts
             run["catalog"] = self.catalog.lock
@@ -1364,7 +1387,11 @@ class Run:
             run["evaluationDigest"] = fingerprint(self.checked)
             run["sceneDigest"] = fingerprint(self.project)
         run["id"] = fingerprint(run)
+        if selected:
+            joint.check_selection(run, selected["selection"], binding, self.files.docs, graph=self.graph,
+                                  scope=self.scope, instruction=self.preferences.get("request", ""))
         return {
+            **selected,
             "run": deepcopy(run),
             "project": self.project,
             **({"instanceData": self.ledger.instances}
@@ -1428,3 +1455,32 @@ class Run:
             if on_step:
                 on_step(deepcopy(self.steps[-1]))
         return self.finish()
+
+
+def verify_selection(bundle, attachments, run, snapshot, *, pin, scope, instruction, run_pin, result_pin,
+                     reference_pin=None, extra_guards=()):
+    """Reopen an unsubmitted observation. Do not call the producer, render, or decide business fitness."""
+    require(pin and definition.verify(bundle, pin=pin, allow_trial=True) and bundle["status"] == "trial",
+            "请提供此次试做的定义与宿主独立保存的摘要")
+    edition = {k: bundle[k] for k in ("id", "name", "version", "digest", "status")}
+    require(run.get("agent") == edition and run.get("ontology") == bundle["ontology"]
+            and run.get("protocol") == PROTOCOL and run_pin and run.get("id") == run_pin
+            and result_pin and snapshot.get("digest") == result_pin, "选案与宿主保存的版本、运行或结果摘要不符")
+    # Use exactly the normalization used when opening the trial.
+    scope = short(scope, 120)
+    preferences, blocked = definition.preferences(bundle, instruction=instruction)
+    instruction = preferences.get("request", "")
+    files = Files(attachments, [*blocked, *extra_guards], literal_tables=True)
+    binding = bundle["delivery"].get("binding")
+    require(binding and adoption.settings(binding["source"]), "须提供多方案试做定义")
+    joint.check_selection(run, snapshot, binding, files.docs, graph=bundle["graph"],
+                          scope=scope, instruction=instruction)
+    if reference_pin is not None or "historicalReference" in run:
+        historical.target(bundle, files.docs, choices.context(scope, instruction))
+        historical.check_receipt(run, reference_pin)
+    opened = run["inputCoverage"]["opened"]
+    require(type(opened) is list and sorted(opened) == sorted(files.refs()), "选案缺少已登记的原表")
+    ledger = Ledger(files, bundle["graph"], scope, selected=opened)
+    results.check_sources(ledger, binding["source"], snapshot["sources"])
+    return {"kind": "selection", "observed": True, "delivered": False, "businessAccepted": False,
+            "run": run_pin, "resultDigest": result_pin}
