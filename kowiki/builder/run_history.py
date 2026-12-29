@@ -14,7 +14,7 @@ from ..agent.provenance import tag
 from ..ontology import require
 from ..quality import layers
 from ..sources import fingerprint
-from ..workspace import model
+from ..workspace import learning, model
 from ..workspace.store import Forbidden, encode, now, uid
 from . import repository as repo
 from . import runs
@@ -120,13 +120,14 @@ _VISIBLE = """
 """
 
 
-def _read(store, db, s, actor, key):
+def _read(store, db, s, actor, key, *, shared_only=False):
     require(isinstance(key, str) and key, "请选择有效的运行记录")
     args = (s["id"], s["lab"], actor.name, key)
-    row = db.execute(_VISIBLE + " AND r.id=?", args).fetchone()
+    query = _VISIBLE + " AND r.id=?" + (" AND r.shared IS NOT NULL" if shared_only else "")
+    row = db.execute(query, args).fetchone()
     if row and row["created"] is None:
         _backfill(store, db, s, actor)
-        row = db.execute(_VISIBLE + " AND r.id=?", args).fetchone()
+        row = db.execute(query, args).fetchone()
     if not row:
         raise Forbidden("此运行不存在或已停止共享")
     t = snapshot(store, row)
@@ -238,6 +239,8 @@ def change(store, body, actor, lab, reauthorize):
             raise Forbidden(_ROW_PRIVATE)
         require(share != bool(row["shared"]), "共享状态已变化，请刷新后重试")
         db.execute("UPDATE build_runs SET shared=? WHERE id=?", (now() if share else None, row["run_key"]))
+        if not share:
+            learning.withdrawn(db, row["run_key"])
         return {"id": s["id"], "rev": s["rev"], "message": "已共享这版成品和血缘" if share else "已停止共享"}
 
 

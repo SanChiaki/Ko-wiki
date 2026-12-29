@@ -29,13 +29,18 @@ def target(bundle, docs, identity):
             "context": identity, "inputs": fingerprint(docs)}
 
 
+def valid_ref(key):
+    """Batch-local IDs count original lines, including lines in other blocks."""
+    return type(key) is str and re.fullmatch(r"E[1-9][0-9]{0,6}", key) is not None
+
+
 def checked(display):
     """Whitelist what the model may see. Never truncate qualifications to fit."""
     require(type(display) is dict and set(display) in ({"refs", "quote"}, {"refs", "reading"}),
             "历史参考只可提供一段原文或一项条件解读")
     refs = display["refs"]
     require(type(refs) is list and 1 <= len(refs) <= 6
-            and all(type(k) is str and re.fullmatch(r"E[1-9][0-9]{0,2}", k) for k in refs)
+            and all(valid_ref(k) for k in refs)
             and len(set(refs)) == len(refs), "请引用受控的历史依据编号")
     if "quote" in display:
         quote = display["quote"]
@@ -87,8 +92,9 @@ class Disclosure:
                     "历史参考与授权范围或摘要不符")
             display = checked(packet["display"])
             if "display" in self.subject:
-                require("quote" in display and fingerprint(display) == self.subject["display"],
-                        "展示内容与本次试做的完整条款不符")
+                kind = "reading" if self.subject.get("interpretation") else "quote"
+                require(kind in display and fingerprint(display) == self.subject["display"],
+                        "展示内容与本次试做的完整条款或解读不符")
             context["historicalReference"] = {"notice": NOTICE, **display}
             self.exposed = True
         # This records what was rendered, not what the model read, believed or used.

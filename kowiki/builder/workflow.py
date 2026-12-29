@@ -154,6 +154,10 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
 
     if op in evolution.ACTIONS:
         return evolution.prepare(store, s, b, actor)
+    if op == "review" and b.get("outcome") == "merge" and s["changes"].get(b.get("key"), {}).get("fromProposal"):
+        from . import proposals
+
+        proposals.inspect_pending(store, s, actor, b["key"])
     if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge"):
         from . import knowledge
 
@@ -721,12 +725,13 @@ def apply(db, s, b, actor, prepared):
         doc["withdrawn"] = _record(actor, why=short(b["why"], 500))
         s["retired"].append(doc)
         if doc["use"] in docs.TRAIN:
+            items = set(s.get("proposalDocuments", {}).get(key, ()))
             impacted = [v for v in s["studies"].values() if key in v["docs"]]
             for rec in impacted:
                 for h in rec["suggestions"]:
-                    item = h.get("resolution", {}).get("item")
-                    if item in s["items"]:
-                        s.setdefault("impacts", {})[item] = {"doc": doc["name"], "edition": doc["edition"]}
+                    items.add(h.get("resolution", {}).get("item"))
+            for item in sorted(items.intersection(s["items"])):
+                s.setdefault("impacts", {})[item] = {"doc": doc["name"], "edition": doc["edition"]}
         return "撤下资料 · " + docs.USES[doc["use"]]
     if op == "editions":
         require(key and any(c.get("key") == key for c in study.conflicts(s)), "资料版本已变化，请先刷新")
@@ -775,6 +780,11 @@ def apply(db, s, b, actor, prepared):
     if op in ("change", "interview"):
         return _propose(s, b, actor)
     if op == "review":
+        if b.get("outcome") == "merge" and s["changes"][key].get("fromProposal"):
+            from . import proposals
+
+            for doc in sorted(proposals.check_pending(db, s, key)):
+                s.setdefault("proposalDocuments", {}).setdefault(doc, []).append(s["changes"][key]["item"])
         return _review(s, b, actor)
     if op == "confirm":
         require(b.get("checked") is True, "请确认业务问题、定义和执行范围")

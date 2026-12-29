@@ -423,7 +423,7 @@ def _assemble(run, layers):
     }
 
 
-def _report(run, plan, review, facts, *, checks=(), comparison=None, submitted=None):
+def _report(run, plan, review, facts, *, checks=(), comparison=None, submitted=None, evidence=None):
     snapshot = plan.get("snapshot") or {}
     binding = plan.get("binding") or {}
     parts = snapshot.get("results", [snapshot] if snapshot else [])
@@ -452,7 +452,10 @@ def _report(run, plan, review, facts, *, checks=(), comparison=None, submitted=N
                               for p in parts], "instances": instances[2], "origins": instances[3]}
         if run.get("kind") == "clarification" or parts:
             actual["action"] = "pause" if run.get("kind") == "clarification" else "choose"
-        axes = business.evaluate({"facts": actual}, checks)["axes"]
+        evaluated = business.evaluate({"facts": actual}, checks)
+        if evidence is not None:
+            evidence.update(evaluated)
+        axes = evaluated["axes"]
         decisions = [_check(row) for row in axes["decision"]["rows"]]
         values = [_check(row) for row in axes["calculation"]["rows"]]
         file_checks = []
@@ -473,11 +476,13 @@ def _report(run, plan, review, facts, *, checks=(), comparison=None, submitted=N
     ])
 
 
-def observe(result, *, binding=None, checks=()):
+def observe(result, *, binding=None, checks=(), with_evidence=False):
     """Preview an authorized Run.finish() result or a separately verified selection.
 
     Optional checks use the business evaluator's row format. The host retains the
     independent expectations and the receipts. No model calls, approvals or writes.
+    With with_evidence=True, return (preview, full business report or None).
+    Keep both private to evaluation. The bounded preview is not an acceptance record.
     """
     project = result.get("project") or {}
     plan = project.get("deliveryPlan") or {}
@@ -486,7 +491,10 @@ def observe(result, *, binding=None, checks=()):
         plan = {"snapshot": result["selection"], "binding": binding}
     elif binding and result["run"].get("kind") == "clarification":
         plan = {"binding": binding}
-    return _report(result["run"], plan, result.get("review") or {}, project.get("records", {}), checks=checks)
+    evidence = {} if with_evidence else None
+    view = _report(result["run"], plan, result.get("review") or {}, project.get("records", {}),
+                   checks=checks, evidence=evidence)
+    return (view, evidence or None) if with_evidence else view
 
 
 def assessment(scope, plan, view, files, audit, comparison=None):

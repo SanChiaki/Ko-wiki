@@ -210,7 +210,23 @@ def main():
     inspect.add_argument("--source", type=Path, help="获准核对的输入 CSV")
     inspect.add_argument("--delivery", type=Path, help="实际成品 JSON")
     inspect.add_argument("--mapping", type=Path, help="复算名到成品列名的 JSON 对象")
+    consider = sub.add_parser("consider", help="按授权只读本目录的 packet.json，提出私有建议或核查一个问题")
+    consider.add_argument("--pin", required=True, help="宿主独立保存的请求摘要")
+    channel = consider.add_mutually_exclusive_group(required=True)
+    channel.add_argument("--host", action="store_true", help="由当前会话作答")
+    channel.add_argument("--stdio", action="store_true", help="由当前宿主通过 JSONL 作答")
     a = parser.parse_args()
+    if a.action == "consider":
+        import json
+
+        from . import progressive
+        from .option_study import _unique
+
+        path = a.dir / "packet.json"
+        require(path.stat().st_size <= 1_000_000, "学习请求过大，请按完整片段分批")
+        packet = json.loads(path.read_text("utf8"), object_pairs_hook=_unique)
+        return {"done": True, "result": progressive.consider(
+            packet, pin=a.pin, invoke=host.Host("host" if a.host else "stdio"))}
     if a.action == "init" and (a.materials or (a.elements and not (a.input or a.history or a.folder))):
         from . import collection
 

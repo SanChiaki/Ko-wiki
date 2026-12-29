@@ -6,6 +6,7 @@ observations. The project adapter reads unambiguous text from the submitted byte
 from __future__ import annotations
 
 from collections import Counter
+from copy import deepcopy
 from datetime import date
 from fractions import Fraction
 import json
@@ -153,7 +154,9 @@ def evaluate(data, checks, *, allow_empty=False):
             row["actual"] = left
         if right is not MISSING:
             row["reference"] = right
-        axes[check["axis"]]["rows"].append(row)
+        # A caller may reuse and edit a nested path or expected set for the next
+        # evaluation. Keep this verdict tied to the inputs that produced it.
+        axes[check["axis"]]["rows"].append(deepcopy(row))
     for axis in axes.values():
         counts = Counter(r["pass"] for r in axis["rows"])
         axis.update(total=len(axis["rows"]), passed=counts[True], failed=counts[False], missing=counts[None],

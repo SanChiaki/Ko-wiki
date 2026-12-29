@@ -187,7 +187,8 @@ def preserve(s, prepared, actor):
         return
     history = {}
     for change in s["changes"].values():
-        if (change.get("conversation") or change.get("learning") or change.get("wordingOnly")) and change.get("status") == "merge":
+        if change.get("status") == "merge" and any(
+                change.get(k) for k in ("conversation", "learning", "wordingOnly", "fromProposal")):
             history.setdefault(change["item"], []).append(change)
     after = prepared["items"]
     for key, chain in history.items():

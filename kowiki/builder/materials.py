@@ -79,7 +79,7 @@ def decode(raw, ext, *, use=None, catalogue=False):
     return files._tables(digest(raw), ext, raw)
 
 
-def _anchors(data):
+def _anchors(data, *, verbatim=False):
     if "tables" in data:
         for title, rows in data["tables"].items():
             for num, row in enumerate(rows, 1):
@@ -106,7 +106,7 @@ def _anchors(data):
         ):
             for n, v in enumerate(data.get(name, []), 1):
                 if str(v).strip():
-                    yield prefix.format(n), str(v).strip(), ""
+                    yield prefix.format(n), str(v) if verbatim else str(v).strip(), ""
 
 
 def _has_text(data):

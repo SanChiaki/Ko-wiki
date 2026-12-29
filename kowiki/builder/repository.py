@@ -8,7 +8,7 @@ from functools import lru_cache
 from ..ontology import require
 from ..registry import identifier
 from ..sources import fingerprint
-from ..workspace import ROLES
+from ..workspace import ROLES, learning
 from ..workspace.store import Conflict, Forbidden, Store, encode, now, short, uid
 from . import feedback
 
@@ -17,6 +17,7 @@ from . import feedback
 def initialize(store):
     with store.connection() as db:
         db.executescript(feedback.SCHEMA)
+        db.executescript(learning.SCHEMA)
         db.executescript("""
             CREATE TABLE IF NOT EXISTS builds(
                 id TEXT NOT NULL, rev INTEGER NOT NULL, team TEXT NOT NULL, lab INTEGER NOT NULL,
