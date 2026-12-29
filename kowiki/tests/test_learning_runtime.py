@@ -257,6 +257,10 @@ class LearningRuntime(unittest.TestCase):
         self.edit("delivery", formats=["pptx", "docx", "xlsx"])
         self.edit("trial", scope="历史示例", consent=True)
         attempt = self.load()["attempts"][-1]["id"]
+        params = {"op": "trialOverview", "key": attempt, "id": self.meta["id"]}
+        summary = service.get(self.store, params, self.expert, False)["layerReview"]
+        self.assertEqual(summary["stage"], "trial")
+        self.assertEqual([row["state"] for row in summary["layers"]], ["pending", "pending", "matched"])
         other = sdk.Actor("异队开发者", "developer", ("team-other",))
         user = self.store.session_actor(self.user_session)
         self.seal_fixture("1.0.0")

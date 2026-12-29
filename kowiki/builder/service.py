@@ -7,7 +7,7 @@ from copy import deepcopy
 from ..agent.artifacts import fidelity, scene
 from ..agent.reading import action_text, field_labels, prose
 from ..ontology import require
-from ..quality import capability, policy, reports, rubric, vision_model, visual
+from ..quality import capability, layers, policy, reports, rubric, vision_model, visual
 from ..quality import validation as evidence_review
 from ..tasks import catalog as capabilities
 from ..sources import fingerprint
@@ -456,6 +456,9 @@ def get(store, b, actor, lab, *, render_local=False):
         trial = _attempt(s, b)
         view = runs.get_json(store, s, runs.output(trial, b.get("variant"))["rendered"])
         view["editReasons"] = scene.edit_reasons(view)
+        if trial.get("agentRun"):
+            current = not b.get("variant") or b["variant"] == trial.get("variant")
+            view["layerReview"] = layers.trial(trial, view, current=current)
         if trial.get("caseReview") or trial.get("mappingReview"):
             from ..adaptive import planning
 

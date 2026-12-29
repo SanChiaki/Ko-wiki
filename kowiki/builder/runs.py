@@ -632,7 +632,8 @@ def validate(store, s, b, actor, *, render_local=False):
                 f"参考稿为 {target.upper()}，本次交付为 {'、'.join(exports).upper()}。"
                 "请换用与本次交付同格式的独立参考稿，或调整交付要求后重新试做并验收。",
             )
-        review = output_review.inspect_files(p, model.resolve(p), exports)
+        view = model.resolve(p)
+        review = output_review.inspect_files(p, view, exports)
     for d in docs.pick(s, {"rubric", "gold", "probes"}):
         name = d["name"]
         raw = store.blob(s["id"], d["sha"])
@@ -690,6 +691,7 @@ def validate(store, s, b, actor, *, render_local=False):
         replays=replays,
         evidence_reviews=evidence,
         artifacts=exports,
+        native_review=(scope, review) if review else None,
         document_comparison=comparison,
         **visual_options,
     )

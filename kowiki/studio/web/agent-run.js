@@ -22,6 +22,7 @@ import {
   cut,
   active,
 } from './ui.js';
+import { layerReview, sectionLink } from './layer-review.js';
 import { artwork } from './drawing.js';
 import { steps, driver, runText, coverage, rendered, traceText } from './run-details.js';
 
@@ -106,11 +107,15 @@ function record(d) {
 function readback(r) {
   return Object.entries(r.artifacts)
     .map(([fmt, a]) => {
-      const state = r.fileCheck.files[fmt];
-      const good = state && state.ok !== false && !state.errors?.length;
+      // Reuse L3's existing per-format readback, including its version check.
+      const record = U.s.layerReview?.layers[2].rows.find(row =>
+        !row.check && row.label === fmt.toUpperCase() && row.basis === a.sha256);
+      const status = !U.s.reviewCurrent ? pill('待复查','amber')
+        : record?.state === 'matched' ? pill('回读一致','blue')
+        : record?.state === 'different' ? pill('有差异','red') : pill('缺证未判','amber');
       return `<div class="ar-file">${ic(fmt === 'pptx' ? 'ppt' : fmt === 'xlsx' ? 'form' : 'file', 20)}<div><b>${e(fmt.toUpperCase())}</b>
-      <small title="${e(a.sha256)}">r${r.evaluatedRevision} · ${Math.ceil(a.bytes / 1024)} KB · ${e(a.sha256.slice(0, 10))}</small></div>
-      ${pill(good ? '回读一致' : '有差异', good ? 'green' : 'red')}${U.s.reviewCurrent ? btn('file', r.evaluatedRevision === U.s.rev ? '下载' : '下载当前版', 'download', 'link slim', fmt) : ''}</div>`;
+      <small title="${e(a.sha256)}">r${r.evaluatedRevision} · ${Math.ceil(a.bytes / 1024)} KB · ${e(a.sha256?.slice(0, 10) || '无摘要')}</small></div>
+      ${status}${U.s.reviewCurrent ? btn('file', r.evaluatedRevision === U.s.rev ? '下载' : '下载当前版', 'download', 'link slim', fmt) : ''}</div>`;
     })
     .join('');
 }
@@ -146,7 +151,12 @@ export function report() {
         <div><small>非版式要素可追溯</small><b>${t.linked} / ${t.elements}</b><small>${t.excludedTemplates == null ? '不计版式要素' : '另有 ' + e(t.excludedTemplates) + ' 项按版式处理'}</small></div>
         <div><small>错误 · 需复核 · 提示</small><b>${r.counts.error} · ${r.counts.review} · ${r.counts.notice}</b><small>按问题分别处理</small></div>
       </div>
-      ${s.execution?.counts.total?'<section class="xr card"><div class="xr-head xr-line"><h2>要素评测</h2><span>按当前项目的执行记录核对</span></div><div id="project-execution"></div></section>':''}
+      ${layerReview(s.layerReview, { actions:s.reviewCurrent ? [
+        s.execution?.counts.total ? sectionLink('choices','查看要素评测') : '',
+        selected ? sectionLink('source','回查原始资料') : '',
+        sectionLink('files','查看成品与记录'),
+      ] : [] })}
+      ${s.execution?.counts.total?'<section class="xr card" data-lr-section="choices"><div class="xr-head xr-line"><h2>要素评测</h2><span>按当前项目的执行记录核对</span></div><div id="project-execution"></div></section>':''}
       <div class="ar-columns"><div>
         <section class="card ar-block"><h2>检查发现</h2>
           ${open.map(issue).join('') || `<p>未发现需要修正的结构错误。请核对业务判断与适用条件。</p>`}
@@ -154,7 +164,7 @@ export function report() {
           ${r.omitted ? `<p>另有 ${r.omitted} 项未列出，优先显示错误与待核内容。</p>` : ''}
           ${
             selected && s.reviewCurrent
-              ? `<div class="ar-inspect"><small>从交付物回查原始资料</small>
+              ? `<div class="ar-inspect" data-lr-section="source"><small>从交付物回查原始资料</small>
             <select id="ar-target" aria-label="选择交付要素">${opts(
               evidence.map(([k, t]) => [k, '第 ' + t.page + ' 页 · ' + t.label + ' · ' + cut(t.value, 45)]),
               selected[0],
@@ -169,7 +179,7 @@ export function report() {
           </details>
         </section>
       </div><div>
-        <section class="card ar-block"><h2>成品与运行记录</h2>
+        <section class="card ar-block" data-lr-section="files"><h2>成品与运行记录</h2>
           ${r.evaluatedRevision !== s.rev ? `<p>文件摘要来自 r${r.evaluatedRevision} 的检查快照。重新检查可更新到当前修订。</p>` : ''}
           ${readback(r)}${rendered(r)}${coverage(r, proof)}${steps(s.agentRun, s.facts)}
           ${s.initialAgentRun && s.initialAgentRun.id !== s.agentRun.id ? `<details class="ar-older"><summary>首次生成记录</summary>${steps(s.initialAgentRun)}</details>` : ''}

@@ -2,6 +2,7 @@ import { withChatWait } from './harness-review.js';
 import { followStudy, stopStudy } from './live-study.js';
 import { projectChoices, scopeButton, switchContext } from './workspace-shell.js';
 import { openDirectoryTrace } from './directory-trace.js';
+import { localReport } from './business-view.js';
 import { knowledgeLibrary, mountInventory } from './discoveries.js';
 import { overviewPage, mountOverview } from './overview.js';
 import { accessButton, chatEntry, mountDesk, openChat, parkChat } from './harness.js';
@@ -137,7 +138,7 @@ function showHome() {
     `<main class="center">
  <div class="welcome"><div><div class="eyebrow">KO-WIKI STUDIO</div><h1>${use && !previews.length ? '选择已发布的版本' : 'Agent 中心'}</h1>
  <p>${use ? '可以直接对话、提供新输入、生成工作稿，再把可复用的修改建议提交给专家。' : '从交付目标出发，整理知识、验证结果、发布版本。你也可以和其他开发者协作。'}</p></div>
- <div class="actions">${B.hasProjects ? '<a class="btn" href="/#work">已有项目</a>' : ''}${btn('directoryTrace', '打开作业目录', 'ppt')}${create}${ico('home', 'refresh', '刷新')}</div></div>
+ <div class="actions">${B.hasProjects ? '<a class="btn" href="/#work">已有项目</a>' : ''}${btn('directoryTrace', '打开作业目录', 'ppt')}${use ? '' : btn('localLayerReview','查看本机报告','score')}${create}${ico('home', 'refresh', '刷新')}</div></div>
  ${B.projects?.length ? '<div class="section-title"><h2>我的项目</h2></div><div class="ws-projects">'+projectChoices(B.projects)+'</div>' : ''}
  ${unavailable ? notice(unavailable, 'amber') : ''}
  ${s.lab ? notice('本机演练与正式版本分开保存。要体验多人协作，请分别在不同浏览器或浏览器个人资料中选择身份。', 'blue', 'info') : ''}
@@ -570,6 +571,7 @@ function clearWorkspace() {
 }
 handlers({
   directoryTrace: openDirectoryTrace,
+  localLayerReview: localReport,
   home,
   open,
   edition,

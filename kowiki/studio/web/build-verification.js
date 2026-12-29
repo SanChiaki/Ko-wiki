@@ -1,3 +1,4 @@
+import { sectionLink } from './layer-review.js';
 import { trialRun } from './run-details.js';
 import { businessView } from './business-view.js';
 import { scorecard } from './capability.js';
@@ -487,7 +488,7 @@ export function outputReview(review) {
   const structure = review.unitReview;
   const consistent = review.fileConsistent ?? review.ok;
   const summary = structure?.state === 'matched' ? '同页结构符合' : structure?.state === 'blocked' ? '同页结构缺项' : '同页结构未测';
-  return `<details class="proof-page" ${!review.ok ? 'open' : ''}><summary>成品核对 · ${e(formatNames(review))}　${pill(consistent ? '导出一致' : '导出需修正', consistent ? 'blue' : 'amber')}${review.formats?.includes('pptx') ? pill(summary, structure?.state === 'matched' ? 'blue' : 'amber') : ''}</summary>
+  return `<details class="proof-page" data-lr-section="files" ${!review.ok ? 'open' : ''}><summary>成品核对 · ${e(formatNames(review))}　${pill(consistent ? '导出一致' : '导出需修正', consistent ? 'blue' : 'amber')}${review.formats?.includes('pptx') ? pill(summary, structure?.state === 'matched' ? 'blue' : 'amber') : ''}</summary>
   ${Object.entries(review.files)
     .map(([name, v]) =>
       line(
@@ -519,13 +520,13 @@ function variantResults(rows) {
   if (!rows?.length) return '';
   return `<div class="dv-variants">${rows.map((v) => line('ppt', v.name + ' · ' + v.pages + ' 页', '必答项 ' + v.passed + ' / ' + v.total + '　编排与样式 ' + v.score + ' 分' + (v.blockers?.length ? '　' + v.blockers.join('，') : ''), pill(v.ok ? '符合定义' : '待复核', v.ok ? 'green' : 'amber'))).join('')}</div>`;
 }
-function metrics(r, detail) {
+function metrics(r, detail, review) {
   const a = r.delivery,
     b = r.ontology;
   const mode = modeName(r.policy, a.deliveryMode);
   const display = (name, v, word, score, tint) =>
     `<article class="metric ${tint}"><div class="headrow"><b>${name}</b>${pill(verdicts[v.state], v.state === 'pass' ? 'green' : 'amber')}</div><strong>${score ?? '—'}<small> / 100</small></strong><p>${v.passed} / ${v.total} ${word}</p></article>`;
-  return businessView(detail || r.business, !!detail) + `<div class="metrics">${display(mode ? '交付稿 · ' + e(mode) : '交付稿', a, a.referenceFormat ? '项通过 · 同格式对照' : '项通过 · ' + a.pages + ' 页对照', a.score, 'blue') + display('本体', b, '项能力验证通过', b.score, 'teal')}</div>
+  return `<div class="metrics">${display(mode ? '交付稿 · ' + e(mode) : '交付稿', a, a.referenceFormat ? '项通过 · 同格式对照' : '项通过 · ' + a.pages + ' 页对照', a.score, 'blue') + display('本体', b, '项能力验证通过', b.score, 'teal')}</div>
  <div class="factors">${[
    ['验收要素', a.factors.elements],
    ...(a.visualState ? [['视觉质量', a.factors.visual ?? (a.visualState === 'review' ? '待核' : '未测')]] : []),
@@ -534,6 +535,9 @@ function metrics(r, detail) {
  ]
    .map(([k, n]) => `<span>${k} <b>${n ?? '未测'}</b></span>`)
    .join('')}</div>
+ ${businessView(detail || r.business, !!detail, review?.layerReview, [
+   sectionLink('ontology','本体能力用例'), sectionLink('elements','交付要素'), review?.outputReview ? sectionLink('files','成品核对') : '',
+ ])}
  ${a.needsVisual ? notice(a.visualState === 'unmeasured' ? '请为验收稿登记成品页图或启用本机渲染后重新验收。' : '请打开报告，核对成品页图并判读视觉质量。', 'amber') : ''}
  <details><summary>分数和放行条件</summary>
  ${r.policy ? [r.policy.delivery,r.policy.visual,r.policy.ontology,r.policy.gates].filter(Boolean).map(text=>'<p>'+e(text)+'</p>').join('') : '<p>请查阅本次验收报告中的分项权重与通过线。</p>'}
@@ -775,7 +779,7 @@ async function report() {
   modal(
     canReview ? '独立验收报告' : '验收报告 · 只读',
     (current ? '' : notice('这份报告仅供追溯，不再用于本版放行。', 'amber')) +
-      scorecard(o.capability, r, !current) + metrics(space().validation, r.business) + dimensions(d) +
+      scorecard(o.capability, r, !current) + metrics(space().validation, r.business, r) + dimensions(d) +
       outputReview(r.outputReview) +
       failures.map((t) => notice(t, 'amber')).join('') +
       (d.referenceNotes || []).map(t => notice(t)).join('') +
@@ -784,8 +788,8 @@ async function report() {
       (d.documentComparison
         ? ''
         : `<details open><summary>逐页比对</summary>${d.pages.map((p, i) => line('ppt', '第 ' + (i + 1) + ' 页', p.why.join('。') || '一致', pill(p.score + ' 分', p.score >= r.threshold ? 'green' : 'amber'))).join('')}</details>`) +
-      `<details><summary>交付要素 · ${d.elements.total}</summary>${rows(d.elements.rows)}</details>
-  <details><summary>本体能力 · ${o.total}</summary>${rows(o.rows)}</details>
+      `<details data-lr-section="elements"><summary>交付要素 · ${d.elements.total}</summary>${rows(d.elements.rows)}</details>
+  <details data-lr-section="ontology"><summary>本体能力 · ${o.total}</summary>${rows(o.rows)}</details>
   <div class="actions footer">${btn('file', '下载详细报告', 'download', '', 'report') + (canReview ? btn('feedback', '回流问题', 'chat') : '')}</div>`,
     'wide-dialog'
   );

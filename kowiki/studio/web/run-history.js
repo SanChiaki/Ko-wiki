@@ -4,6 +4,7 @@ import {
   pill, primary, progress, send, space, toast,
 } from './build-base.js';
 import { runViewer, onTrace } from './run-lineage.js';
+import { layerReview } from './layer-review.js';
 import { steps } from './run-details.js';
 
 const filters = [
@@ -119,6 +120,7 @@ function renderSnapshot() {
       ${p.review.formats.map(fmt => btn('file',fmt.toUpperCase(),'download','slim','runFile|'+r.id+'|'+fmt)).join('')}
       ${btn('file','导出血缘','flow','slim','runLineage|'+r.id)}
     </div></div>
+    ${layerReview(p.layerReview)}
     <div id="rh-art">${snapshotViewer()}</div>
     <div class="rh-summary"><b>成品检查</b>
       ${pill(p.run.incomplete ? '未完成' : p.review.counts.error ? '有错误' : '待业务复核','amber')}

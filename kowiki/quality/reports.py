@@ -17,6 +17,9 @@ strong{font-size:31px;display:block;line-height:1.35}b{font-weight:620}
 .metric{background:#f0f5ff;padding:17px 21px;border-radius:10px}td,th{text-align:left;vertical-align:top;overflow-wrap:anywhere;padding:9px 11px;border-bottom:1px solid #e5ebf2}
 th{font-size:13px;background:#eef3fa}table{font-size:13px;width:100%;border-collapse:collapse;margin-bottom:19px}
 .bad{color:#ad3f2c}.ok{color:#05766a}.warning{background:#fff6e6;padding:10px 16px;border-radius:7px;margin:14px 0}
+a{color:#245bb1;text-underline-offset:3px}tr:target,section:target{background:#fff3d6}
+tr[id],section[id]{scroll-margin:18px}.joint{padding:10px 14px;border-left:3px solid #809ecc;margin:10px 0;background:#f6f9fe}
+.joint p{margin:3px 0}.joint a{margin-right:12px}
 code{font-size:12px;overflow-wrap:anywhere;color:#344b68;display:block}
 tr,.metric,h2,h3{break-inside:avoid}h2,h3{break-after:avoid}footer{margin-top:22px}
 @media(max-width:720px){body{margin:0;padding:15px}th,td{padding:6px;font-size:12px}.overflow{overflow:auto}table{min-width:570px}}
@@ -34,11 +37,22 @@ def n(x):
     return "未测" if x is None else f"{x:g}"
 
 
-def table(headers, rows):
+def table(headers, rows, *, anchors=None):
     if not rows:
         return "<p>本次没有记录。</p>"
     head = "".join(f"<th>{h(v)}</th>" for v in headers)
-    body = "".join("<tr>" + "".join(f"<td>{h(x)}</td>" for x in values) + "</tr>" for values in rows)
+
+    def row(i, values):
+        cells = [h(x) for x in values]
+        attr = ""
+        if anchors:
+            key, link = anchors[i]
+            attr = f' id="{h(key)}"'
+            if link:
+                cells[1] += f' <a href="#{h(link)}">查看 {h(link)} 证据</a>'
+        return f"<tr{attr}>" + "".join(f"<td>{x}</td>" for x in cells) + "</tr>"
+
+    body = "".join(row(i, values) for i, values in enumerate(rows))
     return f'<div class="overflow"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
@@ -104,28 +118,64 @@ def visual_rows(quality):
     return sections
 
 
-def _business(result):
+def _evidence(report):
+    """Link to the original checks and the two tracks in this printable report."""
+    review = report.get("layerReview")
+    if not review:
+        return "", {}
+    labels = {"different": "有差异", "pending": "待独立核验", "missing": "缺证未判", "stale": "待复查",
+              "skipped": "未运行", "checked": "所列项相符", "matched": "回读一致"}
+    sections = [("业务决策", "ontology", "本体能力用例"), ("本体实例", "sources", "原始依据"),
+                ("文件忠实度", "delivery", "交付物")]
+    links, targets = [], {}
+    axes = report.get("business", {}).get("axes", {})
+    for i, (layer, (title, anchor, name)) in enumerate(zip(review["layers"], sections), 1):
+        refs = []
+        for row in layer["rows"]:
+            if "check" not in row:
+                continue
+            key, index = row["check"]
+            items = axes.get(key, {}).get("rows", [])
+            if 0 <= index < len(items) and items[index]["label"] == row["label"]:
+                target = f"check-{key}-{index}"
+                targets[target] = f"L{i}"
+                refs.append(f'<a href="#{h(target)}">{h(row["label"])}</a>')
+        links.append(
+            f'<section class="joint" id="L{i}"><b>L{i}　{title} · {h(labels[layer["state"]])}</b>'
+            f'<p>{h(layer["summary"])}。{h(layer["note"])}</p>'
+            + "".join(refs) + f'<a href="#{anchor}">查看{name}</a></section>'
+        )
+    scope = "仅列可直接定位的检查，完整判据见独立业务验收。" if axes else "本稿未登记独立业务判据。"
+    return f"<p>按环节查证。{scope}回读一致不代表业务通过。</p>" + "".join(links), targets
+
+
+def _business(result, targets):
     if not result:
         return ""
     states = {"pass": "通过", "failed": "未通过", "incomplete": "未测全"}
-    rows = []
-    for a in result["axes"].values():
-        for item in a["rows"]:
-            rows.append((a["label"], item["label"], item["path"], item["op"],
+    rows, anchors = [], []
+    for key, a in result["axes"].items():
+        for index, item in enumerate(a["rows"]):
+            token = f"check-{key}-{index}"
+            anchors.append((token, targets.get(token)))
+            other = item.get("other", item.get("terms"))
+            location = [item["path"], other] if other else item["path"]
+            rows.append((a["label"], item["label"], location, item["op"],
                          _display(item["reference"]) if "reference" in item else "缺少对照",
                          _display(item["actual"]) if "actual" in item else "缺少观测",
                          {True: "通过", False: "未通过", None: "未测全"}[item["pass"]]))
     return (
-        "<h2>独立业务验收</h2><p>" + h(result["scope"]) + "</p>" +
+        "<h2>独立业务验收 · " + h(states[result["state"]]) + "</h2><p>" + h(result["scope"]) + "</p>" +
         table(["维度", "状态", "通过", "未通过", "缺少观测", "总项"],
               [(a["label"], states[a["state"]], a["passed"], a["failed"], a["missing"], a["total"])
                for a in result["axes"].values()]) +
-        table(["维度", "核对项", "定位", "方式", "对照", "实际", "结果"], rows)
+        table(["维度", "核对项", "定位", "方式", "对照", "实际", "结果"], rows, anchors=anchors)
     )
 
 
 def readable(r):
     d, o = r["delivery"], r["ontology"]
+    evidence, targets = _evidence(r)
     defined = d.get("alignment") == "definition"
     document = d.get("documentComparison")
     autonomous = d.get("deliveryMode") == "autonomous"
@@ -201,11 +251,11 @@ def readable(r):
         f"<small>Ko-wiki Studio　/　双轨评测　/　{h(r['engine'])}</small><h1>{h(r['target'])}</h1>",
         f"<p>修订 r{h(r.get('rev', '离线'))}　·　{h(r.get('time', '离线回放'))}　·　{h(r.get('actor', '本机'))}　·　通过线 {n(r['threshold'])} 分</p>",
         _scorecard(o.get("capability")),
-        _business(r.get("business")),
         '<section class="metrics">' + metric("交付物", d) + metric("本体能力", o) + "</section>",
+        _business(r.get("business"), targets),
         '<div class="warning">' + h(" ".join(x for x in messages if x)) + "</div>",
         "<p>两轨单独验收。按已测权重归一，未测分项不补分。关键项失败、模板还原缺页或内部稿文字溢出阻断交付。未达到覆盖要求或任一必测分项低于通过线时，不予通过。</p>",
-        "<h2>01　交付物</h2>",
+        '<h2 id="delivery">01　交付物</h2>',
         f"<p>已测权重 {d['coverage']}%　·　专家要素表逐项扣分按分项满分 100 折算。</p>",
         table(
             ["分项", "权重", "得分"],
@@ -282,7 +332,7 @@ def readable(r):
                 ),
             ]
         ),
-        "<h3>需要核对依据的要素</h3>",
+        '<h3 id="sources">需要核对依据的要素</h3>',
         f"<p>有原文的业务要素共 {d['evidence']['passed']} / {d['evidence']['total']} 项。下表仅列未通过项。</p>",
         table(
             ["页码", "要素", "代号", "状态", "原因"],
@@ -292,7 +342,7 @@ def readable(r):
                 if not v["pass"]
             ],
         ),
-        "<h2>02　本体能力</h2>",
+        '<h2 id="ontology">02　本体能力</h2>',
         "<p>组内按用例权重计算，下表用例扣分已换算到本体总分。决策回放同时检验宿主实现。</p>",
         '<p class="bad">' + h("、".join(o["missing"] + o["critical"])) + "</p>",
         table(
@@ -329,10 +379,11 @@ def readable(r):
         "<h3>结构提醒</h3>",
         table(["定义", "复核事项"], [(v["key"], v["detail"]) for v in o["diagnostics"]]),
         "<h2>03　联合诊断</h2><p>列出可验证的复查方向，不能据此断言模型的内部决策过程。</p>",
+        evidence,
         table(
             ["未通过的要素", "复查方向", "关联用例失败数"],
             [(v["label"], v["why"], len(v["failed"])) for v in r["diagnosis"]],
-        ),
+        ) if r["diagnosis"] or not evidence else "",
         *(
             [
                 "<h2>应用补充验收</h2>",

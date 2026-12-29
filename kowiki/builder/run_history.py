@@ -12,6 +12,7 @@ from ..agent import review
 from ..agent.artifacts import scene
 from ..agent.provenance import tag
 from ..ontology import require
+from ..quality import layers
 from ..sources import fingerprint
 from ..workspace import model
 from ..workspace.store import Forbidden, encode, now, uid
@@ -301,7 +302,8 @@ def detail(store, db, s, body, actor, enabled):
         view["editReasons"] = scene.edit_reasons(view)
         view["functionLabels"] = a.get("functionLabels", {})
         if a.get("agentReview"):
-            view.update(run=a["agentRun"], review=review.summary(a["agentReview"]))
+            view.update(run=a["agentRun"], review=review.summary(a["agentReview"]),
+                        layerReview=layers.trial(a, view))
         return {"rev": s["rev"], "entry": entry, "project": view}
     row, t = _read(store, db, s, actor, body["key"])
     entry = _summary(row, actor)
@@ -313,7 +315,11 @@ def detail(store, db, s, body, actor, enabled):
         live = snapshot(store, latest) if latest["serial"] != t["serial"] else t
         stale = not enabled or live["basis"] != fingerprint(runs.snapshot(s))
         entry["actions"] = _actions(row, live, s, enabled, stale)
-    return {"rev": s["rev"], "entry": entry, "project": project_view(t, shared=not entry["mine"])}
+    view = project_view(t, shared=not entry["mine"])
+    if entry["mine"]:
+        # Shared snapshots exclude the commission, unused records and raw selection evidence.
+        view["layerReview"] = layers.project(t["project"], facts=view["facts"])
+    return {"rev": s["rev"], "entry": entry, "project": view}
 
 
 def lineage(t, *, shared=False):

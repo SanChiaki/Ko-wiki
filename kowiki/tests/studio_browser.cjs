@@ -320,6 +320,53 @@ attach(db,s["id"],raw,[(20,n,90) for n in range(len(fidelity.extract(raw)))])
   await page.locator('#run-id').selectOption(firstReview.id);
   await page.locator('.score-hero [data-arg=visual] strong').filter({hasText:'待核'}).waitFor();
   assert.deepEqual(errors, []);
+  // One ordinary project assessment, one set of checks, multiple ways back to its evidence.
+  await click('assessStart');
+  await page.locator('dialog[open] [data-act=upload][data-arg=probes]').click();
+  const spec = [
+    {kind:'object',object:'inventory.Batch',label:'对象有定义'},
+    {kind:'business',axis:'calculation',label:'账实差额',op:'eq',path:['facts','variance'],expected:2},
+    {kind:'business',axis:'constraint',label:'盘点上限',op:'le',path:['facts','counted'],expected:20},
+    {kind:'business',axis:'decision',label:'差额处置',op:'oneOf',path:['facts','decision'],expected:['继续放行']},
+    {kind:'business',axis:'consistency',label:'交付结论',op:'eq',path:['facts','decision'],other:['delivery','count/decision']},
+  ];
+  await page.locator('#upload-raw').setInputFiles({
+    name:'独立用例.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(spec)),
+  });
+  await save(()=>submit('upload'));
+  await settings.waitFor();
+  const checked = await save(()=>submit('assess'),'assess');
+  assert.equal(checked.business.state,'failed');
+  assert.equal(checked.delivery.state,'blocked');
+  assert.equal(checked.ontology.total,1);
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'按环节查看联合诊断'}).click();
+  assert.match(await page.locator('.diagnose-intro h2').innerText(),/^独立业务验收未通过/);
+  const joint = page.locator('[data-panel=business]');
+  assert.deepEqual(await joint.locator('.lr-card .lr-status').allTextContents(),['有差异','所列项相符','缺证未判']);
+  assert.equal(await page.locator('.lr').count(),1);
+  assert.equal(await joint.locator('[data-business-check]').count(),4);
+  if (process.env.KO_TEST_SHOTS) {
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('#toast')).opacity==='0');
+    await joint.evaluate(el=>el.scrollIntoView({block:'start'}));
+  }
+  await shots('joint-stock');
+  await joint.locator('[data-lr-source=decision-0]').click();
+  const businessRow = joint.locator('[data-business-check=decision-0]');
+  assert.match(await businessRow.innerText(),/建议复盘[\s\S]*继续放行/);
+  await shots('joint-stock-source');
+  await businessRow.locator('[data-lr-back]').click();
+  await joint.locator('[data-act=rTab][data-arg=ontology]').click();
+  await page.locator('.decision-tests').waitFor();
+  assert.equal(await page.locator('.lr').count(),0);
+  await click('rTab','diagnose');
+  await joint.locator('[data-lr-pick="1"]').click();
+  await joint.locator('[data-act=rSection][data-arg=evidence]').click();
+  await page.locator('.check-tabs').waitFor();
+  await page.locator('#run-id').selectOption(firstReview.id);
+  await page.locator('.score-hero [data-arg=visual] strong').filter({hasText:'待核'}).waitFor();
+  assert.equal(await page.locator('[data-lr-source]').count(),0);
+  assert.deepEqual(errors, []);
   await nav('dora');
   await click('doraNew');
   await save(() => submit('beginInterview'));

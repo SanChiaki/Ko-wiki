@@ -251,6 +251,22 @@ class ProjectBusinessTest(unittest.TestCase):
         self.assertEqual(bad["business"]["axes"]["consistency"]["passed"], 1)
         self.assertIn("决策合理未通过", bad["delivery"]["blockers"])
         self.assertEqual(ok["ontology"]["score"], bad["ontology"]["score"])
+        # The stock workspace has decision facts but no Agent receipt.
+        self.assertNotIn("agentRun", self.s)
+        self.assertEqual([layer["state"] for layer in bad["layerReview"]["layers"]],
+                         ["different", "checked", "missing"])
+        self.assertIn("建议复盘", str(bad["layerReview"]["layers"][0]))
+        self.assertEqual(bad["layerReview"]["firstDifference"], "L1")
+        self.assertIn("L3", bad["layerReview"]["gaps"])
+        html = reports.readable(bad).decode()
+        self.assertIn("独立业务验收 · 未通过", html)
+        self.assertNotIn("本次没有记录", html.split("03　联合诊断")[1].split("04　验收依据")[0])
+        self.assertIn('href="#check-decision-0"', html)
+        self.assertIn('id="check-decision-0"', html)
+        self.assertIn('href="#L1"', html)
+        self.assertEqual(html.count("继续放行"), 1)
+        self.assertNotIn('href="#check-decision-0"', reports.readable(
+            {k: v for k, v in bad.items() if k != "layerReview"}).decode())
 
     def test_project_cli_reports_business_failure_to_its_caller(self):
         path, out = (Path(self.db.root) / k for k in ("spec.json", "report.json"))
@@ -273,6 +289,29 @@ class ProjectBusinessTest(unittest.TestCase):
                           json.dumps(r["expected"]) if "expected" in r else None,
                           r.get("other", [None])[-1]])
         self.assertEqual(probes.probe_from_sheet(self.s, {"tables": {sheet.title: list(sheet.values)}}), self.spec())
+
+
+def portable_example():
+    """Run the normal offline comparison over a real (synthetic) frozen submission."""
+    from kowiki.tests.test_quality_cli import OfflineQuality
+
+    fx = OfflineQuality()
+    try:
+        fx.setUp()
+        fx.run_agent()
+        rows = checks()
+        rows[0].update(label="待归还件数", path=["facts", "delta"], expected=3)
+        rows[1].update(label="剩余不得为负", path=["facts", "delta"], op="ge", expected=0)
+        rows[2].update(label="凭证不全时的处理", path=["facts", "@decision", "business.chase", "value"],
+                       expected=["催还"])
+        rows[3].update(label="交付表格的租约", path=["facts", "ticket"], other=["delivery", "p1/tabr1c0"])
+        path = fx.root / "business.json"
+        path.write_text(json.dumps(rows), encoding="utf8")
+        argv = ["run", *fx.options, "--dir", str(fx.dest), "--business", str(path)]
+        cli.execute(cli.arguments().parse_args(argv))
+        return json.loads(fx.out.read_text("utf8"))
+    finally:
+        fx.doCleanups()
 
 
 class EndToEndTest(unittest.TestCase):
@@ -301,7 +340,22 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(axes["constraint"]["passed"], 1)
         self.assertEqual(axes["consistency"]["passed"], 1)
         self.assertEqual(axes["decision"]["failed"], 1)
+        self.assertEqual(report["layerReview"]["firstDifference"], "L1")
+        # The private comparison is stored only on the original evaluator row.
+        link = report["layerReview"]["layers"][0]["rows"][0]
+        self.assertEqual(link["check"], ["decision", 0])
+        self.assertEqual(link["state"], "different")
+        self.assertEqual(axes["decision"]["rows"][0]["reference"], ["私有判据禁止外发"])
+        self.assertNotIn("私有判据禁止外发", str(report["layerReview"]))
+        self.assertNotIn("没有期限必须待核", str(report["layerReview"]))
+        self.assertIn(["consistency", 0], [v.get("check") for v in report["layerReview"]["layers"][2]["rows"]])
         self.assertNotIn("私有判据禁止外发", str(fx.runner.prompts))
+        from kowiki.quality import reports
+        html = reports.readable(report).decode()
+        self.assertEqual(html.count("私有判据禁止外发"), 1)
+        self.assertIn('href="#check-consistency-0"', html)
+        self.assertIn('id="check-constraint-0"', html)
+        self.assertNotIn('href="#check-constraint-0"', html)
         votes = {k: {"hash": v["hash"], "checked": True, "reason": "已核实合成事实"}
                  for k, v in report["sourceReview"].items()}
         fx.audit("validate", scope="R9", independent=True, consent=True, validation=report["id"], support=votes)
@@ -325,4 +379,6 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(summary["business"], "incomplete")
         report = json.loads(fx.out.read_text("utf8"))
         self.assertEqual(report["business"]["files"]["pptx"], report["fileDigest"])
+        self.assertEqual(report["layerReview"]["run"], report["run"])
+        self.assertEqual(report["layerReview"]["layers"][2]["state"], "matched")
         self.assertEqual(report["delivery"]["state"], "blocked")
