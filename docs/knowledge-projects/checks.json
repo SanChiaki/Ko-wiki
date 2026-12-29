@@ -1,0 +1,228 @@
+{
+  "base": "346d44d92b68cf9f2a429758e96084d81eac7dcd",
+  "tested_commit": "4f0a43d25891fefeaecb65d2edd94b7084eb4641",
+  "diff_sha256": "588c5aab31ec00a8198b4b9166a9dc44fc7a51df82b602d75a1331928bec4043",
+  "scope": "PRB v0.4 首轮 · 三个入口与统一工作台",
+  "evidence": "合成数据与固定模型回执。未验证真实模型效果、企业业务规则或实际专家审批。",
+  "workspace_unittest": {
+    "total": 1232,
+    "passed": 1229,
+    "failed": 0,
+    "skipped": [
+      {
+        "test": "test_real_windows_reader_releases_between_attempts",
+        "reason": "requires Windows file sharing"
+      },
+      {
+        "test": "test_windows_read_waits_for_release_then_reads_the_new_record",
+        "reason": "requires Windows file sharing"
+      },
+      {
+        "test": "test_powershell_export_and_cleanup_with_standin_objects",
+        "reason": "需要 PowerShell，Windows CI 运行此项"
+      }
+    ],
+    "wiki_tests": [
+      "test_build_release_lookup_supplement_finalize_reopen_and_recheck_grants",
+      "test_builder_separates_case_inputs_and_runtime_wiki_pages",
+      "test_document_edition_preserves_pdf_and_word_coordinates",
+      "test_mandatory_update_marks_previous_editions_for_review",
+      "test_model_cannot_supply_a_wiki_receipt_or_use_knowledge_as_a_site_measurement",
+      "test_only_authorized_verbatim_text_can_be_published",
+      "test_retrieval_uses_readable_passages_and_original_offsets_only",
+      "test_supplement_does_not_carry_to_another_project_or_fix_a_quantity",
+      "test_team_edition_exists_without_agent_or_project",
+      "test_upgrade_only_with_same_edition_and_current_access"
+    ]
+  },
+  "clean_patch_ci": {
+    "ok": true,
+    "provider": "fixture",
+    "checks": [
+      {
+        "name": "Python 依赖与业务边界",
+        "ok": true,
+        "seconds": 4.4
+      },
+      {
+        "name": "反向依赖、提示词、结果改写等反例",
+        "ok": true,
+        "seconds": 0.16
+      },
+      {
+        "name": "网页脚本、模型通道与评分规则",
+        "ok": true,
+        "seconds": 2.33
+      },
+      {
+        "name": "移除 Studio 后构建、回放、运行、双入口逐项对照和独立评测",
+        "ok": true,
+        "seconds": 179.16
+      },
+      {
+        "name": "移除 Studio 后验证手册、共享目录与项目授权",
+        "ok": true,
+        "seconds": 79.96
+      },
+      {
+        "name": "移除 Studio 后验证知识引用、决策回放、学习进度和本体演进",
+        "ok": true,
+        "seconds": 116.58
+      },
+      {
+        "name": "移除 Studio 后验证对话、访谈与画布反馈",
+        "ok": true,
+        "seconds": 102.46
+      },
+      {
+        "name": "移除 Studio 后图文通读、知识建库和能力分流",
+        "ok": true,
+        "seconds": 95.84
+      },
+      {
+        "name": "移除 Studio 后 300 份混合资料学习至人工复核",
+        "ok": true,
+        "seconds": 94.65
+      },
+      {
+        "name": "移除工作区和构建服务后从零登记历史资料",
+        "ok": true,
+        "seconds": 2.02
+      },
+      {
+        "name": "Harness 一键学习后登录 Studio 接续 Agent 草稿",
+        "ok": true,
+        "seconds": 15.25
+      },
+      {
+        "name": "Harness 登记 Agent、学习中试用、证据修正与接续访谈",
+        "ok": true,
+        "seconds": 26.22
+      },
+      {
+        "name": "知识批次形成要素本体，保留判断依据和配对缺口",
+        "ok": true,
+        "seconds": 9.88
+      },
+      {
+        "name": "学习试点、已核片段、提问送达和待答期间继续学习",
+        "ok": true,
+        "seconds": 63.62
+      },
+      {
+        "name": "批量全量学习、图像授权、原图与局部回查",
+        "ok": true,
+        "seconds": 15.69
+      },
+      {
+        "name": "本体演进提案、依赖迁移、回放与人工复核",
+        "ok": true,
+        "seconds": 17.21
+      },
+      {
+        "name": "决策要素、输入输出与逻辑溯源、隔离回放与评测",
+        "ok": true,
+        "seconds": 27.15
+      },
+      {
+        "name": "历史配对、复算与双版本学习进度",
+        "ok": true,
+        "seconds": 11.55
+      },
+      {
+        "name": "访谈修订复测、人工更正与独立业务验收",
+        "ok": true,
+        "seconds": 12.55
+      },
+      {
+        "name": "桌面浏览器构建、发布、使用、改稿、评测及反馈",
+        "ok": true,
+        "seconds": 94.02
+      },
+      {
+        "name": "独立知识库、构建引用、项目补查、补证、定稿与重开",
+        "ok": true,
+        "seconds": 46.2
+      },
+      {
+        "name": "共享目录提取、授权、锁版和依据回查",
+        "ok": true,
+        "seconds": 19.42
+      },
+      {
+        "name": "同一实例多配置审核、逐行取值和撤权",
+        "ok": true,
+        "seconds": 26.07
+      },
+      {
+        "name": "同系列版本范围授权、读取与撤权",
+        "ok": true,
+        "seconds": 23.98
+      },
+      {
+        "name": "PDF 手册学习、候选复核和发布后引用",
+        "ok": true,
+        "seconds": 28.15
+      },
+      {
+        "name": "同一对话入口、草稿与发布版、改稿和用户建议评审",
+        "ok": true,
+        "seconds": 38.64
+      },
+      {
+        "name": "作业区、要素资料、访谈前图谱和动作语义编辑",
+        "ok": true,
+        "seconds": 17.42
+      },
+      {
+        "name": "桌面浏览器图谱、专家确认及独立访谈",
+        "ok": true,
+        "seconds": 38.77
+      },
+      {
+        "name": "桌面浏览器自主出稿、实图判读与独立验收",
+        "ok": true,
+        "seconds": 33.38
+      },
+      {
+        "name": "桌面浏览器验收判读选项、文件对照和签认",
+        "ok": true,
+        "seconds": 33.91
+      },
+      {
+        "name": "桌面浏览器问题回流、旧报告留存与禁止重复签认",
+        "ok": true,
+        "seconds": 10.32
+      }
+    ]
+  },
+  "focused_rerun": {
+    "unit_tests_passed": 10,
+    "wiki_browser": "passed"
+  },
+  "extended_walkthrough": {
+    "provider": "fixture",
+    "browser": "Chromium",
+    "desktop_viewport": "1280x800",
+    "project_list_narrow_viewport": "390x844",
+    "screen_count": 44,
+    "steps_without_horizontal_overflow": 44,
+    "study_trial_validation_and_release": "headless services, synthetic actors",
+    "pptx": {
+      "slides": 4,
+      "first_page_summary": "利旧 4 根，新增 2 根",
+      "third_page_supplement_verified": true,
+      "fourth_page_detail": [
+        "A站",
+        "4 根",
+        "2 根"
+      ],
+      "same_download_after_mandatory_review": true
+    },
+    "shared_feedback_before_opt_in": 0,
+    "shared_feedback_after_opt_in": 1,
+    "published_agent_version": "1.0.0",
+    "next_draft_version": "1.1.0",
+    "original_project_pinned_to": "K1"
+  }
+}
