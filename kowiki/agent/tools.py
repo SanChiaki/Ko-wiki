@@ -61,6 +61,15 @@ def references(keys, facts, *, label="记录"):
     return unique
 
 
+def substituted_expression(item, facts):
+    """Describe a recorded formula using its actual input values, without running it again."""
+    def substitute(match):
+        name = match.group(0)
+        return str(facts[name]["value"]) if name in item["parents"] else name
+
+    return re.sub(r"\b[a-z][a-zA-Z0-9_]*\b", substitute, item["formula"])
+
+
 def arithmetic(expression, facts, *, catalog=None):
     """Interpret only decimal literals and references. No Python bytecode or field access."""
 
@@ -133,10 +142,11 @@ class _MissingUpstream(ValueError):
 
 
 class Ledger:
-    def __init__(self, files, graph, scope, *, initial=None, capabilities=None, selected=None, catalog=None):
+    def __init__(self, files, graph, scope, *, initial=None, capabilities=None, selected=None, catalog=None, wiki=None):
         self.files = files
         self.inputs = Inputs(files, selected=selected)
         self.catalog = catalog
+        self.wiki = wiki
         self.visual = {}
         self.instances = None
         self.graph = graph
@@ -162,15 +172,7 @@ class Ledger:
                 "请引用当前仍有效的记录",
             )
             formula = item.get("formula", "")
-            if formula:
-
-                def substitute(match, parents=item["parents"]):
-                    var = match.group(0)
-                    return str(self.facts[var]["value"]) if var in parents else var
-
-                substituted = re.sub(r"\b[a-z][a-zA-Z0-9_]*\b", substitute, formula)
-            else:
-                substituted = ""
+            substituted = substituted_expression(item, self.facts) if formula else ""
             points = []
             seen = set()
             for ref in ancestors(self.facts, [name]):
@@ -295,6 +297,8 @@ class Ledger:
         k = key(task["id"])
         require(k not in facts, f"{k} 已使用，修正时请另起一个 id")
         mode = self._mode(task)
+        if "wikiRefs" in task:
+            require(self.wiki and mode in ("decision", "statement"), "知识条款只能用于判断，不是现场取值")
         label = short(task.get("label", k), 92)
         scope = short(task.get("scope", self.scope), 120)
         row = {
@@ -542,6 +546,8 @@ class Ledger:
                         ],
                     },
                 )
+        if "wikiRefs" in task:
+            row["wikiRefs"] = self.wiki.cite(task["wikiRefs"])
         if "field" in task:
             require(not self.catalog or task["field"] not in self.catalog.fields or mode == "catalog",
                     "已声明的共享属性只能通过目录匹配和读取取得")

@@ -272,6 +272,8 @@ def directory(db, actor, lab):
                     json_extract(data,'$.contract') contract,json_extract(data,'$.intake') intake,
                     json_extract(data,'$.ontologyLock') ontology, json_extract(data,'$.connector.id') component,
                     json_extract(data,'$.mode') mode, json_extract(data,'$.runtime') runtime,
+                    json_extract(data,'$.wiki.version') wikiVersion,
+                    json_extract(data,'$.wiki') wiki,
                     json_extract(data,'$.outputPolicy.formats') requiredFormats
                     FROM editions WHERE team=? AND lab=? ORDER BY rowid DESC""",
             (team, lab),
@@ -280,6 +282,7 @@ def directory(db, actor, lab):
             releases.append(
                 {
                     **dict(row),
+                    "wiki": json.loads(row["wiki"]) if row["wiki"] else None,
                     "contract": json.loads(row["contract"]),
                     "intake": json.loads(row["intake"]),
                     "requiredFormats": json.loads(row["requiredFormats"]) if row["requiredFormats"] else [],

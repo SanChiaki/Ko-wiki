@@ -1,0 +1,301 @@
+"""Team-owned Wiki editions. Drafts and projects bind an immutable edition, never a path."""
+
+from __future__ import annotations
+
+import json
+import secrets
+import tempfile
+from pathlib import Path
+
+from ..agent import dsh
+from ..agent.artifacts.scene import short
+from ..agent.authoring import library
+from ..agent.separation import equivalent
+from ..ontology import require
+from ..source_catalog import Attachment, relative_name
+from ..sources import fingerprint
+from ..wiki import editions
+from . import providers
+from .accounts import Forbidden
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS wiki_previews(
+    token TEXT PRIMARY KEY, team TEXT, lab INTEGER, actor TEXT, data TEXT, time TEXT);
+CREATE TABLE IF NOT EXISTS wiki_editions(
+    book TEXT, version INTEGER, team TEXT, lab INTEGER, digest TEXT UNIQUE, data TEXT,
+    actor TEXT, time TEXT, PRIMARY KEY(book, version));
+CREATE INDEX IF NOT EXISTS wiki_team ON wiki_editions(team, lab);
+CREATE TABLE IF NOT EXISTS wiki_access(
+    digest TEXT, page TEXT, audience TEXT, actor TEXT, time TEXT);
+CREATE INDEX IF NOT EXISTS wiki_grant ON wiki_access(digest, page);
+"""
+WRITES = {"wikiPreview", "wikiPublish", "wikiAccess"}
+READS = {"wikiList", "wikiOpen"}
+AUDIENCES = ("team", "developers", "off")
+
+
+def _access(actor, team):
+    if not actor or team not in actor.projects or not team.startswith("team-") or len(team) <= 5:
+        raise Forbidden("需要当前知识库的团队授权")
+    actor.check("developer", "user")
+
+
+def _check(recheck, actor):
+    if recheck() != actor:
+        raise Forbidden("当前授权已改变，请重新打开知识中心")
+
+
+def _load(db, team, lab, digest):
+    row = db.execute("SELECT * FROM wiki_editions WHERE digest=? AND team=? AND lab=?",
+                     (digest, team, lab)).fetchone()
+    if not row:
+        raise Forbidden("未获授权或找不到这个知识版本")
+    data = json.loads(row["data"])
+    require(fingerprint(data) == row["digest"] and all(data[k] == row[k] for k in ("book", "version", "team", "lab")),
+            "知识库版本与登记摘要不符")
+    return data
+
+
+def _rights(db, digest):
+    return {r["page"]: r["audience"] for r in db.execute(
+        "SELECT page,audience FROM wiki_access WHERE digest=? ORDER BY rowid", (digest,))}
+
+
+def _visible(rights, actor, doc):
+    return rights.get(doc["id"]) == "team" or (
+        rights.get(doc["id"]) == "developers" and actor.role == "developer")
+
+
+def _header(data):
+    return {key: data[key] for key in ("book", "name", "team", "version")}
+
+
+def read(db, body, actor, lab):
+    actor.check("developer", "user")
+    teams = [t for t in actor.projects if t.startswith("team-") and len(t) > 5]
+    if body["op"] == "wikiList":
+        editable = actor.role == "developer"
+        books = []
+        for team in teams:
+            for row in db.execute(
+                """SELECT book, version, team, digest, json_extract(data,'$.name') AS name,
+                   time FROM wiki_editions WHERE team=? AND lab=? ORDER BY rowid DESC""", (team, lab)
+            ):
+                if editable or "team" in _rights(db, row["digest"]).values():
+                    books.append({**dict(row), **changes(db, row)})
+        return {"books": books, "canEdit": editable, "teams": teams,
+                "studyTeams": [t for t in teams if editable and dsh.configured() and providers.builder_allowed(t)]}
+    team, digest = body["team"], body["digest"]
+    _access(actor, team)
+    data = _load(db, team, lab, digest)
+    rights = _rights(db, digest)
+    visible = [{k: doc[k] for k in ("id", "name", "edition", "scope", "passages", "notes") if k in doc}
+               | {"audience": rights[doc["id"]]} for doc in data["sources"]
+               if actor.role == "developer" or _visible(rights, actor, doc)]
+    if not visible:
+        raise Forbidden("没有可供查看的知识页")
+    return {**_header(data), **changes(db, data), "sources": visible,
+            "digest": digest, "reviewPrevious": data["reviewPrevious"]}
+
+
+def _preview(store, body, actor, lab, recheck):
+    from ..builder.materials import raw_bytes
+    from .store import encode, now, uid
+
+    require(body.get("authorized") is True, "请核对资料与共享范围并确认授权")
+    team = body["team"]
+    _access(actor, team)
+    study = body.get("analyze") is True
+    if study:
+        require(dsh.configured() and providers.builder_allowed(team), "当前团队没有开通模型通读")
+    parent, keep = body.get("base"), body.get("keep", [])
+    require(isinstance(keep, list) and (parent or not keep), "请选择要沿用的知识版本")
+    sources, rights = [], {}
+    version = 1
+    if parent:
+        with store.connection() as db:
+            previous = _load(db, team, lab, parent)
+            prior = _rights(db, parent)
+        book, name = previous["book"], previous["name"]
+        version = previous["version"] + 1
+        sources = [d for d in previous["sources"] if d["id"] in keep]
+        require(len(sources) == len(keep), "所选条款不属于该知识版本")
+        rights.update({d["id"]: prior[d["id"]] for d in sources})
+    else:
+        book, name = uid("wiki"), short(body.get("name"), 72)
+    incoming = body.get("sources")
+    require(isinstance(incoming, list) and 1 <= len(incoming)+len(sources) <= 32, "每一版请选择 1 至 32 份规范")
+    require(incoming or (parent and len(sources) < len(previous["sources"])), "没有知识变更")
+    for row in incoming:
+        _check(recheck, actor)
+        filename, data = relative_name(row.get("name")), row.get("data")
+        item = data if isinstance(data, Attachment) else Attachment.from_bytes(filename, raw_bytes(data))
+        require(item.name == filename, "资料名称不匹配")
+        doc = library.source(item, edition=row.get("edition"), scope=row.get("scope"))
+        require(not any(equivalent(doc, other) or (doc["name"], doc["edition"]) ==
+                        (other["name"], other["edition"]) for other in sources), "内容或同名版次已存在")
+        audience = row.get("audience")
+        require(audience in AUDIENCES, "请指定可使用该规范的范围")
+        if study:
+            doc["notes"] = library.study(doc)
+        store.put_input(book, item)
+        rights[doc["id"]] = audience
+        sources.append(doc)
+    require(not body.get("reviewPrevious") or parent, "首版无需复核旧版本")
+    packet = {
+        "book": book, "name": name, "team": team, "lab": bool(lab), "version": version,
+        "sources": sources, "rights": rights, "base": parent,
+        "reviewPrevious": bool(parent and body.get("reviewPrevious") is True),
+    }
+    require(len(encode(packet).encode()) <= 3_000_000, "知识版本过大，请按领域拆分")
+    token = secrets.token_hex(24)
+    with store.connection(write=True) as db:
+        _check(recheck, actor)
+        db.execute("DELETE FROM wiki_previews WHERE team=? AND lab=? AND actor=?", (team, lab, actor.name))
+        db.execute("INSERT INTO wiki_previews VALUES(?,?,?,?,?,?)", (token, team, lab, actor.name, encode(packet), now()))
+    return {**_header(packet), "reviewPrevious": packet["reviewPrevious"], "token": token, "sources": [{**d, "audience": rights[d["id"]]} for d in sources]}
+
+
+def _pending(db, token, actor, lab):
+    row = db.execute("SELECT * FROM wiki_previews WHERE token=? AND lab=? AND actor=?",
+                     (token, lab, actor.name)).fetchone()
+    require(row, "预览已更新，请重新核对")
+    _access(actor, row["team"])
+    return json.loads(row["data"])
+
+
+def write(store, body, actor, lab, recheck):
+    from .store import encode, now
+
+    actor.check("developer")
+    if body["op"] == "wikiPreview":
+        return _preview(store, body, actor, lab, recheck)
+    require(body.get("checked") is True, "请先核对条款和授权范围")
+    if body["op"] == "wikiAccess":
+        team, digest, page = body["team"], body["digest"], body["page"]
+        _access(actor, team)
+        with store.connection(write=True) as db:
+            _check(recheck, actor)
+            data = _load(db, team, lab, digest)
+            require(any(x["id"] == page for x in data["sources"]), "来源不属于所选版本")
+            require(body.get("audience") in AUDIENCES and _rights(db, digest)[page] == body.get("before"),
+                    "授权已变化，请刷新后重试")
+            db.execute("INSERT INTO wiki_access VALUES(?,?,?,?,?)", (digest, page, body["audience"], actor.name, now()))
+            return {"digest": digest}
+    token = body["token"]
+    with store.connection() as db:
+        packet = _pending(db, token, actor, lab)
+    data = {k: v for k, v in packet.items() if k not in ("rights", "base")}
+    rights, book = packet["rights"], packet["book"]
+    for doc in data["sources"]:
+        store.attachment(book, doc).verify()
+    folder = store.root / "wiki-editions"
+    folder.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as stage:
+        root = Path(stage) / "knowledge"
+        data["pages"] = editions.publish(root, data["sources"])
+        key = fingerprint(data)
+        with store.connection(write=True) as db:
+            _check(recheck, actor)
+            require(_pending(db, token, actor, lab) == packet, "预览内容已改变")
+            last = db.execute("SELECT digest FROM wiki_editions WHERE book=? ORDER BY version DESC LIMIT 1",
+                              (book,)).fetchone()
+            require((last["digest"] if last else None) == packet["base"], "知识库已有新版，请刷新后重新预览")
+            if last:
+                before = _rights(db, last["digest"])
+                require(all(before[k] == v for k, v in rights.items() if k in before),
+                        "已有来源的授权已变化，请重新核对")
+            db.execute("INSERT INTO wiki_editions VALUES(?,?,?,?,?,?,?,?)",
+                       (book, data["version"], data["team"], lab, key, encode(data), actor.name, now()))
+            db.executemany("INSERT INTO wiki_access VALUES(?,?,?,?,?)",
+                           [(key, page, value, actor.name, now()) for page, value in rights.items()])
+            db.execute("DELETE FROM wiki_previews WHERE token=?", (token,))
+            root.rename(folder / key)
+    return {**_header(data), "digest": key}
+
+
+def changes(db, lock):
+    """Edition substitution is never implicit. Only the maintainer can flag old rules as obsolete."""
+    row = db.execute(
+        """SELECT max(version) latest, max(json_extract(data,'$.reviewPrevious')) mandatory
+           FROM wiki_editions WHERE book=? AND version>?""", (lock["book"], lock["version"])
+    ).fetchone()
+    return {"latest": row["latest"], "mustReview": bool(row["mandatory"])}
+
+
+def usable(db, lock):
+    require(not changes(db, lock)["mustReview"], "维护者已标记旧版规范须复核。原稿已保留，请核实新版后另行发布")
+
+
+def _version(db, actor, team, lab, lock):
+    _access(actor, team)
+    row = db.execute("SELECT role,projects FROM users WHERE name=?", (actor.name,)).fetchone()
+    if row and (row["role"] != actor.role or team not in json.loads(row["projects"])):
+        raise Forbidden("知识授权已变化")
+    data = _load(db, team, lab, lock["digest"])
+    require(data["book"] == lock["book"] and data["version"] == lock["version"]
+            and set(lock["sources"]) <= data["pages"].keys(), "知识版本与引用不符")
+    grants = _rights(db, lock["digest"])
+    allowed = {d["id"]: d for d in data["sources"] if _visible(grants, actor, d)}
+    return data, allowed
+
+
+def reader(store, actor, team, lab, lock, *, historical=False):
+    """Return a capability for exactly one edition. No source text lives in the Agent package."""
+    def resolve(requested, select, value):
+        require(requested == lock, "请使用锁定的知识版本")
+        with store.connection() as db:
+            if not historical:
+                usable(db, lock)
+            data, allowed = _version(db, actor, team, lab, lock)
+        root = store.root / "wiki-editions" / lock["digest"]
+        hits = select(root, data["pages"], allowed, value) if allowed else []
+        return {"digest": lock["digest"], "restricted": len(allowed) != len(data["sources"]), "hits": hits}
+
+    def lookup(requested, query):
+        return resolve(requested, editions.lookup, short(query, 120))
+
+    def reopen(requested, anchors):
+        return resolve(requested, editions.reopen, anchors)
+
+    lookup.reopen = reopen
+    return lookup
+
+
+def check_run(store, db, actor, team, lab, run):
+    """Recheck after model calls, under the writer lock. A gap grants no new disclosure."""
+    if not (lock := run.get("wiki")):
+        return
+    hits = {h["page"] for step in run["steps"] for h in step.get("wiki", {}).get("hits", [])}
+    usable(db, lock)
+    if hits:
+        data, allowed = _version(db, actor, team, lab, lock)
+        if not hits <= allowed.keys():
+            raise Forbidden("知识授权已变化，请重新查证")
+        editions.verify(store.root / "wiki-editions" / lock["digest"], data["pages"], hits)
+
+
+def trace(store, actor, project):
+    """Earlier results stay readable. Quotes are collected afresh with the viewer's grant."""
+    from ..agent.tools import substituted_expression
+    from ..agent.wiki import Lookup
+
+    sel, run = project["selection"], project["agentRun"]
+    lock = sel["wiki"]
+    lookup = Lookup(lock, reader(store, actor, sel["team"], project["demo"], lock, historical=True))
+    queries = [lookup.reveal(step["wiki"]) for step in run["steps"] if "wiki" in step]
+    used, calculations = {}, {}
+    for k in project["agentReview"]["active"]:
+        row = project["records"].get(k, {})
+        if row.get("formula"):
+            calculations[k] = substituted_expression(row, project["records"])
+        for citation in row.get("wikiRefs", []):
+            used.setdefault(citation["ref"], []).append({"id": k, "label": row["label"], "why": row["logic"]})
+    for query in queries:
+        for hit in query["hits"]:
+            hit["used"] = used.get(hit["ref"], [])
+            hit["building"] = hit["page"] in lock["sources"]
+    with store.connection() as db:
+        update = changes(db, lock)
+    return {**update, "version": lock["version"], "queries": queries, "calculations": calculations,
+            "gap": not queries or any(q["status"] != "found" for q in queries)}

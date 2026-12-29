@@ -1,6 +1,8 @@
 import { withChatWait } from './harness-review.js';
 import { followStudy, stopStudy } from './live-study.js';
-import { projectChoices, scopeButton, switchContext } from './workspace-shell.js';
+import { scopeButton, switchContext } from './workspace-shell.js';
+import { centers, recent, versionAction, chooseVersion, projects } from './centers.js';
+import { libraryRoute, clearLibrary, wikiLink } from './knowledge-center.js';
 import { openDirectoryTrace } from './directory-trace.js';
 import { localReport } from './business-view.js';
 import { knowledgeLibrary, mountInventory } from './discoveries.js';
@@ -114,6 +116,8 @@ watch({
   },
 });
 function showHome() {
+  document.title = 'Agent 中心 · Ko-wiki Studio';
+  clearLibrary();
   const s = B.index;
   const use = role() === 'user';
   const agents = s.agents;
@@ -132,14 +136,14 @@ function showHome() {
   const releaseCard = (
     a
   ) => `<article class="card agent-card"><div class="headrow">${iconTile('play', 'green')}${pill('v' + a.version, 'green')}</div><h2>${e(a.name)}</h2><p>${e(a.contract.deliver)}</p>
- <small>${e(a.contract.boundary)}</small>${versionStrip(a.ontology, '引用本体')}<div class="actions between"><small>${e(a.team)} · ${date(a.time)}</small></div><div class="actions">${use ? '' : link('edition', '查看定版记录', a.id + '|' + a.version)}${!use && a.catalogs ? link('catalogs', '共享实例目录', a.id + '|' + a.version, 'cube') : ''}${chatEntry(a, a.version)}${a.ontology ? btn('use', '新建工作稿','add',a.canConverse ? '' : 'primary',a.id + '|' + a.version) : pill('历史版，请重新发布', 'amber')}</div>${exportsFor(a)}</article>`;
+ <small>${e(a.contract.boundary)}</small>${versionStrip(a.ontology, '引用本体')}${a.wikiVersion ? wikiLink(a) : ''}<div class="actions between"><small>${e(a.team)} · ${date(a.time)}</small></div><div class="actions">${use ? '' : link('edition', '查看定版记录', a.id + '|' + a.version)}${!use && a.catalogs ? link('catalogs', '共享实例目录', a.id + '|' + a.version, 'cube') : ''}${chatEntry(a, a.version)}${versionAction(a)}</div>${exportsFor(a)}</article>`;
   $('#root').innerHTML =
     logoHead() +
-    `<main class="center">
+    `<main class="center hub">${centers('agents')}
  <div class="welcome"><div><div class="eyebrow">KO-WIKI STUDIO</div><h1>${use && !previews.length ? '选择已发布的版本' : 'Agent 中心'}</h1>
  <p>${use ? '可以直接对话、提供新输入、生成工作稿，再把可复用的修改建议提交给专家。' : '从交付目标出发，整理知识、验证结果、发布版本。你也可以和其他开发者协作。'}</p></div>
  <div class="actions">${B.hasProjects ? '<a class="btn" href="/#work">已有项目</a>' : ''}${btn('directoryTrace', '打开作业目录', 'ppt')}${use ? '' : btn('localLayerReview','查看本机报告','score')}${create}${ico('home', 'refresh', '刷新')}</div></div>
- ${B.projects?.length ? '<div class="section-title"><h2>我的项目</h2></div><div class="ws-projects">'+projectChoices(B.projects)+'</div>' : ''}
+ ${recent()}
  ${unavailable ? notice(unavailable, 'amber') : ''}
  ${s.lab ? notice('本机演练与正式版本分开保存。要体验多人协作，请分别在不同浏览器或浏览器个人资料中选择身份。', 'blue', 'info') : ''}
  ${!use && (agents.length || create) ? `<div class="section-title"><h2>开发中的 Agent <span class="count">${agents.length}</span></h2></div><section class="card-grid">${agents.map(card).join('') || `<div class="card start-card">${iconTile('stack')}<h2>从空白定义开始</h2><p>在工作台写下交付目标，放入历史样例或专家资料。</p>${link('create', '新建 Agent', '', 'arrow')}</div>`}</section>` : ''}
@@ -245,6 +249,18 @@ function chat(target) {
   B.brief = null;
   return openChat(target, logoHead('工作台'));
 }
+async function centerRoute() {
+  const route = location.hash.split('/')[0];
+  if (route !== '#knowledge' && route !== '#projects') return false;
+  resetDesk();
+  resetGraph();
+  close();
+  B.s = null;
+  clearLibrary();
+  if (route === '#projects') projects(logoHead('我的项目'));
+  else await libraryRoute(logoHead('知识中心'));
+  return true;
+}
 async function boot() {
   const info = await accountInfo();
   if (!info) return;
@@ -261,14 +277,14 @@ async function boot() {
     if (B.index.agents.some((a) => a.id === target)) return open(target);
     history.replaceState(null, '', '/builder.html');
     showHome();
-    const releases = B.index.releases.filter((a) => a.id === target && a.ontology);
+    const releases = B.index.releases.filter((a) => a.id === target && a.ontology && !a.wikiUpdate?.mustReview);
     if (releases.length) {
       const buttons = releases.map((r) => primary('use', r.name + ' · v' + r.version, target + '|' + r.version));
       modal('选择已发布的版本', `<div class="vstack">${buttons.join('')}</div>`, 'small-dialog');
     } else modal('无法打开指定 Agent', notice('Agent 不可用或当前账号没有访问权限。', 'amber'), 'small-dialog');
     return;
   }
-  if (openSameRelease()) return;
+  if (await centerRoute() || openSameRelease()) return;
   const [id, p] = location.hash.slice(1).split('/');
   if (id && B.index.agents.some((a) => a.id === id)) await open(id, p ? Number(p) : undefined);
   else {
@@ -507,13 +523,16 @@ function openSameRelease() {
   const original = B.index.releases.find(
     (r) => r.id === id && r.version === version && r.hash === hash && r.ontology && r.mode === 'grow'
   );
-  if (original) newProject(id + '|' + version, true);
+  if (original?.wikiUpdate?.mustReview)
+    modal('当前规范须复核', notice('维护者已暂停沿用旧知识。请确认新版本后另建项目，原工作稿保持不变。', 'amber'));
+  else if (original) newProject(id + '|' + version, true);
   else modal('无法沿用原版本', notice('原发布版本不可用或当前账号未获该团队授权。原工作稿保持不变。', 'amber'));
   return true;
 }
 function newProject(key, sameRelease = false, trial = null) {
   const [id, version] = key.split('|');
   const r = trial || B.index.releases.find((a) => a.id === id && a.version === version);
+  if (!r || r.wikiUpdate?.mustReview) throw Error('该版本暂不可用，请核对知识更新或团队授权');
   const layouts = new Map();
   for (const entry of r.intake) {
     const key = entry.layout || 1;
@@ -528,6 +547,7 @@ function newProject(key, sameRelease = false, trial = null) {
         hidden('version', version) +
         (trial ? hidden('trialRev', trial.rev) : '') +
         notice(r.name + ' v' + version + '　' + r.contract.boundary) +
+        (r.wikiVersion ? notice('本项目沿用知识 K' + r.wikiVersion + '。运行时按你的权限查证条款。本次输入仅保存到项目。', 'green', 'book') : '') +
         (sameRelease ? notice('请选齐新工作稿的全部输入。原稿的资料、修订和手工编辑会留在原项目。') : '') +
         (trial
           ? notice('仅供演练。dsh Flash 将读取本次资料及草稿生成工作稿。不会发布，也不会作为独立验收。', 'amber')
@@ -547,11 +567,14 @@ function newProject(key, sameRelease = false, trial = null) {
         (r.mode === 'grow' ? projectFields(r.requiredFormats) : `<label class="field"><span>选择全部输入表</span><input type="file" required multiple name="files" accept=".xlsx,.csv"></label>
   <small>按工作表名称识别，请提供一套完整输入。<br>${e(expected)}</small>
   <details><summary>核对列名与单位</summary>${r.intake.map((t) => line('form', t.sheets.join('、'), [...new Set([t.scope, ...t.fields])].filter(Boolean).join('、'))).join('')}</details>`),
-      r.mode === 'grow' ? '用 Flash 生成并进入工作台' : '生成并进入工作台'
+      r.mode === 'grow' ? '用 Flash 生成并进入工作台' : '生成并进入工作台',
+      btn('close', '取消')
     )
   );
 }
 function clearWorkspace() {
+  clearLibrary();
+  B.projects = [];
   resetDesk();
   B.brief = null;
   resetGraph();
@@ -570,6 +593,7 @@ function clearWorkspace() {
   B.presence = [];
 }
 handlers({
+  chooseVersion,
   directoryTrace: openDirectoryTrace,
   localLayerReview: localReport,
   home,
@@ -658,8 +682,7 @@ forms({
     const start = data.trialRev ? { op: 'useTrial', rev: Number(data.trialRev) } : { op: 'use', version };
     const result = await withChatWait(send({ ...start, id, name, scope, inputs, catalogDigest:data.catalogDigest,
       investigate:!!data.investigate, ...options }));
-    localStorage.koProject = result.project;
-    location.assign('/#work');
+    location.assign('/?project=' + encodeURIComponent(result.project) + '#work');
   },
 });
 setInterval(() => {
@@ -691,7 +714,7 @@ function followLocation() {
     const [id, n] = location.hash.slice(1).split('/');
     if (!id) return home();
     await loadIndex();
-    if (openSameRelease()) return;
+    if (await centerRoute() || openSameRelease()) return;
     if (!B.index.agents.some((a) => a.id === id)) return home();
     await open(id, n === undefined ? undefined : Number(n));
   });

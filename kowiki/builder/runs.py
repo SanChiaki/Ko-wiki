@@ -31,6 +31,8 @@ CAUSES = {
 def definition(s):
     keys = ("id", "version", "contract", "connector", "items", "componentHash")
     values = [s.get(k) for k in keys]
+    if s.get("wiki"):
+        values.append({"wiki": s["wiki"]})
     if s.get("evolutionHead"):
         values.append({"evolutionHead": s["evolutionHead"]})
     if s.get("runtime"):
@@ -118,7 +120,7 @@ def input_guards(s):
         if c.get("learning") and c["status"] == "merge"
     }
     accepted.update(s.get("evolutionDocuments", []))
-    return [
+    return [{**row, "purpose": "study"} for row in s.get("wikiGuards", [])] + [
         {
             **{k: v for k, v in d.items() if k in ("sha", "content", "equivalents")},
             "purpose": "sealed" if d["use"] in docs.SEALED else "study",
@@ -149,6 +151,11 @@ def snapshot(s):
             "intake",
         )
     }
+    if s.get("wiki"):
+        from . import wiki
+
+        payload["wiki"] = deepcopy(s["wiki"])
+        payload["wikiNeeds"] = wiki.needs(s)
     if s.get("evolutionHead"):
         payload["evolutionHead"] = s["evolutionHead"]
     if s.get("runtime"):

@@ -192,7 +192,7 @@ function detail(t) {
  <div class="inline">${pill('第 ' + t.page + ' 页 · ' + cut(page.title, 32), 'blue')}${badge(t.status)}</div>
  <h2>${esc(cut(output, 160))}</h2>
  <p>${esc(shownLabel(t))}　·　${sourceCount} 份依据　·　${derived.length} 步处理</p>
- <div class="actions">${btn('openSlide', '定位到画布', 'next', 'primary', t.id)}${btn('trInfo', '要素明细', 'info', '', t.id)}</div>
+ <div class="actions">${U.s.wikiTrace ? btn('projectProof','查条款与计算','book','',t.id) : ''}${btn('openSlide', '定位到画布', 'next', 'primary', t.id)}${btn('trInfo', '要素明细', 'info', '', t.id)}</div>
  </div>
  <button class="tr-art" data-act="openSlide" data-arg="${esc(t.id)}" title="在画布中查看">${artwork(page, i.id)}</button>
  </article>

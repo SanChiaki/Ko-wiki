@@ -284,8 +284,8 @@ async function main() {
   await snap('05-new-project');
   const generated = page.waitForResponse((r) => /\/api\/project-[^/]+\/state$/.test(r.url()) && r.ok());
   await project.locator('[type=submit]').click();
-  await page.waitForURL(/\/#work/);
   const state = await (await generated).json();
+  await page.waitForURL('**/?project=' + state.id + '#work');
   assert.equal(state.deliveryPlan.instruction, '优先列出需要补证的实物');
   assert.ok(state.deliveryPlan.formats.includes('docx'));
   assert.ok(state.deliveryPlan.style.source);
@@ -355,8 +355,8 @@ async function main() {
   await snap('07-same-release');
   const next = page.waitForResponse((r) => /\/api\/project-[^/]+\/state$/.test(r.url()) && r.ok());
   await project.locator('[type=submit]').click();
-  await page.waitForURL(/\/#work/);
   const second = await (await next).json();
+  await page.waitForURL('**/?project=' + second.id + '#work');
   assert.notEqual(second.id, state.id);
   assert.equal(second.selection.releaseHash, state.selection.releaseHash);
   assert.equal(second.docs['in1@1'].ext, '.pptx');

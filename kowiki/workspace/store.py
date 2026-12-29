@@ -55,6 +55,8 @@ def uid(prefix):
 
 class Store(accounts.Accounts):
     def __init__(self, root):
+        from . import knowledge
+
         self.root = Path(root).resolve()
         self.root.mkdir(exist_ok=True, parents=True, mode=0o700)
         self.db = self.root / "studio.sqlite"
@@ -74,6 +76,7 @@ class Store(accounts.Accounts):
             """)
             conn.executescript(center.SCHEMA)
             conn.executescript(catalogs.SCHEMA)
+            conn.executescript(knowledge.SCHEMA)
             conn.executescript(accounts.SCHEMA)
         self.db.chmod(0o600)
 
@@ -172,6 +175,9 @@ class Store(accounts.Accounts):
                 json_extract(v.data,'$.selection.agentName') AS agentName,
                 json_extract(v.data,'$.selection.agent') AS agentId,
                 json_extract(v.data,'$.selection.version') AS agentVersion,
+                json_extract(v.data,'$.selection.wiki.version') AS wikiVersion,
+                json_extract(v.data,'$.finalization.rev') AS finalRevision,
+                json_extract(v.data,'$.selection.trialRev') AS trialRevision, v.time updated,
                 json_extract(v.data,'$.application') AS app, json_extract(v.data,'$.selection.template') AS template
                 FROM versions v JOIN (SELECT project,max(rev) r FROM versions GROUP BY project) x
                 ON v.project=x.project AND v.rev=x.r ORDER BY v.project""")

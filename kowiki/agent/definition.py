@@ -82,6 +82,7 @@ def seal(
     ontology,
     guards=(),
     released=False,
+    wiki_lock=None,
 ):
     """Compile the approved projection only. Blocking digests never enter the model context."""
     payload = {
@@ -94,6 +95,7 @@ def seal(
         "graph": {key: deepcopy(graph[key]) for key in _GRAPH if key in graph},
         "ontology": sources.fingerprint(ontology),
         "delivery": deepcopy(delivery),
+        **({"wiki": deepcopy(wiki_lock)} if wiki_lock is not None else {}),
         "guards": [
             {k: deepcopy(g[k]) for k in ("sha", "content", "equivalents", "purpose") if g.get(k)}
             for g in guards
@@ -107,11 +109,11 @@ def seal(
 def verify(bundle, *, pin=None, allow_trial=False):
     require(
         type(bundle) is dict
-        and set(bundle) == _KEYS | {"digest"}
+        and set(bundle) in (_KEYS | {"digest"}, _KEYS | {"digest", "wiki"})
         and bundle["format"] == FORMAT,
         "不是可加载的 Agent 定义",
     )
-    body = {k: bundle[k] for k in _KEYS}
+    body = {k: v for k, v in bundle.items() if k != "digest"}
     require(sources.fingerprint(body) == bundle["digest"], "Agent 版本摘要与内容不一致")
     require(pin is None or pin == bundle["digest"], "Agent 与宿主指定的版本摘要不一致")
     require(len(encode(bundle).encode()) <= _MAX_DEFINITION, "定义过大，请缩小授权范围")
@@ -149,6 +151,12 @@ def verify(bundle, *, pin=None, allow_trial=False):
         "交付定义只接受版本内的要求和样式",
     )
     briefing.formats(settings.get("formats", []))
+    if "wiki" in body:
+        from .wiki import check
+
+        check(body["wiki"])
+        require("binding" not in settings and "rowPlan" not in graph,
+                "在线知识查询仅适用于普通自主出稿")
     if "binding" in settings:
         from . import bindings, choices
 

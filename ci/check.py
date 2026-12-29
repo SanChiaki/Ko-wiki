@@ -82,8 +82,8 @@ elif suite == "study":
                test_study_checkpoints, test_verify_resume, test_ontology_study, test_record_learning,
                test_study_pilots, test_pilot_host, test_study_inquiry, test_current_host)
 elif suite == "catalog":
-    from kowiki.tests import test_manual_catalog, test_catalog_workspace, test_shared_catalog
-    modules = (test_manual_catalog, test_catalog_workspace, test_shared_catalog)
+    from kowiki.tests import test_manual_catalog, test_catalog_workspace, test_shared_catalog, test_wiki_journey
+    modules = (test_manual_catalog, test_catalog_workspace, test_shared_catalog, test_wiki_journey)
 elif suite == "knowledge":
     from kowiki.tests import (
         test_decision_cases, test_knowledge, test_live_study, test_reading, test_study_references,
@@ -302,6 +302,12 @@ def main():
             ["node", "kowiki/tests/agent_browser.cjs"],
             marker="OK release, portable bundle",
             timeout=300,
+        ),
+        run(
+            "独立知识库、构建引用、项目补查、补证、定稿与重开",
+            ["node", "kowiki/tests/wiki_browser.cjs"],
+            marker="OK Wiki edition, Agent references",
+            timeout=120,
         ),
         run(
             "共享目录提取、授权、锁版和依据回查",

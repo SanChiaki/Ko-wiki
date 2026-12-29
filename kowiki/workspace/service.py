@@ -24,7 +24,9 @@ from . import (
     deck,
     files,
     interviews,
+    knowledge,
     model,
+    project_delivery,
     projects,
     providers,
     publication,
@@ -92,6 +94,12 @@ def state(store, s, actor):
 
         repository.initialize(store)
         public.update(agent_host.status(s))
+        if delivery := project_delivery.status(s):
+            public["projectDelivery"] = delivery
+        if s["selection"].get("wiki"):
+            trace = public["wikiTrace"] = knowledge.trace(store, actor, s)
+            if delivery and (trace["mustReview"] or any(q["status"] == "unavailable" for q in trace["queries"])):
+                delivery["disabled"] = "知识已要求复核或权限发生变化，请核实后再定稿"
         public["execution"] = element_review.report(
             {**graph, "decisions": agent["decisions"]}, model.resolve(s),
             input_tags={ref: tag(doc) for ref, doc in s["docs"].items()},
@@ -152,7 +160,8 @@ def state(store, s, actor):
         public["upgradedFrom"] = {k: s["upgradedFrom"][k] for k in ("project", "rev", "version")}
     if s.get("deliveryPlan"):
         sel = s["selection"]
-        public["canRepeatRelease"] = bool(sel.get("releaseHash") and sel.get("team") in actor.projects)
+        public["canRepeatRelease"] = bool(sel.get("releaseHash") and sel.get("team") in actor.projects
+                                         and not public.get("wikiTrace", {}).get("mustReview"))
     public["factStates"] = model.fact_states(public["facts"])
     if s.get("agentRun"):
         plan = s.get("deliveryPlan", {})
@@ -276,13 +285,20 @@ def _transition(store, s, body, actor, db, chat):
         if chat["sha"] not in seen:
             seen.append(chat["sha"])
         return "提取参考稿版式 · " + str(chat["count"]) + " 页"
+    if kind == "finalize":
+        return project_delivery.confirm(store, db, s, actor, chat)
     if kind == "chat":
+        if s["selection"].get("wiki"):
+            knowledge.check_run(store, db, actor, s["selection"]["team"], s["demo"], chat[-1]["run"])
         s["messages"] = (s["messages"] + chat)[-80:]
         return "对话推演"
     if kind == "accept":
         if s.get("agentRun"):
             from . import agent_host
-            return agent_host.accept(store, s, body, actor)
+            action = agent_host.accept(store, s, body, actor)
+            if s["selection"].get("wiki"):
+                knowledge.check_run(store, db, actor, s["selection"]["team"], s["demo"], s["agentRun"])
+            return action
         return assistant.accept(s, body, actor, store=store)
     if kind == "agentFeedback":
         from ..builder import feedback
@@ -329,6 +345,15 @@ def _transition(store, s, body, actor, db, chat):
         if s.get("agentRun"):
             for k in ("records", "agentRun", "agentReview", "growthRun", "deliveryPlan", "deliveryCoverage"):
                 s[k] = previous[k]
+            if s.get("supplements") or previous.get("supplements"):
+                # Restore only the inputs of the previous run. Rubrics and other
+                # documents may have been registered after that revision.
+                old = previous["bindingProfile"]["inputs"]
+                for ref in set(s["bindingProfile"]["inputs"].values()) - set(old.values()):
+                    del s["docs"][ref]
+                s["docs"].update({ref: previous["docs"][ref] for ref in old.values()})
+                s["bindingProfile"]["inputs"] = old
+                s["supplements"] = previous.get("supplements", [])
         for key in ("presentation", "layoutEdited"):
             s.pop(key, None)
             if key in previous:
@@ -383,6 +408,9 @@ def modify(store, pid, body, actor, *, reauthorize=None):
                 suggestions = conversation.prepare(store, s, actor, chat)
         else:
             chat = assistant.prepare(s, body, actor)
+    if body["kind"] == "finalize":
+        actor.check("user", "developer")
+        chat = project_delivery.prepare(store, s, actor, body)
     if body["kind"] == "agentCheck":
         from . import agent_host
 
@@ -516,6 +544,8 @@ def download(store, s, actor, params):
     authorize(s, actor, store)
     what = params["what"]
     title = f"{s['id']}-r{s['rev']}"
+    if what == "finalPptx":
+        return project_delivery.download(store, s)
     if what == "bundle":
         return title + ".zip", deck.package(s, store=store)
     if what in ("pptx", "docx", "xlsx") and deck.is_bound_delivery(s):

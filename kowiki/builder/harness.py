@@ -658,6 +658,13 @@ def write(store, b, actor, lab, reauthorize, *, on_step=None):
             raise Conflict("处理期间版本已变更，未写入，请重新读取")
         if key and _latest(db, live, pin, actor, key)["serial"] != b["serial"]:
             raise Conflict("对话已从其他窗口更新，未写入")
+        if t.get("project") and action in ("send", "repeat", "accept", "save", "recordTrial"):
+            from ..workspace import knowledge
+
+            run = t["project"]["agentRun"]
+            if action == "send" and t["messages"]:
+                run = t["messages"][-1].get("run") or run
+            knowledge.check_run(store, db, actor, live["team"], lab, run)
         if action == "recordTrial":
             require(not pin and live["status"] == "draft", "仅草稿可纳入版本验证")
             run_history.verify_shared(db, t, b["key"], attempt["id"])

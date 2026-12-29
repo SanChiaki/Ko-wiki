@@ -150,6 +150,10 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
     """Run long tasks against an isolated read snapshot, outside the SQLite writer lock."""
     _role(s, b, actor)
     op = b["op"]
+    if op == "bindWiki":
+        from . import wiki
+
+        return wiki.prepare(store, s, b, actor)
     from . import evolution
 
     if op in evolution.ACTIONS:
@@ -591,6 +595,14 @@ def apply(db, s, b, actor, prepared):
     _role(s, b, actor)
     if actor.name not in s["participants"] and op not in ("note", "assign"):
         s["participants"].append(actor.name)
+    if op == "bindWiki":
+        from . import wiki
+
+        return wiki.apply(db, s, actor, prepared)
+    if s.get("wiki") and op in ("grow", "trial", "submit", "approve", "publish", "validate"):
+        from . import wiki
+
+        wiki.check(db, s, actor)
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
     from . import evolution
@@ -720,6 +732,7 @@ def apply(db, s, b, actor, prepared):
             return "登记独立验收资料 · " + docs.SEALED[prepared["use"]]
         return ("复用" if op == "reuse" else "登记") + docs.USES[prepared["use"]] + " · " + prepared["name"]
     if op == "retire":
+        require(not s["docs"][key].get("wikiSource"), "请在知识库引用中调整构建依据")
         require(s["docs"][key]["use"] != "knowledge", "增量学习材料请保留原件与复核记录")
         doc = s["docs"].pop(key)
         doc["withdrawn"] = _record(actor, why=short(b["why"], 500))

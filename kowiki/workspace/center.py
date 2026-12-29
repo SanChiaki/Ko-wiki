@@ -240,6 +240,8 @@ def _bound(db, p):
         and sel.get("deliveryHash") == (fingerprint(delivery) if delivery else None)
         and sel.get("methods") == {k: m["version"] for k, m in release["agentSpec"]["methods"].items()}
         and release["ontologyLock"] == sel["ontology"]
+        and release.get("wiki") == sel.get("wiki") == (p.get("deliveryPlan") or {}).get("wiki")
+        == (p.get("agentRun") or {}).get("wiki")
         and release["team"] == sel["team"]
         and release["name"] == sel["agentName"]
         and fingerprint(release["items"]) == sel["definition"]

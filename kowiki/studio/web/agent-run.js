@@ -22,6 +22,7 @@ import {
   cut,
   active,
 } from './ui.js';
+import { projectScope } from './project-delivery.js';
 import { layerReview, sectionLink } from './layer-review.js';
 import { artwork } from './drawing.js';
 import { steps, driver, runText, coverage, rendered, traceText } from './run-details.js';
@@ -44,6 +45,7 @@ export function summary(s) {
   return `<div class="intro ar-intro">
     <div class="assistant-label"><span>${ic('spark', 16)}</span>${e(run.agent.name)}</div>
     <small>v${e(run.agent.version)} · ${e(driver(run))} · ${Object.keys(s.bindingProfile?.inputs || {}).length || Object.values(s.docs).filter((x) => x.role === 'input').length} 份项目输入</small>
+    ${projectScope(s)}
     <p class="prose">${runText(cut(run.message, 230))}</p>
     ${run.message.length > 230 ? `<details><summary>展开完整说明</summary><p class="prose">${runText(run.message)}</p></details>` : ''}
     <button class="ar-summary" data-act="agentReview">
@@ -63,6 +65,7 @@ export function proposalCard(m) {
   if (m.accepted) return `<div>${pill('已应用 · r' + m.accepted, 'green')}</div>`;
   if (!current) return pill('项目已更新，请重新推演');
   return `<div class="proposal ar-proposal"><b>候选改稿 · ${p.pages} 页</b>
+    ${p.supplements ? `<p>本项目补证 · ${p.supplements.map(e).join('、')}</p>` : ''}
     <p>${p.count ? `${p.count} 个要素内容变化` : '调整版式或引用'}，尚未修改工作稿。</p>
     ${p.changes
       .slice(0, 3)

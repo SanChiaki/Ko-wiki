@@ -1,0 +1,286 @@
+/* Synthetic Studio journey. Study, trial, independent checks and sign-off use the same headless services. */
+const { chromium } = require('playwright');
+const { signIn, checkResponses } = require('./browser_accounts.cjs');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+
+const server = spawn(process.env.PYTHON || 'python3', ['-Bu', '-c', `
+import json, sys, threading, traceback
+from contextlib import redirect_stdout
+from kowiki.studio import server
+from kowiki.tests import wiki_fixture as demo
+from kowiki.tests.studio_accounts import account
+x=demo.Workshop()
+try:
+    x.setUp()
+    dev=account(x.store, x.expert.name, "developer", [demo.TEAM])
+    http=server.Server(x.store)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    print(json.dumps([http.server_port,dev,x.user_account,demo.RULE,demo.APPENDIX,demo.INPUT,demo.PROOF]))
+    for line in sys.stdin:
+        command=json.loads(line)
+        try:
+            with redirect_stdout(sys.stderr):
+                if command.get("study"):
+                    x.meta={"id": command["study"], "rev":command["rev"]}
+                    draft=x.load()
+                    assert len(draft["wiki"]["sources"])==len(draft["docs"])==1
+                    assert next(iter(draft["docs"].values()))["name"]=="手册.txt"
+                    x.study()
+                    x.release()
+                rows=x.store.projects()
+                with x.store.connection() as db:
+                    feedback=db.execute("SELECT message FROM agent_feedback").fetchall()
+                result={"projects":rows, "messages":[r[0] for r in feedback]}
+                if command.get("onlyProject"):
+                    result["readonly"]=account(x.store, "项目协作者", "user", [command["onlyProject"]])
+        except Exception:
+            traceback.print_exc()
+            result={"failed":True}
+        print(json.dumps(result))
+    http.shutdown()
+    http.server_close()
+finally:
+    x.doCleanups()
+`], {stdio:['pipe','pipe','inherit']});
+
+const lines = createInterface({input:server.stdout});
+const errors = [];
+const result = async (command = {}) => {
+  const pending = once(lines, 'line');
+  server.stdin.write(JSON.stringify(command) + '\n');
+  const r = JSON.parse((await pending)[0]);
+  assert(!r.failed);
+  return r;
+};
+let browser, p;
+const click = k => p.locator('[data-act="' + k + '"]:visible').first().click();
+const field = k => p.locator('dialog[open] [name="' + k + '"]:visible').first();
+const submit = k => p.locator('form[data-form="' + k + '"] button[type=submit]').click();
+const done = () => p.locator('body:not([aria-busy="true"])').waitFor();
+const shot = async name => {
+  if (p && process.env.KOWIKI_TEST_ARTIFACTS)
+    await p.screenshot({path:process.env.KOWIKI_TEST_ARTIFACTS + '/wiki-' + name + '.png',fullPage:true,timeout:5000});
+};
+const upload = (name, text) => ({name, mimeType:'text/plain', buffer:Buffer.from(text)});
+const tab = label => p.locator('.center-tabs a').filter({hasText:label}).click();
+const fill = async (name, value) => field(name).fill(value);
+const state = () => p.waitForResponse(r=>r.ok() && new URL(r.url()).pathname.endsWith('/state'));
+const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST' &&
+  new URL(r.url()).pathname.endsWith('builder') && r.request().postDataJSON().op===op);
+
+(async () => {
+  const [port, dev, user, rule, appendix, data, proof] = JSON.parse((await once(lines, 'line'))[0]);
+  const base = 'http://127.0.0.1:' + port;
+  browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined});
+  async function login(account, hash) {
+    const context = await browser.newContext({viewport:{width:1440,height:940}});
+    p = await context.newPage();
+    p.setDefaultTimeout(14000);
+    p.on('pageerror', e => { console.error(e.message); errors.push(e.stack); });
+    checkResponses(p, errors);
+    await p.goto(base + '/builder.html' + hash);
+    await signIn(p, account);
+    return p;
+  }
+  const developer = await login(dev, '#knowledge');
+  await click('wikiNew');
+  await fill('name','线缆知识库');
+  await field('manuals').setInputFiles([upload('手册.txt',rule),upload('附录.txt',appendix)]);
+  await fill('scope','站点改造');
+  await field('analyze').check();
+  await field('authorized').check();
+  await submit('wikiImport');
+  await field('checked').check();
+  await submit('wikiPublish');
+  await p.waitForURL(/#knowledge\/[a-f0-9]{64}$/);
+  await p.locator(".wiki-source").first().waitFor();
+  const first = p.url();
+  await p.reload();
+  await p.locator('.wiki-source').last().locator('summary').click();
+  assert((await p.locator('.wiki-layout').innerText()).includes('海桐'));
+  await shot('01-library');
+  assert.equal((await result()).projects.length, 0);
+  await tab('Agent 中心');
+  await click('create');
+  await fill('name','方案智能体');
+  await submit('create');
+  await p.locator('textarea[name=deliver]:visible').fill('电源线改造方案');
+  await submit('contract');
+  await click('wikiChoose');
+  await click('wikiSelect');
+  const checks = p.locator('dialog [name=source]');
+  await checks.first().waitFor();
+  assert.equal(await checks.count(),2);
+  await checks.first().check();
+  await field('authorized').check();
+  await shot('02-bind');
+  const applied = post('bindWiki');
+  await submit('wikiBind');
+  const meta = await (await applied).json();
+  await done();
+  assert.equal((await result({study:meta.id, rev:meta.rev})).projects.length,0);
+
+  const customer = await login(user, '#projects');
+  await click('chooseVersion');
+  await click('use');
+  await p.locator('form[data-form=use]').waitFor();
+  await p.keyboard.press('Escape');
+  assert.equal((await result()).projects.length,0);
+  await tab('Agent 中心');
+  await click('wikiRead');
+  const origins = await p.locator('dialog .wiki-needs').innerText();
+  assert(origins.includes('哪些电源线可以利旧') && origins.includes('第4条') && !origins.includes('海桐'));
+  await shot('03-origins');
+  await p.keyboard.press('Escape');
+  await click('use');
+  await p.locator('form[data-form=use]').waitFor();
+  await p.keyboard.press('Escape');
+  assert.equal((await result()).projects.length,0);
+  await tab('我的项目');
+  await click('chooseVersion');
+  const create = async name => {
+    await click('use');
+    await fill('name', name);
+    await fill('scope','A站');
+    await field('files').setInputFiles(upload('勘测.csv',data));
+    if (await field('investigate').count()) await field('investigate').uncheck();
+    const response = state();
+    await submit('use');
+    const snap = await (await response).json();
+    await p.waitForURL(base + '/?project=' + snap.id + '#work');
+    await p.locator('.project-scope').waitFor();
+    return snap;
+  };
+  const initial = await create('A站改造方案');
+  assert.equal((await result()).projects.length,1);
+  assert.equal(initial.wikiTrace.queries[1].hits[0].building,false);
+  assert(initial.agentReview.pending.length);
+  await shot('04-draft');
+  await click('supplement');
+  await fill('facts', proof);
+  await field('authorizedFacts').check();
+  await submit('projectSupplement');
+  await click('agentPreview');
+  await shot('05-confirm');
+  await click('applyAgent');
+  await p.locator('.thumb').nth(3).click();
+  await p.locator('#drawing [data-id=detailr1c2]').click();
+  await p.locator('.proof-open[data-arg="p4/detailr1c2"]').click();
+  const evidence = await p.locator('dialog .project-proof').innerText();
+  for (const t of ['新增','6-4 = 2 根','海桐','第4条','现场补证','无需留备','勘测.csv','line:1']) assert(evidence.includes(t), t);
+  assert(evidence.includes('采用') && evidence.includes('项目补证-r1.txt'));
+  await shot('06-evidence');
+  await p.locator('dialog .proof-query').last().scrollIntoViewIfNeeded();
+  await shot('06-appendix');
+  await p.keyboard.press('Escape');
+  assert.equal(await p.locator('.thumb.current').getAttribute('data-arg'),'p4');
+  await click('finalReview');
+  await field('checked').check();
+  await submit('confirmProject');
+  const file = p.waitForEvent('download');
+  await click('finalDownload');
+  const frozen = await file;
+  assert(frozen.suggestedFilename().includes(initial.id + '-r3-final.pptx'));
+  if (process.env.KOWIKI_TEST_ARTIFACTS)
+    await frozen.saveAs(process.env.KOWIKI_TEST_ARTIFACTS + '/wiki-final.pptx');
+  assert.equal(fs.readFileSync(await frozen.path()).subarray(0,2).toString(),'PK');
+  await p.keyboard.press('Escape');
+  assert.deepEqual((await result()).messages,[]);
+  await click('reportIssue');
+  await fill('why','请确认环境限制的覆盖范围');
+  await field('share').check();
+  await submit('agentFeedback');
+  await done();
+  assert.deepEqual((await result()).messages,['请确认环境限制的覆盖范围']);
+
+  p=developer;
+  await p.goto(first);
+  await click('wikiNext');
+  await field('manuals').setInputFiles(upload('说明.txt','新版术语说明。'));
+  await fill('scope','站点改造');
+  await field('authorized').check();
+  await submit('wikiImport');
+  await field('checked').check();
+  await submit('wikiPublish');
+  await p.locator('.wiki-layout a[aria-current=true]').filter({hasText:'K2'}).waitFor();
+
+  p=customer;
+  await p.locator('.mast a[href="/builder.html#projects"]').click();
+  await p.locator('.center-project').waitFor();
+  await shot('07-projects');
+  const resume = state();
+  await p.locator('.center-project').click();
+  const saved = await (await resume).json();
+  assert.equal(saved.rev,5);
+  assert.equal(saved.id,initial.id);
+  assert.equal(saved.wikiTrace.latest,2);
+  assert.equal(saved.wikiTrace.version,1);
+  assert(saved.projectDelivery.current);
+  assert.equal(saved.selection.version,'1.0.0');
+  await p.locator('.project-scope').waitFor();
+  await p.locator('.mast .ws-context').filter({hasText:'已有 K2'}).waitFor();
+  await shot('08-reopened');
+
+  const viewer = (await result({onlyProject:initial.id})).readonly;
+  await login(viewer, '#projects');
+  await p.locator('.center-project').waitFor();
+  assert.equal(await p.locator('[data-act=chooseVersion]').count(),0);
+  const limited = state();
+  await p.locator('.center-project').click();
+  const snapshot = await (await limited).json();
+  assert(snapshot.wikiTrace.gap && !snapshot.canRepeatRelease);
+  assert(!JSON.stringify(snapshot).includes('海桐'));
+  await p.locator('.project-scope').waitFor();
+  await shot('08-project-only');
+
+  const other = await customer.context().newPage();
+  p=other;
+  await p.goto(base+'/builder.html');
+  const second = await create('另一份方案');
+  assert.notEqual(second.id,initial.id);
+  assert.equal((await result()).projects.length,2);
+  const again = customer.waitForResponse(r=>r.ok() && new URL(r.url()).pathname.endsWith('/state'));
+  await customer.reload();
+  assert.equal((await (await again).json()).id, initial.id);
+  p=developer;
+  await p.goto(first);
+  await p.locator('.wiki-layout a[aria-current=true]').filter({hasText:'K1'}).waitFor();
+  const appendixRow = p.locator('#wiki-pages .wiki-source').filter({hasText:'附录.txt'});
+  await appendixRow.locator('summary').click();
+  await appendixRow.locator('[data-act=wikiAccess]').click();
+  await field('audience').selectOption('developers');
+  await field('checked').check();
+  const revoke = post('wikiAccess');
+  await submit('wikiAccess');
+  await revoke;
+
+  p=customer;
+  await click('projectProof');
+  const redacted = await p.locator('dialog .project-proof').innerText();
+  assert(redacted.includes('原文暂不可用') && redacted.includes('第4条') && !redacted.includes('海桐'));
+  await shot('09-permissions');
+  await p.keyboard.press('Escape');
+  await p.goto(base+'/builder.html#projects');
+  await click('chooseVersion');
+  const unavailable = await create('待核的另一站');
+  assert(unavailable.wikiTrace.gap && unavailable.agentRun.incomplete);
+  assert.equal(unavailable.wikiTrace.queries[1].status, 'unavailable');
+  assert(!JSON.stringify(unavailable).includes('海桐'));
+  await shot('10-restricted');
+  assert.deepEqual(errors,[]);
+  console.log('OK Wiki edition, Agent references, two project entry points, source, proof, final PPT and return');
+})().catch(async error => {
+  console.error(error);
+  if (p) {
+    await shot('error').catch(()=>{});
+    console.error(await p.locator('#toast').textContent({timeout:1000}).catch(()=>''));
+  }
+  process.exitCode=1;
+}).finally(async () => {
+  server.stdin.end();
+  if (browser) await browser.close();
+});

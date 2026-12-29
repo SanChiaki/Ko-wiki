@@ -1,3 +1,4 @@
+import { wikiPanel } from './knowledge-center.js';
 import { correctionPanel } from './correction-view.js';
 import { consent, coverage, monitor, showFindings } from './study-progress.js';
 import { inboxButton, openStudyInbox, studyHistory } from './study-inbox.js';
@@ -429,6 +430,7 @@ export function learning() {
       ${g && !s.canConverse ? pendingEvidence(s, g) : ''}
       ${recordPanel(g)}
       ${correctionPanel(s)}
+      ${wikiPanel(s)}
       ${!g ? sources(s) : coverage(s,g)}
       ${samples && canEdit() ? `<div class="card pad headrow"><b>样例中有 ${samples} 项编排建议</b>${small('brief', '查看交付要求', '', 'form')}</div>` : ''}
       ${g ? details('历史资料与参考样式', sources(s)) : ''}
