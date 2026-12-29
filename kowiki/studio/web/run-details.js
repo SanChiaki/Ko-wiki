@@ -1,4 +1,5 @@
 import { btn, esc as e, cut, ic, pill } from './ui.js';
+import { layerReview } from './layer-review.js';
 import { addrArg } from './sources.js';
 
 export function runText(value) {
@@ -125,7 +126,7 @@ export function trialRun(t, view, confirmed = false) {
   ${t.hasOriginalScene ? btn('file', '离线复核包', 'download', 'slim', 'trialResult|' + t.id) : ''}</div></div>
   ${t.hasOriginalScene ? '<small>复核包包含本次交付、工作稿、事实、血缘与评测，请按项目资料管理。</small>' : ''}
   <p>${runText(cut(run.message, 200))}</p><small>${traceText(tr)} · ${r.decisions.filter((d) => d.records.length).length}/${r.decisions.length} 个决策有直接或间接引用，其中 ${r.decisions.filter((d) => d.status === 'pending').length} 个待核</small>
-  ${coverage(r, locate)}${rendered(r)}
+  ${layerReview(view?.layerReview)}${coverage(r, locate)}${rendered(r)}
   ${r.decisions.some((d) => d.wordingReview) ? `<p>另有 ${r.decisions.filter((d) => d.wordingReview).length} 项判断的文字含有限制条件，请对照待核状态。</p>` : ''}
   ${r.issues.length ? `<details class="ar-findings"><summary>${r.counts.error} 项错误 · ${r.counts.review} 项需核对 · ${r.counts.notice} 项提示</summary>${r.issues.map((i) => `<p>${e(i.reason)} ${locate(i.token)}</p>`).join('')}${r.omitted ? `<p>另有 ${r.omitted} 项未展开，优先处理错误。</p>` : ''}</details>` : ''}
   ${steps(run, facts)}</section>`;

@@ -192,6 +192,15 @@ async function main() {
   await locked.first().waitFor();
   assert.equal(await locked.count(), 2);
   assert.equal(await locked.locator('input[type=checkbox]').count(), 0);
+  const assessment = page.locator('dialog[open]');
+  assert.equal(await assessment.locator('.lr').count(), 1);
+  for (const [i,key] of ['ontology','elements','files'].entries()) {
+    const section = assessment.locator(`[data-lr-section="${key}"]`);
+    await assessment.locator(`[data-lr-pick="${i}"]`).click();
+    await assessment.locator(`[data-lr-goto="${key}"]`).click();
+    assert.ok(await section.evaluate(el=>el.open && el.contains(document.activeElement)));
+  }
+  assert.equal(await locked.locator('input[type=checkbox]').count(), 0);
   await page.keyboard.press('Escape');
   await f('votes').waitFor({state: 'hidden'});
   await click('report');

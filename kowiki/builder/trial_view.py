@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..agent import instances
 from ..agent.provenance import bound_inputs, tag
 from ..ontology import require
-from ..quality import element_review, page_review, policy, vision_model, visual, visual_quality
+from ..quality import element_review, layers, page_review, policy, vision_model, visual, visual_quality
 from ..workspace import model, population, providers
 from . import (
     definitions,
@@ -161,6 +161,8 @@ def read(store, s, params, actor, lab, *, render_local=False):
         origins=knowledge.origins(record), sources=refs,
         input_tags={d["sha"]: tag(d) for d in trial["inputs"]} if trial else {},
     )
+    if trial:
+        result["layerReview"] = layers.trial(trial, view)
     documents = bound_inputs(trial["inputs"], view["facts"]) if trial else {}
     if index:
         documents.update(instance_values.available(s, trial))

@@ -87,7 +87,7 @@ def state(store, s, actor):
     graph, agent = model.definition_views(s)
     if s.get("agentRun"):
         from ..builder import feedback, repository
-        from ..quality import element_review
+        from ..quality import element_review, layers
         from . import agent_host
 
         repository.initialize(store)
@@ -156,6 +156,7 @@ def state(store, s, actor):
     public["factStates"] = model.fact_states(public["facts"])
     if s.get("agentRun"):
         plan = s.get("deliveryPlan", {})
+        public["layerReview"] = layers.project(s, facts=public["facts"], current=public["reviewCurrent"])
         public["objectEvidence"] = object_evidence(
             graph["objects"], agent["decisions"], public["facts"], plan.get("instancePlan")
         )

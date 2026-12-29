@@ -21,6 +21,8 @@ from kowiki.tests.studio_accounts import account
 x=fx.Sandbox()
 try:
     with redirect_stdout(sys.stderr):
+        from kowiki.tests.test_business import portable_example
+        offline=portable_example()
         x.setUp()
         fx.trial_and_validate(x)
     x.audit('attest',checked=True,why='合成流程签认')
@@ -58,9 +60,21 @@ try:
         return (quality if "hierarchy" in prompt else flash)(prompt, **kw)
     dsh.run=read_image
     visual._renderers=lambda: iter([("合成渲染",export)])
+    from kowiki.quality import layers
+    from kowiki.tests.test_layer_review import check, example, observation
+    with redirect_stdout(sys.stderr):
+        snapshots=[layers.observe(example(), checks=[
+            check("本次只接受登记口径", ["choices",0,"answers","measure"], "计入预报"),
+            check("核对余量", ["instances",0,"lots","007","数量"], 38),
+            check("原件未列明", ["instances",0,"lots","007","来源"], "清点单"),
+        ])]
+        for pause in (False,True):
+            result,binding=observation(pause=pause)
+            snapshots.append(layers.observe(result, binding=binding))
+        snapshots.append(offline)
     http=server.Server(x.store,render_local=True)
     threading.Thread(target=http.serve_forever,daemon=True).start()
-    print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id'],fx.history.fixture.HISTORY,colleague]))
+    print(json.dumps([http.server_port,dev,x.user_account,fx.history.fixture.TABLE,x.meta['id'],fx.history.fixture.HISTORY,colleague,snapshots]))
     if sys.stdin.readline().strip()=="resume":
         resume.set()
         sys.stdin.readline()
@@ -104,6 +118,97 @@ async function grab(act, key, filename) {
   await ready();
   if (out) await d.saveAs(out + '/' + filename);
   return fs.readFileSync(await d.path());
+}
+async function reviewLayers(snapshots) {
+  await click('localLayerReview');
+  const local = p.locator('dialog[open] .lr-local');
+  const input = local.locator('input[type=file]');
+  const requests = [];
+  const observe = r => { if (r.method() === 'POST') requests.push(r.url()); };
+  p.on('request', observe);
+  const pick = value => input.setInputFiles({
+    name:'层级报告.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(value)),
+  });
+  await pick(snapshots[0]);
+  const panel = local.locator('.lr');
+  const states = () => panel.locator('.lr-card .lr-status').allTextContents();
+  await panel.filter({hasText:'首个已知差异 · L1'}).waitFor();
+  assert.deepEqual(await states(), ['有差异','缺证未判','回读一致']);
+  assert.match(await panel.innerText(), /首选[\s\S]+重复采用[\s\S]+改选/);
+  await shot('layers-local-choice');
+  const search = panel.getByRole('searchbox');
+  await search.fill('重复采用');
+  assert.equal(await panel.locator('tbody tr:visible').count(),1);
+  await search.fill('不在当前试算中');
+  await panel.getByText('当前预览没有匹配项。').first().waitFor();
+  await search.fill('');
+  await panel.locator('[data-lr-pick="1"]').click();
+  assert.match(await panel.innerText(), /核对余量[\s\S]+data!B3/);
+  await shot('layers-local-values');
+  await panel.locator('[data-lr-pick="2"]').click();
+  assert.match(await panel.innerText(), /DOCX ↔ PPTX/);
+  await shot('layers-local-files');
+  await panel.locator('.lr-digest summary').first().click();
+  assert.ok((await panel.locator('.lr-digest[open]').first().innerText()).match(/[0-9a-f]{64}/));
+  await pick(snapshots[1]);
+  await panel.filter({hasText:'首次选案观察'}).waitFor();
+  assert.deepEqual(await states(), ['待独立核验','待独立核验','未运行']);
+  await pick(snapshots[2]);
+  await panel.filter({hasText:'已暂停'}).waitFor();
+  assert.deepEqual(await states(), ['待独立核验','未运行','未运行']);
+  await panel.locator('[data-lr-pick="0"]').click();
+  await shot('layers-local-pause');
+  const quality = snapshots[3];
+  await pick(quality);
+  const business = local.locator('[data-panel=business]');
+  await business.getByText('独立业务验收 · 未通过').waitFor();
+  assert.equal(await business.locator('[data-business-check]').count(), 4);
+  assert.deepEqual(await states(), ['有差异','所列项相符','回读一致']);
+  assert.equal(await panel.locator('[data-lr-source]').count(), 4);
+  assert.doesNotMatch(await panel.innerText(), /催还/);
+  await shot('joint-business');
+  for (const [i,key] of [[0,'decision'],[1,'constraint'],[1,'calculation'],[2,'consistency']]) {
+    const source = panel.locator(`[data-lr-source="${key}-0"]`);
+    if (!await source.isVisible()) await panel.locator(`[data-lr-pick="${i}"]`).click();
+    await source.click();
+    const checked = business.locator(`[data-business-check="${key}-0"]`);
+    await checked.waitFor();
+    assert.ok(await checked.evaluate(el=>el===document.activeElement));
+    if (i===0) {
+      assert.match(await checked.innerText(), /核对实物，日期待补[\s\S]*催还/);
+      await shot('joint-original');
+    }
+    await checked.locator('[data-lr-back]').click();
+    assert.ok(await source.evaluate(el=>el===document.activeElement));
+  }
+  for (const invalid of [
+    {...quality, run:'a'.repeat(64)}, {...quality, fileDigest:'f'.repeat(64)}, quality.layerReview,
+    {...quality, businessAccepted:true}, {...quality, business:{...quality.business, axes:{}}},
+  ]) {
+    await pick(invalid);
+    await local.getByText(/无法读取/).waitFor();
+    assert.equal(await business.count(),0);
+  }
+  const injected = '<img src=x onerror="alert(1)">';
+  await pick({...snapshots[0], scope:injected});
+  await panel.getByText(injected).waitFor();
+  assert.equal(await panel.locator('img').count(),0);
+  const longText = '𠮷'.repeat(360);
+  await pick({...snapshots[0], scope:longText});
+  await panel.getByText(longText).waitFor();
+  await pick({...snapshots[0], scope:longText+'x'});
+  await local.getByText(/无法读取/).waitFor();
+  assert.equal(await panel.count(),0);
+  await pick({...snapshots[0], businessAccepted:true});
+  await local.getByText(/无法读取/).waitFor();
+  assert.equal(await panel.count(),0);
+  await pick('x'.repeat(1024 * 1024));
+  await local.getByText(/文件过大/).waitFor();
+  assert.deepEqual(requests,[]);
+  p.off('request', observe);
+  await click('close');
+  await closed();
+  await p.locator('.lr-local').waitFor({state:'detached'});
 }
 async function authorFromBlank(table, history, teammate) {
   await click('create');
@@ -475,6 +580,13 @@ async function authorFromBlank(table, history, teammate) {
   const execution = p.locator('#trial-observer');
   await execution.locator('.xr-row').first().waitFor();
   assert.equal(await execution.locator('.xr-row').count(),1);
+  assert.equal(await execution.locator('.lr-card').count(),3);
+  assert.equal(await execution.locator('.xr-tabs').count(),0);
+  assert.equal(await execution.locator('[data-lr-pick="0"][data-xr-tab=decisions][aria-pressed=true]').count(),1);
+  await execution.locator('[data-lr-pick="0"]').click();
+  assert.match(await execution.locator('.lr').innerText(), /核对实物，日期待补/);
+  await shot('layers-trial');
+  await execution.locator('[data-lr-pick="0"]').click();
   assert.ok((await execution.locator('.xr-row .source-badge').allTextContents()).includes('一线输入'));
   await execution.locator('[data-act=exploreShow]').first().click();
   await p.locator('.disc-finding').filter({hasText:'需要复核签收范围'}).waitFor();
@@ -562,10 +674,13 @@ async function authorFromBlank(table, history, teammate) {
   await execution.locator('[data-trial]').selectOption(receiptKey.split('|')[1]);
   await execution.locator('[data-xr-tab=pages]').click();
   await execution.locator('[data-download=deck]').waitFor();
+  assert.equal(await execution.locator('[data-lr-pick="2"][aria-pressed=true]').count(),1);
+  await execution.locator('[data-xr-tab=decisions]').click();
+  await execution.locator('.xr-row').first().waitFor();
 }
 async function main() {
   const reader = createInterface({ input: server.stdout });
-  const [port, dev, user, table, id, history, colleague] = JSON.parse((await once(reader, 'line'))[0]);
+  const [port, dev, user, table, id, history, colleague, snapshots] = JSON.parse((await once(reader, 'line'))[0]);
   const base = `http://127.0.0.1:${port}`;
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   const login = async (account) => {
@@ -588,6 +703,7 @@ async function main() {
   };
   const teammate = await login(colleague);
   const developer = await login(dev);
+  await reviewLayers(snapshots);
   await authorFromBlank(table, history, teammate);
   await teammate.close();
   await p.goto(base + '/builder.html');
@@ -605,6 +721,7 @@ async function main() {
   const consumer = await login(user);
   await button('use').waitFor();
   assert.equal(await p.locator('[data-act=create],[data-arg^=agentZip]').count(), 0);
+  assert.equal(await p.locator('[data-act=localLayerReview]').count(), 0);
   await click('use');
   await field('name').fill('租约归还复核');
   await field('scope').fill('R1');
@@ -707,6 +824,14 @@ async function main() {
   await p.locator('.ar-board').waitFor();
   assert.equal(await p.locator('[data-act=referenceScore]').count(), 0);
   await p.getByText('首次生成记录', { exact: true }).waitFor();
+  assert.deepEqual(await p.locator('.lr-card .lr-status').allTextContents(), ['待独立核验','待独立核验','回读一致']);
+  await p.locator('[data-lr-pick="1"]').click();
+  assert.match(await p.locator('.lr').innerText(), /data!B2/);
+  if (out) await p.locator('#toast.show').waitFor({state:'hidden'});
+  await shot('layers-project');
+  await p.locator('[data-lr-goto=source]').click();
+  assert.ok(await p.locator('#ar-target').evaluate(el=>el===document.activeElement));
+  await p.locator('[data-lr-pick="1"]').click();
   await p.locator('.ar-coverage summary').click();
   assert.match(await p.locator('.ar-coverage').innerText(), /第 1 页/);
   await p.locator('.ar-board .ar-steps summary').first().click();
@@ -751,6 +876,7 @@ async function main() {
   await button('agentCheck').waitFor();
   assert.match(await p.locator('.ar-head').innerText(), /内容已修改/);
   assert.equal(await p.locator('#ar-target').count(), 0);
+  assert.deepEqual(await p.locator('.lr-card .lr-status').allTextContents(), ['待复查','待复查','待复查']);
   await shot('stale');
   await click('agentCheck');
   await ready();

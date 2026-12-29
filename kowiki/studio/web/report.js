@@ -1,6 +1,6 @@
 import { report as agentReport } from './agent-run.js';
 import { findings, semantic, mountDecisions } from './execution.js';
-import { businessView } from './business-view.js';
+import { businessView, businessLabel } from './business-view.js';
 import { scorecard } from './capability.js';
 import { subject, isDecision } from './definitions.js';
 import { layoutChecks } from './delivery-view.js';
@@ -407,15 +407,23 @@ function diagnosis() {
     d = rep.delivery,
     o = rep.ontology,
     items = rep.diagnosis || [];
+  const verdict = rep.business && rep.business.state !== 'pass'
+    ? '独立业务验收' + businessLabel(rep.business) + '。'
+    : '';
   const currentNote = d.elements.awaiting
     ? '还有 ' + d.elements.awaiting + ' 项需要按要素表判读。'
     : !items.length
       ? d.elements.total
-        ? '专家表内所有项目均已通过。'
-        : '没有可用于联合定位的专家要素表。'
+        ? '交付要素表所列项均已通过。'
+        : rep.business ? '可在下方回查本稿的业务判据。' : '没有可用于联合定位的专家要素表。'
       : '按每条交付失败项，交叉查看原始证据、引用路径与独立用例。';
-  return `<article class="card diagnose-intro"><div class="inline">${pill('交付物 · ' + words[d.state], d.state === 'pass' ? 'green' : 'amber')}${ic('arrow', 15)}${pill('本体 · ' + words[o.state], o.state === 'pass' ? 'green' : 'amber')}</div><h2>${esc(currentNote)}</h2>
+  return `<article class="card diagnose-intro"><div class="inline">${pill('交付物 · ' + words[d.state], d.state === 'pass' ? 'green' : 'amber')}${ic('arrow', 15)}${pill('本体 · ' + words[o.state], o.state === 'pass' ? 'green' : 'amber')}</div><h2>${esc(verdict + currentNote)}</h2>
  <p>检查顺序由可见证据决定。未观察到的模型思路无法倒推。相关用例通过只说明这些条件已测，仍需要保留失败案例做回放。</p></article>
+ ${businessView(rep.business, true, rep.layerReview, [
+    btn('rTab','查看本体用例','graph','slim','ontology'),
+    btn('rSection','查看原始依据','flow','slim','evidence'),
+    btn('rSection','查看文件对照','ppt','slim','fidelity'),
+  ])}
  ${items
    .map(
      (
@@ -500,7 +508,10 @@ export function report() {
     ? U.s.reports.length
       ? empty('正在读取评测记录…')
       : setup()
-    : context() + scorecard(rep.ontology.capability, rep, !current()) + businessView(rep.business, true) +
+    : context() + scorecard(rep.ontology.capability, rep, !current()) +
+      (U.reportTab === 'diagnose' ? '' : rep.layerReview
+        ? `<div class="card lr-entry pushrow"><b>${rep.business ? '独立业务验收 · ' + esc(businessLabel(rep.business)) : '本稿证据'}</b>${btn('rTab','按环节查看联合诊断','flow','slim','diagnose')}</div>`
+        : businessView(rep.business, true)) +
       { delivery, ontology, diagnose: diagnosis, history: comparison }[U.reportTab]() +
       appChecks(rep);
   return (

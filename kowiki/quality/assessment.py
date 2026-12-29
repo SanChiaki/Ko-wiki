@@ -11,7 +11,7 @@ from ..registry import digest
 from ..sources import fingerprint
 from ..workspace import applications, deck, files, model
 from ..workspace.store import encode, short
-from . import business, capability, composition, element_review, page_review, policy, rubric, visual, visual_quality
+from . import business, capability, composition, element_review, layers, page_review, policy, rubric, visual, visual_quality
 from .policy import GROUPS, THRESHOLD, describe, review_percent
 
 VERSION = "ko-quality/3"
@@ -427,6 +427,7 @@ def score(
     document_comparison=None,
     probe_schema=2,
     artifacts=None,
+    native_review=None,
     multimodal=False,
     delivery_mode=None,
     visual_profile="general",
@@ -521,10 +522,21 @@ def score(
     }
 
     if trusted and s.get("agentRun"):
+        report["layerReview"] = layers.project(
+            s, facts=data["facts"], comparison=report.get("business"),
+            submitted={fmt: digest(file) for fmt, file in (artifacts or {"pptx": raw}).items()},
+        )
         objects, agent = model.definition_views(s)
         report["execution"] = element_review.report(
             {**objects, "decisions": agent["decisions"]}, data,
             run=s["agentRun"]["id"], scope=s["agentRun"].get("scope", "")
+        )
+    elif trusted and (native_review or report.get("business")):
+        # Existing projects may only have a traced draft and field checks. Keep
+        # those check locations without implying a portable run or full audit.
+        scope, audit = native_review or (s.get("name", target), {})
+        report["layerReview"] = layers.assessment(
+            scope, s.get("deliveryPlan") or {}, data, artifacts or {"pptx": raw}, audit, report.get("business"),
         )
     delivery["dimensions"] = dimensions(delivery, threshold, execution=report.get("execution"),
                                         capability_card=onto.get("capability"))

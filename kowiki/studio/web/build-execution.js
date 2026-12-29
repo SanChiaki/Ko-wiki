@@ -1,4 +1,5 @@
 import { B, e, btn, ic, opts, space, file, fetchData, send, toast, run, canEdit } from './build-base.js';
+import { layerReview, selectLayer } from './layer-review.js';
 import { discoveryBanner } from './discoveries.js';
 import { request } from './session.js';
 import { toGraph } from './build-graph.js';
@@ -222,18 +223,25 @@ export async function mountExecution(initial={}) {
       if(!root.isConnected||rev!==revision)return;
     }
     const pageReview=selected && !data.pageReviewReason;
-    const tabs=[['decisions','要素评测','score'],...(data.population?[['population','项目实例','cube']]:[]),
-      ...(pageReview?[['pages','页面评测','ppt']]:[])];
+    const views = [
+      { key:'decisions', label:'要素评测', icon:'score', title:'要素评测 · 取舍与执行记录', tab:true },
+      { key:'population', label:'项目实例', icon:'cube', tab:!!data.population,
+        title:data.population?'项目实例 · 成员、关系与取值':'本稿引用的取值与来源' },
+      { key:'pages', label:'页面评测', icon:'ppt', tab:!!pageReview,
+        title:pageReview?'页面评测 · 原件与逐页对照':'成品核对 · 本次原件' },
+    ];
+    const tabs=views.filter(v=>v.tab);
     const originals=selected && data.pageReviewReason ?
       `<div class="xr-line xr-summary">${e(data.pageReviewReason)}
         ${selected.downloadFormats.map(fmt=>btn('file','下载 '+fmt.toUpperCase(),'download','slim',fmt+'|'+selected.id)).join('')}
       </div>` : '';
     root.innerHTML=`<div class="xr-head xr-line">
-      <div class="xr-tabs">${tabs.map(([k,t,i])=>button(k,t,i,false)).join('')}</div>
+      ${data.layerReview?'<h2>试做评测</h2>':`<div class="xr-tabs">${tabs.map(v=>button(v.key,v.label,v.icon,false)).join('')}</div>`}
       ${trials.length?`<select aria-label="选择试做记录" data-trial>${opts(trials.map(x=>[x.id,'r'+x.rev+' · '+x.scope+' · '+x.pages+' 页']),key)}</select>`:'<small>尚无本版试做记录</small>'}
       ${data.archived?'<span class="xr-tag xr-pending">历史版本</span>':''}
       ${selected?.agentRun?.incomplete?'<span class="xr-tag xr-pending">未完稿</span>':''}
-    </div>${originals}${data.trial?discoveryBanner(s,data.trial):""}${pair}<div data-panel></div>`;
+      ${btn('localLayerReview','查看本机报告','score','slim')}
+    </div>${layerReview(data.layerReview,{tabs:views})}${originals}${data.trial?discoveryBanner(s,data.trial):""}${pair}<div data-panel></div>`;
     const before=root.querySelector('[data-before]');
     if(before)before.onclick=()=>{key=old.id;load();};
     const select=root.querySelector('[data-trial]');
@@ -242,10 +250,17 @@ export async function mountExecution(initial={}) {
       const ref=v.record ? data.inputDocuments?.[v.ref] : s.docs[v.ref]?v.ref:data.documents?.[v.ref];
       return ref&&s.docs[ref] ? openLink(label,'inspect',JSON.stringify([ref,v.location])) : '';
     };
-    function navigate(name,target){
-      if(!tabs.some(v=>v[0]===name))name='decisions';
-      root.querySelectorAll('[data-xr-tab]').forEach(b=>b.setAttribute('aria-pressed',String(name===b.dataset.xrTab)));
+    function navigate(name,target,pick){
+      if(!pick&&!tabs.some(v=>v.key===name))name='decisions';
       const slot=root.querySelector('[data-panel]');
+      if(data.layerReview){
+        const active=pick?.getAttribute('aria-pressed')==='true';
+        const show=pick&&(!pick.dataset.xrTab||active&&pick.getAttribute('aria-expanded')!=='true');
+        selectLayer(root,show?pick.dataset.lrPick:'');
+        root.querySelectorAll('[data-lr-tab]').forEach(b=>b.setAttribute('aria-pressed',String(name===b.dataset.lrTab)));
+        if(pick&&!pick.dataset.xrTab){slot.replaceChildren();return;}
+        if(active)return; // Preserve selection, filters and scroll in the original panel.
+      }else root.querySelectorAll('[data-xr-tab]').forEach(b=>b.setAttribute('aria-pressed',String(name===b.dataset.xrTab)));
       slot.innerHTML=`<div class="xr-${name}-panel"></div>`;
       const area=slot.firstChild;
       if(name==='pages')pages(area,s,data,navigate,target?.page,target?.side);
@@ -267,8 +282,9 @@ export async function mountExecution(initial={}) {
       },typeof target==='string'?target:target?.key||'');
     }
     root.onclick=ev=>{
-      const v=ev.target.closest('button')?.dataset;
-      if(v?.xrTab)navigate(v.xrTab);
+      const pick=ev.target.closest('button'),v=pick?.dataset;
+      if(v?.lrTab)navigate(v.lrTab,null,pick);
+      else if(v?.xrTab)navigate(v.xrTab);
       if(v?.targetKey)navigate('population',data.targets[v.targetKey]);
       if(v?.upstream)navigate('decisions',{key:v.upstream,record:v.record});
       if(v?.graphKey)run(()=>toGraph(v.graphKey,'flow',data.trial||''));

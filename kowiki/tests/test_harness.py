@@ -353,6 +353,10 @@ class Conversations(unittest.TestCase):
         visible = self.get(colleague, op="runHistory")["entries"]
         self.assertEqual(len(visible), 2)
         self.assertNotIn("actions", shared["entry"])
+        self.assertNotIn("layerReview", shared["project"])
+        own = self.get(op="runDetail", key=key)["project"]
+        self.assertEqual(own["layerReview"]["run"], own["run"]["id"])
+        self.assertIn("私人出稿要求", str(own["layerReview"]))
         self.assertEqual(shared["project"]["trace"], t["project"]["trace"])
         self.assertEqual(shared["project"]["facts"]["lent"]["evidence"][0]["location"], "data!B2")
         _, raw = service.download(self.store, dict(query, what="runLineage"), colleague, False)
