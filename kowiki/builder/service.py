@@ -24,6 +24,7 @@ from . import (
     interview_chat,
     manuals,
     preview_access,
+    proposals,
     run_history,
     runs,
     study,
@@ -125,7 +126,7 @@ def detail(db, s, actor, *, validation=False):
         for k, v in s.items()
         if k
         not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned",
-                "additionalChecks", "evolutionState", "ontologySources", "evolutionDocuments")
+                "additionalChecks", "evolutionState", "ontologySources", "evolutionDocuments", "proposalDocuments")
     }
     # A developer can also validate. Only the explicit validation view needs
     # the held-out file metadata, never the learning or trial views.
@@ -571,6 +572,8 @@ def download(store, b, actor, lab):
 def write(store, b, actor, lab, reauthorize, *, render_local=False):
     repo.initialize(store)
     op = b["op"]
+    if op in proposals.ACTIONS:
+        return proposals.dispatch(store, b, actor, lab, reauthorize)
     if op in ("receiveStudy", "replyStudy"):
         return study_panel.submit(store, b, actor, lab, reauthorize)
     if op == "syncStudy" or (op == "conversation" and str(b.get("version")).startswith("checkpoint-")):

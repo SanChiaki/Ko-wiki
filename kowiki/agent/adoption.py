@@ -66,8 +66,9 @@ def schema(source):
     require(cfg["use"] != "baseline" or method or guard, "采用基线须有明确的检查目标或指定方法")
     if "passage" in cfg:
         info = cfg["passage"]
-        require(cfg["advice"] is None and type(info) is dict and set(info) == {"study", "display"}
-                and all(choices._digest(v) for v in info.values()), "只读条款不能兼作可执行的建议")
+        require(cfg["advice"] is None and type(info) is dict and info.keys() - {"interpretation"} == {"study", "display"}
+                and info.get("interpretation", True) is True
+                and all(choices._digest(info[k]) for k in ("study", "display")), "只读参考不能兼作可执行的建议")
     if cfg["advice"] is not None:
         advice = cfg["advice"]
         choices.check_study(source, advice)

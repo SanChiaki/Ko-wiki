@@ -76,15 +76,17 @@ def _entry(db, row):
     return {**dict(row), "decisions": keys or ([row["decision"]] if row["decision"] else [])}
 
 
-def inbox(db, s):
+def inbox(db, s, *, key=None):
+    """Resolve a selected open message independently of the inbox's display limit."""
     return [
         _entry(db, r)
         for r in db.execute(
             """
        SELECT id,version,submitted,message,decision,page,category FROM agent_feedback
-        WHERE agent=? AND team=? AND lab=? AND issue IS NULL ORDER BY submitted DESC LIMIT 100
+        WHERE agent=? AND team=? AND lab=? AND issue IS NULL AND (? IS NULL OR id=?)
+        ORDER BY submitted DESC LIMIT 100
        """,
-            (s["id"], s["team"], s["lab"]),
+            (s["id"], s["team"], s["lab"], key, key),
         )
     ]
 

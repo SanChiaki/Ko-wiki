@@ -127,6 +127,8 @@ def input_guards(s):
         if d["use"] in ("pastOut", "template", "gold", "rubric", "probes")
         # Harness excludes all registered references from new project inputs.
         or (d.get("studyRef") and d["use"] in docs.GENERAL)
+        # As in ontology evolution, past inputs remain available for historical replay.
+        or (d["use"] != "pastIn" and d["id"] in s.get("proposalDocuments", {}))
         or d["id"] in accepted
     ]
 

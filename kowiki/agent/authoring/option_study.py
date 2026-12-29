@@ -214,6 +214,13 @@ def reconcile(packet, replies, *, pin, withhold_invalid=False):
     return binding, record
 
 
+def _display(record, **kwargs):
+    from . import passages, progressive
+
+    reader = progressive if isinstance(record, dict) and record.get("format") == progressive.OFFER else passages
+    return reader.display(record, **kwargs)
+
+
 def alternatives(bundle, *, pin, scope, request, use="proposal", method=None, vary=(), question=None,
                  check=None, record=None, study_pin=None, required_trials=(), passage=None):
     """Create a new trial from an unbound definition. Only a trusted host supplies terms and pins.
@@ -233,10 +240,10 @@ def alternatives(bundle, *, pin, scope, request, use="proposal", method=None, va
     require(type(required_trials) in (list, tuple), "请逐项列出本次明确要求试算的假设")
     advice, reference_only = None, {}
     if passage is not None:
-        from . import passages
-
-        display = passages.display(record, pin=study_pin, agent=pin, scope=scope, key=passage)
+        display = _display(record, pin=study_pin, agent=pin, scope=scope, key=passage)
         reference_only["passage"] = {"study": study_pin, "display": fingerprint(display)}
+        if "reading" in display:
+            reference_only["passage"]["interpretation"] = True
     elif record is not None or study_pin is not None:
         require(type(record) is dict and fingerprint(record) == study_pin, "与独立保管的建议依据不符")
         advice = _projection(record)
@@ -265,12 +272,11 @@ def reference(bundle, *, pin, record, study_pin, scope, request, attachments, re
     docs = definition.Files(attachments, bundle["guards"], literal_tables=True).docs
     target = historical.target(bundle, docs, choices.context(scope, request))
     if "display" in target:
-        from . import passages
-
-        require(reading is None and type(refs) is list and len(refs) == 1, "轻量阅读只展示核准的一条完整原文")
+        require(reading is None and type(refs) is list and len(refs) == 1, "请指定一条完整且核准的原文或解读")
         cfg = choices.stated(bundle["delivery"]["binding"]["source"])["adoption"]
-        display = passages.display(record, pin=study_pin, agent=cfg["agent"], scope=scope, key=refs[0])
-        require(study_pin == target["study"] and fingerprint(display) == target["display"],
+        display = _display(record, pin=study_pin, agent=cfg["agent"], scope=scope, key=refs[0])
+        require(study_pin == target["study"] and fingerprint(display) == target["display"]
+                and ("reading" in display) == target.get("interpretation", False),
                 "试做版本与选定的条款不同")
         return {"target": target, "display": display}
     check_record(bundle["delivery"]["binding"], record, pin=study_pin)

@@ -87,11 +87,11 @@ elif suite == "catalog":
 elif suite == "knowledge":
     from kowiki.tests import (
         test_decision_cases, test_knowledge, test_live_study, test_reading, test_study_references,
-        test_evolution, test_evolution_learning, test_evolution_builder,
+        test_evolution, test_evolution_learning, test_evolution_builder, test_progressive, test_paired_evidence,
     )
     modules = (
         test_decision_cases, test_knowledge, test_live_study, test_reading, test_study_references,
-        test_evolution, test_evolution_learning, test_evolution_builder,
+        test_evolution, test_evolution_learning, test_evolution_builder, test_progressive, test_paired_evidence,
     )
 else:
     assert suite == "contract"
