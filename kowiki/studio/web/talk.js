@@ -9,10 +9,10 @@ const states = { running:['DSH 正在处理', 'blue'], asking:['等你回答', '
   idle:['轮到你了', 'green'], stopped:['已停止', 'gray'], failed:['已中断', 'amber'], dropped:['已放弃', 'gray'] };
 const steps = { read_definition:'读当前定义', read_difference:'读评测差异', read_source:'查原文', read_ontology:'读本体',
   propose_change:'起草修改', propose_ontology:'起草本体修改', start_replay:'启动重跑', replay_status:'看重跑结果',
-  learning_status:'看学习进度', continue_learning:'继续学习', draft_answer:'整理纪要' };
+  learning_status:'看学习进度', continue_learning:'继续学习', draft_answer:'整理纪要', compare_case:'对照追加的项目' };
 // These already leave their own mark in the record. Only a refusal is worth a line.
-const marked = ['propose_change', 'propose_ontology', 'start_replay', 'continue_learning', 'draft_answer'];
-const works = { replay:'重跑历史案例', learning:'学习资料' };
+const marked = ['propose_change', 'propose_ontology', 'start_replay', 'continue_learning', 'draft_answer', 'compare_case'];
+const works = { replay:'重跑历史案例', learning:'学习资料', compare:'对照追加的项目' };
 const dimensions = { D:'D · 判断什么', O:'O · 有哪些选择', R:'R · 依据什么规则', A:'A · 之后怎么做', dialogue:'访谈纪要' };
 const outcomes = { pending:'待你复核', merge:'已合入', return:'已退回', cancel:'已撤回', dismiss:'已撤回', stale:'定义已变，需重新提出' };
 const live = state => ['running', 'asking', 'working'].includes(state);

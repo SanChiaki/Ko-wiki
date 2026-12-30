@@ -145,15 +145,15 @@ def prepare(store, s, b, actor):
     before, after = (_package_for(store, runs.snapshot(v)) for v in (s, candidate))
     require(before["digest"] != after["digest"], "这次修改没有改变判断内容，不需要重跑")
     affected = _affected(before, after)
-    references = []
+    references, comparable = [], set(bridge.replayed_agents(store, s))
     for record in _references(s, affected):
         report = runs.get_json(store, s, record["report"])
-        # A guard added after the benchmark changes the package. Only the exact definition is comparable.
-        if report["agent"] == before["digest"]:
+        # A guard added after the benchmark changes the package. Only the same definition is comparable.
+        if report["agent"] in comparable:
             references.append((record, report))
     require(references, "这条判断还没有当前版本的评测，请先回放决策，再重跑修改")
     number = len(change.get("replays", [])) + 1
-    source = bridge._session(store, s)
+    source = bridge.replay_session(store, s)
     rows, deltas = [], []
     for record, report in references:
         # A repeated attempt asks the model again. Resuming an interrupted attempt reuses its receipts.

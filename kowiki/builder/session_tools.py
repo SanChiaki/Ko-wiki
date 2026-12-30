@@ -91,6 +91,9 @@ TOOLS = {
     "replay_status": _spec("查询重跑进度。运行中会等一会儿再返回。完成后给出前后对比和变差项。"),
     "learning_status": _spec("查看资料是否齐全、学到哪一步、正在进行的进度、还有哪些访谈要请教专家。运行中会等一会儿再返回。"),
     "continue_learning": _spec("继续学习，一直推进到需要专家答复或学完为止。立即返回，用 learning_status 查进度。"),
+    "compare_case": _spec(
+        "用现有定义对照一个学完之后追加的历史项目，定义不变。立即返回，用 learning_status 查进度和差异。",
+        {"case": {**TEXT, "description": "learning_status 里 added 给出的 id"}}, ("case",)),
     "draft_answer": _spec(
         "把专家在对话里的答复整理成一项访谈的纪要，交给专家核对。专家确认之前不会记录。",
         {"decision": {**TEXT, "description": "learning_status 给出的访谈 id"},
@@ -104,7 +107,7 @@ _ONTOLOGY = ("read_ontology", "read_source", "propose_ontology", "start_replay",
 KINDS_OF_TALK = {
     "report": ("read_definition", "read_difference", "propose_change", *_ONTOLOGY),
     "ontology": _ONTOLOGY,
-    "learning": ("learning_status", "continue_learning", "draft_answer", "read_source"),
+    "learning": ("learning_status", "continue_learning", "draft_answer", "compare_case", "read_source"),
 }
 
 
@@ -432,12 +435,52 @@ class Grant:
         }
         self.asked = interviews(growth)
         result["interviews"] = [{k: v for k, v in row.items() if k != "plan"} for row in self.asked.values()]
+        if added := detail.get("addedCases"):
+            result["added"] = [self._added(c) for c in added]
         if self.job and self.job["error"]:
             result["error"] = self.job["error"]
         if running:
             activity = self._get("studyProgress")
             result["progress"] = {k: activity[k] for k in ("phase", "completed", "files") if k in activity}
         return result
+
+    def _added(self, case):
+        """What a later project shows. How each row is settled stays with the expert, on the page."""
+        rows = [{"kind": {"difference": "结果不同", "unchecked": "没有对照", "uncovered": "定义没有提到"}[r["kind"]],
+                 "title": r["title"], "settled": r["status"] != "open", "reason": r.get("reason", ""),
+                 "results": [{k: d[k] for k in ("label", "unit", "condition", "expected", "actual", "given", "quote", "note") if k in d}
+                             for d in r.get("differences", [])],
+                 **({"quote": r["quote"]} if "quote" in r else {})} for r in case["rows"]]
+        return {"id": case["id"], "case": case["case"], "compared": bool(case["compared"]), "stale": case["stale"],
+                "done": case["done"], "total": case.get("total"), "same": case["same"], "failed": len(case["failed"]), "rows": rows[:PAGE // 400],
+                "more": max(0, len(rows) - PAGE // 400)}
+
+    def _compare_case(self, case):
+        with self.lock:
+            require(not self.busy(), "后台还有工作在进行，请查询进度")
+            row = self._later(case)
+            require(not row["compared"] or row["stale"] or row["failed"], "这个项目已经按当前定义对照完")
+            self._launch("compare", case, "对照中断，已完成的判断保留，可以继续", lambda: self._compare(case))
+        return {"state": "running"}
+
+    def _later(self, case):
+        row = next((c for c in self._get("detail").get("addedCases", []) if c["id"] == case), None)
+        require(row, "没有这个追加的项目，请重新查看状态")
+        return row
+
+    def _compare(self, case):
+        """One decision per step, so a stopped comparison keeps what it finished."""
+        def step(**kw):
+            self._write("compareCase", self._get("detail")["rev"], key=case, authorized=True, **kw)
+
+        row = self._later(case)
+        if row["stale"]:
+            step(again=True)
+        elif row["compared"]:
+            for key in row["failed"]:
+                step(retry=key)
+        while not self._later(case)["compared"]:
+            step()
 
     def _continue_learning(self):
         with self.lock:

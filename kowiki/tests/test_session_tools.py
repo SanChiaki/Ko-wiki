@@ -10,6 +10,7 @@ from unittest.mock import patch
 from kowiki.builder import service, session_tools
 from kowiki.builder.session_mcp import Endpoint
 from kowiki.builder.session_tools import Grant
+from kowiki.tests import test_added_cases as added
 from kowiki.tests import test_change_replay as replay
 from kowiki.tests import test_decision_cases as cases
 from kowiki.tests.test_evolution import edit, entity, new_field
@@ -311,6 +312,73 @@ class Ontology(Hosts):
         names = {v["label"] for v in self.get("graph")["graph"]["objects"].values()}
         self.assertLessEqual({"合同", "借据"}, names)
         self.assertNotIn("business.loan", {r["id"] for r in self.tool("read_ontology")["objects"]})
+
+
+class LaterProject(Hosts):
+    """A project added after learning is compared from the conversation and settled by the expert only."""
+
+    kind = "learning"
+
+    def setUp(self):
+        self.added = added.Finished()
+        self.addCleanup(self.added.doCleanups)
+        self.added.setUp()
+        f = self.added.f
+        self.store, self.person, self.meta, self.fake = f.store, f.person, f.meta, f.fake
+        self.endpoint, self.said, self.notes = Endpoint(), [], []
+        self.grant, self.url, self.token = self.admit("talk-1")
+
+    def test_compares_explains_and_replays_a_change_on_both_projects(self):
+        self.assertNotIn("added", self.tool("learning_status"))
+        self.post("decisionBenchmark", decision=cases.KEY, case="A", element="跟进", authorized=True)
+        study = self.added.study_files()
+        case = self.added.add()
+        self.fails("没有这个追加的项目", "compare_case", case="case-other")
+        items = self.state()["items"]
+        self.tool("compare_case", case=case["id"])
+        view, = self.finish("learning_status")["added"]
+        self.assertEqual((view["compared"], view["case"]), (True, "B"))
+        self.assertEqual({r["kind"] for r in view["rows"]}, {"结果不同", "定义没有提到"})
+        self.assertIn((4, 5), {(d["expected"], d["actual"]) for r in view["rows"] for d in r["results"]})
+        self.fails("已经按当前定义对照完", "compare_case", case=case["id"])
+        self.assertEqual(self.state()["items"], items)
+        self.assertEqual({r["status"] for r in self.get()["addedCases"][0]["rows"]}, {"open"})
+        report = next(r["report"] for r in self.get()["addedCases"][0]["rows"] if r["kind"] == "difference")
+        self.grant, self.url, self.token = self.admit("talk-2", kind="report", report=report)
+        self.said.append("第二批按盘点数核对")
+        logic = next(c for c in self.tool("read_definition")["cards"] if c["kind"] == "判断逻辑")
+        self.tool("propose_change", item=logic["id"], body=logic["body"] + "第二批按盘点数核对。", why="第二个项目按盘点数",
+                  basis=[{"from": "expert", "quote": "第二批按盘点数核对"}])
+        self.tool("start_replay")
+        done = self.finish()
+        self.assertEqual((done["state"], done["current"]), ("done", True), done)
+        self.assertEqual({r["case"] for r in done["rows"]}, {"A", "B"})
+        # Receipts of the replay belong beside the later originals, never in the study itself.
+        self.assertEqual(self.added.study_files(), study)
+        self.assertEqual({p.relative_to(self.store.root).parts[0] for p in self.store.root.rglob("change-replays")},
+                         {"growth-replay"})
+        change, = (c for c in self.state()["changes"].values() if c["status"] == "pending")
+        # The expert's page lines both projects up before and after the change.
+        shown = {r["case"]: r for r in self.get("changeReplay", key=change["id"])["replay"]["rows"]}
+        self.assertEqual(set(shown), {"A", "B"})
+        for row in shown.values():
+            self.assertTrue(row["before"]["cases"] and row["before"]["cases"] == row["after"]["cases"], row)
+        self.meta["rev"] = self.state()["rev"]
+        accept = {"acceptRegressions": True, "regressionWhy": "已逐项核对"} if done["regressions"] else {}
+        self.post("review", key=change["id"], outcome="merge", why="两个项目都已核对", replay=change["replay"]["id"], **accept)
+        self.assertEqual({r["case"] for r in self.get()["decisionReports"] if r["current"]}, {"A", "B"})
+
+    def test_asking_again_repeats_only_what_did_not_finish(self):
+        case = self.added.add()
+        with patch("kowiki.builder.added_cases.decision_cases.run", side_effect=ValueError("模型暂时不可用")):
+            self.tool("compare_case", case=case["id"])
+            view, = self.finish("learning_status")["added"]
+        self.assertEqual((view["compared"], view["failed"]), (True, 1))
+        self.assertIn("模型暂时不可用", [r["reason"] for r in view["rows"]])
+        self.tool("compare_case", case=case["id"])
+        view, = self.finish("learning_status")["added"]
+        self.assertEqual(view["failed"], 0)
+        self.assertIn("结果不同", [r["kind"] for r in view["rows"]])
 
 
 class Learning(Hosts):
