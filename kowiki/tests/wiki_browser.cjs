@@ -1,6 +1,6 @@
 /* Synthetic Studio journey. Study, trial, independent checks and sign-off use the same headless services. */
 const { chromium } = require('playwright');
-const { signIn, checkResponses } = require('./browser_accounts.cjs');
+const { signIn, checkResponses, navigationWait } = require('./browser_accounts.cjs');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { createInterface } = require('node:readline');
@@ -98,11 +98,24 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   await field('checked').check();
   await submit('wikiPublish');
   await p.waitForURL(/#knowledge\/[a-f0-9]{64}$/);
-  await p.locator(".wiki-source").first().waitFor();
+  const sources = p.locator('#wiki-pages .wiki-source');
+  await sources.first().waitFor();
   const first = p.url();
-  await p.reload();
-  await p.locator('.wiki-source').last().locator('summary').click();
-  assert((await p.locator('.wiki-layout').innerText()).includes('海桐'));
+  // A fresh document restores its account before opening the pinned edition.
+  // Keep the normal click deadline separate from these navigation steps.
+  const [identity] = await Promise.all([
+    p.waitForResponse(r => r.url().endsWith('/api/info') && r.ok(), navigationWait),
+    p.reload(navigationWait),
+  ]);
+  assert.equal((await identity.json()).name, dev.username);
+  const selected = p.locator('.wiki-layout a[aria-current=true]');
+  await selected.waitFor(navigationWait);
+  assert.equal(new URL(await selected.getAttribute('href'), base).href, first);
+  assert.equal(await selected.locator('b').innerText(), 'K1');
+  assert.equal(await sources.count(), 2);
+  const firstAppendix = sources.filter({hasText:'附录.txt'});
+  await firstAppendix.locator('summary').click();
+  await firstAppendix.locator('.wiki-body').filter({hasText:'海桐'}).waitFor();
   await shot('01-library');
   assert.equal((await result()).projects.length, 0);
   await tab('Agent 中心');
@@ -260,9 +273,8 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   p=developer;
   await p.goto(first);
   await p.locator('.wiki-layout a[aria-current=true]').filter({hasText:'K1'}).waitFor();
-  const appendixRow = p.locator('#wiki-pages .wiki-source').filter({hasText:'附录.txt'});
-  await appendixRow.locator('summary').click();
-  await appendixRow.locator('[data-act=wikiAccess]').click();
+  await firstAppendix.locator('summary').click();
+  await firstAppendix.locator('[data-act=wikiAccess]').click();
   await field('audience').selectOption('developers');
   await field('checked').check();
   const revoke = post('wikiAccess');
