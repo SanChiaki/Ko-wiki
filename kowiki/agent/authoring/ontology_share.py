@@ -9,6 +9,7 @@ This module has no workspace, account or model. The Studio and any other host sh
 
 from __future__ import annotations
 
+import json
 import re
 from copy import deepcopy
 
@@ -69,9 +70,10 @@ def content(data):
             props[_ident(name)] = {"label": title, "type": field["type"],
                                    "unit": _words(field.get("unit", ""), 40, empty=True),
                                    "description": _words(field.get("description", ""), 320, empty=True)}
-        objects[_ident(key)] = {"label": label, "identity": _words(row.get("identity", ""), 280, empty=True),
-                                "description": _words(row.get("description", ""), 5200, empty=True),
-                                "properties": props}
+        # The same minimum as any object an Agent learns, so that every version can be adopted.
+        require(text(row.get("identity")) and text(row.get("description")), f"请填写“{label}”的唯一标识和含义")
+        objects[_ident(key)] = {"label": label, "identity": _words(row["identity"], 280),
+                                "description": _words(row["description"], 5200), "properties": props}
     relations, edges = [], set()
     require(type(data.get("relations", [])) is list and len(data.get("relations", [])) <= 1000, "关系列表无效")
     for row in data.get("relations", []):
@@ -86,6 +88,12 @@ def content(data):
     result = {"objects": objects, "relations": sorted(relations, key=relation)}
     Catalog({MODULE: module(result)}, {})
     return result
+
+
+def read(path):
+    """A shared ontology exchanged as a file, for hosts without a workspace."""
+    require(path.is_file() and path.stat().st_size <= 3_000_000, "共用本体文件不存在或过大")
+    return content(json.loads(path.read_text("utf-8-sig")))
 
 
 def module(data):
@@ -259,6 +267,25 @@ def proposal(items, data, selected):
             result["relations"].append({"from": _local(card["start"]), "to": _local(card["target"]),
                                         "label": card["title"], "qualification": card["body"]})
     return content(result)
+
+
+def revision(items, data):
+    """Read an edited copy of the shared definitions back as a suggestion. The Agent's own parts stay out."""
+    cards = {k: _definition(c) for k, c in _objects(items).items() if c["key"] == MODULE + "." + k}
+    result = {"objects": {}, "relations": []}
+    for key, shared in data["objects"].items():
+        if key in cards:
+            props = {n: f for n, f in cards[key]["properties"].items() if n in shared["properties"]}
+            result["objects"][key] = {**cards[key], "properties": props}
+    known = {relation(r) for r in data["relations"]}
+    for card in _relations(items):
+        edge = {"from": _local(card["start"]), "to": _local(card["target"]), "label": card["title"],
+                "qualification": card["body"]}
+        if relation(edge) in known:
+            result["relations"].append(edge)
+    result = content(result)
+    require(result != data, "这次修改没有涉及共用定义")
+    return result
 
 
 def merge(base, proposed, current):
@@ -519,12 +546,16 @@ def rebase(items, old, new, *, sources=None, origins=None):
     work.objects()
     work.relations(work.removals())
     result = {"items": deepcopy(items), "decisionSources": deepcopy(sources or {}), "origins": deepcopy(origins or {}),
-              "changes": [], "migrations": {}, "affected": {"before": [], "after": []}}
+              "changes": [], "migrations": {}, "affected": {"before": [], "after": []}, "recheck": []}
     if work.edits:
         ident = fingerprint([FORMAT, digest(old), digest(new)])
         edits = Edits(work.base, work.edits, work.assigned)
         result = evolution.compiled(items, edits, ident, {}, sources=sources, origins=origins, confirmed=work.confirmed)
         result.pop("digest")
+        # A pure addition widens what a judgement may look at. It does not change what the judgement says.
+        edited = {c["id"] for c in result["changes"] if c["op"] != "add"}
+        result["recheck"] = evolution.impact.scope(work.base, inventory(result["items"]), edited,
+                                                   edits.mapping())["after"]
     check(result["items"], new)
     result = {**result, "notes": work.notes}
     return {**result, "digest": fingerprint([digest(new), result])}
@@ -535,7 +566,7 @@ def preview(items, old, new, **context):
         plan = rebase(items, old, new, **context)
     except ValueError as exc:
         return {"blocked": str(exc)[:500]}
-    return {k: plan[k] for k in ("digest", "changes", "migrations", "affected", "notes")}
+    return {k: plan[k] for k in ("digest", "changes", "migrations", "affected", "recheck", "notes")}
 
 
 def registered(manifest):

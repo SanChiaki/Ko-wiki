@@ -1,0 +1,112 @@
+// A draft's reference to a team ontology. The server plans every move and names what it reaches.
+import { B, e, ic, btn, select, check, area, hidden, form, modal, notice, empty, close, toast,
+  canEdit, handlers, forms, fetchData, send, space, update } from './build-base.js';
+import { changeRows, ontologyPath, sizes } from './ontology-center.js';
+
+const notes = {adopt:'沿用本 Agent 已有的定义', keep:'共用本体已移除，仍被使用，改为本 Agent 自有', recheck:'取值口径有变，请复核'};
+
+export function ontologyPanel(s) {
+  const ref = s.ontologyRef;
+  if (!ref && !s.canBindOntology) return '';
+  const newer = s.ontologyUpdate;
+  return `<section class="wiki-bound on-bound"><i>${ic('graph',20)}</i><div>
+    <strong>${ref ? '共用本体 · ' + e(ref.name) + ' ' + e(ref.version) : '引用共用本体'}</strong>
+    <p>${ref ? '共用的对象、属性和关系不能在这里改。这个 Agent 可以加自己的。' :
+      s.items && Object.keys(s.items).length ? '改用团队已发布的定义。换之前会列出变化和受影响的判断。' :
+      '对象、属性和关系直接可用，学习只补这个 Agent 自己的判断。'}</p>
+    ${newer ? `<small>已有 ${e(newer)}，当前仍用 ${e(ref.version)}。</small>` : ''}</div>
+    <div class="actions">${ref ? `<a class="btn link slim" href="${ontologyPath(ref.book, ref.version)}">${ic('book',16)}查看定义</a>` : ''}
+      ${ref && canEdit() && s.growth ? btn('ontologyAsk','提修改建议','chat','slim') : ''}
+      ${s.canBindOntology && canEdit() ? btn('ontologyChoose', !ref ? '选择本体' : newer ? '核对新版' : '更换', 'graph', 'slim') : ''}</div></section>`;
+}
+
+/** The choices for a new Agent. Only the newest edition of each ontology is offered here. */
+export async function ontologyOptions() {
+  const {ontologies} = await fetchData('ontologyList');
+  return ontologies.map(r => ({team:r.team, value:r.book + '|' + r.version, label:r.name + ' ' + r.version}));
+}
+export const ontologySelect = (options, team) => select('ontology','共用本体',
+  [['','不引用，由学习归纳'], ...options.filter(r => r.team === team).map(r => [r.value, r.label])],'','');
+export const ontologyChoice = value => {
+  const [book, version] = (value || '').split('|');
+  return book ? {ontology:{book, version}} : {};
+};
+
+async function choose() {
+  const s = space(), ref = s.ontologyRef;
+  const {ontologies} = await fetchData('ontologyList');
+  const books = ontologies.filter(r => r.team === s.team && (!ref || !s.growth || r.book === ref.book));
+  const choices = books.flatMap(r => r.versions.filter(v => ref?.book !== r.book || ref.version !== v).map(v =>
+    `<button class="ws-choice" data-act="ontologyPlan" data-arg="${e(r.book + '|' + v)}">${ic('graph',18)}
+      <span><b>${e(r.name)} ${e(v)}</b><small>维护人 ${e(r.owner)}</small></span>${ic('right',16)}</button>`));
+  modal('选择共用本体', `<div class="vstack">${choices.join('') || empty('没有可换的版本','可以在本体中心查看或新建。','graph')}</div>
+    <div class="actions footer"><a class="btn" href="${ontologyPath()}" target="_blank" rel="noopener">打开本体中心</a>
+      ${ref ? btn('ontologyDetach','取消引用') : ''}</div>`, 'small-dialog');
+}
+
+async function plan(key) {
+  const [book, version] = key.split('|');
+  const s = space(), r = await fetchData('ontologyPlan', {book, version});
+  if (s !== space()) return;
+  const {plan, names = {}} = r, title = r.ref.name + ' ' + r.ref.version;
+  const back = btn('ontologyChoose','返回选版');
+  const fields = hidden('book', book) + hidden('version', version);
+  if (!plan)
+    return modal('引用 · ' + title, form('ontologyBind', fields + `<p>${sizes(r.rows)}</p>` +
+      changeRows(r.rows.map(v => ({...v, op:'add', after:v.definition}))) +
+      check('checked','学习从这一版开始，之后不会自动换版。'), '引用 ' + r.ref.version, back), 'on-dialog');
+  if (plan.blocked)
+    return modal('暂时不能换 · ' + title, notice(plan.blocked,'amber') + `<div class="actions end">${back}</div>`, 'on-dialog');
+  const name = key => names[key] || key;
+  const near = plan.affected.after.filter(key => !plan.recheck.includes(key));
+  modal((r.from ? '核对变化 · ' : '首次引用 · ') + title, form('ontologyBind', fields + hidden('plan', plan.digest) +
+    (r.from ? `<h3>${e(r.from.version)} 到 ${e(r.ref.version)} · ${r.changes.length} 项变化</h3>${changeRows(r.changes)}` :
+      `<p>${sizes(r.rows)}</p>`) +
+    `<h3>对这个 Agent 的影响</h3>${plan.recheck.length ? `<p>这些判断用到了变化的定义，请重新核对。</p>
+      <ul class="on-reach">${plan.recheck.map(key => `<li>${ic('flow',15)}${e(name(key))}</li>`).join('')}</ul>` :
+      '<p>没有判断需要重新核对。</p>'}
+    ${near.length ? `<p>${e(near.map(name).join('、'))} 只是多了可用的定义，原有依据不变。</p>` : ''}
+    ${plan.notes.length ? `<details><summary>逐项处理 · ${plan.notes.length} 项</summary>${plan.notes.map(n =>
+      `<p><b>${e(n.title)}</b><br><small>${notes[n.op]}</small></p>`).join('')}</details>` : ''}` +
+    area('why',r.from ? '换版说明' : '引用说明','','记录核对依据',2,'required maxlength="900"') +
+    check('checked','已核对变化。之后重新确认定义、试做并独立验收，才能发布。'),
+    (r.from ? '换为 ' : '引用 ') + r.ref.version, back), 'on-dialog');
+}
+
+async function ask() {
+  const s = space(), r = await fetchData('ontologyExtensions');
+  if (s !== space()) return;
+  const {ref, extensions} = r;
+  modal('提修改建议 · ' + ref.name, `<p>由维护人 ${e(r.owner)} 确认后出新版。这个 Agent 仍用 ${e(ref.version)}，直到你自己换版。</p>
+    ${extensions.length ? form('ontologyAsk', `<fieldset class="wiki-retain"><legend>把这个 Agent 补充的定义加进共用本体</legend>
+      ${extensions.map(v => `<label class="tick"><input type="checkbox" name="item" value="${e(v.id)}"><span>${e(v.title)}</span></label>`).join('')}
+      </fieldset>` + area('why','理由','','说明为什么其他 Agent 也需要',2,'required maxlength="1200"'), '提交建议') :
+      '<p>这个 Agent 还没有自己补充的对象、属性或关系。</p>'}
+    <div class="on-other"><b>要改共用定义本身</b><p>例如改名称、单位，或加一个全新的属性。</p>
+      <a class="btn" href="${ontologyPath(ref.book, ref.version, s.id)}">${ic('edit',16)}打开定义并修改</a></div>`, 'on-dialog');
+}
+
+/** A learning proposal reached a shared definition. Pass it to the maintainer instead of merging it here. */
+export const sharedProposal = key => form('ontologyFromProposal', hidden('evolution', key) +
+  area('why','提给本体维护人的理由','','说明哪里不够用',2,'required maxlength="1200"'), '提给本体维护人');
+
+handlers({
+  ontologyChoose: choose, ontologyPlan: plan, ontologyAsk: ask,
+  ontologyDetach: () => modal('取消引用', form('ontologyDetach',
+    notice('已有定义保留，改为这个 Agent 自有，以后可以自行修改。') + check('checked','已核对，取消引用。'), '取消引用'), 'small-dialog'),
+});
+const suggest = async body => {
+  const saved = await send({op:'suggestOntology', id:B.s.id, ...body});
+  close();
+  toast('已提给维护人 ' + saved.owner);
+};
+forms({
+  ontologyBind: data => update('bindOntology', data),
+  ontologyDetach: () => update('bindOntology', {clear:true}),
+  ontologyAsk: (data, f) => {
+    const items = new FormData(f).getAll('item');
+    if (!items.length) throw Error('请勾选要提的定义');
+    return suggest({items, why:data.why});
+  },
+  ontologyFromProposal: data => suggest({evolution:data.evolution, why:data.why}),
+});

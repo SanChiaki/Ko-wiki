@@ -142,12 +142,14 @@ def read(db, body, actor, lab):
                  "changes": len(share.diff(history[i - 1]["content"], d["content"])) if i else None}
                 for i, (d, r) in enumerate(zip(history, rows, strict=True))]
     before = history[index - 1]["content"] if index else None
+    keeper = owner(db, data["book"])
     return {
         **{k: data[k] for k in ("book", "name", "team", "version", "note")}, "digest": rows[index]["digest"],
         "content": data["content"], "rows": share.listing(data["content"]), "versions": versions[::-1],
         "changes": share.diff(before, data["content"]) if before else [],
-        "owner": owner(db, data["book"]), "canEdit": owner(db, data["book"]) == actor.name,
-        "canClaim": owner(db, data["book"]) != actor.name and _abandoned(db, data["book"], data["team"]),
+        "owner": keeper, "canEdit": keeper == actor.name,
+        "canClaim": keeper != actor.name and _abandoned(db, data["book"], data["team"]),
+        "heirs": [n for n in _developers(db, data["team"]) if n != keeper] if keeper == actor.name else [],
         "requests": [_viewed(r, history) for r in _requests(db, data["book"])],
     }
 
@@ -239,7 +241,7 @@ def _preview(store, body, actor, lab, recheck, derived):
     packet = {"book": book, "name": name, "team": team, "lab": bool(lab), "content": after,
               "version": following(base["version"], changes) if base else "1.0",
               "base": body.get("base") if base else None, "requests": requests,
-              "note": short(body.get("note", ""), 600, empty=True), "source": source}
+              "source": source}
     require(len(encode(packet).encode()) <= 3_000_000, "本体过大，请按领域拆分")
     token = secrets.token_hex(24)
     with store.connection(write=True) as db:
@@ -247,7 +249,7 @@ def _preview(store, body, actor, lab, recheck, derived):
         db.execute("DELETE FROM shared_ontology_previews WHERE team=? AND lab=? AND actor=?", (team, int(lab), actor.name))
         db.execute("INSERT INTO shared_ontology_previews VALUES(?,?,?,?,?,?)",
                    (token, team, int(lab), actor.name, encode(packet), now()))
-    return {"token": token, **{k: packet[k] for k in ("book", "name", "team", "version", "note", "requests")},
+    return {"token": token, **{k: packet[k] for k in ("book", "name", "team", "version", "requests")},
             "changes": changes, "rows": share.listing(after), "breaking": bool(base and share.breaking(changes))}
 
 
@@ -269,7 +271,8 @@ def _publish(db, body, actor, lab):
             "SELECT data FROM shared_ontologies WHERE team=? AND lab=?", (team, int(lab)))), "团队已有同名本体")
     still_open = {r["id"] for r in _requests(db, book, "open")}
     require(set(packet["requests"]) <= still_open, "修改建议已处理，请重新预览")
-    data = {k: packet[k] for k in ("book", "name", "team", "lab", "version", "content", "base", "requests", "note", "source")}
+    data = {**{k: packet[k] for k in ("book", "name", "team", "lab", "version", "content", "base", "requests", "source")},
+            "note": short(body.get("note", ""), 600, empty=True)}
     digest, stamp = fingerprint(data), now()
     db.execute("INSERT INTO shared_ontologies VALUES(?,?,?,?,?,?,?,?)",
                (book, data["version"], team, int(lab), digest, encode(data), actor.name, stamp))
@@ -282,10 +285,14 @@ def _publish(db, body, actor, lab):
     return {**{k: data[k] for k in ("book", "name", "team", "version")}, "digest": digest}
 
 
+def _developers(db, team):
+    return [r["name"] for r in db.execute("SELECT name,projects FROM users WHERE role='developer' ORDER BY name")
+            if team in json.loads(r["projects"])]
+
+
 def _abandoned(db, book, team):
     """A maintainer who left the team must not freeze the ontology for everyone else."""
-    row = db.execute("SELECT role,projects FROM users WHERE name=?", (owner(db, book),)).fetchone()
-    return not row or row["role"] != "developer" or team not in json.loads(row["projects"])
+    return owner(db, book) not in _developers(db, team)
 
 
 def write(store, body, actor, lab, recheck, *, derived=None):
@@ -310,9 +317,7 @@ def write(store, body, actor, lab, recheck, *, derived=None):
             return {"owner": actor.name}
         _own(db, book, actor)
         if body["op"] == "ontologyOwner":
-            person = db.execute("SELECT role,projects FROM users WHERE name=?", (body.get("owner"),)).fetchone()
-            require(person and person["role"] == "developer" and team in json.loads(person["projects"]),
-                    "请选择本团队的另一位开发者")
+            require(body.get("owner") in _developers(db, team), "请选择本团队的另一位开发者")
             db.execute("INSERT INTO shared_ontology_owners VALUES(?,?,?,?,?)", (book, body["owner"], actor.name, now(), why))
             return {"owner": body["owner"]}
         changed = db.execute("UPDATE shared_ontology_requests SET status='returned', answer=? "

@@ -730,6 +730,8 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
             if reauthorize() != actor:
                 raise Forbidden("登录状态或团队授权已变化，请重新登录")
             s = repo.create(db, b, actor, lab)
+            if b.get("ontology"):
+                repo.save(db, s, actor, ontology_ref.start(db, s, b["ontology"], actor))
             return {"id": s["id"], "rev": s["rev"]}
     if op in ("use", "useTrial"):
         actor.check(*repo.ROLES)

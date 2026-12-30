@@ -10,7 +10,18 @@ from pathlib import Path
 from ...ontology import require
 from ...registry import write_once
 from .. import briefing, definition, host
-from . import checkpoint_query, evolution, intake, interview, parallel, pilots, pipeline, study_inbox
+from . import (
+    cards,
+    checkpoint_query,
+    evolution,
+    intake,
+    interview,
+    ontology_share,
+    parallel,
+    pilots,
+    pipeline,
+    study_inbox,
+)
 from .candidate import candidate
 from .session import Session, start
 
@@ -145,9 +156,15 @@ def main():
             help="指定文件或按用途分开的目录，可重复",
             default=[],
         )
+    init.add_argument("--ontology", type=Path, help="引用一份共用本体 JSON，只在显式配对学习中可用")
     init.add_argument("--hold", action="append", default=[], help="隔离原件位置及所含图像，如 out1@1/slide:2")
     init.add_argument("--criteria", default="")
     init.add_argument("--format", action="append", choices=briefing.FORMATS, default=[])
+    share = sub.add_parser("share", help="从学成的候选提取共用本体，或核对换用一份共用本体的影响")
+    share.add_argument("--object", action="append", default=[], metavar="ID", help="只取这些对象，可重复，默认全部")
+    target = share.add_mutually_exclusive_group(required=True)
+    target.add_argument("--out", type=Path, help="另存共用本体 JSON，不覆盖现有文件")
+    target.add_argument("--against", type=Path, help="只读比较，列出变化和需要重新核对的判断")
     learn = sub.add_parser(
         "learn", help="根据所选资料归纳候选，有待访谈项时暂停"
     )
@@ -231,7 +248,7 @@ def main():
         from . import collection
 
         require(not (a.input or a.history or a.folder or a.reference
-                     or a.hold or a.criteria or a.format), "自动学习与已指定角色或隔离位置不能混用，请单独登记")
+                     or a.hold or a.criteria or a.format or a.ontology), "自动学习与已指定角色或隔离位置不能混用，请单独登记")
         collection.register(a.dir, a.materials, goal=a.goal, mode=a.mode or "auto",
                             base_wiki=a.base_wiki, wiki_refs=a.wiki_ref, agent_name=a.agent_name, elements=a.elements,
                             pilots=a.pilot, early_inputs=a.early_input, early_references=a.early_reference,
@@ -251,6 +268,7 @@ def main():
             hold=a.hold,
             elements=group["elements"], agent_name=a.agent_name,
             pilots=a.pilot, early_inputs=a.early_input, early_references=a.early_reference, pilot_team=a.pilot_team,
+            ontology=ontology_share.read(a.ontology) if a.ontology else None,
             contract={"deliver": a.goal, "criteria": a.criteria, "formats": a.format},
         )
         if not a.summary and a.agent_name is None:
@@ -308,6 +326,17 @@ def main():
         return record_check.compare(session, a.version, pin=a.pin, source=a.source.read_text(encoding="utf-8-sig"),
                                     delivery=a.delivery.read_text(encoding="utf-8-sig"),
                                     mapping=a.mapping.read_text(encoding="utf-8-sig"))
+    if a.action == "share":
+        progress = session.get("progress")["done"]
+        state = pipeline.describe(session, progress)
+        require(not state["next"], "请先完成访谈和学习，再提取或换用共用本体")
+        items = cards.from_project(pipeline.projection(session, state["version"]))
+        if a.against:
+            return ontology_share.preview(items, ontology_share.registered(session.manifest), ontology_share.read(a.against),
+                                          sources=state.get("decisionSources"))
+        data = ontology_share.extract(items, a.object or None)
+        write_once(a.out, definition.encode(data))
+        return {"digest": ontology_share.digest(data), "objects": len(data["objects"]), "relations": len(data["relations"])}
     if a.action == "export":
         binding = None
         if a.binding:

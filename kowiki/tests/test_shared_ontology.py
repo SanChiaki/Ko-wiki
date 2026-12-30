@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import sys
 import unittest
+from io import StringIO
+from unittest.mock import patch
 
 from kowiki import sdk
+from kowiki.agent.authoring import __main__ as authoring, evolution, ontology_share as share
 from kowiki.builder import bridge, definitions, repository, runs, service
 from kowiki.sources import fingerprint
 from kowiki.tests import shared_ontology_fixture as fixture
@@ -80,7 +84,7 @@ class SharedOntology(Case):
             plan = self.move(ref, "2.0")
         self.assertEqual([(c["op"], c["title"]) for c in plan["changes"]],
                          [("modify", "租约 · 数量"), ("add", "租约 · 联系方式")])
-        self.assertEqual(plan["plan"]["affected"]["after"], ["business.chase"])
+        self.assertEqual(plan["plan"]["recheck"], ["business.chase"])
         self.release(self.first)
         lock = self.sealed(self.first, "1.1.0")[2]
         self.assertEqual((lock["shared"]["version"], lock["modules"]["business"]["version"]), ("2.0", "1.0.1"))
@@ -160,6 +164,44 @@ class SharedOntology(Case):
             with self.assertRaisesRegex(ValueError, "没有引用本体"):
                 self.edit("bindOntology", clear=True)
 
+    def test_a_new_agent_names_its_ontology_at_once(self):
+        ref = self.extract()
+        body = {"op": "create", "mode": "grow", "name": "催还通知", "team": TEAM}
+        for wrong in ({"book": ref["book"], "version": "9.0"}, {"book": "ontology-none", "version": "1.0"}):
+            with self.assertRaises(ValueError):
+                self.post({**body, "ontology": wrong})
+        self.assertEqual(len(self.get("list")["agents"]), 1)
+        s = self.draft(self.post({**body, "ontology": {"book": ref["book"], "version": "1.0"}}))
+        self.assertEqual(s["ontologyRef"], s["ontologySeed"])
+        self.assertEqual((s["ontologyRef"]["version"], s["items"]), ("1.0", {}))
+
+    def test_a_learning_proposal_on_a_shared_definition_goes_to_the_maintainer(self):
+        ref = self.extract(objects=["loan"])
+        with self.acting(self.first):
+            self.move(ref, "1.0")
+        with self.store.connection(write=True) as db:
+            s = repository.load(db, self.first["id"], self.expert, False)
+            quote = {"kind": "reference", "ref": "合成", "location": "1", "quote": "按箱登记", "sha": "0" * 64}
+            why = {"why": "台账按箱登记", "test": "核对单位", "evidence": [1]}
+            named = {"op": "modify", "kind": "property", "from": ["business.loan.qty"],
+                     "to": [{"id": "business.loan.qty", "label": "箱数"}], **why}
+            own = {"op": "modify", "kind": "object", "from": ["business.memo"], "to": [{"id": "business.memo", "label": "复核单"}], **why}
+            packets = [evolution.propose(s["items"], [edit], [quote]) for edit in (named, own)]
+            s["evolutionState"] = {"proposals": {p["id"]: p for p in packets}}
+            repository.save(db, s, self.expert, "合成提案")
+        shared, private = (self.get("evolution", id=self.first["id"], key=p["id"]) for p in packets)
+        self.assertIn("“租约 · 数量”已改变", shared["preview"]["blocked"])
+        self.assertTrue(shared["preview"]["shared"])
+        self.assertFalse(shared["canReplay"] or shared["canMerge"])
+        self.assertNotIn("blocked", private["preview"])
+        ask = {"op": "suggestOntology", "id": self.first["id"], "why": "学习资料的口径不同"}
+        with self.assertRaisesRegex(ValueError, "没有涉及共用定义"):
+            self.post({**ask, "evolution": packets[1]["id"]})
+        done = self.post({**ask, "evolution": packets[0]["id"]})
+        self.assertEqual([(c["op"], c["id"], c["fields"], c["after"]["label"]) for c in done["changes"]],
+                         [("modify", "property:loan.qty", ["label"], "箱数")])
+        self.assertEqual(self.newer(ref["book"], requests=[done["id"]])["version"], "2.0")
+
     def test_letting_go_keeps_the_definitions_as_the_agents_own(self):
         ref = self.extract()
         with self.acting(self.first):
@@ -194,6 +236,41 @@ class SharedOntology(Case):
             self.assertEqual(list(center.resolve(db, scope, lock)), ["business"])
             with self.assertRaisesRegex(ValueError, "另一个 Agent"):
                 center.resolve(db, {**scope, "id": "agent-other"}, lock)
+
+
+class Headless(Case):
+    """The same reference from the command line. There is no workspace and no account."""
+
+    def call(self, folder, *args, text=""):
+        argv = ["agent.authoring", "--dir", str(self.root / folder), *map(str, args)]
+        with patch.object(sys, "argv", argv), patch.object(sys, "stdin", StringIO(text)):
+            return authoring.main()
+
+    def study(self, folder, *extra):
+        files = {"in.csv": fixture.history.fixture.TABLE, "out.txt": fixture.history.fixture.HISTORY}
+        for name, text in files.items():
+            (self.root / name).write_text(text, encoding="utf-8")
+        self.call(folder, "init", "--goal", folder, "--input", self.root / "in.csv", "--history", self.root / "out.txt", *extra)
+        for decision, field in self.call(folder, "learn", "--allow-dsh")["waiting"]:
+            self.call(folder, "answer", "--decision", decision, "--field", field, "--by", "演练人", "--simulated", text="合成演练")
+        self.assertIsNone(self.call(folder, "learn", "--allow-dsh")["next"])
+
+    def test_a_file_carries_the_ontology_from_one_study_to_the_next(self):
+        self.study("first")
+        out = self.root / "shared.json"
+        self.assertEqual(self.call("first", "share", "--object", "loan", "--out", out)["objects"], 1)
+        with self.assertRaisesRegex(ValueError, "不能覆盖"):
+            self.call("first", "share", "--out", out)
+        self.runner.second = True
+        self.study("second", "--ontology", out)
+        self.assertIn('"sharedOntology"', next(p for p in reversed(self.runner.prompts) if "你已试做" in p))
+        data = json.loads(out.read_text("utf-8"))
+        self.assertEqual(self.call("second", "share", "--against", out)["changes"], [])
+        newer = self.root / "newer.json"
+        newer.write_text(encode(share.amend(data, [{"op": "set", "id": "property:loan.qty", "body": {"unit": "个"}}])), "utf-8")
+        self.assertEqual(self.call("second", "share", "--against", newer)["recheck"], ["business.remind"])
+        with self.assertRaisesRegex(ValueError, "不能混用"):
+            self.call("third", "init", "--materials", self.root / "in.csv", "--ontology", out)
 
 
 class VersionLines(Case):

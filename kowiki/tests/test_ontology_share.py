@@ -186,7 +186,7 @@ class ChangeVersion(unittest.TestCase):
         share.check(plan["items"], new)
         self.assertEqual({(op, key.split("-")[0]) for op, key in changed(plan)},
                          {("modify", "business.site.qty"), ("add", "business.room"), ("add", "relation")})
-        self.assertEqual(plan["affected"]["after"], ["business.reuse"])
+        self.assertEqual((plan["affected"]["after"], plan["recheck"]), (["business.reuse"], ["business.reuse"]))
         self.assertEqual({n["title"] for n in plan["notes"] if n["op"] == "recheck"}, {"核量", "核实"})
         # The judgement itself is untouched, and going back restores every definition.
         back = share.rebase(plan["items"], new, SITE)
@@ -196,6 +196,10 @@ class ChangeVersion(unittest.TestCase):
         new = share.amend(SITE, [{"op": "set", "id": "object:room",
                                   "body": {"label": "机房", "identity": "房号", "description": "设备间"}}])
         self.assertEqual(share.rebase(agent(), SITE, new)["affected"], {"before": [], "after": []})
+        # A new neighbour is worth showing, but it changes no definition that the judgement relies on.
+        beside = share.amend(new, [{"op": "set", "id": "relation:", "body": {"from": "site", "to": "room", "label": "包含"}}])
+        plan = share.rebase(agent(), SITE, beside)
+        self.assertEqual((plan["affected"]["after"], plan["recheck"]), (["business.reuse"], []))
 
     def test_a_withdrawn_definition_in_use_becomes_the_agents_own(self):
         items = agent()

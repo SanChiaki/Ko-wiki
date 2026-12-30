@@ -2,6 +2,7 @@
 import { B, e, ic, btn, date, pill, handlers, forms, fetchData, modal, update, progress, check,
   form, hidden, space, cut, area } from './build-base.js';
 import { wikiPanel } from './knowledge-center.js';
+import { ontologyPanel } from './ontology-reference.js';
 import { documentRow, source } from './build-study.js';
 import { addKnowledge, documentTags, studyResult } from './knowledge-intake.js';
 import { evolutionPanel } from './ontology-evolution.js';
@@ -149,6 +150,7 @@ export function knowledgeLibrary(s) {
   return `<section class="ws-library">
     <div class="disc-title"><h1>知识</h1><div class="actions">${btn('workPane','管理学习资料','book','slim','learn')}
       ${addKnowledge(s,'slim primary')}</div></div>
+    ${ontologyPanel(s)}
     ${wikiPanel(s)}
     ${s.canConverse?discoveryBanner(s):''}
     ${evolutionPanel(s)}

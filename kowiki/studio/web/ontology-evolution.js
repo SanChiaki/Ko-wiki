@@ -2,6 +2,7 @@
 import { B, area, btn, canEdit, check, date, e, fetchData, form, forms, handlers, hidden,
   modal, notice, pill, progress, space, update } from './build-base.js';
 import { address } from './decision-review.js';
+import { sharedProposal } from './ontology-reference.js';
 
 const states = { pending:'待复核', stale:'定义已变', merge:'已合入草稿', dismiss:'已拒绝',
   passed:'回放未发现退化', structural:'仅结构验证', blocked:'回放有阻塞' };
@@ -136,7 +137,7 @@ function controls(data, s) {
   const replay = data.canReplay ? form('replayEvolution', key +
     check('authorized','允许 dsh Flash 对受影响的决策提取历史对照、自主取证回放，必要时复测原查询。独立验收件保持隔离。'),
     data.replay ? '重新回放' : '验证迁移并回放') : '';
-  return replay + (!data.canReplay && !data.preview.blocked ? notice(
+  return replay + (data.preview.shared ? sharedProposal(data.proposal.id) : '') + (!data.canReplay && !data.preview.blocked ? notice(
     s.canStudyWithDsh ? '学习完成且无待处理修改后可回放。' : '启用 dsh Flash 后可回放。','amber') : '') +
     form('reviewEvolution', key + hidden('replay',data.replay?.id||'') +
       area('why','复核理由','','记录适用范围与复核依据',2,'required maxlength="900"') +

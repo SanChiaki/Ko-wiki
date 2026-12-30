@@ -64,6 +64,9 @@ def _read(row):
     return m
 
 
+CONTINUED = "continued"
+
+
 def _scope(s):
     return (s["team"], int(s["lab"]))
 
@@ -72,7 +75,8 @@ def _line(s, module, pin=None):
     """Component modules share a team line. A learned Agent numbers its own `business` module.
 
     The marker is set when a draft is created. Drafts and releases from before it keep the team line,
-    so their locks and digests stay as signed.
+    so their locks and digests stay as signed. Such a draft moves to its own line, marked CONTINUED,
+    when it first references a shared ontology.
     """
     agent = pin.get("agent") if pin is not None else s["id"] if s.get("ownLine") else None
     if agent:
@@ -116,7 +120,7 @@ def _next(db, s, module, initial):
     name = module["module"]
     table, where, values = _line(s, name)
     rows = db.execute(f"SELECT version,body,hash FROM {table} WHERE {where}", values).fetchall()
-    if s.get("ownLine"):
+    if s.get("ownLine") == CONTINUED:
         rows.extend(_releases(db, s, name))
     content = digest(module)
     for row in rows:

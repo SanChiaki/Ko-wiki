@@ -8,7 +8,7 @@ from copy import deepcopy
 from ..agent.authoring import ontology_share as share
 from ..agent.definition import FORMAT
 from ..ontology import require
-from ..workspace import ontologies
+from ..workspace import center, ontologies
 from ..workspace.store import now, short, uid
 from . import repository as repo
 
@@ -19,7 +19,7 @@ WRITES = {"suggestOntology"}
 
 def _open(s):
     return bool(s.get("mode") == "grow" and s.get("runtime") == FORMAT and s["status"] == "draft"
-                and s.get("contract") and "learning" not in s and not s.get("outputPolicy", {}).get("binding"))
+                and "learning" not in s and not s.get("outputPolicy", {}).get("binding"))
 
 
 def can_bind(s):
@@ -41,6 +41,24 @@ def guard(db, s):
     if s.get("ontologyRef") and s.get("items"):
         items = {**s["items"], **{c["item"]: c["after"] for c in s["changes"].values() if c["status"] == "pending"}}
         verify(db, {**s, "items": items})
+
+
+def refused(store, s, items):
+    """Why a reviewed proposal could not be merged here. Its owner is told before any replay is paid for."""
+    if not s.get("ontologyRef"):
+        return None
+    try:
+        with store.connection() as db:
+            verify(db, {**s, "items": items})
+    except ValueError as exc:
+        return str(exc)[:500]
+    return None
+
+
+def start(db, s, b, actor):
+    """A new Agent may name its ontology at once. It is the same reference as a later choice."""
+    ref, _ = ontologies.choose(db, actor, s["team"], s["lab"], b["book"], b["version"])
+    return apply(db, s, actor, {"ref": ref})
 
 
 def seed(store, s):
@@ -108,7 +126,7 @@ def apply(db, s, actor, prepared):
     if ref:
         _content(db, s, ref)
         s["ontologyRef"] = ref
-        s["ownLine"] = True
+        s["ownLine"] = s.get("ownLine") or center.CONTINUED
     else:
         # The definitions stay. They simply become the Agent's own from now on.
         del s["ontologyRef"]
@@ -186,6 +204,10 @@ def suggest(store, b, actor, lab, reauthorize):
         require(ref, "当前 Agent 没有引用共用本体")
         require(lab or not s.get("simulationOnly"), "模拟答复形成的定义不能提给正式本体")
         base = content = ontologies.edition(db, ref, s["team"], s["lab"])["content"]
+        if b.get("evolution"):
+            from . import evolution
+
+            content = share.revision(evolution.candidate(s, b["evolution"]), content)
         if b.get("items"):
             content = share.proposal(s["items"], content, b["items"])
         if b.get("edits"):
