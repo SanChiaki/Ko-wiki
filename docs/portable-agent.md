@@ -64,6 +64,7 @@ python -m kowiki.agent run --agent agent.json --pin "$PIN" --host \
   --scope N-306 --request "给出评审稿、可编辑连接图与数量表，标明待核事项" \
   --format pptx --render-check --out result
 python -m kowiki.agent verify --agent agent.json --pin "$PIN" --dir result
+python -m kowiki.agent returned --agent agent.json --pin "$PIN" --dir result --file 改过的.pptx
 python -m kowiki.agent run --agent agent.json --pin "$PIN" --host \
   --input "产品配置.xlsx" --input "客户规划.xlsx" --input "现场勘测.xlsx" \
   --scope N-306 --from-run result --ask "只修改首屏标题，保留图表" --out suggested

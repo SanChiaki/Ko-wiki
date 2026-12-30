@@ -20,7 +20,10 @@ PYTHON = [
     (("builder/dispositions",), ("wiki_rebase", "added_cases")),
     (("builder/applicability.py",), ("wiki_applicability.ReleaseApplicability",)),
     (("agent/wiki_review",), ("wiki_applicability.TermReview",)),
-    (("agent/wiki", "workspace/knowledge", "workspace/project_delivery", "builder/wiki",
+    (("agent/artifacts/returned", "agent/artifacts/figures", "agent/artifacts/headings", "agent/artifacts/amounts",
+      "workspace/office_return"), ("office_return",)),
+    (("workspace/project_delivery",), ("office_return", "wiki_applicability", "wiki_revisions", "wiki_journey")),
+    (("agent/wiki", "workspace/knowledge", "builder/wiki",
       "tests/wiki_fixture"), ("wiki_applicability", "wiki_revisions", "wiki_journey")),
     (("agent/authoring/ontology_share", "workspace/ontologies", "builder/ontology_ref",
       "tests/shared_ontology_fixture"), ("ontology_share", "shared_ontology")),
@@ -45,6 +48,7 @@ FALLBACK = [
 ]
 WEB = [
     (("start.js", "account.", "session.js", "index.html", "builder.html", "app.js", "builder.js"), "session"),
+    (("office-return",), "office_return"),
     (("wiki-", "centers.", "knowledge", "project-delivery", "build-knowledge",
       "build-verification", "workspace-shell"), "wiki"),
     (("live-study", "study-inbox"), "live_study"),

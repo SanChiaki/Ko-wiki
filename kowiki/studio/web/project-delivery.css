@@ -43,3 +43,19 @@
   .editor-top:has(.proof-open) .btn svg {display:none}
   .editor-top .proof-open {white-space:nowrap}
 }
+.office-review form {gap:14px}
+.office-review h3,.office-review h4 {margin:0}
+.office-review h4 {margin-bottom:8px;font-size:15px;color:#33475f}
+.office-changes {list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.office-change {border:1px solid #e1e8f1;border-radius:9px;padding:10px 14px}
+.office-change p {margin:6px 0 0;font-size:14px;white-space:pre-wrap}
+.office-before {color:#6d7787}
+.office-before del {background:#fdeceb;color:#9c2f28}
+.office-after ins {background:#e3f5ec;color:#125c43;text-decoration:none}
+.office-conflicts>p {margin:8px 0 12px}
+.office-conflicts .proof-query {margin:0 0 12px}
+.office-conflicts .proof-query {border-color:#eccf9f;background:#fffaf0}
+.office-conflicts .control {margin-top:10px;display:grid;gap:6px}
+.office-conflicts textarea {width:100%}
+.office-layout summary {margin-bottom:10px}
+.office-layout summary,.project-proof>details>summary {cursor:pointer;color:#405779}

@@ -102,7 +102,7 @@ def bind(store, session, body):
         if isinstance(body, dict):
             if body.get("op") in ("upload", "addKnowledge"):
                 resolve(body, "data", body.get("name"))
-            if body.get("kind") in ("upload", "style"):
+            if body.get("kind") in ("upload", "style", "officeReturn"):
                 resolve(body, "base64", body.get("name"))
             if body.get("op") in ("inspect", "export") and "format" in body:
                 resolve(body, "data", "template")

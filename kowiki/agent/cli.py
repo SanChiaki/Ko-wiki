@@ -164,6 +164,7 @@ def parser():
         ("run", "执行项目或对话"),
         ("verify-selection", "核对首次选案及原表，不作业务验收"),
         ("verify", "重读实际交付文件"),
+        ("returned", "列出在 Office 里改过的 PPT 与本次交付的全部差异"),
         ("investigate", "用原始输入和已提交工作稿自主调查，输出建议"),
         ("inspect", "检查版本与摘要"),
     ):
@@ -173,8 +174,10 @@ def parser():
         q.add_argument("--trial", action="store_true", help="显式允许开发者试做")
         if cmd in ("run", "verify", "verify-selection"):
             q.add_argument("--reference-pin", help="宿主独立核准的试做历史参考摘要")
-        if cmd in ("verify", "verify-selection", "investigate"):
+        if cmd in ("verify", "verify-selection", "investigate", "returned"):
             q.add_argument("--dir", required=True, type=Path)
+        if cmd == "returned":
+            q.add_argument("--file", required=True, type=Path, help="改过的 .pptx")
         if cmd in ("verify", "verify-selection"):
             q.add_argument("--result-pin", required=cmd == "verify-selection", help="宿主独立保存的完整结果摘要")
             q.add_argument("--run-pin", required=cmd == "verify-selection", help="宿主独立保存的完整运行回执摘要")
@@ -273,6 +276,20 @@ def _investigate(args, bundle):
             "findings": len(audit["findings"]), "summary": audit["summary"]}
 
 
+def _returned(args, bundle):
+    from .artifacts import returned
+
+    state, run, _, files, _, changed = read_result(args.dir, bundle)
+    require(not changed and "pptx" in files, "交付文件缺失或已变化，请使用实际提交的原件")
+    require(args.file.is_file() and args.file.stat().st_size <= 64 * 1024 * 1024, "文件不存在或超过 64 MB")
+    raw = args.file.read_bytes()
+    mark = returned.stamp(raw)
+    require(mark in (None, returned.stamp(files["pptx"])), "这份文件不是由本次交付的 PPT 修改而来")
+    report = returned.compare(files["pptx"], canvas.resolve(state), raw)
+    # Listing is not acceptance. A person still decides on the result.
+    return {"done": True, "ok": not report["conflicts"], "run": run["id"], "stamped": bool(mark), **report}
+
+
 def execute(args, *, blocked=()):
     bundle = _json(args.agent, 4_000_000)
     definition.verify(
@@ -285,6 +302,8 @@ def execute(args, *, blocked=()):
         }
     if args.action == "investigate":
         return _investigate(args, bundle)
+    if args.action == "returned":
+        return _returned(args, bundle)
     if args.action == "verify-selection":
         require({p.name for p in args.dir.iterdir()} == {"run.json", "selection.json"},
                 "请单独提供选案目录，不能混入交付稿或其他文件")
