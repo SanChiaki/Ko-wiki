@@ -169,6 +169,10 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
         return added_cases.dispatch(store, s, b, actor)
     if op in ontology_ref.ACTIONS:
         return ontology_ref.prepare(store, s, b, actor)
+    if op == "receiveCase":
+        from .case_offers import receive
+
+        return receive(store, s, b, actor)
     if op in evolution.ACTIONS:
         return evolution.prepare(store, s, b, actor)
     if op == "change" and b.get("editAs") == "wikiTerms":
@@ -718,6 +722,14 @@ def apply(db, s, b, actor, prepared, *, store=None):
         from .feedback import take
 
         return take(db, s, actor, key)
+    if op == "receiveCase":
+        from .case_offers import take
+
+        return take(db, s, actor, key, prepared)
+    if op == "declineCase":
+        from .case_offers import decline
+
+        return decline(db, s, actor, key, b.get("why"))
     if op == "useAgentRuntime":
         from ..agent.definition import FORMAT
 

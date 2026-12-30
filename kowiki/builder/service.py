@@ -15,6 +15,7 @@ from ..workspace import catalogs, knowledge as libraries, ontologies, providers 
 from ..workspace.store import Forbidden
 from . import (
     applicability,
+    case_offers,
     criteria,
     delivery,
     feedback,
@@ -253,6 +254,7 @@ def detail(db, s, actor, *, validation=False):
     public["scorecard"] = card
     public.update(
         feedbackInbox=feedback.inbox(db,s),
+        caseInbox=case_offers.inbox(db, s),
         suggestionInbox=harness_changes.inbox(db, s),
         canConverse=harness.available(s),
         interviews=interview_chat.listing(db, s, actor),
@@ -580,6 +582,9 @@ def download(store, b, actor, lab):
         archive = what == "trialResult"
         suffix = "result.zip" if archive else "review.json"
         return f"{s['name']}-试做-r{t['rev']}-{suffix}", runs.trial_receipt(store, s, t, archive=archive)
+    if what == "caseFile":
+        with store.connection() as db:
+            return case_offers.file(store, db, s, b.get("key"), b.get("variant"))
     if what in ("docx", "xlsx"):
         t = _attempt(s, b)
         key = runs.trial_file(t, what)
