@@ -5,6 +5,7 @@
 | 入口 | 从哪里开始 | 保存后影响谁 |
 | --- | --- | --- |
 | [知识中心](../kowiki/studio/web/knowledge-center.js) · `/builder.html#knowledge` | 导入规范，核对原文、适用范围和授权，查看版本 | 团队按权限查阅和引用。保存新版不会覆盖旧版 |
+| [本体中心](shared-ontology.md) · `/builder.html#ontology` | 发布团队共用的对象、属性和关系，处理修改建议 | 引用它的 Agent 继续使用锁定的版本，由各自的开发者决定何时换版 |
 | Agent 中心 · `/builder.html` | 打开草稿或发布版，提供历史案例、核对本体和试做差异、完成原有审批 | 调整草稿只影响该草稿。通过验收和审批后才能发布 |
 | [我的项目](../kowiki/studio/web/centers.js) · `/builder.html#projects` | 从获准的发布版新建项目，或直接打开已保存的工作稿 | 出稿、补证和定稿留在本项目。只有另行选中并提交的反馈会送给专家 |
 

@@ -347,6 +347,12 @@ def browsers():
             timeout=120,
         ),
         Case(
+            "共用本体发布、两个 Agent 引用、修改建议与核对换版",
+            ["node", "kowiki/tests/shared_ontology_browser.cjs"],
+            marker="OK shared ontology published",
+            timeout=100,
+        ),
+        Case(
             "本体演进提案、依赖迁移、回放与人工复核",
             ["node", "kowiki/tests/evolution_browser.cjs"],
             marker="OK ontology evolution draft",

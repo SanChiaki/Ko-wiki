@@ -185,8 +185,10 @@ def _reconcile(s, original, history, families, checks, step):
     from copy import deepcopy
 
     from ..evidence import extract
+    from . import ontology_share
     from .induction import catalog
 
+    shared = ontology_share.registered(s.manifest)
     review = s.manifest.get("decisionStudy") == DECISION_STUDY
     fields = """
 逐项核对同一范围内经常同时出现的分项数量、总量、条件和业务结论。已有决策只记录笼统建议、缺少可分别核验的分项时，
@@ -228,6 +230,8 @@ def _reconcile(s, original, history, families, checks, step):
             require(d["evidence"], "新增决策须可追溯")
             for ev in d["evidence"]:
                 extract(history, ev["source"], ev["quote"])
+        if shared:
+            ontology_share.guard(b["base"], shared)
         catalog(b["base"], b["decisions"])
         b["guidance"] = "\n".join(
             x.strip()
@@ -245,7 +249,8 @@ def _reconcile(s, original, history, families, checks, step):
 对象、属性、规则中禁止放历史数量、具体组合、型号、客户、项目、页码、表号或站名。只在证据中保留原文。原文引用用给定材料位置键与逐字连续的极短原文。新增项用原候选格式，已有修改只能用给定 id。不足时留待访谈。精简输出。
 只输出 {"records":[{"id":"需澄清的已有记录对象id","label":"结果记录中文名","description":"稳定含义"}],"objects":[新增必要对象，结构同 candidate.base.objects],"relations":[["对象id","关系名","对象id"]],
 "changes":[{"id":"原决策id","reason":"补齐什么","method":"替换后的完整规则逻辑","inputs":["仅新增的对象id"],"outputs":["仅新增的对象id"],"depends":["新增的前置决策id"],"evidence":[{"source":"给定位置键","quote":"连续极短原文"}]}],
-"add":[新增决策，结构严格同candidate.decisions，fields、functions、actions 允许为空字典或数组，每项 evidence 必填],"unknown":["关键反例还有哪些解释未排除"]}。无变化的数组留空。""" + fields,
+"add":[新增决策，结构严格同candidate.decisions，fields、functions、actions 允许为空字典或数组，每项 evidence 必填],"unknown":["关键反例还有哪些解释未排除"]}。无变化的数组留空。""" + fields
+        + (ontology_share.KEEP + "、".join(shared["objects"]) if shared else ""),
         {
             "candidate": original,
             "comparisons": families,

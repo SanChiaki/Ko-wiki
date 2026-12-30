@@ -431,6 +431,9 @@ def assemble(store, s, pid, name):
     binding.activate(s, p)
     publication.activate(p, s.get("delivery"))
     with store.connection() as db:
+        from . import ontology_ref
+
+        ontology_ref.verify(db, s)
         lock = center.plan(db, s, p, template)
     model.catalog(p)
     p["selection"].update(agentName=s["name"], team=s["team"], ontology=lock)

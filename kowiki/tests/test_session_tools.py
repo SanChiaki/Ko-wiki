@@ -7,7 +7,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from kowiki.builder import session_tools
+from kowiki.builder import service, session_tools
 from kowiki.builder.session_mcp import Endpoint
 from kowiki.builder.session_tools import Grant
 from kowiki.tests import test_change_replay as replay
@@ -219,6 +219,39 @@ class Ontology(Hosts):
         self.assertEqual([p["status"] for p in rows.values()], ["dismiss"] * 4 + ["pending"])
         self.assertEqual({p["source"] for p in rows.values()}, {"网页对话"})
         self.assertRegex(self.propose(*good["split"])[0], "已经提过")
+
+    def shared(self, *objects):
+        """Publish these objects for other Agents, and let this draft refer to them."""
+        agent = {"id": self.meta["id"], "rev": self.state()["rev"], "objects": list(objects)}
+        preview = self.center("ontologyPreview", team=TEAM, name="租借记录", agent=agent)
+        ref = self.center("ontologyPublish", token=preview["token"], checked=True)
+        plan = self.get("ontologyPlan", book=ref["book"], version=ref["version"])["plan"]
+        self.meta["rev"] = self.state()["rev"]
+        self.post("bindOntology", book=ref["book"], version=ref["version"], plan=plan["digest"], checked=True, why="核对后引用")
+
+    def center(self, op, **kw):
+        return service.write(self.store, {"op": op, **kw}, self.person, False, lambda: self.person)
+
+    def test_a_shared_definition_is_left_to_its_maintainer(self):
+        self.shared("loan", "memo")
+        self.tool("read_ontology")
+        reply = self.propose(edit("modify", "object", ["business.loan"], {"id": "business.loan", "label": "借用合同"}))
+        self.assertIn("提给维护人", reply["state"])
+        self.assertIn("已改变", reply["reason"])
+        self.fails("提给维护人", "start_replay")
+        self.assertIsNone(self.grant.job)
+        key, = self.packets()
+        done = self.center("suggestOntology", id=self.meta["id"], why="专家确认了叫法", evolution=key,
+                           base=self.state()["ontologyRef"]["digest"])
+        self.assertEqual([c["after"]["label"] for c in done["changes"]], ["借用合同"])
+        # Another turn renames the shared relation. The maintainer receives one rename, not a deletion.
+        link, = self.tool("read_ontology")["relations"]
+        self.propose(edit("modify", "relation", [link["id"]], {"id": link["id"], "label": "核对依据"}))
+        self.assertEqual([p["status"] for p in self.packets().values()], ["dismiss", "pending"])
+        done = self.center("suggestOntology", id=self.meta["id"], why="专家确认了叫法", evolution=[*self.packets()][-1],
+                           base=self.state()["ontologyRef"]["digest"])
+        self.assertEqual([(c["op"], c["before"]["label"], c["after"]["label"]) for c in done["changes"]],
+                         [("modify", link["label"], "核对依据")])
 
     def test_words_from_two_messages_never_join_into_one_quote(self):
         rename = edit("modify", "object", ["business.loan"], {"id": "business.loan", "label": "盘点单"})

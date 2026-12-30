@@ -159,8 +159,10 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
         from . import wiki
 
         return wiki.prepare(store, s, b, actor)
-    from . import evolution
+    from . import evolution, ontology_ref
 
+    if op in ontology_ref.ACTIONS:
+        return ontology_ref.prepare(store, s, b, actor)
     if op in evolution.ACTIONS:
         return evolution.prepare(store, s, b, actor)
     if op == "change" and b.get("editAs") == "wikiTerms":
@@ -657,10 +659,14 @@ def apply(db, s, b, actor, prepared, *, store=None):
             applicability.recheck(store, db, s, actor)
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
-    from . import evolution
+    from . import evolution, ontology_ref
 
+    if op in ontology_ref.ACTIONS:
+        return ontology_ref.apply(db, s, actor, prepared)
     if op in evolution.ACTIONS:
-        return evolution.apply(s, b, actor, prepared)
+        note = evolution.apply(s, b, actor, prepared)
+        ontology_ref.guard(db, s)
+        return note
     if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge", "tagKnowledge"):
         from . import knowledge
 
@@ -753,6 +759,7 @@ def apply(db, s, b, actor, prepared, *, store=None):
             from . import wiki
 
             wiki.check(db, s, actor, definition=True)
+        ontology_ref.guard(db, s)
         return "从空白试做 · " + prepared["growth"]["label"]
     if op == "contract":
         defaults = (
@@ -849,7 +856,9 @@ def apply(db, s, b, actor, prepared, *, store=None):
     if op == "resolve":
         return _resolve(s, b, actor)
     if op in ("change", "interview"):
-        return _propose(s, b, actor, prepared if op == "change" and "via" in b else None)
+        note = _propose(s, b, actor, prepared if op == "change" and "via" in b else None)
+        ontology_ref.guard(db, s)
+        return note
     if op == "review":
         if b.get("outcome") == "merge" and s["changes"][key].get("fromProposal"):
             from . import proposals
@@ -857,6 +866,7 @@ def apply(db, s, b, actor, prepared, *, store=None):
             for doc in sorted(proposals.check_pending(db, s, key)):
                 s.setdefault("proposalDocuments", {}).setdefault(doc, []).append(s["changes"][key]["item"])
         note = _review(s, b, actor)
+        ontology_ref.guard(db, s)
         if b["outcome"] == "merge" and s.get("wiki") and defs.is_logic(s["changes"][key]["after"]):
             from . import wiki
 

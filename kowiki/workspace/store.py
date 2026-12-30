@@ -55,7 +55,7 @@ def uid(prefix):
 
 class Store(accounts.Accounts):
     def __init__(self, root):
-        from . import knowledge
+        from . import knowledge, ontologies
 
         self.root = Path(root).resolve()
         self.root.mkdir(exist_ok=True, parents=True, mode=0o700)
@@ -77,6 +77,7 @@ class Store(accounts.Accounts):
             conn.executescript(center.SCHEMA)
             conn.executescript(catalogs.SCHEMA)
             conn.executescript(knowledge.SCHEMA)
+            conn.executescript(ontologies.SCHEMA)
             conn.executescript(accounts.SCHEMA)
         self.db.chmod(0o600)
 
@@ -157,15 +158,7 @@ class Store(accounts.Accounts):
             dst.execute(
                 "INSERT OR IGNORE INTO editions VALUES(?,?,?,?,?,?,?,?,?)", tuple(row)
             )
-            for key, pin in sel["ontology"]["modules"].items():
-                row = src.execute(
-                    "SELECT * FROM ontology_versions WHERE team=? AND lab=? AND module=? AND version=?",
-                    (sel["team"], project["demo"], key, pin["version"]),
-                ).fetchone()
-                dst.execute(
-                    "INSERT OR IGNORE INTO ontology_versions VALUES(?,?,?,?,?,?,?,?,?)",
-                    tuple(row),
-                )
+            center.copy(src, dst, {"id": sel["agent"], "team": sel["team"], "lab": project["demo"]}, sel["ontology"])
             center.project_record(dst, project)
 
     def projects(self):

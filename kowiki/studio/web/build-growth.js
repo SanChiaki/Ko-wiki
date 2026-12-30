@@ -1,5 +1,6 @@
 import { wikiPanel } from './knowledge-center.js';
 import { talkButton } from './talk.js';
+import { ontologyPanel } from './ontology-reference.js';
 import { correctionPanel } from './correction-view.js';
 import { consent, coverage, monitor, showFindings } from './study-progress.js';
 import { inboxButton, openStudyInbox, studyHistory } from './study-inbox.js';
@@ -61,7 +62,7 @@ export function growthContract() {
   const s = space(),
     c = s.contract;
   const editable = canEdit() && !s.growth;
-  return `<section class="card pad growth"><div class="headrow"><h2>交付目标</h2>${pill(s.growth ? '学习已启动' : '零项预置业务定义', 'blue')}</div>
+  return `<section class="card pad growth"><div class="headrow"><h2>交付目标</h2>${pill(s.growth ? '学习已启动' : s.ontologyRef ? '引用 ' + s.ontologyRef.name + ' ' + s.ontologyRef.version : '零项预置业务定义', 'blue')}</div>
 
  ${
    editable
@@ -432,6 +433,7 @@ export function learning() {
       ${g && !s.canConverse ? pendingEvidence(s, g) : ''}
       ${recordPanel(g)}
       ${correctionPanel(s)}
+      ${ontologyPanel(s)}
       ${wikiPanel(s)}
       ${!g ? sources(s) : coverage(s,g)}
       ${samples && canEdit() ? `<div class="card pad headrow"><b>样例中有 ${samples} 项编排建议</b>${small('brief', '查看交付要求', '', 'form')}</div>` : ''}

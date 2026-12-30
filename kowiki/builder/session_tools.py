@@ -363,7 +363,16 @@ class Grant:
             require(self.rev, "请先读取本体")
             require(not self.busy(), "上一版还在重跑，请等它结束")
             via, rows = self._cited(basis)
-            return self._submit("draftEvolution", self._draft(), "ontology", operations=operations, basis=rows, via=via)
+            reply = self._submit("draftEvolution", self._draft(), "ontology", operations=operations, basis=rows, via=via)
+            if blocked := self._refused():
+                return {**reply, "state": "涉及共用本体，不能在这个草稿里重跑或合入。请专家打开这条提案，提给维护人", "reason": blocked}
+            return reply
+
+    def _refused(self):
+        """A shared definition belongs to its maintainer. Only the expert may pass the proposal on, from the page."""
+        kind, key = self._pending(self._get("detail"))
+        preview = self._get("evolution", key=key)["preview"] if kind == "ontology" else {}
+        return preview["blocked"] if preview.get("shared") else None
 
     def _start_replay(self):
         with self.lock:
@@ -371,6 +380,7 @@ class Grant:
             detail = self._draft()
             kind, key = self._pending(detail)
             require(key, "请先提出一处修改")
+            require(not self._refused(), "这组修改涉及共用本体，请专家在页面提给维护人")
             op = change_replay.ACTION if kind == "change" else "replayEvolution"
             self._launch("replay", key, "重跑中断，草稿未变，可以再试一次",
                          lambda: self._write(op, detail["rev"], key=key, authorized=True))

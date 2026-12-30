@@ -13,7 +13,7 @@ from ..sources import fingerprint
 from ..workspace.agent_host import _package_for
 from ..workspace.exclusive import exclusive
 from ..workspace.store import now, short, uid
-from . import bridge, change_replay, citations, decision_loop, materials, runs, study
+from . import bridge, change_replay, citations, decision_loop, materials, ontology_ref, runs, study
 
 ACTIONS = ("proposeEvolution", "draftEvolution", "replayEvolution", "reviewEvolution")
 
@@ -103,6 +103,9 @@ def detail(store, s, key):
         result["preview"] = review["preview"]
     else:
         result["preview"] = evolution.preview(s["items"], packet, **_context(s))
+        if not review and not result["preview"].get("blocked"):
+            if refused := ontology_ref.refused(store, s, candidate(s, key)):
+                result["preview"] = {"blocked": refused, "shared": True}
     if record := state.get("replays", {}).get(key):
         result["replay"] = runs.get_json(store, s, record["asset"])["summary"]
         result["replayCurrent"] = bool(not review and record["basis"] == _basis(s))
@@ -115,6 +118,10 @@ def detail(store, s, key):
         result["names"][change["id"]] = (change["before"] or change["after"])["label"]
     result["operations"] = list(_headlines(packet, result["names"], review or {}))
     return result
+
+
+def candidate(s, key):
+    return evolution.plan(s["items"], _find(s, key), **_context(s))["items"]
 
 
 def cases(store, s, key, replay, number):

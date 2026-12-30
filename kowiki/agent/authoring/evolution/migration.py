@@ -212,7 +212,7 @@ def _elements(prior, sources, mapping, key):
     return elements, evidence
 
 
-def _review(items, result, nodes, mapping, sources, citations, base):
+def _review(items, result, nodes, mapping, sources, citations, base, confirmed=()):
     proofs = {}
 
     def related(index, owner):
@@ -297,7 +297,8 @@ def _review(items, result, nodes, mapping, sources, citations, base):
         terms, fields, wording = [], [], {}
         for old, card in prior:
             if needs := card.get("review", {}).get("wikiNeeds"):
-                require(len(mapping[old]) == 1 and all(same_input(p) for p in needs["fields"]),
+                require(len(mapping[old]) == 1 and all(
+                            same_input(p) or p in confirmed and len(mapping.get(p, ())) == 1 for p in needs["fields"]),
                         "请先核对拆分或变更涉及的必查条件")
                 terms.extend(needs["terms"])
                 for term in needs["terms"]:
@@ -321,7 +322,8 @@ def _review(items, result, nodes, mapping, sources, citations, base):
     return proofs
 
 
-def migrate(items, edits, sources, citations):
+def migrate(items, edits, sources, citations, confirmed=()):
+    """Only a reviewer may confirm that a mandatory lookup still holds for a reworded field."""
     nodes = resolve(edits)
     _check_structure(nodes)
     after = _build_cards(items, nodes)
@@ -333,5 +335,5 @@ def migrate(items, edits, sources, citations):
     for key, node in nodes.items():
         if node["kind"] == "question" and node.get("target") and edits.base.get(key) != node:
             after[key]["requirement"] = True
-    proofs = _review(items, after, nodes, mapping, sources, citations, edits.base)
+    proofs = _review(items, after, nodes, mapping, sources, citations, edits.base, confirmed)
     return after, proofs
