@@ -7,6 +7,9 @@ const navigationWait = process.env.RUNNER_OS === 'Windows' ? { timeout: 30_000 }
 
 async function signIn(page, { username, password }) {
   const form = page.locator('form[data-form=login]:visible');
+  const failed = page.locator('#startup-help:visible, #root [data-act=retryStudio]:visible');
+  await form.or(failed).first().waitFor(navigationWait);
+  if (await failed.isVisible()) throw Error('Studio 启动失败，页面要求重新加载');
   const name = form.locator('[name=username]');
   const secret = form.locator('[name=password]');
   await name.fill(username, navigationWait);
@@ -34,7 +37,7 @@ function checkResponses(page, errors) {
   // Transport failures have no response. Log no query, body, or credentials.
   page.on('requestfailed', (request) => {
     const { pathname } = new URL(request.url());
-    if (pathname.startsWith('/api/'))
+    if (pathname.startsWith('/api/') || ['script', 'stylesheet', 'document'].includes(request.resourceType()))
       console.warn('Studio request failed', request.method(), pathname, request.failure()?.errorText);
   });
   page.on('response', (response) => {

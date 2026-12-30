@@ -7,36 +7,38 @@
     <title>Agent 中心 · Ko-wiki Studio</title>
     <link rel="icon" href="/mark.svg" />
     <link rel="stylesheet" href="/builder.css" />
-    <link rel="stylesheet" href="/live-study.css" />
-    <link rel="stylesheet" href="/graph.css" />
-    <link rel="stylesheet" href="/atlas.css" />
-    <link rel="stylesheet" href="/decision-review.css" />
-    <link rel="stylesheet" href="/layers.css" />
-    <link rel="stylesheet" href="/decision-directory.css" />
-    <link rel="stylesheet" href="/agent.css" />
-    <link rel="stylesheet" href="/version-summary.css" />
-    <link rel="stylesheet" href="/build-graph.css" />
-    <link rel="stylesheet" href="/build-growth.css" />
-    <link rel="stylesheet" href="/work-orders.css" />
-    <link rel="stylesheet" href="/authoring-work.css" />
     <link rel="stylesheet" href="/account.css" />
-    <link rel="stylesheet" href="/execution.css" />
   </head>
-  <body>
-    <div id="root"><div class="loading">正在读取团队空间…</div></div>
+  <body data-entry="builder">
+    <div id="root"><div class="loading">正在读取团队空间…<small id="startup-help">若页面无法打开，请刷新重试。</small></div></div>
     <dialog id="modal" aria-labelledby="modal-title"></dialog>
     <div class="notice" role="status" id="toast"></div>
     <div id="progress" hidden><span>正在处理…</span></div>
-    <link rel="stylesheet" href="/delivery.css" />
-    <link rel="stylesheet" href="/agent-run.css" />
-    <link rel="stylesheet" href="/layer-review.css" />
-    <link rel="stylesheet" href="/harness.css" />
-    <link rel="stylesheet" href="/run-history.css" />
-    <link rel="stylesheet" href="/workspace-shell.css" />
-    <link rel="stylesheet" href="/overview.css" />
-    <link rel="stylesheet" href="/directory-trace.css" />
-    <link rel="stylesheet" href="/centers.css" />
-    <link rel="stylesheet" href="/project-delivery.css" />
-    <script type="module" src="/builder.js"></script>
+    <template id="workspace-styles">
+      <link rel="stylesheet" href="/live-study.css" />
+      <link rel="stylesheet" href="/graph.css" />
+      <link rel="stylesheet" href="/atlas.css" />
+      <link rel="stylesheet" href="/decision-review.css" />
+      <link rel="stylesheet" href="/layers.css" />
+      <link rel="stylesheet" href="/decision-directory.css" />
+      <link rel="stylesheet" href="/agent.css" />
+      <link rel="stylesheet" href="/version-summary.css" />
+      <link rel="stylesheet" href="/build-graph.css" />
+      <link rel="stylesheet" href="/build-growth.css" />
+      <link rel="stylesheet" href="/work-orders.css" />
+      <link rel="stylesheet" href="/authoring-work.css" />
+      <link rel="stylesheet" href="/execution.css" />
+      <link rel="stylesheet" href="/delivery.css" />
+      <link rel="stylesheet" href="/agent-run.css" />
+      <link rel="stylesheet" href="/layer-review.css" />
+      <link rel="stylesheet" href="/harness.css" />
+      <link rel="stylesheet" href="/run-history.css" />
+      <link rel="stylesheet" href="/workspace-shell.css" />
+      <link rel="stylesheet" href="/overview.css" />
+      <link rel="stylesheet" href="/directory-trace.css" />
+      <link rel="stylesheet" href="/centers.css" />
+      <link rel="stylesheet" href="/project-delivery.css" />
+    </template>
+    <script type="module" src="/start.js"></script>
   </body>
 </html>

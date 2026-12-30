@@ -1,4 +1,4 @@
-import { $, badge, btn, call, close, esc, ic, modal, roleNames, toast } from './ui.js';
+import { $, badge, btn, call, close, esc, ic, modal, roleNames, run, toast } from './ui.js';
 import { sessionChanged, watchSession } from './session.js';
 
 let info;
@@ -92,10 +92,10 @@ export async function accountInfo() {
   return info;
 }
 
-export function connectionError(err) {
+export function connectionError(err, accountAvailable = true) {
   if (err.expired) return;
   const actions = btn('retryStudio', '重新加载', 'refresh', 'primary') +
-    (info ? btn('account', '查看账号', 'user') : '');
+    (info && accountAvailable ? btn('account', '查看账号', 'user') : '');
   screen('无法打开' + title, err.message, `<div class="auth-buttons">${actions}</div>`);
 }
 
@@ -201,3 +201,23 @@ export const accountForms = {
   login: ({ username, password }, form) => submit(form, 'login', { username: username.trim(), password }),
   password: ({ currentPassword, newPassword }, form) => submit(form, 'password', { currentPassword, newPassword }),
 };
+
+// Only handle the signed-out screen here. The workspace owns all events once started.
+export function bindEntry() {
+  const entry = new AbortController();
+  $('#root').addEventListener('submit', (event) => {
+    const form = event.target;
+    if (form.dataset.form !== 'login') return;
+    event.preventDefault();
+    event.stopPropagation();
+    run(() => accountForms.login(Object.fromEntries(new FormData(form)), form));
+  }, { signal: entry.signal });
+  $('#root').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-act]');
+    if (!button || !['lab', 'retryStudio'].includes(button.dataset.act)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    run(() => accountActions[button.dataset.act](button.dataset.arg));
+  }, { signal: entry.signal });
+  return () => entry.abort();
+}

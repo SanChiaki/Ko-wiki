@@ -23,6 +23,8 @@
 
 `kowiki.sdk` 提供无网页依赖的接口。`kowiki.studio.sdk` 保留企业入口使用的导入路径和启动函数。原有组件可以继续使用各自注册的能力。新建的自主 Agent 使用 `ko-agent/1`。失败时返回缺口、保留旧稿，禁止自动换成预置回复、旧生成器或项目内的固定规则。
 
+工作台和 Agent 中心共用[启动入口](../kowiki/studio/web/start.js)。先恢复会话或显示登录表单，确认身份后再加载对应入口的业务模块与样式。登录前无需读取项目清单。启动期间若其他标签退出，已返回的旧身份不能打开工作区。网页边界检查只允许启动入口按固定路径加载账号、工作台和 Agent 中心三个模块，其他模块继续按原规则检查。
+
 ## 当前会话负责推理
 
 从 Codex 或其他 Harness 调用学习技能，由当前 Agent 逐轮处理材料、图像和工具请求。命令行的 [宿主接口](../kowiki/agent/host.py) 支持文件交换 `--host` 和管道 `--stdio`。同一会话一次接收一个请求，学习会话把同一个调用入口传给检查点、能力学习和访谈修订。校验、查询、回执和持久化仍由 Ko-wiki 负责。请求按角色隔离，独立验收的上下文由宿主隔离。
@@ -61,19 +63,39 @@ Studio ── 会话与授权 → 工作区 ────────────
 
 ## 每次变更都能复查
 
-在完整源码仓运行以下命令。推荐 Python 3.12、Node 22。已有本机 Chromium 时可将 `CHROMIUM_PATH` 指向可执行文件，省略浏览器下载。
+首次安装依赖时推荐 Python 3.12、Node 22。已有本机 Chromium 时可将 `CHROMIUM_PATH` 指向可执行文件，省略浏览器下载。
 
 ```sh
 python3 -m pip install -r kowiki/requirements.txt
 npm ci --prefix ci --ignore-scripts --no-audit --no-fund
 ci/node_modules/.bin/playwright install chromium
+```
+
+开发时先跑本次改动涉及的回归。默认对比 `HEAD` 与工作区，包括暂存、未暂存和未跟踪文件。加 `--base origin/main` 会从分支共同祖先开始计算。选项 `--test` 和 `--browser` 可在修复后只重跑一个测试或浏览器场景。
+
+```sh
+python3 -IB ci/quick.py --list
+python3 -IB ci/quick.py
+python3 -IB ci/quick.py --base origin/main --list
+python3 -IB ci/quick.py --test test_wiki_applicability.ReleaseApplicability
+python3 -IB ci/quick.py --browser session
+python3 -IB ci/quick.py --browser live_study
+```
+
+[本地脚本](../ci/quick.py)按路径和同名测试选取回归，合并重复项，遇到失败即停。修改多处共享代码时先用 `--list` 核对范围。修改文档只检查 Git 差异格式。未匹配的文件会提示补选，跨模块影响仍需在 CI 核对。`--test` 支持 `test_模块.类.方法`，`--help` 列出浏览器变体，例如 `learning:document`。
+
+本地与 CI 共用浏览器命令、超时和完成标记。浏览器进程超时或明确报出 Playwright 超时时，仅重新启动该场景一次，保留原日志。断言失败、缺少完成标记、第二次超时均报失败。Python 测试组不自动重试。
+
+合入前核对 PR 最新提交的完整 CI。没有可用 CI 或需要复现全量问题时，在最终版本上运行以下两套检查。
+
+```sh
 python3 -IB ci/check.py --report /tmp/ko-architecture.json
 python3 -B -m unittest discover -s kowiki/tests
 ```
 
 [持续集成](../.github/workflows/ci.yml) 在 PR 和 `main` 推送时运行相同的检查。批量学习回放、空项目初始化和两种 Studio 工作稿导出直接从源码验证，不依赖内网移交包。只有手动触发[内网移交包](../.github/workflows/offline.yml)并选择 `main` 时，工作流才会在同一提交通过上述检查后打包。
 
-架构检查摘要列出每项结果，JSON 仅保存检查名、耗时、结果和固定回执标识。脚本运行在临时目录，不需要真实 dsh 账号和内部资料。
+架构检查摘要标注超时后重试的结果，JSON 保存检查名、总耗时、尝试次数、结果和固定回执标识。脚本运行在临时目录，不需要真实 dsh 账号和内部资料。
 
 | 检查 | 失败示例 |
 |---|---|
@@ -86,6 +108,7 @@ python3 -B -m unittest discover -s kowiki/tests
 | [固定回执对照](../kowiki/tests/test_host_contract.py) | 两个入口对版本、输入、模型请求、决策与事实、交付要求、页面结构、实际幻灯片、页面与事实血缘、技术评测中的任何一项存在差异 |
 | [试做复核](../kowiki/tests/test_trial_project.py) | 回执经浏览器重写、工作稿或交付文件不匹配、旧记录缺少原工作稿却提供复核包 |
 | [对话与确认](../kowiki/tests/test_harness.py) 和 [双账号桌面流程](../kowiki/tests/harness_browser.cjs) | 对话改稿、用户选择共享、专家确认、固定修订、撤销授权、存量项目隔离任一失效 |
+| [登录与恢复](../kowiki/tests/session_browser.cjs) | 登录前请求编辑器或 Agent 目录、登录模块加载失败后无法重试、登录后重新加载丢失项目、切换账号或跨标签退出失效 |
 | [桌面网页](../kowiki/tests/agent_browser.cjs) | 建模、签认发布、用户登录、新项目、对话、预览确认、下载、血缘、评测失效、复查恢复、反馈回流任一路径失效 |
 | [图谱和项目访谈](../kowiki/tests/studio_browser.cjs) | 无法查看定义和决策、擅自预选专家确认、改写后仍保留原确认、项目访谈或审核流程中断 |
 | [文件对照与人工判读](../kowiki/tests/learning_browser.cjs) | 评测服务切换判读选项后页面仍显示固定分值、默认代选、尚未开放签认就能勾选、重算或签认中断 |

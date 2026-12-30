@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 # The isolated (-I) checks ignore PYTHONUTF8. Their piped output is read as UTF-8.
@@ -148,9 +150,32 @@ def environment():
     return env
 
 
-def run(label, command, *, cwd=ROOT, marker="", timeout=200, document=False):
-    print(f"\n── {label} ──", flush=True)
-    start = time.monotonic()
+class Case(NamedTuple):
+    name: str
+    command: list[str]
+    marker: str
+    timeout: int = 200
+    document: bool = False
+
+    def run(self):
+        return run(self.name, self.command, marker=self.marker, timeout=self.timeout, document=self.document)
+
+
+FAILURE = re.compile(r"(?m)^\s*(?:\w*Error\b|Traceback |FAIL\b)")
+
+
+def playwright_timeout(output):
+    # A failed login can also produce a Python traceback during server teardown.
+    # Only trust the original Playwright error, never a timeout quoted by an assertion.
+    error = re.search(r"(?m)^(?:locator|page|frame|browserType)\.\w+: Timeout \d+ms exceeded\.", output)
+    return bool(
+        error
+        and not FAILURE.search(output, 0, error.start())
+        and re.search(r"(?m)^\s*name: 'TimeoutError'\s*$", output[error.end():])
+    )
+
+
+def attempt(command, cwd, marker, timeout, document):
     try:
         p = subprocess.run(
             command,
@@ -164,17 +189,50 @@ def run(label, command, *, cwd=ROOT, marker="", timeout=200, document=False):
             stderr=subprocess.STDOUT,
         )
         output = p.stdout
-        success = p.returncode == 0 and marker in output
-        if not success:
+        if "-m" in command and "unittest" in command and "Ran 0 tests" in output:
             print(output, flush=True)
-            if marker and marker not in output:
-                print(f"缺少完成标记 {marker}")
-        else:
+            return "failed"
+        if p.returncode == 0 and marker in output:
             print("\n".join(output.splitlines()[-4:]), flush=True)
-    except (subprocess.TimeoutExpired, OSError) as exc:
+            return "passed"
+        print(output, flush=True)
+        if marker and marker not in output:
+            print(f"缺少完成标记 {marker}")
+        if p.returncode != 0 and playwright_timeout(output):
+            return "timeout"
+    except subprocess.TimeoutExpired as exc:
+        output = exc.stdout or ""
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", errors="replace")
+        if output:
+            print(output, flush=True)
+        print(f"进程超过 {timeout} 秒", flush=True)
+        if FAILURE.search(output) and not playwright_timeout(output):
+            return "failed"
+        return "timeout"
+    except OSError as exc:
         print(str(exc), flush=True)
-        success = False
-    return {"name": label, "ok": success, "seconds": round(time.monotonic() - start, 2)}
+    return "failed"
+
+
+def is_browser(command):
+    return len(command) >= 2 and command[0] == "node" and command[1].endswith("_browser.cjs")
+
+
+def run(label, command, *, cwd=ROOT, marker="", timeout=200, document=False):
+    print(f"\n── {label} ──", flush=True)
+    start = time.monotonic()
+    status = attempt(command, cwd, marker, timeout, document)
+    # A browser case owns its fixtures. Never replay a whole Python suite or a
+    # partially populated authoring directory to recover one timed-out command.
+    retry = status == "timeout" and is_browser(command)
+    if retry:
+        print(f"超时，仅重试一次：{label}", flush=True)
+        status = attempt(command, cwd, marker, timeout, document)
+    return {
+        "name": label, "ok": status == "passed", "seconds": round(time.monotonic() - start, 2),
+        "attempts": 2 if retry else 1,
+    }
 
 
 def isolated():
@@ -221,13 +279,10 @@ def isolated():
         return checks
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", type=Path, help="另存机器可读的检查结果")
-    args = parser.parse_args()
-    checks = [
-        run("Python 依赖与业务边界", [*PYTHON, "ci/boundaries.py"], marker="0 项违规"),
-        run(
+def boundaries():
+    return [
+        Case("Python 依赖与业务边界", [*PYTHON, "ci/boundaries.py"], marker="0 项违规"),
+        Case(
             "反向依赖、提示词、结果改写等反例",
             [
                 *PYTHON,
@@ -237,149 +292,171 @@ def main():
                 "-s",
                 "ci",
                 "-p",
-                "test_boundaries.py",
+                "test_*.py",
             ],
             marker="OK",
         ),
-        run(
+        Case(
             "网页脚本、模型通道与评分规则",
             ["node", "ci/web-boundaries.cjs"],
             marker="0 项违规",
         ),
-        *isolated(),
-        run(
+    ]
+
+
+def browsers():
+    return [
+        Case(
+            "两个入口独立登录、加载失败恢复与跨标签退出",
+            ["node", "kowiki/tests/session_browser.cjs"],
+            marker="PASS · account switch, wrong password, change password, session revocation and tab sign-out",
+            timeout=100,
+        ),
+        Case(
             "Harness 一键学习后登录 Studio 接续 Agent 草稿",
             ["node", "kowiki/tests/study_handoff_browser.cjs"],
             marker="OK Harness study to one editable Agent",
             timeout=90,
         ),
-        run(
+        Case(
             "Harness 登记 Agent、学习中试用、证据修正与接续访谈",
             ["node", "kowiki/tests/live_study_browser.cjs"],
             marker="OK live Harness registration",
             timeout=100,
         ),
-        run(
+        Case(
             "知识批次形成要素本体，保留判断依据和配对缺口",
             ["node", "kowiki/tests/ontology_study_browser.cjs"],
             marker="OK read-only ontology checkpoint",
             timeout=90,
         ),
-        run(
+        Case(
             "学习试点、已核片段、提问送达和待答期间继续学习",
             ["node", "kowiki/tests/pilots_browser.cjs"],
             marker="OK learning pilots, visible delivery, continued work and authenticated replies",
             timeout=120,
         ),
-        run(
+        Case(
             "批量全量学习、图像授权、原图与局部回查",
             ["node", "kowiki/tests/study_browser.cjs"],
             marker="OK full study, approved image and crop, concurrent files",
             timeout=120,
         ),
-        run(
+        Case(
             "本体演进提案、依赖迁移、回放与人工复核",
             ["node", "kowiki/tests/evolution_browser.cjs"],
             marker="OK ontology evolution draft",
             timeout=100,
         ),
-        run(
+        Case(
             "决策要素、输入输出与逻辑溯源、隔离回放与评测",
             ["node", "kowiki/tests/decision_browser.cjs"],
             marker="OK decision evidence",
             timeout=120,
         ),
-        run(
+        Case(
             "历史配对、复算与双版本学习进度",
             ["node", "kowiki/tests/record_browser.cjs"],
             marker="OK paired records, persisted trial only",
             timeout=120,
         ),
-        run(
+        Case(
             "访谈修订复测、人工更正与独立业务验收",
             ["node", "kowiki/tests/correction_browser.cjs"],
             marker="OK paired corrections, reviewed amendments, sealed business checks",
             timeout=120,
         ),
-        run(
+        Case(
             "桌面浏览器构建、发布、使用、改稿、评测及反馈",
             ["node", "kowiki/tests/agent_browser.cjs"],
             marker="OK release, portable bundle",
             timeout=300,
         ),
-        run(
+        Case(
             "独立知识库、构建引用、项目补查、补证、定稿与重开",
             ["node", "kowiki/tests/wiki_browser.cjs"],
             marker="OK Wiki edition, Agent references",
             timeout=120,
         ),
-        run(
+        Case(
             "共享目录提取、授权、锁版和依据回查",
             ["node", "kowiki/tests/catalog_browser.cjs"],
             marker="项目选版、取值、回查与撤权通过",
             timeout=120,
         ),
-        run(
+        Case(
             "同一实例多配置审核、逐行取值和撤权",
             ["node", "kowiki/tests/catalog_browser.cjs", "--configured"],
             marker="同一属性多配置审核、自动选值与撤权通过",
             timeout=120,
         ),
-        run(
+        Case(
             "同系列版本范围授权、读取与撤权",
             ["node", "kowiki/tests/catalog_browser.cjs", "--versioned"],
             marker="同系列版本下限审核、取值与撤权通过",
             timeout=120,
         ),
-        run(
+        Case(
             "PDF 手册学习、候选复核和发布后引用",
             ["node", "kowiki/tests/catalog_browser.cjs", "--pdf"],
             marker="已学习 PDF 原页复核、审批、项目引用与撤权通过",
             timeout=120,
         ),
-        run(
+        Case(
             "同一对话入口、草稿与发布版、改稿和用户建议评审",
             ["node", "kowiki/tests/harness_browser.cjs"],
             marker="OK shared conversation, draft trial",
             timeout=240,
         ),
-        run(
+        Case(
             "作业区、要素资料、访谈前图谱和动作语义编辑",
             ["node", "kowiki/tests/growth_browser.cjs"],
             marker="OK empty registry, task, intake",
             timeout=300,
         ),
-        run(
+        Case(
             "桌面浏览器图谱、专家确认及独立访谈",
             ["node", "kowiki/tests/studio_browser.cjs"],
             marker="single-developer DORA",
             timeout=300,
         ),
-        run(
+        Case(
             "桌面浏览器自主出稿、实图判读与独立验收",
             ["node", "kowiki/tests/learning_browser.cjs"],
             marker="OK evidence review, single-developer release",
             timeout=300,
         ),
-        run(
+        Case(
             "桌面浏览器验收判读选项、文件对照和签认",
             ["node", "kowiki/tests/learning_browser.cjs"],
             marker="OK evidence review, single-developer release",
             timeout=300,
             document=True,
         ),
-        run(
+        Case(
             "桌面浏览器问题回流、旧报告留存与禁止重复签认",
             ["node", "kowiki/tests/learning_browser.cjs", "--archived"],
             marker="OK feedback preserves read-only evidence",
         ),
     ]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report", type=Path, help="另存机器可读的检查结果")
+    args = parser.parse_args()
+    checks = [
+        *(case.run() for case in boundaries()),
+        *isolated(),
+        *(case.run() for case in browsers()),
+    ]
     ok = all(row["ok"] for row in checks)
     md = ["## Agent 与 Studio 架构检查", "", "| 检查 | 结果 | 耗时 |", "|---|---|---:|"]
     for r in checks:
-        md.append(
-            f"| {r['name']} | {'通过' if r['ok'] else '失败'} | {r['seconds']} s |"
-        )
+        result = "通过" if r["ok"] else "失败"
+        if r["attempts"] > 1:
+            result = "超时后重试" + result
+        md.append(f"| {r['name']} | {result} | {r['seconds']} s |")
     md.extend(
         [
             "",

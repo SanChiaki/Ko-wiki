@@ -68,8 +68,13 @@ function inspect(name, source) {
       const predicate = node.arguments?.[0];
       if (['every','some'].includes(method) && ['eligible','identities'].includes(key(predicate?.body)))
         problem(node, 'WORKFLOW_POLICY');
-      if (node.callee.type === 'Import' && !(name === 'extensions.js' && key(node.arguments[0]?.callee) === 'asset'))
-        problem(node,'WEB_IMPORT');
+      if (node.callee.type === 'Import') {
+        const source = node.arguments[0];
+        const entry = name === 'start.js' && source?.type === 'StringLiteral'
+          && ['./account.js', './app.js', './builder.js'].includes(source.value);
+        if (!entry && !(name === 'extensions.js' && key(source?.callee) === 'asset'))
+          problem(node, 'WEB_IMPORT');
+      }
       if (channels.has(method) && !(name === 'session.js' && method === 'fetch' && label(node.arguments[0]) === 'path'))
         problem(node,'WEB_CHANNEL');
       if (['push','pop','splice','shift','unshift','reverse','sort','fill','copyWithin'].includes(method)
@@ -150,6 +155,9 @@ const examples = [
   ['RESULT_WRITE', 's.materialOptions.formats.gold.pop()'],
 ];
 for (const [code, src] of examples) assert.ok(inspect('counterexample.js', src).some(x => x.includes(code)), code);
+for (const src of ["import(path)", "import('./other.js')", "import('./app.js' + suffix)"])
+  assert.ok(inspect('start.js', src).some(x => x.includes('WEB_IMPORT')));
+assert.ok(inspect('view.js', "import('./app.js')").some(x => x.includes('WEB_IMPORT')));
 assert.deepEqual(inspect('view.js', "const text = esc(item.judgment.effect); show(item.score, report.threshold)"), []);
 assert.deepEqual(inspect('view.js', 'const f = p.facts; function check(f) { f.checked = false; }'), []);
 assert.deepEqual(inspect('view.js', 'function show() {const f = p.facts} const f = input; f.checked = false'), []);
