@@ -35,15 +35,21 @@ const look = (name, label, chosen) => select(name, label, [...(chosen == null ? 
 const sight = (r, chosen = r?.sight?.allowed) => r?.exam && r.sight.pictures ?
   (chosen == null ? notice('上次的验收报告没有记录是否允许识别图片，请重新选择。', 'amber') : '') +
   look('images', '重跑独立验收时，独立输入中的图片和扫描页', chosen) : '';
-// Name every file that would be sent. Files other than the signed ones carry no earlier permission.
-const swapped = { added: '新增', removed: '不再使用', edited: '内容不同', same: '没有变化' };
+// Name every file that would be sent and what for. Files other than the signed ones carry no earlier permission.
+const uses = { draft: ['本次出稿', 'blue'], replay: ['仅用于原问题回放', 'amber'], '': ['不再使用', 'gray'] };
+const swapped = { added: '新增', edited: '内容已换', same: '没有变化', earlier: '登记问题时的版本' };
 function inputs({ input: f, signed }) {
-  const known = typeof f.allowed === 'boolean';
-  return (f.changed ? `<section class="rc-card" data-input><h3>试做输入 ${pill('和上次签认时不同', 'amber')}</h3>
-      ${f.files.map(v => `<p>${e(v.name)} ${pill(swapped[v.state], v.state === 'same' ? 'gray' : 'amber')}</p>`).join('')}</section>
-    ${notice(`确认后，上面在用的文件会交给模型，仍按上次的交付范围“${signed.scope}”和要求出稿。试做需要重新签认。范围或要求也要改的，请到试做页重新试做。`, 'amber')}
-    ${link('step', '到试做页核对输入', 3)}` :
-    notice('用上次签认的那份输入重新出稿' + (f.pictures && known ? `，沿用上次的选择，${f.allowed ? '允许模型按需识别其中的图片' : '不识别其中的图片'}` : '') + '。结果完全一致就沿用试做签认。')) +
+  const known = typeof f.allowed === 'boolean', replay = f.files.some(v => v.use === 'replay');
+  const list = f.changed || replay ? `<section class="rc-card" data-input>
+    <h3>试做输入 ${f.changed ? pill('和上次签认时不同', 'amber') : pill('和上次签认时相同', 'green')}</h3>
+    ${f.files.map(v => `<p>${e(v.name)} ${pill(...uses[v.use])}${swapped[v.state] ? ' ' + pill(swapped[v.state], 'gray') : ''}</p>`).join('')}</section>` : '';
+  const again = (replay ? '标为“仅用于原问题回放”的文件也会交给模型，用来核对登记过的问题。' : '') +
+    (replay && f.replayPictures ? '回放只读取文字和表格，不识别图片。' : '');
+  return list + (f.changed ? notice('确认后，标为“本次出稿”的文件会交给模型。' + again +
+      `仍按上次的交付范围“${signed.scope}”和要求出稿，试做需要重新签认。范围或要求也要改的，请到试做页重新试做。`, 'amber') +
+      link('step', '到试做页核对输入', 3) :
+    notice('用上次签认的那份输入重新出稿' + (f.pictures && known ? `，沿用上次的选择，${f.allowed ? '允许模型按需识别其中的图片' : '不识别其中的图片'}` : '') +
+      '。结果完全一致就沿用试做签认。' + again)) +
     (f.pictures && !known ? look('trialImages', '重跑试做时，试做输入中的图片和扫描页', null) : '');
 }
 const allowed = (d, name = 'images') => d[name] ? d[name] === 'yes' : undefined;

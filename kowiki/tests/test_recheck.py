@@ -1,6 +1,7 @@
 """Edit, rerun once, look only at what changed. Independent acceptance always needs a person."""
 
 import json
+import time
 import unittest
 from contextlib import contextmanager
 from copy import deepcopy
@@ -228,8 +229,8 @@ class Recheck(fixture.Workshop):
             self.withdraw("前图.png")
             self.photo("后图.png", "black")
             view = self.state()["recheck"]
-            self.assertEqual({f["name"]: f["state"] for f in view["input"]["files"]},
-                             {"试做.csv": "same", "后图.png": "added", "前图.png": "removed"})
+            self.assertEqual({f["name"]: (f["use"], f["state"]) for f in view["input"]["files"]},
+                             {"试做.csv": ("draft", "same"), "后图.png": ("draft", "added"), "前图.png": ("", "removed")})
             self.assertEqual([view["input"][k] for k in ("changed", "pictures", "allowed")], [True, True, None])
             calls, tried = len(self.runner.prompts), len(self.load()["attempts"])
             ask = {"stage": "trial", "checked": True, "consent": True}
@@ -266,6 +267,81 @@ class Recheck(fixture.Workshop):
             self.edit("recheck", stage="trial", basis=view["basis"], checked=True, consent=True)
         self.assertEqual((asked, len(set(seen))), (["读到", "读到"], 1))
         self.assertTrue(self.state()["recheck"]["trial"]["kept"])
+
+    def table(self, name, site, need=8):
+        self.edit("upload", name=name, use="trial", case="T", data=fixture.encoded(
+            f"站点,需求根数,现有根数,环境\n{site},{need},3,沿海\n"))
+
+    def questioned_trial(self):
+        """A question about the old table: expectation corrected, reviewed, run again, closed and signed."""
+        self.wiki()
+        self.build()
+        self.approve_definition()
+        self.table("旧表.csv", "旧版甲站")
+        self.edit("trial", scope="合成试做", consent=True)
+        run = self.load()["attempts"][-1]["id"]
+        shown = service.get(self.store, {"op": "attempt", "id": self.meta["id"], "key": run}, self.expert, False)
+        token = next(k for k, v in shown["trace"].items() if "need" in v["path"])
+        self.edit("issue", attempt=run, token=token, fact="need", cause="data", expected="9", why="取数有误")
+        issue = next(iter(self.load()["issues"]))
+        self.edit("amend", key=issue, expected="8", why="复查原表，应为 8")
+        self.edit("decideAmend", key=issue, outcome="accept", why="已复算")
+        self.edit("trial", scope="合成试做", consent=True)
+        self.edit("close", key=issue, why="已重新验证")
+        time.sleep(1.1)  # A signature counts only if it is later than the question, by the second.
+        self.edit("proof", why="检查演示稿的判断与来源")
+        return issue
+
+    def handed_over(self, before):
+        """The files in each run that the scripted model was asked to do, with the sites it could read."""
+        runs = []
+        for prompt in self.runner.prompts[before:]:
+            if fixture.base.MARK in prompt:
+                data = json.loads(prompt.split(fixture.base.MARK, 1)[1])
+                if not data["events"]:
+                    text = json.dumps(data["job"]["inputs"], ensure_ascii=False)
+                    runs.append(([d["name"] for d in data["job"]["inputs"]["catalog"]["items"]],
+                                 [site for site in ("旧版甲站", "新版乙站") if site in text]))
+        return runs
+
+    def test_the_list_names_every_file_the_model_reads_and_what_for(self):
+        issue = self.questioned_trial()
+        self.reword()
+        # The same input answers the question as well, so nothing else is sent.
+        view = self.state()["recheck"]
+        self.assertEqual(view["input"]["files"], [{"name": "旧表.csv", "use": "draft", "state": "same"}])
+        self.withdraw("旧表.csv")
+        self.table("新表.csv", "新版乙站", 6)
+        view = self.state()["recheck"]
+        self.assertEqual(view["input"]["files"], [{"name": "新表.csv", "use": "draft", "state": "added"},
+                                                  {"name": "旧表.csv", "use": "replay", "state": ""}])
+        before = len(self.runner.prompts)
+        self.edit("recheck", stage="trial", basis=view["basis"], checked=True, consent=True)
+        self.assertEqual(self.handed_over(before), [(["新表.csv"], ["新版乙站"]), (["旧表.csv"], ["旧版甲站"])])
+        self.assertEqual(self.load()["attempts"][-1]["replays"][issue], {"actual": "8", "passed": True})
+        self.assertFalse(self.state()["recheck"]["trial"]["kept"])
+
+    def test_a_file_under_its_old_name_and_one_out_of_use_are_told_apart(self):
+        self.questioned_trial()
+        self.withdraw("旧表.csv")
+        self.table("中表.csv", "中间丙站")
+        self.edit("trial", scope="合成试做", consent=True)
+        self.edit("proof", why="换过输入，已重新核对")
+        self.reword()
+        # Unchanged since the signature, but the question still brings back its own table.
+        view = self.state()["recheck"]
+        self.assertFalse(view["input"]["changed"])
+        self.assertEqual(view["input"]["files"], [{"name": "中表.csv", "use": "draft", "state": "same"},
+                                                  {"name": "旧表.csv", "use": "replay", "state": ""}])
+        self.withdraw("中表.csv")
+        self.table("旧表.csv", "新版乙站", 6)
+        view = self.state()["recheck"]
+        self.assertEqual(view["input"]["files"], [{"name": "旧表.csv", "use": "draft", "state": "added"},
+                                                  {"name": "旧表.csv", "use": "replay", "state": "earlier"},
+                                                  {"name": "中表.csv", "use": "", "state": "removed"}])
+        before = len(self.runner.prompts)
+        self.edit("recheck", stage="trial", basis=view["basis"], checked=True, consent=True)
+        self.assertEqual([sites for _, sites in self.handed_over(before)], [["新版乙站"], ["旧版甲站"]])
 
     def test_a_missing_trial_input_is_named_before_the_rerun(self):
         with looking(self.runner, "合成试做"):

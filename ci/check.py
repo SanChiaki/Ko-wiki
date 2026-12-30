@@ -385,6 +385,12 @@ def browsers():
             timeout=120,
         ),
         Case(
+            "重跑前列出的文件与模型实际读到的一致",
+            ["node", "kowiki/tests/recheck_browser.cjs", "--inputs"],
+            marker="OK 重跑前列出的文件与模型读到的一致",
+            timeout=120,
+        ),
+        Case(
             "共享目录提取、授权、锁版和依据回查",
             ["node", "kowiki/tests/catalog_browser.cjs"],
             marker="项目选版、取值、回查与撤权通过",

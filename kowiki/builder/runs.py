@@ -323,6 +323,26 @@ def trial_inputs(s, case=None):
     return inputs
 
 
+def _condition(scope, inputs, request, formats):
+    return scope, tuple(d["id"] for d in inputs), request, tuple(formats)
+
+
+def _condition_of(attempt):
+    return _condition(attempt["scope"], attempt["inputs"], attempt.get("request", ""), attempt.get("requestedFormats", []))
+
+
+def replayed(s, inputs, signed):
+    """Files of earlier trials that a rerun on these inputs also hands to the model.
+
+    Every question raised on a trial is replayed with the input it was raised on, even if that file has been
+    withdrawn since. A question raised under the same conditions needs no run of its own.
+    """
+    now_ = _condition(signed["scope"], inputs, signed.get("request", ""), signed.get("requestedFormats", []))
+    attempts = {t["id"]: t for t in s["attempts"]}
+    raised = [attempts[i["attempt"]] for i in s["issues"].values() if i["origin"] == "trial"]
+    return [d for t in raised if _condition_of(t) != now_ for d in t["inputs"]]
+
+
 def trial(store, s, b, actor):
     inputs = trial_inputs(s, b.get("historicalCase"))
     scope = short(b.get("scope"), 120)
@@ -383,7 +403,7 @@ def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, fro
             "deck": store.put(s["id"], raw),
             "lineage": put_json(store, s, model.lineage(project, rendered)),
         }
-        cached[scope, tuple(d["id"] for d in inputs), key, request, tuple(extra_formats)] = rendered
+        cached[_condition(scope, inputs, request, extra_formats), key] = rendered
 
     companions = {}
     output_review = None
@@ -415,19 +435,13 @@ def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, fro
             continue
         original = next(x for x in s["attempts"] if x["id"] == issue["attempt"])
         selected = issue.get("variant") or current
-        key = (
-            original["scope"],
-            tuple(d["id"] for d in original["inputs"]),
-            selected,
-            original.get("request", ""),
-            tuple(original.get("requestedFormats", [])),
-        )
+        key = (_condition_of(original), selected)
         if key not in cached:
             require(reused_files is None, "有历史问题需要回放，请用登记的输入重新验证")
             prior = generate(
                 store,
                 snapshot(s),
-                key[0],
+                original["scope"],
                 _inputs(store, s, original["inputs"]),
                 actor,
                 instructions={

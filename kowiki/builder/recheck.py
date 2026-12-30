@@ -101,28 +101,32 @@ def _baseline(db, s, actor):
 
 
 def _input(s, attempt):
-    """The files a rerun would hand to the model now, against the ones behind the signed draft.
+    """Every file a rerun would hand to the model, and what for, against the ones behind the signed draft.
 
     A permission to look at pictures was given for those files only. It does not carry over to others.
     """
-    def named(files):
-        rows = {}
-        for d in files:
-            rows.setdefault(d["name"], []).append(d["sha"])
-        return {name: sorted(shas) for name, shas in rows.items()}
+    def named(docs_):
+        return dict.fromkeys((d["name"], d["sha"]) for d in docs_)
 
-    old, files, problem = named(attempt["inputs"]), [], ""
+    files, problem = [], ""
     try:
         files = runs.trial_inputs(s, attempt.get("historicalCase"))
     except ValueError as err:
         problem = str(err)
-    new = named(files)
-    rows = [{"name": name, "state": "added" if name not in old else "removed" if name not in new else
-             "same" if old[name] == new[name] else "edited"} for name in dict.fromkeys([*new, *old])]
-    changed = old != new
+    again = runs.replayed(s, files, attempt)
+    old, new, replay = named(attempt["inputs"]), named(files), named(again)
+    before, now_ = {name for name, _ in old}, {name for name, _ in new}
+    rows = [{"name": f[0], "use": "draft", "state": "same" if f in old else "edited" if f[0] in before else "added"}
+            for f in new]
+    rows += [{"name": f[0], "use": "replay", "state": "earlier" if f[0] in now_ else ""} for f in replay if f not in new]
+    # A file under the same name is already shown as edited. Only the rest are really out of use.
+    rows += [{"name": f[0], "use": "", "state": "removed"} for f in old
+             if f not in new and f not in replay and f[0] not in now_]
+    changed = set(old) != set(new)
     return {"changed": changed, "files": rows, "problem": problem, "pictures": runs.pictured(files),
+            "replayPictures": runs.pictured(again),
             "allowed": None if changed else runs.images_allowed(attempt.get("agentRun") or {}),
-            "basis": fingerprint([[d["name"], d["sha"]] for d in files])}
+            "basis": fingerprint([list(new), list(replay)])}
 
 
 def _basis(s, rows, files):

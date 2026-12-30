@@ -8,6 +8,8 @@ const { createInterface } = require('node:readline');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
+// With --inputs: a question was raised on a table that has been replaced since. The page must name both files.
+const inputs = process.argv.includes('--inputs');
 const server = spawn(process.env.PYTHON || 'python3', ['-Bu', '-c', `
 import json, sys, threading, traceback
 from contextlib import redirect_stdout
@@ -23,7 +25,14 @@ active=scripted(three_pages); active.start()
 try:
     with redirect_stdout(sys.stderr):
         x.setUp()
-        x.signed_trial()
+        if ${inputs ? 'True' : 'False'}:
+            x.questioned_trial()
+            x.reword()
+            x.withdraw("旧表.csv")
+            x.table("新表.csv","新版乙站",6)
+        else:
+            x.signed_trial()
+        sent=len(x.runner.prompts)
         dev=account(x.store,x.expert.name,"developer",[fixture.TEAM])
         seen=[]
         def draw(root):
@@ -48,7 +57,7 @@ try:
                     x.edit("upload",name="试做.csv",use="trial",case="T",data=fixture.encoded(table))
                     x.photo("后图.png","black")
                 s=x.load()
-                result={"rev":s["rev"],"proof":s.get("proof"),"witness":bool(s.get("witness")),"images":(s.get("validation") or {}).get("allowImages"),"mode":(s.get("validation") or {}).get("delivery",{}).get("deliveryMode")}
+                result={"rev":s["rev"],"proof":s.get("proof"),"witness":bool(s.get("witness")),"read":x.handed_over(sent),"images":(s.get("validation") or {}).get("allowImages"),"mode":(s.get("validation") or {}).get("delivery",{}).get("deliveryMode")}
         except Exception:
             traceback.print_exc()
             result={"failed":True}
@@ -90,6 +99,26 @@ finally:
   try {
     await p.goto(`http://127.0.0.1:${port}/builder.html`);
     await signIn(p, developer);
+    if (inputs) {
+      await p.locator('[data-todo]', { hasText: '改动后还没有重跑' }).locator('[data-act=todoGo]').click();
+      const rows = dialog.locator('[data-input] p');
+      await rows.first().waitFor();
+      const shown = (await rows.allInnerTexts()).map(v => v.replace(/\s+/g, ' ').trim());
+      assert.deepEqual(shown, ['新表.csv 本次出稿 新增', '旧表.csv 仅用于原问题回放']);
+      assert.match(await dialog.innerText(), /标为“仅用于原问题回放”的文件也会交给模型/);
+      await shot('10-inputs');
+      const revision = await rev();
+      assert.deepEqual((await ask({ rev: revision })).read, [], '确认前没有交给模型');
+      await dialog.locator('[name=checked]').check();
+      await send('recheck');
+      await p.locator('form[data-form=recheckSign]').waitFor();
+      const { read } = await ask({ rev: await rev() });
+      assert.deepEqual(read, [[['新表.csv'], ['新版乙站']], [['旧表.csv'], ['旧版甲站']]]);
+      assert.deepEqual(errors, []);
+      console.log('确认页：' + shown.join('；') + '\n模型读到：' + read.map(([f, v]) => f + '（' + v + '）').join('；'));
+      console.log('OK 重跑前列出的文件与模型读到的一致');
+      return;
+    }
     // The first page lists only what waits for this person, and opens the place that settles it.
     const todo = async title => {
       await p.goto(`http://127.0.0.1:${port}/builder.html`);
@@ -241,7 +270,7 @@ finally:
     assert.match(await p.locator('#recheck').innerText(), /1 处改动，试做输入也换过/);
     await act('recheck').click();
     const files = dialog.locator('[data-input]');
-    assert.match(await files.innerText(), /试做\.csv\s*新增[^]*后图\.png\s*新增[^]*勘测\.csv\s*不再使用/);
+    assert.match(await files.innerText(), /试做\.csv 本次出稿 新增\s*后图\.png 本次出稿 新增\s*勘测\.csv 不再使用/);
     await dialog.locator('[name=checked]').check();
     await send('recheck');
     assert.equal(await dialog.locator('[name=trialImages]').evaluate(el => el.validity.valueMissing), true);
