@@ -3,11 +3,12 @@ import { U, act, active, btn, call, date, download, esc as e, form, ic, label, m
 import { scopeReview, scopePanel, scopeAnswers } from './wiki-scope.js';
 import { inputRows } from './input-upload.js';
 import { withChatWait } from './harness-review.js';
+import { conflictAnswers, conflictPanel, returnButtons, returnScope } from './office-return.js';
 
 function status(s) {
   const d = s.projectDelivery;
-  if (d?.current) return '已定稿 · r' + d.final.rev;
-  if (d?.final) return '当前为工作稿，保留定稿 r' + d.final.rev;
+  if (d?.current) return '已定稿 · ' + (d.final.office || 'r' + d.final.rev);
+  if (d?.final) return '当前为工作稿，保留定稿 ' + (d.final.office || 'r' + d.final.rev);
   return '工作稿 · 仅本项目';
 }
 
@@ -20,8 +21,10 @@ export function projectScope(s) {
       t?.latest ? `<p>已有 K${t.latest}。本稿沿用 K${t.version}。</p>` : ''}
     ${t?.gap ? '<p class="alert">交付判断缺少可核实的依据，请查看查询与依据。</p>' : ''}
     ${!t?.gap && t?.reviews?.some(q => !q.confirmed) ? '<p class="alert">有适用范围待确认，' + (s.projectDelivery ? '请在定稿时核对。' : '请核对判断依据。') + '</p>' : ''}
+    ${returnScope(s)}
     <div class="actions">${t ? btn('projectProof','查询与依据','book','slim') : ''}
-      ${s.projectDelivery && s.model && !t?.mustReview ? btn('supplement','补证改稿','add','slim') : ''}</div>
+      ${s.projectDelivery && s.model && !t?.mustReview ? btn('supplement','补证改稿','add','slim') : ''}
+      ${returnButtons(s)}</div>
   </section>`;
 }
 
@@ -114,21 +117,26 @@ function supplement() {
 async function finalReview() {
   const s = U.s.wikiTrace?.reviews?.length ? await currentEvidence() : U.s, d = s.projectDelivery;
   const reviews = s.wikiTrace?.reviews || [];
+  const confirm = `<form class="vform" data-form="confirmProject">
+          ${conflictPanel(d.conflicts, '请在工作稿里改正并重新检查')}
+          ${scopePanel(s.wikiTrace, true)}
+          <p>确认后保存本次核对的 PPT。定稿不会提交反馈、追加案例或改动 Agent。</p>
+          <label class="proof-consent"><input type="checkbox" name="checked" required> 已检查本稿内容和业务依据，同意将此修订定稿。</label>
+          <div class="actions end">${btn('close','返回核对')}${submit('确认定稿')}</div></form>`;
   modal(d.current ? '已确认的定稿' : '核对本次定稿',
     `<section class="project-proof">
       <h3>${e(s.name)} · r${s.rev}</h3>
       <p>${e(s.selection.agentName)} v${e(s.selection.version)}${s.wikiTrace ? ' · K' + s.wikiTrace.version : ''} · ${s.pages.length} 页</p>
-      ${d.final ? `<div class="proof-receipt">${e(d.final.actor)} 于 ${e(date(d.final.time))} 确认了 r${d.final.rev}
-         <div class="actions">${btn('finalDownload','下载定稿 PPT','download','primary')}</div></div>` : ''}
-      ${d.current ? scopePanel(s.wikiTrace) + '<p>定稿仅保存在本项目。继续编辑会产生新修订，已确认的文件仍可下载。</p>' :
+      ${d.final ? `<div class="proof-receipt">${e(d.final.actor)} 于 ${e(date(d.final.time))} 确认了${d.final.office ? '传回的 ' + e(d.final.office) : ' r' + d.final.rev}
+         ${d.final.figures.map(f => `<p>${e(f.text)}<br>理由：${e(f.why)}</p>`).join('')}
+         <div class="actions">${btn('finalDownload','下载定稿 PPT','download','primary')}
+         ${d.returned?.done ? btn('officeReview','查看改动清单','eye') : ''}</div></div>` : ''}
+      ${d.returned?.waiting ? `<p class="alert">有一份传回的改稿还没核对。</p><div class="actions">${btn('officeReview','核对改稿','check')}</div>` : ''}
+      ${d.current ? (d.disabled ? scopePanel(s.wikiTrace) : `<details><summary>改用系统里的工作稿定稿</summary>${confirm}</details>`) +
+        '<p>定稿仅保存在本项目。继续编辑会产生新修订，已确认的文件仍可下载。</p>' :
         d.disabled ? tip(d.disabled, 'warn') + `<div class="actions">${btn('agentReview','查看成品检查','score')}
-        ${s.model && !s.wikiTrace?.mustReview ? btn('supplement','补证改稿','add') : ''}</div>` :
-        `<form class="vform" data-form="confirmProject">
-          ${scopePanel(s.wikiTrace, true)}
-          <p>确认后保存本次核对的 PPT。定稿不会提交反馈、追加案例或改动 Agent。</p>
-          <label class="proof-consent"><input type="checkbox" name="checked" required> 已检查本稿内容和业务依据，同意将此修订定稿。</label>
-          <div class="actions end">${btn('close','返回核对')}${submit('确认定稿')}</div></form>`}
-    </section>`, reviews.length ? 'project-proof-dialog' : 'small');
+        ${s.model && !s.wikiTrace?.mustReview ? btn('supplement','补证改稿','add') : ''}</div>` : confirm}
+    </section>`, reviews.length || d.conflicts.length ? 'project-proof-dialog' : 'small');
 }
 
 act({ projectProof, supplement, finalReview, finalDownload: () => download('finalPptx') });
@@ -143,7 +151,7 @@ form({
   },
   confirmProject: async data => {
     const wikiDecisions = scopeAnswers(data);
-    await op({kind:'finalize', checked:!!data.checked, wikiDecisions}, '已保存定稿');
+    await op({kind:'finalize', checked:!!data.checked, figures:conflictAnswers(data), wikiDecisions}, '已保存定稿');
     await finalReview();
   },
 });

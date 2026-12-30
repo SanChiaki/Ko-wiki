@@ -89,6 +89,9 @@ elif suite == "catalog":
 elif suite == "wiki":
     from kowiki.tests import test_wiki_journey, test_wiki_revisions, test_wiki_applicability
     modules = (test_wiki_journey, test_wiki_revisions, test_wiki_applicability)
+elif suite == "delivery":
+    from kowiki.tests import test_office_return
+    modules = (test_office_return,)
 elif suite == "knowledge":
     from kowiki.tests import (
         test_decision_cases, test_knowledge, test_live_study, test_reading, test_study_references,
@@ -247,7 +250,7 @@ def isolated():
             )
         shutil.rmtree(root / "kowiki/studio")
         shutil.rmtree(root / "kowiki/viewer")
-        # Keep the 200 s deadline per process. The catalog and Wiki workflows
+        # Keep the 200 s deadline per process. The catalog, Wiki and Office return workflows
         # each build and release Agents, so run them separately in the same host-free tree.
         checks = [
             run(label, [*PYTHON, "-I", "-c", HEADLESS, suite], cwd=root, marker=marker)
@@ -255,6 +258,7 @@ def isolated():
                 ("contract", "移除 Studio 后构建、回放、运行、双入口逐项对照和独立评测", "逐项一致"),
                 ("catalog", "移除 Studio 后验证手册、共享目录与项目授权", "完全移除 Studio 目录后通过"),
                 ("wiki", "移除 Studio 后验证 Wiki 学习、按项目查证与定稿", "完全移除 Studio 目录后通过"),
+                ("delivery", "移除 Studio 后验证传回 Office 改稿、数字核对与定稿", "完全移除 Studio 目录后通过"),
                 ("knowledge", "移除 Studio 后验证知识引用、决策回放、学习进度和本体演进", "完全移除 Studio 目录后通过"),
                 ("conversation", "移除 Studio 后验证对话、访谈与画布反馈", "完全移除 Studio 目录后通过"),
                 ("study", "移除 Studio 后图文通读、知识建库和能力分流", "完全移除 Studio 目录后通过"),
@@ -383,6 +387,12 @@ def browsers():
             ["node", "kowiki/tests/wiki_browser.cjs"],
             marker="OK Wiki edition, Agent references",
             timeout=120,
+        ),
+        Case(
+            "传回 Office 改稿、逐处核对、数字矛盾说明与定稿",
+            ["node", "kowiki/tests/office_return_browser.cjs"],
+            marker="OK returned PPT listed",
+            timeout=90,
         ),
         Case(
             "共享目录提取、授权、锁版和依据回查",

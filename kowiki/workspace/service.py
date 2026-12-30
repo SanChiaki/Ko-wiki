@@ -26,6 +26,7 @@ from . import (
     interviews,
     knowledge,
     model,
+    office_return,
     project_delivery,
     projects,
     providers,
@@ -94,7 +95,7 @@ def state(store, s, actor):
 
         repository.initialize(store)
         public.update(agent_host.status(s))
-        if delivery := project_delivery.status(s):
+        if delivery := project_delivery.status(store, s):
             public["projectDelivery"] = delivery
         if s["selection"].get("wiki"):
             trace = public["wikiTrace"] = knowledge.trace(store, actor, s)
@@ -105,6 +106,8 @@ def state(store, s, actor):
                 delivery["disabled"] = "交付判断缺少可核实的依据，请先查证"
                 if missing:
                     delivery["disabled"] += " " + "、".join(missing[:3])
+            if delivery and delivery["returned"] and (trace["mustReview"] or trace["gap"]):
+                delivery["returned"]["disabled"] = delivery["disabled"]
         public["execution"] = element_review.report(
             {**graph, "decisions": agent["decisions"]}, model.resolve(s),
             input_tags={ref: tag(doc) for ref, doc in s["docs"].items()},
@@ -292,6 +295,8 @@ def _transition(store, s, body, actor, db, chat):
         return "提取参考稿版式 · " + str(chat["count"]) + " 页"
     if kind == "finalize":
         return project_delivery.confirm(store, db, s, actor, chat)
+    if kind == "officeReturn":
+        return office_return.attach(s, chat)
     if kind == "chat":
         if s["selection"].get("wiki"):
             knowledge.check_run(store, db, actor, s["selection"]["team"], s["demo"], chat[-1]["run"])
@@ -416,6 +421,9 @@ def modify(store, pid, body, actor, *, reauthorize=None):
     if body["kind"] == "finalize":
         actor.check("user", "developer")
         chat = project_delivery.prepare(store, s, actor, body)
+    if body["kind"] == "officeReturn":
+        actor.check("user", "developer")
+        chat = office_return.prepare(store, s, actor, body)
     if body["kind"] == "agentCheck":
         from . import agent_host
 
@@ -551,6 +559,9 @@ def download(store, s, actor, params):
     title = f"{s['id']}-r{s['rev']}"
     if what == "finalPptx":
         return project_delivery.download(store, s)
+    if what == "officeReturn":
+        require(s.get("officeReturn"), "没有传回的 PPT")
+        return s["officeReturn"]["name"], store.blob(s["id"], s["officeReturn"]["asset"])
     if what == "bundle":
         return title + ".zip", deck.package(s, store=store)
     if what in ("pptx", "docx", "xlsx") and deck.is_bound_delivery(s):
