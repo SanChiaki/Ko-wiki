@@ -9,7 +9,7 @@ from ..registry import version
 from ..sources import fingerprint
 from ..workspace import center
 from ..workspace.store import Forbidden, now, short, uid
-from . import applicability, criteria, delivery, gates, graph, runs, study
+from . import applicability, criteria, delivery, gates, graph, recheck, runs, study
 from . import definitions as defs
 from . import materials as docs
 from . import repository as repo
@@ -161,6 +161,8 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
 
     if op in evolution.ACTIONS:
         return evolution.prepare(store, s, b, actor)
+    if op in recheck.ACTIONS:
+        return recheck.prepare(store, s, b, actor, render_local=render_local)
     if op == "change" and b.get("editAs") == "wikiTerms":
         from . import wiki
 
@@ -646,6 +648,8 @@ def apply(db, s, b, actor, prepared, *, store=None):
 
     if op in evolution.ACTIONS:
         return evolution.apply(s, b, actor, prepared)
+    if op in recheck.ACTIONS:
+        return recheck.apply(store, db, s, b, actor, prepared)
     if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge", "tagKnowledge"):
         from . import knowledge
 
@@ -891,6 +895,7 @@ def apply(db, s, b, actor, prepared, *, store=None):
         decisions = applicability.confirm(store, db, s, trial, actor, b.get("wikiDecisions"))
         s["proof"] = _record(actor, id=trial["id"], why=short(b["why"], 800),
                              **({"wikiDecisions": decisions} if decisions else {}))
+        recheck.baseline(s, "signed", s["proof"])
         return "确认试做结果"
     if op == "validate":
         from .overview import stamp
@@ -926,6 +931,7 @@ def apply(db, s, b, actor, prepared, *, store=None):
             "本版未通过独立验收、尚未核实项目独立性或已经签认",
         )
         s["witness"] = _record(actor, report=progress["validation"], why=short(b["why"], 900))
+        recheck.baseline(s, "witnessed", s["witness"])
         return "签认交付稿与本体验收"
     if op == "assign":
         require(

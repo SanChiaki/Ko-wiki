@@ -344,10 +344,12 @@ def trial(store, s, b, actor):
         instructions={"request": request, "format": extra_formats, "allowImages": b.get("allowImages") is True},
         on_scene=store_scene,
     )
-    return _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen)
+    return _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen,
+                         allow_images=b.get("allowImages") is True)
 
 
-def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen, *, reused_files=None):
+def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen, *, reused_files=None,
+                  allow_images=False):
     """Record the actual output. An existing first draft must never cause another model call."""
     data = model.resolve(p)
     if receipt := p.get("deliveryPlan", {}).get("instanceData"):
@@ -466,6 +468,7 @@ def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, fro
                 "mappingReview": p.get("mappingReview"),
                 "request": request,
                 "requestedFormats": extra_formats,
+                **({"allowImages": True} if allow_images else {}),
                 "deliveryPlan": p.get("deliveryPlan", {}),
                 "deliveryCoverage": p.get("deliveryCoverage", {}),
                 "additionalFiles": companions,
@@ -625,7 +628,7 @@ def validate(store, s, b, actor, *, render_local=False):
         require(b.get("consent") is True, "请允许本次独立输入和回放用例的输入项交由模型处理")
     p = _sealed_inputs(store, s, scope, actor, allow_images=b.get("allowImages") is True)
     generated = deck.powerpoint(p)
-    review = comparison = None
+    review = comparison = view = None
     exports = {}
     if learned:
         from ..adaptive import companion
@@ -744,6 +747,10 @@ def validate(store, s, b, actor, *, render_local=False):
         "report": put_json(store, s, report),
         "deck": store.put(s["id"], generated),
         "exports": {fmt: store.put(s["id"], raw) for fmt, raw in exports.items()},
+        # Lets a later rerun tell the person which pages differ from the ones they signed.
+        **({"rendered": put_json(store, s, view)} if view else {}),
+        "materials": [d["id"] for d in docs.pick(s, docs.SEALED)],
+        **({"allowImages": True} if b.get("allowImages") is True else {}),
         "delivery": {
             "score": delivery["score"],
             "variants": [
