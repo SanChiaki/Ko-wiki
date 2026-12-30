@@ -56,12 +56,43 @@ def slots(trace, facts):
 
 
 def _names(facts):
-    """Numeric records by their exact name. One name may belong to several records."""
-    result = {}
+    """Numeric records by the names a reader knows them under. One name may belong to several records."""
+    result, spoken = {}, {}
     for key, fact in facts.items():
         if is_numeric(fact) and len(name := compact(plain(fact["label"]))) >= 2:
             result.setdefault(name, []).append(key)
-    return result
+        for name in fact.get("spoken", ()):
+            spoken.setdefault(name, []).append(key)
+    return spoken | result
+
+
+def _sites(view, sources):
+    tables = [_worded(view, sources, cells)[0] for cells in _tables(view).values()]
+    return headings.sites(tables, {headings.norm(f.get("scope") or "") for f in view["facts"].values()} - {""})
+
+
+def spoken(view, sources):
+    """The records, each with the words the issued pages print for it.
+
+    A record may be called 哪些电源线可以利旧 while the pages say 利旧 4 根 or put the 4 under 利旧. A typed
+    利旧 9 根 contradicts it just the same.
+    """
+    facts, said, other = view["facts"], {}, _sites(view, sources)
+    for trace in sources.values():
+        parts = [] if trace.get("typed") else slots(trace, facts)
+        for (text, _), (_, key) in zip(parts, parts[1:]):
+            if key and (m := re.search(r"([^\W\d_]{2,8})\s*:?\s*$", plain(text))):
+                said.setdefault(key, []).append(m[1])
+    for cells in _tables(view).values():
+        wording, numeric = _worded(view, sources, cells)
+        for at, rows in headings.named_by(wording, numeric).items():
+            keys = [k for _, k in slots(sources[cells[at]], facts) if k and is_numeric(facts[k])]
+            order = sorted(rows, key=lambda h: (h[0] != "column", h[1]))
+            if len(keys) == 1 and (name := next((n for h in order if not headings.common(n := headings.subject(wording[rows[h]]))
+                                                 and not other(n)), "")):
+                said.setdefault(keys[0], []).append(name)
+    return {k: {**f, "spoken": sorted({n for n in said.get(k, ()) if len(n) >= 2 and not headings.common(n) and not other(n)})}
+            if is_numeric(f) else f for k, f in facts.items()}
 
 
 def _mentions(atoms, names):
@@ -237,7 +268,8 @@ def _worded(view, sources, cells):
 
 
 def catalog(view, sources):
-    """What the headings of every issued table call each figure, by token, and the units this deck counts in."""
+    """What the headings of every issued table call each figure, by token, the units this deck counts in,
+    and a function that tells the sites no record is about."""
     result, units = {}, {amounts.unit_of(amounts.unit(f)[1]) for f in view["facts"].values() if is_numeric(f)}
     for trace in sources.values():
         parts = slots(trace, view["facts"])
@@ -246,7 +278,7 @@ def catalog(view, sources):
         wording, numeric = _worded(view, sources, cells)
         for at, rows in headings.named_by(wording, numeric).items():
             result[cells[at]] = frozenset(headings.norm(wording[h]) for h in rows.values())
-    return result, units - {""}
+    return result, units - {""}, _sites(view, sources)
 
 
 def headed(view, sources, cells, after):
@@ -292,7 +324,7 @@ def typed_cells(sources, facts, listed, texts, fresh, place, known=None, moved=N
     maps the figures still in it to their tokens, and `moved` comes from `headed`. `listed` is the
     `catalog`. Returns readings and claims like `heard`.
     """
-    known, moved, (known_names, units) = known or {}, moved or {}, listed
+    known, moved, (known_names, units, other) = known or {}, moved or {}, listed
     rows, cols, serial = {r for r, _ in known}, {c for _, c in known}, headings.counters(texts) - known.keys()
     plan = {at: "" if at in serial else text for at, text in texts.items()}
     names, topics = _names(facts), {n for found in known_names.values() for n in found}
@@ -313,7 +345,7 @@ def typed_cells(sources, facts, listed, texts, fresh, place, known=None, moved=N
     numeric = {at for at in fresh if counted(*at)}
     heads = headings.named_by(plan, numeric | set(known))
     said = {at: frozenset(headings.norm(plan[h]) for h in found.values()) for at, found in heads.items()}
-    names, sightings, loose = _names(facts), [], []
+    sightings, loose = [], []
 
     def records(token):
         return tuple(k for _, k in slots(sources[token], facts) if k)
@@ -348,16 +380,14 @@ def typed_cells(sources, facts, listed, texts, fresh, place, known=None, moved=N
             lost(at, f"表格第 {at[1] + 1} 列没有写全表头", where)
         else:
             # Without such a cell the headings may still spell out a record: its name, alone or with its scope.
-            beside = {headings.norm(plan[h]) for (role, _), h in heads[at].items() if role != "column"}
-            written = set(map(headings.norm, plan.values()))
-            before = len(loose)
-            for name, keys in names.items():
-                scopes = {k: headings.norm(facts[k].get("scope") or "") for k in keys}
-                keys = [k for k in keys if name in own and (own == {name} or scopes[k] in own - {name})
-                        or name in beside and scopes[k] not in written  # Otherwise the columns are other sites.
-                        or any(a + b == name for a in own for b in own if a != b)]
-                found = claims(facts, f"{facts[keys[0]]['label']} {amounts.spot(plan[at], units) or plan[at]}") if keys else []
-                loose += [{**row, "fact": keys[0], "facts": keys, "place": where} for row in found if set(keys) & set(row["facts"])]
+            before, corner = len(loose), {headings.norm(plan[h]): plan.get((0, h[1]), "") for (role, _), h in heads[at].items() if role != "column"}
+            scopes = {k: headings.norm(f.get("scope") or "") for k, f in facts.items()}
+            text = amounts.spot(plan[at], units) or plan[at]
+            if re.fullmatch(amounts.WHOLE, text.strip()):
+                text += next(filter(None, map(headings.unit, own)), "")
+            for name, keys in headings.spelled(own, names, scopes, lambda h: other(h, corner.get(h, ""))).items():
+                loose += [{**row, "fact": keys[0], "facts": keys, "place": where} for row in claims(facts, f"{name} {text}")
+                          if set(keys) & set(row["facts"])]
             if len(loose) == before:
                 loose += [{**row, "place": where} for row in claims(facts, plan[at])]
     return sightings, loose
@@ -367,7 +397,8 @@ def drafted(view, before):
     """Contradictions typed into the workbench draft itself, before any export."""
     if not any((t.get("origin") or {}).get("type") in ("manual", "model") for t in view["trace"].values()):
         return []
-    facts, sources, sightings, loose = view["facts"], bindings(view, before), [], []
+    sources, sightings, loose = bindings(view, before), [], []
+    facts = spoken(view, sources)
     moved, tables = {}, _tables(view).values()
     listed = catalog(view, sources)
     named = listed[0]

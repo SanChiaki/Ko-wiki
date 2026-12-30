@@ -478,6 +478,7 @@ class _Comparison:
     def __init__(self, view, before, after, drafted=None):
         self.view, self.before, self.after = view, before, after
         self.sources = figures.bindings(view, drafted)
+        self.facts = figures.spoken(view, self.sources)
         self.items = {i["token"]: i for p in view["pages"] for i in p["items"]}
         self.titles = {p["id"]: p["title"] for p in view["pages"]}
         self.changes, self.sightings, self.loose = [], [], []
@@ -499,20 +500,20 @@ class _Comparison:
 
     def claim(self, text, place, trace=None):
         """New wording has no binding. Check the amounts it gives for a record by name."""
-        self.loose += [{**row, "place": place} for row in figures.claims(self.view["facts"], text, trace)]
+        self.loose += [{**row, "place": place} for row in figures.claims(self.facts, text, trace)]
 
     def quote(self, token, text, place, *, original=False, moved=None):
         """Record what this element says about its evidence, whether or not it was edited."""
         if original and token in self.view["trace"]:
             text = self.view["trace"][token]["value"]
         trace = self.sources.get(token)
-        sightings, claims = figures.heard(self.sources, self.view["facts"], token, text, place, moved,
+        sightings, claims = figures.heard(self.sources, self.facts, token, text, place, moved,
                                          cell="cell" in self.items.get(token, {}))
         self.sightings += sightings
         self.loose += claims
         if not trace:
             return {}
-        found, extra = figures.read(trace, self.view["facts"], text)
+        found, extra = figures.read(trace, self.facts, text)
         moved = [r for r in found if r["value"] is None or not figures.same(r["before"], r["value"] or "", self.view["facts"][r["fact"]])]
         return {"facts": trace["direct"], **({"figures": moved} if moved else {}),
                 **({"newNumbers": extra} if extra else {})}
@@ -608,7 +609,7 @@ class _Comparison:
                      label=name, content="strike" in looks)
 
     def cells(self, texts, fresh, place, known=None, moved=None):
-        sightings, claims = figures.typed_cells(self.sources, self.view["facts"], self.listed, texts, fresh, place, known, moved)
+        sightings, claims = figures.typed_cells(self.sources, self.facts, self.listed, texts, fresh, place, known, moved)
         self.sightings += sightings
         self.loose += claims
 

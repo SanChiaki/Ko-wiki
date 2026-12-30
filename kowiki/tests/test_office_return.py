@@ -634,6 +634,48 @@ class ReturnedDeck(unittest.TestCase):
             with self.subTest(rows=rows):
                 self.assertEqual(fresh(rows), [])
 
+    def test_a_new_heading_may_say_more_than_the_name(self):
+        def fresh(rows):
+            def change(work):
+                table = work.slides[0].shapes.add_table(len(rows), len(rows[0]), 100000, 4000000, 4000000, 800000).table
+                for r, row in enumerate(rows):
+                    for c, text in enumerate(row):
+                        table.cell(r, c).text = text
+            return [c["fact"] for c in self.compare(change)["conflicts"]]
+        for head in ("新增（根）", "新增(根)", "新增/根", "新增数量", "新增量", "本期新增", "新增电源线", "新增合计", "新增（9 月）"):
+            with self.subTest(head=head):
+                self.assertEqual(fresh([["站点", head], ["A站", "9"]]), ["inc"])
+                self.assertEqual(fresh([["站点", head], ["A站", "2"]]), [])
+                self.assertEqual(fresh([["站点", head], ["C站", "9"]]), [])
+        for rows, expected in (
+            ([["站点", "新增"], ["A站（主）", "9 根"]], ["inc"]), ([["站点", "新增"], ["本站", "9 根"]], ["inc"]),
+            ([["项目", "数量（根）"], ["新增", "9"]], ["inc"]), ([["项目", "数量"], ["A站新增", "9 根"]], ["inc"]),
+            ([["项目", "数量"], ["新增（A站）", "9 根"]], ["inc"]), ([["项目", "数量"], ["B站新增（根）", "9"]], ["inc2"]),
+            ([["项目", "A站", "C站"], ["新增（根）", "9", "6"]], ["inc"]), ([["新增（根）", "9"]], ["inc"]),
+            ([["站点", "新增（箱）"], ["A站", "2"]], ["inc"]), ([["阶段", "新增"], ["二期", "9 根"]], ["inc"]),
+            # Another site, a total or another measure repeats no record.
+            ([["站点", "新增"], ["深圳", "9 根"]], []), ([["站点", "新增"], ["合计", "9 根"]], []), ([["项目", "数量"], ["C站新增", "9 根"]], []),
+            ([["站点", "新增费用（万元）"], ["A站", "9"]], []), ([["站点", "新增占比"], ["A站", "33%"]], []),
+            ([["项目", "单价", "数量"], ["新增", "500 元", "2 根"]], []), ([["阶段", "工期"], ["新增", "9 天"]], []),
+        ):
+            with self.subTest(rows=rows):
+                self.assertEqual(fresh(rows), expected)
+
+    def test_a_record_is_known_by_the_words_the_pages_print(self):
+        records = {"reuse": fact("哪些电源线可以利旧", 4, unit=""), "inc": fact("新增", 2), "more": fact("待采购线缆总量", 6, unit="")}
+        pages = canvas.draw({"pages": [{"title": "清单", "items": [
+            {"kind": "text", "id": "note", "box": [60, 60, 800, 40], "text": "确认利旧 {{reuse}} 根，新增 {{inc}} 根"},
+            {"kind": "table", "id": "list", "box": [60, 140, 1100, 240], "refs": ["reuse", "more"],
+             "rows": [["站点", "利旧", "采购"], ["A站", "{{reuse}} 根", "{{more}} 根"]]}]}]}, records, {})
+        view = canvas.resolve({"id": "demo", "name": "x", "rev": 1, "kind": "generic", "records": records, "pages": pages})
+        known = figures.spoken(view, figures.bindings(view))
+        self.assertEqual({k: f["spoken"] for k, f in known.items()}, {"reuse": ["利旧", "确认利旧"], "inc": ["新增"], "more": ["采购"]})
+        for text, expected in (("本项目利旧 9 根", ["reuse"]), ("本项目利旧 4 根", []), ("采购 9 根", ["more"]), ("采购 6 根，利旧 4 根", []),
+                               ("A站 9 根", []), ("其中 9 根", [])):
+            with self.subTest(text=text):
+                rows = [{**c, "place": {}} for c in figures.claims(known, text)]
+                self.assertEqual([c["fact"] for c in figures.conflicts([], known, rows)], expected)
+
     def test_a_remark_in_a_table_cell_does_not_hide_its_figure(self):
         def found(change):
             return [(c["kind"], c["fact"]) for c in self.detail(change)["conflicts"]]
@@ -1003,6 +1045,10 @@ class ReturnToProject(unittest.TestCase):
             return change
         self.settle(table("9 根（已核）"), table("2 根（已核）"))
 
+    def test_the_word_on_the_page_counts_when_the_record_has_another_name(self):
+        # The record is called 哪些电源线可以利旧. The pages only say 利旧.
+        self.settle(self.rewrite("本项目共利旧 9 根", "p1/head"), self.rewrite("本项目共利旧 4 根", "p1/head"), ("哪些电源线可以利旧",))
+
     def test_a_sum_or_range_with_repeated_units_needs_a_correction_or_a_reason(self):
         for text in ("2 根至 9 根", "2 根 + 3 根"):
             with self.subTest(text=text):
@@ -1023,6 +1069,7 @@ class ReturnToProject(unittest.TestCase):
                                     (0, {"note": "利旧 4 根，新增 2 000 根"}, ["新增"]), (0, {"note": "利旧 4 根，新增 2 × 10³ 根"}, ["新增"]),
                                     (0, {"note": "利旧 4 根，新增 2 根 + 3 根"}, ["新增"]), (0, {"note": "利旧 4 根，新增 2 根至 9 根"}, ["新增"]),
                                     (0, {"head": "本项目共新增 2 根至 9 根"}, ["新增"]), (3, {"detailr1c2": "9 根（已核）"}, ["新增"]),
+                                    (0, {"head": "本项目共利旧 9 根"}, ["哪些电源线可以利旧"]),
                                     (3, {"detailr0c1": "新增", "detailr0c2": "利旧"}, ["哪些电源线可以利旧", "新增"])):
             with self.subTest(texts=texts):
                 found = edit(page, **texts)

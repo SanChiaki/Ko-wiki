@@ -31,8 +31,71 @@ def counters(cells):
 _NOTES = re.compile("编号|型号|规格|日期|时间|版本|序号|页码|电话|图号|位置|批次|工期|备注")
 
 
+# A heading that measures something else about the same thing: 新增费用, 新增占比.
+_MEASURE = re.compile("价|费|额|率|占比|比例|天数|长度|重量|面积|人数")
+_TOTAL = re.compile("合计|小计|总计|共计|总数|累计|全部|平均")
+_COMMON = re.compile("(?:总|总体)?(?:数量|数目|单位|名称|项目|内容|指标|数值|数据|结果|其中|分别|以及|约为|大约|至少|至多|最多|不少于|不超过)(?:为|是|约|有)?")
+
+
 def notes(text):
     return bool(_NOTES.search(text))
+
+
+def subject(text):
+    """A heading without its remark: A站 for A站（主）."""
+    text = norm(text)
+    return re.sub(r"[(\[][^()\[\]]*[)\]]", "", text) or text
+
+
+def unit(text):
+    """The unit a heading gives for the figures below it: 根 in 新增（根） and 新增/根."""
+    m = re.search(r"(?:[(\[](?:单位:?)?|/|单位:)([^\W\d_]{1,4})[)\]]?$", norm(text))
+    return m[1] if m else ""
+
+
+def common(text):
+    """Words that stand in front of any figure and name none."""
+    return bool(_COMMON.fullmatch(text) or _TOTAL.fullmatch(text))
+
+
+def sites(tables, scopes):
+    """Tells whether a heading names a site or a total that no record is about.
+
+    `tables` are the issued ones by position and `scopes` the sites of the records. Whatever stands in the
+    same column as a known site, or ends like one, is taken for another site.
+    """
+    corners = {norm(cells[0, c]) for cells in tables for (r, c), text in cells.items()
+               if r and (0, c) in cells and norm(text) in scopes} - {""}
+    ends = {s[-1] for s in scopes if s}
+
+    def other(text, corner=""):
+        text = subject(text)
+        if not text or common(text) and not _TOTAL.search(text) or re.match("[本该此]", text):
+            return False
+        return bool(_TOTAL.search(text)) or text[-1] in ends or norm(corner) in corners
+    return other
+
+
+def spelled(own, names, scopes, other):
+    """The records a cell repeats by name although no issued table has these headings: {name: records}.
+
+    `own` holds its headings, `names` the records by name, `scopes` the site of each record and `other`
+    comes from `sites`. 新增（根）, 新增数量 and A站新增 all say 新增. 新增费用 does not, nor does 新增 of
+    another site. When the site stays open the cell still counts, so that somebody gives a reason.
+    """
+    own, found = [h for h in own if h], {}
+    for h in own:
+        rest, said = [y for y in own if y != h], [n for n in names if n in h]
+        for name in said:
+            left = h.replace(name, "")
+            if any(name != n and name in n for n in said) or _MEASURE.search(left) or notes(left) or any(map(_MEASURE.search, rest)):
+                continue  # B站新增 is not also 新增.
+            here = [k for k in names[name] if scopes[k] and any(scopes[k] in y for y in (left, *rest))]
+            if here or not any(map(other, (left, *rest))):
+                found[name] = here or names[name]
+    for a, b in ((a, b) for a in map(subject, own) for b in map(subject, own) if a != b):
+        found.update({n: names[n] for n in names if n in a + b and n not in a and n not in b})
+    return {n: keys for n, keys in found.items() if not any(n != m and n in m for m in found)}
 
 
 def reading(roles):
