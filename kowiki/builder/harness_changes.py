@@ -188,7 +188,7 @@ def preserve(s, prepared, actor):
     history = {}
     for change in s["changes"].values():
         if change.get("status") == "merge" and any(
-                change.get(k) for k in ("conversation", "learning", "wordingOnly", "fromProposal")):
+                change.get(k) for k in ("conversation", "learning", "wordingOnly", "proposedTerms", "fromProposal")):
             history.setdefault(change["item"], []).append(change)
     after = prepared["items"]
     for key, chain in history.items():
@@ -205,12 +205,19 @@ def preserve(s, prepared, actor):
                 continue
         # The new candidate changed or removed the target. Never attach an old instruction
         # to a different action. Retain it as a pending suggestion, which blocks confirmation.
+        terms_only = all("proposedTerms" in change for change in chain)
+        reason = "新候选与已确认的说明存在差异，请复核后再采用。"
         if (
             incoming
             and incoming["kind"] == desired["kind"]
             and incoming.get("target") == desired.get("target")
         ):
-            proposed = {**incoming, "body": desired["body"], "title": desired["title"]}
+            if terms_only:
+                # Changing search terms gave no permission to restore an older method.
+                proposed = deepcopy(incoming)
+                reason = "判断逻辑或知识需求已变化，请按新判断复核必查词。"
+            else:
+                proposed = {**incoming, "body": desired["body"], "title": desired["title"]}
         else:
             incoming = None
             proposed = definitions.proposed(
@@ -229,12 +236,12 @@ def preserve(s, prepared, actor):
             item=proposed["id"],
             before=incoming,
             after=proposed,
-            why="新候选与已确认的说明存在差异，请复核后再采用。",
+            why=reason,
             interview=None,
             hint="",
             issue="",
             rebasedFrom=prior["id"],
-            wordingOnly=bool(incoming and prior.get("wordingOnly")),
+            wordingOnly=bool(incoming and (prior.get("wordingOnly") or terms_only)),
         )
 
 

@@ -125,7 +125,7 @@ def task(data, *, check_scope=False):
     hits = list(dict.fromkeys(h["ref"] for q in wiki if q["status"] == "found" for h in q["hits"]))
     valid = len(wiki) == 2 and all(q["status"] == "found" and q["hits"] for q in wiki)
     revised = job["mode"] == "chat"
-    scope_review = check_scope and revised and (wiki[1]["status"] == "missing" or wiki[1].get("strictMissing"))
+    scope_review = check_scope and (wiki[1]["status"] == "missing" or wiki[1].get("strictMissing"))
     if scope_review and len(wiki) == 2:
         term = job["wiki"]["needs"][DECISION]["terms"][-1]
         return {"tool": "wiki", "query": term, "purpose": "核实通用条件，另请用户判断站点例外"}
@@ -147,7 +147,7 @@ def task(data, *, check_scope=False):
                     "effect": "核算新增数量", "why": "技术与许可已核实" if revised and valid else "缺检测、许可或适用依据",
                     **({"wikiRefs": hits} if hits else {})}
         items = [decision]
-        if scope_review and valid:
+        if scope_review and valid and revised:
             decision["why"] = "已核对现场证明与许可，环境例外仍需用户确认"
         if revised and valid:
             items.append({"id": "attested", "statement": proof, "why": "本次用户补证原文", "refs": ["proof"]})
@@ -254,14 +254,14 @@ class Workshop(base.Sandbox):
         self.manual, self.appendix = [v["id"] for v in preview["sources"]]
         self.edition = self.post({"op": "wikiPublish", "token": preview["token"], "checked": True})
 
-    def build(self):
+    def build(self, place="沿海"):
         self.meta = self.post({"op": "create", "mode": "grow", "name": "方案智能体", "team": TEAM})
         self.edit("contract", deliver="电源线改造方案")
         self.edit("bindWiki", digest=self.edition["digest"], sources=[self.manual], authorized=True)
-        self.study()
+        self.study(place)
 
-    def study(self):
-        for name, use, data in [("勘测.csv", "pastIn", "站点,需求根数,现有根数,环境\nH站,8,3,沿海\n"),
+    def study(self, place="沿海"):
+        for name, use, data in [("勘测.csv", "pastIn", f"站点,需求根数,现有根数,环境\nH站,8,3,{place}\n"),
                                 ("历史.pptx", "pastOut", reference(True))]:
             self.edit("upload", name=name, use=use, case="H", scope="通用", edition="1",
                       data=encoded(data), authorized=True)
@@ -270,11 +270,8 @@ class Workshop(base.Sandbox):
         self.edit("replyGrowth", key="reuse", fields={"D": "核量", "O": "手册", "R": "环境合格且许可", "A": "计算新增"})
         self.edit("grow", authorized=True)
 
-    def release(self):
-        self.approve_definition()
-        self.edit("trial", scope="合成试做", consent=True)
-        self.edit("proof", why="检查演示稿的判断与来源")
-        for name, use, raw in [("独立输入.csv", "blind", "站点,需求根数,现有根数,环境\nV站,9,5,沿海\n"),
+    def assessment_inputs(self, place="沿海"):
+        for name, use, raw in [("独立输入.csv", "blind", f"站点,需求根数,现有根数,环境\nV站,9,5,{place}\n"),
                                ("独立预期.pptx", "gold", reference())]:
             self.audit("upload", name=name, use=use, case="V", scope="V", edition="合成验收", data=encoded(raw))
         self.audit("criteria", use="rubric", rows=[
@@ -287,15 +284,24 @@ class Workshop(base.Sandbox):
             probes.append({"label": "判断回放" + str(value), "kind": "behavior", "object": DECISION,
                            "input": {"business.site.qty": value}, "result": DECISION + "/state", "expected": expected})
         self.audit("criteria", use="probes", rows=probes)
+
+    def release(self, choose=None):
+        self.approve_definition()
+        self.edit("trial", scope="合成试做", consent=True)
+        trial = self.load()["attempts"][-1]
+        self.edit("proof", why="检查演示稿的判断与来源",
+                  **(choose("attempt", trial["id"], self.expert) if choose else {}))
+        self.assessment_inputs()
         self.audit("validate", scope="V", independent=True, consent=True)
         report = self.latest()
         self.audit("validate", scope="V", independent=True, consent=True, validation=report["id"],
+                   **(choose("reportReview", report["id"], self.assessor) if choose else {}),
                    support={k: {"hash": v["hash"], "checked": True, "reason": "未提交证明，不应断定可利旧"}
                             for k, v in report["sourceReview"].items()})
         self.assertTrue(self.load()["validation"]["passed"], self.latest()["delivery"]["blockers"])
         base.publish(self)
 
-    def project(self, data=INPUT):
-        return self.post({"op": "use", "id": self.meta["id"], "name": "A站方案", "scope": "A站", "version": "1.0.0",
+    def project(self, data=INPUT, *, name="A站方案", scope="A站"):
+        return self.post({"op": "use", "id": self.meta["id"], "name": name, "scope": scope, "version": "1.0.0",
                           "inputs": [{"name": "勘测.csv", "data": encoded(data)}]},
                          self.store.session_actor(self.user_session))["project"]

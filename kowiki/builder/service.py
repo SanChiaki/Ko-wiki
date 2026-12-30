@@ -14,6 +14,7 @@ from ..sources import fingerprint
 from ..workspace import catalogs, knowledge as libraries, providers as assistant
 from ..workspace.store import Forbidden
 from . import (
+    applicability,
     criteria,
     delivery,
     feedback,
@@ -101,14 +102,18 @@ def _public_cards(record):
         return defs.public_card(row)
 
     public = {**record, "items": {k: expose(v) for k, v in record["items"].items()}}
+    if record.get("wiki"):
+        from . import wiki
+
+        for key, card in record["items"].items():
+            if affected := wiki.impact(record, card):
+                public["items"][key]["wikiImpact"] = affected
     if isinstance(record.get("changes"), dict):
         public["changes"] = {
             k: {**v, "before": expose(v["before"]), "after": expose(v["after"])}
             for k, v in record["changes"].items()
         }
         if record.get("wiki"):
-            from . import wiki
-
             for change in public["changes"].values():
                 if change["status"] == "pending" and change.get("after") and "wikiImpact" not in change:
                     if affected := wiki.impact(record, change["after"]):
@@ -223,7 +228,7 @@ def detail(db, s, actor, *, validation=False):
         public["validation"] = {
             k: v
             for k, v in s["validation"].items()
-            if k not in ("scope", "deck", "report", "exports") or validation
+            if k != "scopeReceipt" and (k not in ("scope", "deck", "report", "exports") or validation)
         }
         if not validation and public["validation"].get("policy"):
             public["validation"]["policy"] = {k: v for k, v in public["validation"]["policy"].items()
@@ -485,6 +490,10 @@ def get(store, b, actor, lab, *, render_local=False):
         if trial.get("agentRun"):
             current = not b.get("variant") or b["variant"] == trial.get("variant")
             view["layerReview"] = layers.trial(trial, view, current=current)
+            if current:
+                proof = s.get("proof", {})
+                decisions = proof.get("wikiDecisions") if proof.get("id") == trial["id"] else None
+                view.update(applicability.view(store, s, trial, actor, decisions))
         if trial.get("caseReview") or trial.get("mappingReview"):
             from ..adaptive import planning
 
@@ -506,6 +515,8 @@ def get(store, b, actor, lab, *, render_local=False):
         editable = progress["canReviewReport"]
         return {
             "report": report,
+            **applicability.view(store, s, s["validation"], actor,
+                                 report.get("wikiDecisions") if not editable or report.get("actor") == actor.name else None),
             "canReview": editable,
             "current": progress["validation"] == report["id"],
             "signable": [
@@ -803,7 +814,7 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         ):
             repo.changed()
         workflow.check_revision(prior, live, b)
-        note = workflow.apply(db, live, b, actor, prepared)
+        note = workflow.apply(db, live, b, actor, prepared, store=store)
         repo.save(db, live, actor, note)
         return {
             "id": live["id"],

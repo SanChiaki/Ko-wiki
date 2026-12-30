@@ -137,9 +137,242 @@ class TermReview(WikiCase):
         item = next(v for v in self.x.load()["items"].values() if v["kind"] == "decision")
         self.assertEqual(item["review"]["wikiNeeds"], {"terms": ["客户许可"], "fields": ["business.site.place"]})
 
+    def test_term_only_change_uses_the_normal_review_without_rewriting_the_method(self):
+        x = self.x
+        x.wiki()
+        x.build()
+        x.approve_definition()
+        old = x.load()
+        card = next(c for c in old["items"].values() if c["kind"] == "method")
+        published = builder._public_cards(old)["items"][card["id"]]
+        terms = [{"original": t["term"], "term": t["term"], "wording": t["wording"]}
+                 for t in published["wikiImpact"]["terms"]]
+        action = {"key": card["id"], "why": "只核对手册原词", "editAs": "wikiTerms"}
+        with self.assertRaisesRegex(ValueError, "先修改"):
+            x.edit("change", wikiTerms=terms, **action)
+        with self.assertRaisesRegex(ValueError, "未查到必查词"):
+            x.edit("change", wikiTerms=[terms[0], {**terms[1], "term": "未经登记的术语"}], **action)
+        with self.assertRaisesRegex(ValueError, "不能同时改动"):
+            x.edit("change", wikiTerms=terms, body="改逻辑", **action)
+        self.assertEqual(old, x.load())
+        terms[1]["term"] = "防腐检测"
+        x.edit("change", wikiTerms=terms, **action)
+        pending = x.load()
+        self.assertEqual(old["items"], pending["items"])
+        self.assertNotIn("ack", pending)
+        change, = pending["changes"].values()
+        self.assertEqual(change["status"], "pending")
+        self.assertEqual(change["proposedTerms"], terms)
+        merge = {"key": change["id"], "outcome": "merge", "why": "原文确为防腐检测"}
+        with self.assertRaisesRegex(ValueError, "提案已变化"):
+            x.edit("review", wikiTerms=[terms[0], {"original": "检测", "remove": True}], **merge)
+        x.audit("review", **merge)
+        updated = x.load()
+        self.assertEqual(card, updated["items"][card["id"]])
+        item = change["wikiImpact"]["item"]
+        rule = updated["items"][item]["review"]["wikiNeeds"]
+        self.assertEqual(rule, {"terms": ["客户许可", "防腐检测"], "fields": ["business.site.place"],
+                                "aliases": {"防腐检测": "检测"}})
+        refreshed = {"items": deepcopy(old["items"])}
+        harness_changes.preserve(updated, refreshed, x.expert)
+        self.assertEqual(refreshed["items"], updated["items"])
+        newer = {"items": deepcopy(old["items"])}
+        method = newer["items"][card["id"]]
+        method["body"] += "按站点分别报告。"
+        harness_changes.preserve(updated, newer, x.expert)
+        reopened, = [c for c in updated["changes"].values() if c["status"] == "pending"]
+        self.assertEqual(reopened["after"], method)
+        self.assertIn("必查词", reopened["why"])
+        x.release()
+        agent = json.loads(x.download_agent("agentJson"))
+        self.assertEqual(agent["graph"]["decisions"][demo.DECISION]["review"]["wikiNeeds"], rule)
+
+
+class ReleaseApplicability(WikiCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(demo, "task", partial(demo.task, check_scope=True)))
+        self.x.wiki()
+
+    def trial(self, place):
+        self.x.build(place)
+        self.x.approve_definition()
+        self.x.edit("trial", scope="合成试做", consent=True)
+        return self.x.load()["attempts"][-1]
+
+    def get(self, op, actor, **args):
+        return builder.get(self.store, {"op": op, "id": self.x.meta["id"], **args}, actor, False)
+
+    def answer(self, view):
+        q, = view["wikiTrace"]["reviews"]
+        self.assertTrue(q["available"])
+        self.assertTrue(q["pending"])
+        self.assertEqual((q["condition"], q["kind"]), ("环境 · 内陆", "missing"))
+        return {"id": q["id"], "choice": "none", "why": "本案例无环境附加条款，仍须补证"}
+
+    def validate(self, **args):
+        self.x.audit("validate", scope="V", independent=True, consent=True, **args)
+        return self.x.latest()
+
+    @staticmethod
+    def support(report):
+        return {k: {"hash": v["hash"], "checked": True, "reason": "缺证明应保留待核"}
+                for k, v in report["sourceReview"].items()}
+
+    def publish(self):
+        self.assertTrue(self.x.load()["validation"]["passed"], self.x.latest()["delivery"]["blockers"])
+        demo.base.publish(self.x)
+        package = self.x.download_agent("agentJson").decode()
+        for private in ("内陆", "本案例无环境附加条款", "wikiDecisions", "scopeReceipt"):
+            self.assertNotIn(private, package)
+
+    def test_trial_can_confirm_a_strict_miss_without_promoting_the_pending_judgment(self):
+        trial = self.trial("内陆")
+        answer = self.answer(self.get("attempt", self.x.expert, key=trial["id"]))
+        with self.assertRaisesRegex(ValueError, "适用范围"):
+            self.x.edit("proof", why="未确认范围")
+        with self.assertRaisesRegex(ValueError, "重新核对"):
+            self.x.edit("proof", why="确认", wikiDecisions=[{**answer, "id": "另一稿"}])
+        self.x.edit("proof", why="检查试做", wikiDecisions=[answer])
+        self.assertEqual(self.x.load()["proof"]["wikiDecisions"][0]["why"], answer["why"])
+        self.x.assessment_inputs()
+        report = self.validate()
+        self.validate(validation=report["id"], support=self.support(report))
+        self.publish()
+        pid = self.x.project(demo.INPUT.replace("沿海", "内陆"))
+        actor = self.store.session_actor(self.x.user_session)
+        project = self.store.get(pid)
+        q, = service.state(self.store, project, actor)["wikiTrace"]["reviews"]
+        self.assertTrue(q["pending"])
+        with self.assertRaisesRegex(ValueError, "待核"):
+            service.modify(self.store, pid, {"kind": "finalize", "rev": project["rev"], "checked": True,
+                           "wikiDecisions": [{**answer, "id": q["id"]}]}, actor)
+
+    def test_independent_case_can_confirm_a_strict_miss_only_on_the_frozen_delivery(self):
+        self.trial("沿海")
+        self.x.edit("proof", why="检查试做")
+        self.x.assessment_inputs("内陆")
+        report = self.validate()
+        calls = len([p for p in self.x.runner.prompts if demo.base.MARK in p])
+        self.assertIn("适用范围", str(report["delivery"]["blockers"]))
+        self.assertFalse(self.x.load()["validation"]["passed"])
+        answer = self.answer(self.get("reportReview", self.x.assessor, key=report["id"]))
+        votes = self.support(report)
+        with self.assertRaises(ValueError):
+            self.x.audit("attest", checked=True, why="未复核适用范围")
+        with self.assertRaises(ValueError):
+            self.validate(wikiDecisions=[answer])
+        with self.assertRaises(ValueError):
+            self.validate(validation=report["id"], support=votes, wikiDecisions=[{**answer, "id": "另一稿"}])
+        # A source signature alone is not an applicability choice.
+        supported = self.validate(validation=report["id"], support=votes)
+        self.assertFalse(self.x.load()["validation"]["passed"])
+        self.assertIn("适用范围", str(supported["delivery"]["blockers"]))
+        with self.assertRaisesRegex(ValueError, "最新"):
+            self.validate(validation=report["id"], support=votes, wikiDecisions=[answer])
+        result = self.validate(validation=supported["id"], wikiDecisions=[answer])
+        self.assertEqual(result["wikiDecisions"][0]["why"], answer["why"])
+        self.assertEqual(calls, len([p for p in self.x.runner.prompts if demo.base.MARK in p]))
+        self.assertNotIn("内陆", str(self.get("detail", self.x.expert)))
+        self.publish()
+
+    def test_explicitly_partial_submissions_are_never_eligible_for_scope_confirmation(self):
+        original = demo.task
+
+        def partial_draft(data):
+            msg = original(data)
+            if msg["tool"] == "finish":
+                msg.update(incomplete=True, message="缺少一页交付内容")
+            return msg
+
+        with patch.object(demo, "task", partial_draft):
+            trial = self.trial("内陆")
+        self.assertTrue(trial["agentRun"]["incomplete"])
+        self.assertNotIn("wikiReview", trial["agentRun"])
+        self.assertFalse(self.get("detail", self.x.expert)["gates"]["canConfirmTrial"])
+        with self.assertRaisesRegex(ValueError, "防错检查"):
+            self.x.edit("proof", why="工作稿")
+        self.x.edit("trial", scope="再次试做", consent=True)
+        latest = self.x.load()["attempts"][-1]
+        answer = self.answer(self.get("attempt", self.x.expert, key=latest["id"]))
+        self.x.edit("proof", why="补全交付内容", wikiDecisions=[answer])
+        self.x.assessment_inputs("内陆")
+        with patch.object(demo, "task", partial_draft), self.assertRaisesRegex(ValueError, "独立交付未完成"):
+            self.validate()
+        self.assertFalse(self.x.load().get("validation"))
+
+    def test_confirming_the_range_cannot_override_a_failed_critical_pending_check(self):
+        self.trial("沿海")
+        self.x.edit("proof", why="检查试做")
+        self.x.assessment_inputs("内陆")
+        original = demo.task
+
+        def premature_decision(data):
+            msg = original(data)
+            if msg["tool"] == "record" and "decision" in msg["items"][0]:
+                msg["items"][0].update(state="proposal", value="5", why="未提供许可仍直接判断")
+            if msg["tool"] == "draft":
+                msg["pages"][0]["items"][1]["text"] = "利旧 {{waiting}} 根"
+            return msg
+
+        with patch.object(demo, "task", premature_decision):
+            report = self.validate()
+        q, = self.get("reportReview", self.x.assessor, key=report["id"])["wikiTrace"]["reviews"]
+        self.assertFalse(q["pending"])
+        result = self.validate(validation=report["id"], wikiDecisions=[
+            {"id": q["id"], "choice": "none", "why": "无环境例外，客户许可仍缺"}])
+        self.assertTrue(result["wikiDecisions"])
+        self.assertFalse(self.x.load()["validation"]["passed"])
+        critical, = [r for r in result["delivery"]["elements"]["rows"] if r["op"] == "pending"]
+        self.assertFalse(critical["pass"])
+        with self.assertRaises(ValueError):
+            self.x.audit("attest", checked=True, why="关键项没有通过")
+
+    def test_recheck_full_search_rights_at_trial_assessment_and_release(self):
+        x = self.x
+        preview = x.post({"op": "wikiPreview", "team": demo.TEAM, "name": "合成规范", "authorized": True,
+                          "analyze": True, "sources": [*demo.manual(), demo.source("其他.txt", "园林选种需考虑土壤")]})
+        x.manual, x.appendix, other = [d["id"] for d in preview["sources"]]
+        x.edition = x.post({"op": "wikiPublish", "token": preview["token"], "checked": True})
+
+        def restrict(flag):
+            x.post({**x.edition, "op": "wikiAccess", "page": other, "checked": True,
+                    "before": "team" if flag else "off", "audience": "off" if flag else "team"})
+
+        trial = self.trial("内陆")
+        answer = self.answer(self.get("attempt", x.expert, key=trial["id"]))
+        restrict(True)
+        self.assertTrue(self.get("attempt", x.expert, key=trial["id"])["wikiTrace"]["gap"])
+        with self.assertRaisesRegex(ValueError, "授权"):
+            x.edit("proof", why="已撤权", wikiDecisions=[answer])
+        restrict(False)
+        x.edit("proof", why="原文和权限正常", wikiDecisions=[answer])
+        x.assessment_inputs("内陆")
+        report = self.validate()
+        independent = self.answer(self.get("reportReview", x.assessor, key=report["id"]))
+        args = {"validation": report["id"], "support": self.support(report)}
+        with self.assertRaisesRegex(ValueError, "重新核对"):
+            self.validate(**args, wikiDecisions=[answer])
+        restrict(True)
+        with self.assertRaisesRegex(ValueError, "授权"):
+            self.validate(**args, wikiDecisions=[independent])
+        restrict(False)
+        self.validate(**args, wikiDecisions=[independent])
+        self.assertTrue(x.load()["validation"]["passed"])
+        x.audit("attest", checked=True, why="确认独立项目")
+        x.edit("submit", why="仅测试流程")
+        x.audit("approve", checked=True, why="合成审批")
+        restrict(True)
+        with self.assertRaisesRegex(ValueError, "授权"):
+            x.audit("publish", team=demo.TEAM, version=x.load()["version"], actor=x.publisher, why="授权已变化")
+        self.assertEqual(x.load()["status"], "approved")
+        restrict(False)
+        x.audit("publish", team=demo.TEAM, version=x.load()["version"], actor=x.publisher, why="完整授权")
+        self.assertEqual(x.load()["status"], "published")
+
 
 class Applicability(WikiCase):
-    def build_project(self, *, extra=None):
+    def build_project(self, *, extra=None, choose=None):
         if extra:
             preview = self.x.post({"op": "wikiPreview", "team": demo.TEAM, "name": "示例知识库", "authorized": True,
                                  "analyze": True, "sources": [*demo.manual(), demo.source("园林.txt", extra)]})
@@ -148,7 +381,7 @@ class Applicability(WikiCase):
         else:
             self.x.wiki()
         self.x.build()
-        self.x.release()
+        self.x.release(choose)
         self.spec = json.loads(self.x.download_agent("agentJson"))
 
     @property
@@ -262,10 +495,25 @@ class Applicability(WikiCase):
         self.assertFalse(any("wiki" in step for step in adopted["agentRun"]["steps"]))
         current, = adopted["wikiTrace"]["reviews"]
         self.assertNotIn("confirmed", current)
+        self.assertEqual(current["previous"], {"choice": answer["choice"], "why": answer["why"]})
         self.assertNotEqual(q["id"], current["id"])
         with self.assertRaisesRegex(ValueError, "重新核对"):
             self.final(pid, answer)
         self.assertTrue(self.final(pid, {**answer, "id": current["id"]})["projectDelivery"]["current"])
+        self.modify(pid, "deck", op="edit", page="p1", item="head", props={"text": "手工核对后的方案标题"})
+        manual = self.modify(pid, "agentCheck")
+        suggestion, = manual["wikiTrace"]["reviews"]
+        self.assertEqual(suggestion["previous"], current["previous"])
+        self.assertNotIn("confirmed", suggestion)
+        other = knowledge.trace(self.store, self.x.assessor, self.store.get(pid))
+        self.assertNotIn("previous", other["reviews"][0])
+        self.assertNotEqual(current["id"], suggestion["id"])
+        self.final(pid, {**answer, "id": suggestion["id"]})
+        with scripted([{"tool": "edit", "changes": [{"token": "p1/reason", "text": "需要重新确认客户许可"}]},
+                       {"tool": "finish", "message": "修改依据。"}]):
+            draft = self.modify(pid, "chat", model=True, text="修改判断依据")
+            changed = self.modify(pid, "accept", turn=draft["messages"][-1]["id"], replace=True)
+        self.assertNotIn("previous", changed["wikiTrace"]["reviews"][0])
 
     def test_a_miss_cannot_be_confirmed_after_the_search_scope_is_restricted(self):
         self.build_project(extra="园林选种需核实土壤。")
@@ -293,7 +541,15 @@ class Applicability(WikiCase):
             self.final(restricted)
 
     def test_coincidental_words_never_replace_a_lookup_and_competing_hits_need_review(self):
-        self.build_project(extra="沿海园林选种需先检测土壤。")
+        def cable_only(op, key, actor):
+            view = builder.get(self.store, {"op": op, "id": self.x.meta["id"], "key": key}, actor, False)
+            q, = view["wikiTrace"]["reviews"]
+            self.assertEqual(q["kind"], "multiple")
+            self.assertTrue(q["pending"])
+            choice, = [h["ref"] for h in q["options"] if h["page"] == self.x.appendix and h["cited"]]
+            return {"wikiDecisions": [{"id": q["id"], "choice": choice, "why": "线缆附录适用，园林资料不适用"}]}
+
+        self.build_project(extra="沿海园林选种需先检测土壤。", choose=cable_only)
         self.x.project()
         reader = knowledge.reader(self.store, self.actor, demo.TEAM, False, self.spec["wiki"])
         run = Run(self.spec, [("勘测.csv", demo.INPUT.encode())], "A站", pin=self.spec["digest"], wiki_reader=reader)
@@ -309,6 +565,11 @@ class Applicability(WikiCase):
         rejected = run.accept({"tool": "record", "items": [judgment]})
         self.assertFalse(rejected["ok"])
         self.assertIn("business.site.place", str(rejected))
+        self.assertIn("单独按完整取值再查一次", str(rejected))
+        self.assertEqual(len(search("沿海 防腐检测")), 1)
+        combined = run.accept({"tool": "record", "items": [judgment]})
+        self.assertFalse(combined["ok"])
+        self.assertIn("单独按完整取值再查一次", str(combined))
         self.assertEqual(len(search("沿海 园林")), 1)
         self.assertFalse(run.accept({"tool": "record", "items": [judgment]})["ok"])
         self.assertEqual(len(search("沿海")), 2)

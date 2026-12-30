@@ -31,6 +31,9 @@
 .scope-question summary {cursor:pointer;font-size:14px;color:#405779;margin:8px 0}
 .scope-question .control {margin-top:12px;display:grid;gap:6px}
 .scope-question select,.scope-question textarea {min-width:0;width:100%}
+.scope-group fieldset {border:0;margin:8px 0;padding:0;min-width:0}
+.scope-group fieldset[hidden] {display:none}
+.project-proof .scope-question select {text-overflow:ellipsis}
 @media(max-width:1200px) {
   .editor-top:has(.proof-open) .autosave {display:none}
 }

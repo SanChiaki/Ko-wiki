@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 
-from ..agent import briefing, definition, delivery, dsh, review
+from ..agent import briefing, definition, delivery, dsh, review, wiki_review
 from ..agent.runtime import Run
 from ..builder import bridge, materials
 from ..ontology import require
@@ -132,14 +132,15 @@ def _run(store, s, p, runtime, *, sealed, on_step=None):
                 and record["run"].get("wiki") == (runtime.wiki.lock if runtime.wiki else None),
                 "独立验收稿与当前版本不一致",
             )
-            require(not record["run"]["incomplete"], "独立交付未完成，不能将部分工作稿用于验收")
-            return record
+            require(wiki_review.can_grade(record["run"]), "独立交付未完成，不能将部分工作稿用于验收")
+            return {**record, "sealedReceipt": sha}
         result = runtime.drive_flash()
-        require(not result["run"]["incomplete"], "独立交付未完成，不能将部分工作稿用于验收")
+        require(wiki_review.can_grade(result["run"]), "独立交付未完成，不能将部分工作稿用于验收")
         _keep_instances(store, p["id"], result)
         entry = {"key": key, **{k: result[k] for k in ("run", "project", "review")}}
-        write_once(target, store.put(s["id"], encode(entry).encode()))
-        return entry
+        sha = store.put(s["id"], encode(entry).encode())
+        write_once(target, sha)
+        return {**entry, "sealedReceipt": sha}
 
 
 def set_review(p, report):
@@ -242,6 +243,8 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
         **_options(instructions or {}),
     )
     result = _run(store, s, p, runtime, sealed=sealed, on_step=on_step)
+    if sealed and result["run"].get("wikiReview"):
+        p["scopeReceipt"] = result["sealedReceipt"]
     if runtime.wiki:
         with store.connection() as db:
             knowledge.check_run(store, db, actor, s["team"], s["lab"], result["run"])

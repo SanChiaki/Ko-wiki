@@ -9,7 +9,7 @@ from ..registry import version
 from ..sources import fingerprint
 from ..workspace import center
 from ..workspace.store import Forbidden, now, short, uid
-from . import criteria, delivery, gates, graph, runs, study
+from . import applicability, criteria, delivery, gates, graph, runs, study
 from . import definitions as defs
 from . import materials as docs
 from . import repository as repo
@@ -42,10 +42,11 @@ def _role(s, b, actor):
             if s["growth"]["next"]:
                 item = s["items"].get(b.get("key"))
                 wording = (
-                    op == "change" and b.get("editAs") == "wording"
+                    op == "change" and b.get("editAs") in ("wording", "wikiTerms")
                     and item and (item["kind"] in ("decision", "action") or defs.is_logic(item))
                 )
-                reviewing = op == "review" and s["changes"].get(b.get("key"), {}).get("wordingOnly")
+                proposal = s["changes"].get(b.get("key"), {})
+                reviewing = op == "review" and (proposal.get("wordingOnly") or proposal.get("proposedTerms"))
                 require(
                     op not in ("change", "interview", "saveInterview", "review", "confirm", "checkItem")
                     or wording or reviewing,
@@ -117,6 +118,8 @@ def _dependencies(s, b):
     if op == "resolve":
         return [*common, study.suggestions(s).get(key), s["items"].get(b.get("item"))]
     if op in ("change", "interview"):
+        if b.get("editAs") == "wikiTerms":
+            return [s["rev"]]
         item = s["items"].get(key)
         target = b.get("target")
         incident = s["issues"].get(b.get("issue"))
@@ -158,16 +161,26 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
 
     if op in evolution.ACTIONS:
         return evolution.prepare(store, s, b, actor)
+    if op == "change" and b.get("editAs") == "wikiTerms":
+        from . import wiki
+
+        card = s["items"].get(b.get("key"))
+        require(card and wiki.impact(s, card) and b.get("wikiTerms") is not None,
+                "请在已有必查词的判断逻辑上提出修改")
+        require(not set(b).intersection(("title", "body", "target", "reads", "outputs", "properties", "hint")),
+                "调整必查词不能同时改动判断定义")
+        wiki.preview_terms(store, s, {"after": card, "proposedTerms": b["wikiTerms"]}, b["wikiTerms"], actor)
     if op == "review" and b.get("outcome") == "merge":
         change = s["changes"].get(b.get("key"), {})
         if change.get("fromProposal"):
             from . import proposals
 
             proposals.inspect_pending(store, s, actor, b["key"])
-        if change and s.get("wiki") and b.get("wikiTerms") is not None:
+        edits = b.get("wikiTerms", change.get("proposedTerms"))
+        if change and s.get("wiki") and edits is not None:
             from . import wiki
 
-            wiki.preview_terms(store, s, change, b["wikiTerms"], actor)
+            wiki.preview_terms(store, s, change, edits, actor)
     if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge"):
         from . import knowledge
 
@@ -372,7 +385,11 @@ def _propose(s, b, actor):
         h = study.suggestions(s).get(hint)
         require(h and not h.get("resolution"), "候选已处理或已失效")
     interview = None
-    if b["op"] == "interview":
+    terms_only = b["op"] == "change" and b.get("editAs") == "wikiTerms"
+    if terms_only:
+        require(old and s.get("wiki") and defs.is_logic(old), "请选择已有的必查词")
+        card = deepcopy(old)
+    elif b["op"] == "interview":
         require(not old, "访谈只能提出新的规则定义")
         if b.get("session"):
             session = s["sessions"][b["session"]]
@@ -390,7 +407,7 @@ def _propose(s, b, actor):
             interview["contributors"] = sorted({entry["by"] for entry in session["log"]})
     else:
         card = defs.proposed(s, b, old)
-    require(old != card, "请先修改需要调整的内容")
+    require(terms_only or old != card, "请先修改需要调整的内容")
     if old and any(c["item"] == item and c["status"] == "pending" for c in s["changes"].values()):
         repo.changed()
     proposal = _record(
@@ -412,6 +429,9 @@ def _propose(s, b, actor):
 
         if affected := wiki.impact(s, card):
             proposal["wikiImpact"] = affected
+        if terms_only:
+            require(affected, "此判断没有必查词")
+            proposal["proposedTerms"] = deepcopy(b["wikiTerms"])
     s["changes"][proposal["id"]] = proposal
     if hint:
         h["resolution"] = _record(actor, type="pending", change=proposal["id"])
@@ -449,7 +469,7 @@ def _review(s, b, actor):
         if s.get("wiki") and defs.is_logic(c["after"]):
             from . import wiki
 
-            wiki.review_terms(s, c, b.get("wikiTerms"))
+            wiki.review_terms(s, c, b.get("wikiTerms", c.get("proposedTerms")))
         if c["issue"]:
             issue = s["issues"][c["issue"]]
             require(not runs.amending(issue), "请先复核这个问题的预期更正")
@@ -605,7 +625,7 @@ def _seal(db, s, b, actor, plan):
     return ("演练发布" if s["lab"] else "发布") + " · " + s["version"]
 
 
-def apply(db, s, b, actor, prepared):
+def apply(db, s, b, actor, prepared, *, store=None):
     op, key = b["op"], b.get("key")
     _role(s, b, actor)
     if actor.name not in s["participants"] and op not in ("note", "assign"):
@@ -614,10 +634,12 @@ def apply(db, s, b, actor, prepared):
         from . import wiki
 
         return wiki.apply(db, s, actor, prepared)
-    if s.get("wiki") and op in ("grow", "confirm", "trial", "submit", "approve", "publish", "validate"):
+    if s.get("wiki") and op in ("grow", "confirm", "trial", "proof", "submit", "approve", "publish", "validate", "attest"):
         from . import wiki
 
         wiki.check(db, s, actor, definition=op != "grow")
+        if op in ("attest", "submit", "approve", "publish"):
+            applicability.recheck(store, db, s, actor)
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
     from . import evolution
@@ -865,11 +887,15 @@ def apply(db, s, b, actor, prepared):
     if op == "proof":
         state = gates.previous(s, 3)
         require(state["canConfirmTrial"], "先解决所有问题并通过回放和防错检查")
-        s["proof"] = _record(actor, id=runs.trial_now(s)["id"], why=short(b["why"], 800))
+        trial = runs.trial_now(s)
+        decisions = applicability.confirm(store, db, s, trial, actor, b.get("wikiDecisions"))
+        s["proof"] = _record(actor, id=trial["id"], why=short(b["why"], 800),
+                             **({"wikiDecisions": decisions} if decisions else {}))
         return "确认试做结果"
     if op == "validate":
         from .overview import stamp
 
+        applicability.recheck(store, db, s, actor, assessment=prepared)
         prepared["measurement"] = stamp(s, prepared, "independent")
         s.setdefault("sealedRuns", []).append(prepared)
         s["validation"] = prepared

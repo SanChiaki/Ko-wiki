@@ -66,7 +66,11 @@ def confirm(store, db, s, actor, frozen):
     catalogs.resume(db, actor, s)
     decisions = knowledge.check_run(store, db, actor, s["selection"]["team"], s["demo"], s["agentRun"],
                                     final=s, answers=frozen.pop("answers"))
-    s["finalization"] = {**frozen, "time": now(), **({"wikiDecisions": decisions} if decisions else {})}
+    if decisions:
+        from ..agent import wiki_review
+
+        frozen.update(wikiDecisions=decisions, scopeBasis=wiki_review.scope_basis(s))
+    s["finalization"] = {**frozen, "time": now()}
     return f"定稿 · 保存 r{frozen['rev']} 的演示文稿"
 
 

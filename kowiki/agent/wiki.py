@@ -31,7 +31,8 @@ unavailable 不代表没有例外。缺少事实、必查原词或权限时必�
 条款不证明项目事实，仍须用 refs 绑定本次输入。不要照抄手册，也不要把其他项目的答复代入。
 资料不足、访问受限或条件不符时标记受影响项 state:"pending"、指出需补证的条件，不能推定允许或禁止。
 未查证、未引用有效依据或缺少交付所需的事实时保留工作稿，用 incomplete:true 说明缺口。
-若交付要求本身是列出待核项目，可以如实列出，但不得宣称待核项已经确认。
+若交付要求本身是列出待核项目，已查齐必查原词、引用依据且单独按完整取值查过例外，可保留 state:"pending" 正常 finish。
+系统将适用范围交给复核人。确认范围不会补足项目事实，也不会把待核改为确定结论。
 """
 
 
@@ -97,11 +98,14 @@ def coverage(needs, row, facts, visible, index, *, probe=None):
     return checks
 
 
-def check_coverage(key, checks, *, allow_review=False):
-    missing = [c.get("term") or c["field"] + (" · " + c["fact"] if "fact" in c else " · 缺项目取值")
-               for c in checks if not c["refs"] and not (allow_review and c.get("review") == "missing")]
-    require(not missing, f"{key} 仍须核实 " + "、".join(missing[:8]) +
-            "。请补查原文并在本判断引用，缺证时保留待核 state:pending。")
+def check_coverage(key, checks, *, allow_review=False, finishing=False):
+    gaps = [c for c in checks if not c["refs"] and not (allow_review and c.get("review") == "missing")]
+    if gaps:
+        missing = [c.get("term") or c["field"] + (" · " + c["fact"] if "fact" in c else " · 缺项目取值")
+                   for c in gaps[:8]]
+        hint = "请单独按完整取值再查一次，命中时在本判断引用原文。" if any("fact" in c for c in gaps) else ""
+        action = "仍缺依据或权限时用 incomplete:true 交回工作稿。" if finishing else "缺证时保留待核 state:pending。"
+        raise ValueError(f"{key} 仍须核实 " + "、".join(missing) + "。" + hint + "请补查并引用必查依据。" + action)
 
 
 class Lookup:
@@ -254,14 +258,11 @@ class Lookup:
         if checks:
             if not row.get("pending"):
                 check_coverage(key, checks, allow_review=bool(cited))
-                for check in checks:
-                    if index and check.get("review") and (target := facts[check["fact"]].get("instance")):
-                        check["instance"] = index["entities"][target]["key"]
-            else:
-                # A pending judgment is never eligible for confirmation instead of missing facts.
-                for check in checks:
-                    check.pop("review", None)
-                    check.pop("query", None)
+            # A requested list of pending judgments can itself be a complete delivery.
+            # Preserve only host-observed lookups. complete() still checks every prerequisite.
+            for check in checks:
+                if index and check.get("review") and (target := facts[check["fact"]].get("instance")):
+                    check["instance"] = index["entities"][target]["key"]
             row["wikiChecks"] = checks
 
     def verify(self):
@@ -301,18 +302,17 @@ class Lookup:
             # Old decisions may reuse a server-recorded lookup across title edits. New decisions
             # can only acquire it through record(), never through a model-supplied wikiChecks.
             saved = row.get("wikiChecks", [])
-            check_coverage(key, saved, allow_review=True)
+            check_coverage(key, saved, allow_review=bool(row.get("wikiRefs")), finishing=True)
             for check in checks:
                 if "fact" not in check:
                     continue
                 previous = next((c for c in saved if c.get("field") == check["field"]
                                  and c.get("fact") == check["fact"]), None)
                 if previous and previous.get("review"):
-                    require(not row.get("pending") and row.get("wikiRefs")
-                            and previous["query"] == facts[check["fact"]]["value"].strip(),
+                    require(row.get("wikiRefs") and previous["query"] == facts[check["fact"]]["value"].strip(),
                             "项目取值已改变，请重新查询适用范围")
                     check["review"] = previous["review"]
                     review.append(key)
-            check_coverage(key, checks, allow_review=True)
+            check_coverage(key, checks, allow_review=True, finishing=True)
         require(visible, "请核实适用条款并在交付判断中列出 wikiRefs。没有依据时请提交待核工作稿")
         return list(dict.fromkeys(review))

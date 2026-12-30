@@ -533,6 +533,7 @@ function fields(kind, r = {}) {
 }
 function editWording(r, issue) {
   const action = r.kind === 'action', logic = r.functionKind === 'logic', v = r.wording;
+  const method = logic ? r : Object.values(space().items).find(item => item.wikiImpact?.item === r.id);
   modal(
     action ? '修改动作说明' : logic ? '修改处理逻辑' : '修改决策说明',
     form('edit', hidden('key', r.id) + hidden('editAs', 'wording') +
@@ -543,7 +544,8 @@ function editWording(r, issue) {
         '用自己的话说明条件、行动和例外。', 5, 'required maxlength="5200"') +
       (v.outputs?.length ? `<p class="act-impact">影响的内容　${e(v.outputs.join('、'))}</p>` : '') +
       relatedIssue(issue) + area('why', '修改依据', '', '说明依据或举一个实际例子。', 2, 'required maxlength="1200"') +
-      '<small>复核后生效。关联对象和已有计算保持不变。</small>', '提交复核'), 'small-dialog');
+      '<small>复核后生效。关联对象和已有计算保持不变。</small>', '提交复核',
+      method?.wikiImpact ? btn('k-terms', '只调整必查词', 'book', '', method.id) : ''), 'small-dialog');
 }
 function edit({ item, hint, issue, kind, target } = {}) {
   const r = space().items[item],
@@ -604,9 +606,27 @@ function linkCandidate(key) {
     )
   );
 }
-function reviewTerms(change, open) {
+function termEdits(terms, data) {
+  return terms.map(({term:original}, i) => data['remove' + i] ? {original, remove:true} :
+    {original, wording:data['wording' + i].trim(), term:data['term' + i].trim()});
+}
+
+function editTerms(key) {
+  const r = space().items[key];
+  modal('只调整必查词', form('editTerms', hidden('key', key) + notice('保留当前判断逻辑和取值字段。请核对规范中的实际用词。') +
+    `<p class="prose">${e(r.wording.description)}</p>` + reviewTerms(r, true, true) +
+    relatedIssue(issueOnMap()) + area('why', '修改依据', '', '说明调整前后查库范围的变化。', 2, 'required maxlength="1200"'),
+    '提交复核', btn('close', '取消')), 'project-proof-dialog');
+}
+
+function reviewTerms(change, open, editingTerms = false) {
   const terms = change.wikiImpact?.terms;
   if (!terms?.length) return '';
+  if (change.proposedTerms) return `<section class="wiki-needs"><h3>仅调整必查词</h3>
+    <p>${e(change.after.wording.description)}</p>${change.proposedTerms.map((t, i) =>
+      !t.remove && t.term === t.original && t.wording === terms[i].wording ? '' : `<p>
+      ${e(terms[i].wording)} → 查“${e(t.original)}”　改为　${t.remove ? '移除必查词' : e(t.wording) + ' → 查“' + e(t.term) + '”'}
+    </p>`).join('')}</section>`;
   if (!open) return (change.wikiTerms || []).map(t =>
     `<p>${t.remove ? '移除必查词 · ' + e(t.original) : '判断用语 · ' + e(t.wording) + '　查规范原词 · ' + e(t.term)}</p>`
   ).join('');
@@ -619,7 +639,7 @@ function reviewTerms(change, open) {
     ${stale.length ? notice('修改后的判断已不含原用语，请核对 ' + stale.join('、'), 'amber') : ''}
     <small>填写修改后的判断用语和查库用的规范原词。移除不再通用的必查词时，请在处理说明中注明理由。</small>
     ${fields(true)}
-    ${terms.length > stale.length ? `<details><summary>未受影响的必查词 · ${terms.length - stale.length} 项</summary>
+    ${editingTerms ? fields(false) : terms.length > stale.length ? `<details><summary>未受影响的必查词 · ${terms.length - stale.length} 项</summary>
       ${fields(false)}</details>` : ''}</section>`;
 }
 
@@ -631,7 +651,7 @@ function review(key) {
     open = c.status === 'pending' && canEdit();
   const h = hintBy(c.hint),
     issue = space().issues[c.issue];
-  const changed = `<div class="compare"><div><small>修改前</small>${c.before ? detail(c.before, true) : '<p>本版尚未定义</p>'}</div><div><small>提交内容</small>${detail(c.after, true)}</div></div>`;
+  const changed = c.proposedTerms ? '' : `<div class="compare"><div><small>修改前</small>${c.before ? detail(c.before, true) : '<p>本版尚未定义</p>'}</div><div><small>提交内容</small>${detail(c.after, true)}</div></div>`;
   const reviewers = c.review
     ? notice(
         c.review.by + ' · ' + date(c.review.time) + '　' + c.review.why,
@@ -847,6 +867,7 @@ handlers({
     ),
   'k-adopt': (hint) => edit({ hint }),
   'k-edit': (item) => edit({ item, issue: issueOnMap() }),
+  'k-terms': editTerms,
   'k-new': () => edit(),
   'prop-add': () => $('#prop-list').insertAdjacentHTML('beforeend', propRow()),
   'prop-remove': (_, el) => el.closest('.prop-edit').remove(),
@@ -868,6 +889,10 @@ handlers({
   dora: (key) => dora(key, issueOnMap()),
 });
 forms({
+  editTerms: data => update('change', {
+    editAs:'wikiTerms', key:data.key, why:data.why, issue:data.issue,
+    wikiTerms:termEdits(space().items[data.key].wikiImpact.terms, data),
+  }, afterChange),
   edit: async (data) => {
     if (data.editAs === 'wording') return update('change', data, afterChange);
     data.properties = $$('.prop-edit').map((row) => ({
@@ -892,10 +917,8 @@ forms({
   review: (data, _, submitter) => {
     const {key, why} = data, outcome = submitter?.value || data.outcome;
     const payload = {key, why, outcome};
-    const terms = space().changes[key].wikiImpact?.terms;
-    if (outcome === 'merge' && terms) payload.wikiTerms = terms.map(({term:original}, i) =>
-      data['remove' + i] ? {original, remove:true} :
-        {original, wording:data['wording' + i].trim(), term:data['term' + i].trim()});
+    const change = space().changes[key], terms = change.wikiImpact?.terms;
+    if (outcome === 'merge' && terms && !change.proposedTerms) payload.wikiTerms = termEdits(terms, data);
     return update('review', payload, afterChange);
   },
 });

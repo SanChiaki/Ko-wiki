@@ -370,7 +370,7 @@ def trace(store, actor, project):
     if "wikiEvidence" in run:
         visible.intersection_update(h["ref"] for r in run["wikiEvidence"] for h in r["hits"])
     checks = list(_checks(project, visible))
-    questions = wiki_review.questions(project, project["agentReview"]["active"], run, lookup)
+    questions = wiki_review.questions(project, project["agentReview"]["active"], run, lookup) if run.get("wikiReview") else []
     final = project.get("finalization") or {}
     if final.get("basis") == project["agentReview"]["basis"] and final.get("run") == run["id"]:
         confirmed = {a["id"]: a for a in final.get("wikiDecisions", [])}
@@ -378,6 +378,13 @@ def trace(store, actor, project):
             if q["available"] and q["id"] in confirmed:
                 q["confirmed"] = confirmed[q["id"]]
     gap = (not used or not used.keys() <= visible or any(not q["available"] for q in questions)
-           or any(not c["covered"] and c.get("review") != "missing" for c in checks))
+           or any(not c["covered"] and not (questions and c.get("review") == "missing") for c in checks))
+    if (questions and not gap and not update.get("mustReview") and final.get("actor") == actor.name
+            and final.get("basis") != project["agentReview"]["basis"]
+            and final.get("scopeBasis") == wiki_review.scope_basis(project)):
+        prior = {(a["record"], a["fact"], a.get("group")): a for a in final.get("wikiDecisions", [])}
+        for q in questions:
+            if answer := prior.get((q["record"], q["fact"], q["group"])):
+                q["previous"] = {"choice": answer["choice"], "why": answer["why"]}
     return {**update, "version": lock["version"], "queries": queries, "calculations": calculations,
             "checks": checks, "reviews": questions, "gap": gap}

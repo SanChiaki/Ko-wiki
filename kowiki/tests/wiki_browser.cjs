@@ -13,7 +13,9 @@ from contextlib import redirect_stdout
 from functools import partial
 from kowiki.studio import server
 from kowiki.tests import wiki_fixture as demo
+from kowiki.tests.test_wiki_revisions import inland_group
 from kowiki.tests.studio_accounts import account
+from kowiki.workspace import service as workspace
 demo.task=partial(demo.task,check_scope=True)
 demo.task=demo.exploring("沿海 检测 电源线")
 x=demo.Workshop()
@@ -32,18 +34,38 @@ try:
                     draft=x.load()
                     assert len(draft["wiki"]["sources"])==len(draft["docs"])==1
                     assert next(iter(draft["docs"].values()))["name"]=="手册.txt"
-                    x.study()
+                    x.study("内陆")
                     card=next(c for c in x.load()["items"].values() if c["kind"]=="method")
                     x.edit("change",key=card["id"],editAs="wording",title=card["title"],
                            body=card["body"].replace("检测","检验"),why="统一专家用语")
+                if command.get("trial"):
+                    x.meta.update(rev=command["trial"])
+                    assert x.load()["items"]["decision-business.reuse"]["review"]["wikiNeeds"]["aliases"]=={"检测":"检验"}
+                    x.approve_definition()
+                    x.edit("trial",scope="合成试做",consent=True)
+                if command.get("assessment"):
+                    x.meta.update(rev=command["assessment"])
+                    assert x.load()["proof"]["wikiDecisions"][0]["choice"]=="none"
+                    x.assessment_inputs("内陆")
+                    x.audit("validate",scope="V",independent=True,consent=True)
+                    assert not x.load()["validation"]["passed"]
                 if command.get("release"):
                     x.meta.update(rev=command["release"])
-                    assert x.load()["items"]["decision-business.reuse"]["review"]["wikiNeeds"]["aliases"]=={"检测":"检验"}
-                    x.release()
+                    assert x.latest()["wikiDecisions"][0]["choice"]=="none"
+                    assert x.load()["validation"]["passed"]
+                    demo.base.publish(x)
                 rows=x.store.projects()
                 with x.store.connection() as db:
                     feedback=db.execute("SELECT message FROM agent_feedback").fetchall()
                 result={"projects":rows, "messages":[r[0] for r in feedback]}
+                if command.get("group"):
+                    result["group"]=inland_group(x)
+                if pid:=command.get("retitle"):
+                    assert len(x.store.get(pid)["finalization"]["wikiDecisions"])==12
+                    actor=x.store.session_actor(x.user_session)
+                    workspace.modify(x.store,pid,{"rev":x.store.get(pid)["rev"], "kind":"deck","op":"edit",
+                                     "page":"p1","item":"head","props":{"text":"站点核对明细"}},actor)
+                    workspace.modify(x.store,pid,{"rev":x.store.get(pid)["rev"], "kind":"agentCheck"},actor)
                 if command.get("onlyProject"):
                     result["readonly"]=account(x.store, "项目协作者", "user", [command["onlyProject"]])
         except Exception:
@@ -70,9 +92,9 @@ const click = k => p.locator('[data-act="' + k + '"]:visible').first().click();
 const field = k => p.locator('dialog[open] [name="' + k + '"]:visible').first();
 const submit = k => p.locator('form[data-form="' + k + '"] button[type=submit]').click();
 const done = () => p.locator('body:not([aria-busy="true"])').waitFor();
-const shot = async name => {
+const shot = async (name, fullPage = true) => {
   if (p && process.env.KOWIKI_TEST_ARTIFACTS)
-    await p.screenshot({path:process.env.KOWIKI_TEST_ARTIFACTS + '/wiki-' + name + '.png',fullPage:true,timeout:5000});
+    await p.screenshot({path:process.env.KOWIKI_TEST_ARTIFACTS + '/wiki-' + name + '.png',fullPage,timeout:5000});
 };
 const upload = (name, text) => ({name, mimeType:'text/plain', buffer:Buffer.from(text)});
 const tab = label => p.locator('.center-tabs a').filter({hasText:label}).click();
@@ -158,7 +180,63 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   await p.locator('form[data-form=review] .primary').click();
   const merged = await (await reviewed).json();
   await done();
-  assert.equal((await result({release:merged.rev})).projects.length,0);
+  await p.locator('[data-act=k-tab][data-arg=definition]:visible').first().click();
+  await p.locator('[data-act=k-focus]').filter({hasText:'哪些电源线可以利旧'}).first().click();
+  await click('k-edit');
+  await click('k-terms');
+  assert.equal(await field('wording1').inputValue(), '检验');
+  await fill('term1', '防腐检测');
+  await fill('why', '只调整查询原词，保留业务用语。');
+  const proposed = post('change');
+  await submit('editTerms');
+  assert.equal((await (await proposed).json()).rev, merged.rev + 1);
+  await done();
+  await click('k-review');
+  await p.locator('dialog .wiki-needs').filter({hasText:'仅调整必查词'}).waitFor();
+  assert.match(await p.locator('dialog .wiki-needs').innerText(), /检测.*改为.*防腐检测/);
+  await fill('why', '暂不限定检测种类，本次仍用已复核的规范原词。');
+  await shot('02-terms-only', false);
+  const canceled = post('review');
+  await p.locator('form[data-form=review] [value=cancel]').click();
+  const kept = await (await canceled).json();
+  await done();
+  assert.equal((await result({trial:kept.rev})).projects.length,0);
+  await p.reload();
+  await p.locator('.desk-tabs [data-arg="runs"]').click();
+  await click('openRun');
+  await click('proof');
+  const scope = async name => {
+    const question = p.locator('dialog .scope-question');
+    await question.waitFor();
+    assert.match(await question.innerText(), /环境 · 内陆/);
+    assert.match(await question.innerText(), /仍待核/);
+    assert.equal(await field('scope0').inputValue(), '');
+    await field('scope0').selectOption('none');
+    await fill('why0', '已核对手册和附录，本案例无环境附加条款，保留待核。');
+    await question.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+    await shot(name, false);
+  };
+  await fill('why', '试做稿仍待项目方补证。');
+  await scope('02-trial-scope');
+  const proofDone = post('proof');
+  await submit('wikiProof');
+  const checked = await (await proofDone).json();
+  await done();
+  assert.equal((await result({assessment:checked.rev})).projects.length,0);
+  await p.reload();
+  await p.locator('#job-rail [data-arg="4"]').click();
+  await p.locator('details.xr-archive > summary').click();
+  await click('report');
+  await p.locator('dialog [data-proof-page] summary').first().click();
+  await field('verified0').check();
+  await fill('basis0','原始输入没有证明，已列出待核条件。');
+  await field('consent').check();
+  await scope('02-assessment-scope');
+  const votesDone = post('validate');
+  await submit('votes');
+  const graded = await (await votesDone).json();
+  await done();
+  assert.equal((await result({release:graded.rev})).projects.length,0);
 
   const customer = await login(user, '#projects');
   await click('chooseVersion');
@@ -325,6 +403,34 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
     assert((await question.innerText()).includes(reason));
     await p.keyboard.press('Escape');
   }
+  const group = (await result({group:true})).group;
+  await p.goto(base + '/?project=' + group + '#work');
+  await click('finalReview');
+  const split = p.locator('dialog [data-scope-split]');
+  const cards = p.locator('dialog .scope-question:visible');
+  await split.waitFor();
+  assert.equal(await cards.count(),1);
+  assert.match(await cards.innerText(), /S01站.*S12站/);
+  await split.check();
+  assert.equal(await cards.count(),12);
+  await split.uncheck();
+  await field('scope0').selectOption('none');
+  const why = '已核对 12 个内陆站点，均适用通用手册。';
+  await fill('why0', why);
+  await field('checked').check();
+  await shot('08-group', false);
+  await submit('confirmProject');
+  await p.locator('dialog [data-act=finalDownload]').waitFor();
+  await result({retitle:group});
+  await p.reload();
+  await click('finalReview');
+  assert.equal(await field('scope0').inputValue(), 'none');
+  assert.equal(await field('why0').inputValue(), why);
+  assert.equal(await field('checked').isChecked(), false);
+  await shot('08-retitle', false);
+  await field('checked').check();
+  await submit('confirmProject');
+  await p.locator('dialog [data-act=finalDownload]').waitFor();
   const again = customer.waitForResponse(r=>r.ok() && new URL(r.url()).pathname.endsWith('/state'));
   await customer.reload();
   assert.equal((await (await again).json()).id, initial.id);

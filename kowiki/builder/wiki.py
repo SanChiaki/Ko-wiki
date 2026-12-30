@@ -141,6 +141,8 @@ def review_terms(s, change, edits, *, lookup=None):
     before = change.get("wikiImpact")
     current = impact(s, change["after"])
     require(not before or before == current, "关联的知识需求已变化，请重新提交本次修改")
+    if "proposedTerms" in change:
+        require(edits == change["proposedTerms"], "必查词提案已变化，请退回后重新提交")
     if edits is None:
         if current:
             stale = [r["term"] for r in current["terms"] if r["stale"]]
@@ -168,7 +170,9 @@ def review_terms(s, change, edits, *, lookup=None):
                     lookup=lookup)
     else:
         updated["review"].pop("wikiNeeds")
-    if rule != updated["review"].get("wikiNeeds"):
+    changed = rule != updated["review"].get("wikiNeeds")
+    require(changed or "proposedTerms" not in change, "请先修改需要调整的必查词")
+    if changed:
         change["wikiBefore"] = deepcopy(rule)
     s["items"][decision["id"]] = updated
     change["wikiImpact"] = current

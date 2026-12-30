@@ -7,6 +7,29 @@ from ..sources import fingerprint
 from .artifacts.scene import short
 
 
+def can_grade(run):
+    """Only an otherwise complete delivery can enter a human applicability review."""
+    return not run.get("incomplete") or bool(
+        run.get("kind") == "delivery" and run.get("wiki") and run.get("wikiEvidence") and run.get("wikiReview")
+    )
+
+
+def scope_basis(project):
+    """Only edits to unbound slide headings may suggest earlier answers on a fresh ticket."""
+    pages = []
+    for page in project["pages"]:
+        items = []
+        title = page["title"]
+        for item in page["items"]:
+            if item["id"] == "head" and item["kind"] == "text" and not item.get("deps"):
+                title = ""
+                item = {k: v for k, v in item.items() if k not in ("text", "origin")}
+            items.append(item)
+        pages.append({**page, "title": title, "items": items})
+    return fingerprint([project["id"], project["agentRun"].get("inputDigest"), project["selection"].get("agentDigest"),
+                        project["records"], pages, project.get("registers"), project["deliveryPlan"]])
+
+
 def _alternatives(value, read):
     """Bounded hints for a strict miss. Shorter forms are never proof of equivalence."""
     parts = value.split()
@@ -47,10 +70,11 @@ def questions(project, active, run, lookup):
             value = check["query"]
             require(fact.get("verified") and not fact.get("pending") and type(fact.get("value")) is str
                     and fact["value"].strip() == value
-                    and check["fact"] in row["parents"] and not row.get("pending"),
+                    and check["fact"] in row["parents"],
                     "判断所用的事实已变化，请按当前项目取值重新查询")
             hits, status = read(value)
             used = {w["ref"] for w in row.get("wikiRefs", [])}
+            cited = sorted(used)
             if kind == "missing":
                 available = status == "missing"
                 options = _alternatives(value, read) if available else []
@@ -64,7 +88,10 @@ def questions(project, active, run, lookup):
             ticket = fingerprint([project["id"], run["id"], project.get("agentReview", {}).get("basis", run.get("basis")),
                                   lookup.lock["digest"], key, row["judgment"]["decision"],
                                   check, fact.get("instance"), sorted(used), [h["ref"] for h in options]])
-            result.append({"id": ticket, "record": key, "fact": check["fact"], "label": row["label"],
+            group = fingerprint([lookup.lock["digest"], row["judgment"]["decision"], bool(row.get("pending")),
+                                 check["field"], value, kind, available, cited, sorted(used), [h["ref"] for h in options]])
+            result.append({"id": ticket, "group": group, "record": key, "fact": check["fact"], "label": row["label"],
+                           "pending": bool(row.get("pending")),
                            "condition": f'{fact["label"]} · {value}', "scope": check.get("instance", row["scope"]),
                            "kind": kind, "available": available, "otherRefs": others,
                            "options": [{**h, "cited": h["ref"] in used} for h in options]})
@@ -85,6 +112,6 @@ def confirm(questions, answers):
         require((q["kind"] == "missing" and (choice == "none" or choice in q["otherRefs"]))
                 or any(h["ref"] == choice and h["cited"] for h in q["options"]),
                 "请确认本判断实际引用的条款。未引用的候选请先补查并改稿")
-        saved.append({"id": q["id"], "record": q["record"], "fact": q["fact"],
+        saved.append({"id": q["id"], "group": q["group"], "record": q["record"], "fact": q["fact"],
                       "choice": choice, "why": short(answer["why"], 600)})
     return saved

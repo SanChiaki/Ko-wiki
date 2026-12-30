@@ -45,6 +45,42 @@ def scripted(actions):
     return patch.object(dsh, "run", invoke)
 
 
+def inland_group(x, *, extra=False):
+    """Create actual indexed judgments with a shared clause lookup and distinct local evidence."""
+    actor = x.store.session_actor(x.user_session)
+    spec = json.loads(x.download_agent("agentJson"))
+    reader = knowledge.reader(x.store, actor, demo.TEAM, False, spec["wiki"])
+    names = [f"S{i+1:02d}站" for i in range(12 + int(extra))]
+    header = "站点编号,需求根数,现有根数,环境,利旧证明"
+    rows = [f"{name},6,4," + ("内陆" if i < 12 else "高原") + ",防腐检测合格且客户许可" for i, name in enumerate(names)]
+    table = "\n".join([header, *rows]) + "\n"
+    run = Run(spec, [("勘测.csv", table.encode())], "多站点", pin=spec["digest"], wiki_reader=reader)
+    plan = {"tool": "instances", "plan": PLAN}
+    x.assertTrue(run.accept(plan)["ok"])
+    ids = {r["key"]: k for k, r in run.ledger.instances["entities"].items()}
+    facts = [{"id": f"p{i}", "cell": f"T1!D{i+2}", "field": "business.site.place", "targets": [ids[name]]}
+             for i, name in enumerate(names)]
+    proof = [{"id": f"c{i}", "cell": f"T1!E{i+2}"} for i in range(len(names))]
+    queries = [{"tool": "wiki", "query": term, "purpose": "核实站点条件"}
+               for term in ["客户许可", "检测", "内陆"] + (["高原"] if extra else [])]
+
+    def judgments(data):
+        hits = [h["ref"] for e in data["events"] if e["tool"] == "wiki" for h in e["result"]["hits"]]
+        return {"tool": "record", "items": [
+            {"id": f"j{i}", "decision": demo.DECISION, "value": "符合利旧条件", "state": "proposal",
+             "refs": [f"p{i}", f"c{i}"], "why": "已查现场证明和许可，环境适用范围待核", "wikiRefs": hits,
+             "targets": [ids[name]], "covers": ["business.need-1"]} for i, name in enumerate(names)]}
+
+    pages = [{"title": "站点核对", "items": [
+        {"id": "plans", "label": "核对表", "kind": "table", "box": [60, 130, 1100, 480],
+         "rows": [["站点", "环境", "利旧判断"]] + [[name, "{{p%d}}" % i, "{{j%d}}" % i] for i, name in enumerate(names)],
+         "refs": [f"{key}{i}" for i in range(len(names)) for key in ("p", "j")]}]}]
+    with scripted([plan, {"tool": "record", "items": facts}, {"tool": "record", "items": proof}, *queries,
+                   judgments, {"tool": "draft", "pages": pages, "formats": ["pptx"]},
+                   {"tool": "finish", "message": "请核对各站点范围"}]):
+        return x.project(table, name="多站点方案", scope="多站点")
+
+
 class WikiRequirements(unittest.TestCase):
     def setUp(self):
         self.method = "核实运输条件及所需温控记录。"
@@ -347,8 +383,25 @@ class WikiRevisions(unittest.TestCase):
         self.assertEqual(stored["b"]["wikiChecks"][-1]["refs"], [])
         # Only a reached record can hold up a delivery.
         agent.wiki.complete({"records": stored}, ["a"], agent.ledger.instances)
-        with self.assertRaisesRegex(ValueError, "land"):
+        with self.assertRaisesRegex(ValueError, "land.*单独按完整取值再查一次.*incomplete:true"):
             agent.wiki.complete({"records": stored}, ["a", "b"], agent.ledger.instances)
+
+    def test_twelve_identical_lookups_share_a_group_but_retain_separate_signed_instances(self):
+        pid = inland_group(self.x, extra=True)
+        questions = self.state(pid)["wikiTrace"]["reviews"]
+        self.assertEqual({q["scope"] for q in questions}, {f"S{i+1:02d}站" for i in range(13)})
+        inland = [q for q in questions if q["condition"].endswith("内陆")]
+        self.assertEqual(len(inland), 12)
+        self.assertEqual(len({q["group"] for q in inland}), 1)
+        self.assertEqual(len({q["group"] for q in questions}), 2)
+        answers = [{"id": q["id"], "choice": "none", "why": "已核对站点范围"} for q in questions]
+        for invalid in (answers[:-1], answers[:-1] + [answers[0]]):
+            with self.assertRaises(ValueError):
+                self.modify(pid, "finalize", checked=True, wikiDecisions=invalid)
+        self.modify(pid, "finalize", checked=True, wikiDecisions=answers)
+        signed = self.store.get(pid)["finalization"]["wikiDecisions"]
+        self.assertEqual(len({r["id"] for r in signed}), 13)
+        self.assertEqual(len({r["fact"] for r in signed}), 13)
 
     def test_both_sites_reach_the_final_ppt_and_only_the_inland_site_requires_confirmation(self):
         run = self.run_agent([("勘测.csv", TWO.encode())])

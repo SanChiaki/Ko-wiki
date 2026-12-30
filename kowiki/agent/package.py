@@ -169,6 +169,7 @@ wiki_reader.reopen(lock, anchors)，按页面、原文位置和偏移返回仍�
 只有查遍获准范围且没有受限资料时，读取接口才可返回 restricted=false。缺少该标记的空结果视为不可查证。
 若回执有 wikiReview，稿件仍是 incomplete，不能自动放行。由宿主在当前授权下用
 kowiki.agent.wiki_review.questions 和 confirm 核对适用范围，分开保存人的确认与原始运行回执。
+若交付要求本身是列出待核项，确认适用范围后仍须按原判据核对待核项。确认范围不会补足事实。
 缺少依据的结论请保留待核，无法完整交付时使用 incomplete。
 """
     if trial and "adoption" in bundle["delivery"].get("binding", {}).get("source", {}).get(

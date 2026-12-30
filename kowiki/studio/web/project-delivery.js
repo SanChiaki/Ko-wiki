@@ -1,5 +1,6 @@
 // Display the authorized evidence of a single project revision. Confirmation never changes the Agent.
 import { U, act, active, btn, call, date, download, esc as e, form, ic, label, modal, op, pill, submit, tip } from './ui.js';
+import { scopeReview, scopePanel, scopeAnswers } from './wiki-scope.js';
 import { inputRows } from './input-upload.js';
 import { withChatWait } from './harness-review.js';
 
@@ -110,41 +111,6 @@ function supplement() {
     </form>`, 'small');
 }
 
-function scopeReview(q, queries, index) {
-  const editing = index !== undefined && !q.confirmed;
-  const missing = q.kind === 'missing';
-  const choices = q.options.filter(h => h.cited);
-  const confirmed = q.confirmed?.choice;
-  const option = (value, title) => `<option value="${e(value)}">${e(title)}</option>`;
-  const title = h => h.name + ' · ' + h.location + ' +' + h.offset;
-  const none = '已核实本次无额外条件';
-  const cited = new Map();
-  for (const query of queries) {
-    for (const h of query.hits) {
-      if (h.used.some(u => u.id === q.record) && !choices.some(c => c.ref === h.ref)) cited.set(h.ref, h);
-    }
-  }
-  const source = choices.find(h => h.ref === confirmed) || cited.get(confirmed);
-  const others = q.otherRefs.map(ref => cited.get(ref)).filter(Boolean);
-  return `<article class="proof-query scope-question">
-    <h4>${e(q.scope)} · ${e(q.condition)}</h4>
-    <p>${e(q.label)}</p>
-    ${!q.available ? tip('当前无法查证，请先核对知识授权和原文。', 'warn') :
-      `<p>${missing ? '已查，未找到明确条款。请核对相近表述和通用依据。' : '检索到多个位置，请核实本判断适用哪一条。'}</p>
-       ${cited.size ? `<details><summary>本判断引用的其他依据 · ${cited.size} 处</summary>
-          ${Array.from(cited.values(), h => `<b>${e(title(h))}</b><blockquote>${e(h.quote)}</blockquote>`).join('')}</details>` : ''}
-       ${q.options.map(h => `<div><b>${e(title(h))}</b>　${pill(h.cited ? '已引用' : '候选', h.cited ? 'blue' : 'gray')}
-         <blockquote>${e(h.quote)}</blockquote></div>`).join('')}
-       ${q.options.some(h => !h.cited) ? '<small>若未引用的候选适用，请先返回工作台补查并改稿。</small>' : ''}
-       ${confirmed ? `<p><b>${e(source ? title(source) : none)}</b> · ${e(q.confirmed.why)}</p>` :
-         editing ? `<input type="hidden" name="ticket${index}" value="${e(q.id)}">` +
-           label('本次适用范围', `<select name="scope${index}" required><option value="">请选择</option>
-           ${choices.map(h => option(h.ref, '适用 ' + title(h))).join('')}${missing ? option('none', none) : ''}
-           ${others.length ? `<optgroup label="本判断引用的其他依据">${others.map(h => option(h.ref, '适用 ' + title(h))).join('')}</optgroup>` : ''}</select>`) +
-           label('确认理由', `<textarea name="why${index}" rows="2" maxlength="600" required placeholder="说明核对的事实和适用范围"></textarea>`) : ''}`}
-    </article>`;
-}
-
 async function finalReview() {
   const s = U.s.wikiTrace?.reviews?.length ? await currentEvidence() : U.s, d = s.projectDelivery;
   const reviews = s.wikiTrace?.reviews || [];
@@ -154,11 +120,11 @@ async function finalReview() {
       <p>${e(s.selection.agentName)} v${e(s.selection.version)}${s.wikiTrace ? ' · K' + s.wikiTrace.version : ''} · ${s.pages.length} 页</p>
       ${d.final ? `<div class="proof-receipt">${e(d.final.actor)} 于 ${e(date(d.final.time))} 确认了 r${d.final.rev}
          <div class="actions">${btn('finalDownload','下载定稿 PPT','download','primary')}</div></div>` : ''}
-      ${d.current ? reviews.map(q => scopeReview(q, s.wikiTrace.queries)).join('') + '<p>定稿仅保存在本项目。继续编辑会产生新修订，已确认的文件仍可下载。</p>' :
+      ${d.current ? scopePanel(s.wikiTrace) + '<p>定稿仅保存在本项目。继续编辑会产生新修订，已确认的文件仍可下载。</p>' :
         d.disabled ? tip(d.disabled, 'warn') + `<div class="actions">${btn('agentReview','查看成品检查','score')}
         ${s.model && !s.wikiTrace?.mustReview ? btn('supplement','补证改稿','add') : ''}</div>` :
         `<form class="vform" data-form="confirmProject">
-          ${reviews.map((q, i) => scopeReview(q, s.wikiTrace.queries, i)).join('')}
+          ${scopePanel(s.wikiTrace, true)}
           <p>确认后保存本次核对的 PPT。定稿不会提交反馈、追加案例或改动 Agent。</p>
           <label class="proof-consent"><input type="checkbox" name="checked" required> 已检查本稿内容和业务依据，同意将此修订定稿。</label>
           <div class="actions end">${btn('close','返回核对')}${submit('确认定稿')}</div></form>`}
@@ -176,8 +142,7 @@ form({
       supplements, authorizedFacts:!!data.authorizedFacts}, '已生成改稿提案，请预览后确认', () => { U.sent = true; }));
   },
   confirmProject: async data => {
-    const wikiDecisions = (U.s.wikiTrace?.reviews || []).map((_, i) =>
-      ({id:data['ticket' + i], choice:data['scope' + i], why:data['why' + i]}));
+    const wikiDecisions = scopeAnswers(data);
     await op({kind:'finalize', checked:!!data.checked, wikiDecisions}, '已保存定稿');
     await finalReview();
   },
