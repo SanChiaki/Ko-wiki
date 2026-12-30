@@ -21,7 +21,7 @@ export function changeRows(rows) {
     <b>${kinds[r.kind]} · ${e(r.title)}</b>
     ${r.op === 'modify' ? fieldChanges(r) : `<p>${e(summary(r.after || r.before))}</p>`}</div></li>`).join('')}</ul>`;
 }
-const summary = d => d.type ? [types[d.type], d.unit, d.description].filter(Boolean).join(' · ') :
+export const summary = d => d.type ? [types[d.type], d.unit, d.description].filter(Boolean).join(' · ') :
   [d.identity && '标识 ' + d.identity, d.description, d.qualification].filter(Boolean).join(' · ');
 
 const count = (rows, kind) => rows.filter(r => r.kind === kind).length;

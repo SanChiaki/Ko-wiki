@@ -254,20 +254,35 @@ def check(items, data):
 
 
 def extensions(items, data):
-    """What this Agent defines beyond the shared version. Suggestions are taken from here."""
+    """What this Agent defines beyond the shared version. Suggestions are taken from here.
+
+    `parts` is the whole definition behind a title. Its digest lets a host tell whether the
+    definition that a person chose is still the one in the draft.
+    """
     rows = []
+
+    def add(kind, ident, title, parts):
+        rows.append({"kind": kind, "id": ident, "title": title, "parts": parts, "digest": fingerprint(parts)})
+
     for key, card in _objects(items).items():
-        shared = data["objects"].get(key)
+        shared, own = data["objects"].get(key), _definition(card)
         if not shared:
-            rows.append({"kind": "object", "id": card["key"], "title": card["title"]})
+            add("object", card["key"], card["title"], listing({"objects": {key: own}, "relations": []}))
             continue
-        rows.extend({"kind": "property", "id": card["key"] + "." + p["key"], "title": card["title"] + " · " + p["label"]}
-                    for p in card.get("properties", []) if p["key"] not in shared["properties"])
+        for name, field in own["properties"].items():
+            if name not in shared["properties"]:
+                title = card["title"] + " · " + field["label"]
+                add("property", card["key"] + "." + name, title,
+                    [{"id": f"property:{key}.{name}", "kind": "property", "title": title, "definition": field}])
     known = {relation(r) for r in data["relations"]}
     titles = {c["key"]: c["title"] for c in items.values() if c["kind"] == "object"}
-    rows.extend({"kind": "relation", "id": c["id"], "title": f"{titles[c['start']]} {c['title']} {titles[c['target']]}"}
-                for c in _relations(items)
-                if relation({"from": _local(c["start"]), "to": _local(c["target"]), "label": c["title"]}) not in known)
+    for card in _relations(items):
+        edge = {"from": _local(card["start"]), "to": _local(card["target"]), "label": card["title"], "qualification": card["body"]}
+        if relation(edge) not in known:
+            title = f"{titles[card['start']]} {card['title']} {titles[card['target']]}"
+            # The ends belong to the id. Another end makes another relation, a new label does not.
+            add("relation", card["id"], title, [{"id": "relation:" + fingerprint([card["id"], edge["from"], edge["to"]])[:16],
+                                                 "kind": "relation", "title": title, "definition": edge}])
     return rows
 
 

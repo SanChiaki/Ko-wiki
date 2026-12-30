@@ -78,9 +78,21 @@ class Pair(base.Sandbox):
         current = self.get("ontologyOpen", team=TEAM, book=book)
         return self.publish_ontology(book=book, base=current["digest"], **body)[1]
 
-    def asking(self, meta, why):
-        """A suggestion names the version that its author has in front of them."""
-        return {"op": "suggestOntology", "id": meta["id"], "why": why, "base": self.draft(meta)["ontologyRef"]["digest"]}
+    def asking(self, meta, why, *items):
+        """A suggestion names the version, and each chosen definition, that its author has in front of them."""
+        ask = {"op": "suggestOntology", "id": meta["id"], "why": why, "base": self.draft(meta)["ontologyRef"]["digest"]}
+        rows = {r["id"]: r["digest"] for r in self.get("ontologyExtensions", id=meta["id"])["extensions"]} if items else {}
+        return {**ask, **({"items": [{"id": k, "digest": rows[k]} for k in items]} if items else {})}
+
+    def rewrite(self, meta, key, **words):
+        """A colleague edits one of the Agent's own objects, and the change is reviewed into the draft."""
+        with self.acting(meta):
+            card = self.load()["items"]["object-" + key]
+            self.edit("change", key=card["id"], why="口径调整", **{
+                **{n: card[n] for n in ("title", "body", "identity", "properties")}, **words})
+            s = self.load()
+            change = next(k for k, c in s["changes"].items() if c["status"] == "pending")
+            self.audit("review", key=change, outcome="merge", why="已核对")
 
     def draft(self, meta):
         with self.store.connection() as db:

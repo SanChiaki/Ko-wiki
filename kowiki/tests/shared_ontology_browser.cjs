@@ -47,6 +47,8 @@ try:
                     done=x.newer(current["book"], edits=[{"op":"set","id":"property:memo.+1","body":{"label":"归档号","type":"string"}}])
                     with x.acting({"id":key}):
                         x.move(done, done["version"])
+                if key:=command.get("redefine"):
+                    x.rewrite({"id":key}, "business.notice", title="仓库", identity="库房编号")
                 if key:=command.get("release"):
                     x.release(x.first if key==x.first["id"] else {"id":key})
                 s=x.draft({"id":command["show"]}) if command.get("show") else {}
@@ -329,14 +331,29 @@ const fits = async () => assert.equal(await p.evaluate(() =>
   p = developer;
   await panel.waitFor();
   await click('ontologyAsk');
-  await dialog().getByText('催还单', {exact:true}).click();
+  await dialog().locator('label').filter({hasText:'标识 通知号'}).click();
   await field('why').fill('通知单各处通用');
   await host({revise:made.id});
   await conflict(() => p.locator('form[data-form=ontologyAsk] button[type=submit]').click());
   await panel.filter({hasText:'租借记录 3.1'}).waitFor();
   assert.equal(await field('why').inputValue(), '通知单各处通用');
   assert.equal(await dialog().locator('[name=item]:checked').count(), 1);
-  await submit('ontologyAsk', 'suggestOntology');
+  // The shared version is the same now, but a colleague gives the ticked object another meaning.
+  assert.equal(await p.locator('#on-changed').count(), 0);
+  await dialog().locator('label').filter({hasText:'催还单 针对 租约'}).click();
+  await host({redefine:made.id});
+  await conflict(() => p.locator('form[data-form=ontologyAsk] button[type=submit]').click());
+  const renewed = p.locator('#on-changed');
+  await renewed.waitFor();
+  assert.match(await renewed.innerText(), /勾选已取消：催还单[\s\S]*名称\s+催还单\s+改为 仓库[\s\S]*唯一标识\s+通知号\s+改为 库房编号/);
+  assert.equal(await field('why').inputValue(), '通知单各处通用');
+  assert.equal(await dialog().locator('[name=item]:checked').count(), 0);
+  await fits();
+  await shot('15-changed', false);
+  await dialog().locator('label').filter({hasText:'标识 库房编号'}).click();
+  await field('why').fill('仓库各处通用');
+  const asked = await submit('ontologyAsk', 'suggestOntology');
+  assert.deepEqual(asked.changes.map(c => c.title), ['仓库', '仓库 · 催还状态']);
   p = owner;
   await conflict(() => click('ontologyPreview'));
   await p.locator('#on-moved').filter({hasText:'本体已有新版'}).waitFor();

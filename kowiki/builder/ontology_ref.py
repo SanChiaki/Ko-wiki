@@ -196,6 +196,18 @@ def derived(store, b, actor, lab):
     return content, {"agent": s["id"], "name": s["name"], "version": s["version"], "rev": s.get("rev")}
 
 
+def _chosen(s, content, picked):
+    """The draft may have changed since the list was shown. An id alone would carry a choice over to a new meaning."""
+    from ..workspace.store import Conflict
+
+    require(type(picked) is list and all(type(p) is dict and set(p) == {"id", "digest"} for p in picked),
+            "请提供所选定义的标识和内容摘要")
+    current = {r["id"]: r for r in share.extensions(s["items"], content)}
+    if any(current.get(p["id"], {}).get("digest") != p["digest"] for p in picked):
+        raise Conflict("勾选的定义已被修改或移除，请核对后重新勾选")
+    return [p["id"] for p in picked]
+
+
 def suggest(store, b, actor, lab, reauthorize):
     """File a request with the maintainer. The draft itself does not change."""
     from ..workspace.store import Conflict, Forbidden
@@ -219,7 +231,7 @@ def suggest(store, b, actor, lab, reauthorize):
             after = evolution.candidate(s, b["evolution"])
             content, kept = share.revision(s["items"], after, content), share.private(s["items"], after)
         if b.get("items"):
-            content = share.proposal(s["items"], content, b["items"])
+            content = share.proposal(s["items"], content, _chosen(s, content, b["items"]))
         if b.get("edits"):
             content = share.amend(content, ontologies._allocate(b["edits"]))
         result = ontologies.suggest(db, actor, s["team"], lab, ref, content, b.get("why"), s)

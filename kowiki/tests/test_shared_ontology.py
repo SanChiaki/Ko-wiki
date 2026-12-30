@@ -66,7 +66,7 @@ class SharedOntology(Case):
         self.assertNotIn("object-business.notice", self.draft(self.first)["items"])
         self.assertIn("object-business.notice", self.draft(second)["items"])
 
-        request = self.post({**self.asking(second, "通知需要联系方式"), "items": ["business.loan.phone"]}, self.other)
+        request = self.post(self.asking(second, "通知需要联系方式", "business.loan.phone"), self.other)
         self.assertEqual([r["title"] for r in request["changes"]], ["租约 · 联系方式"])
         self.assertEqual(self.newer(ref["book"], requests=[request["id"]])["version"], "1.1")
         self.assertEqual(self.newer(ref["book"], edits=[
@@ -410,10 +410,11 @@ class Center(Case):
         with self.acting(self.first):
             self.move(ref, "1.0")
         ask = self.asking(self.first, "其他 Agent 也要用")
-        one = self.post({**ask, "items": ["business.memo"]}, self.other)
+        memo = self.asking(self.first, "其他 Agent 也要用", "business.memo")
+        one = self.post(memo, self.other)
         two = self.post({**ask, "edits": [{"op": "set", "id": "property:loan.qty", "body": {"unit": "个"}}]}, self.other)
         with self.assertRaisesRegex(ValueError, "相同的修改建议"):
-            self.post({**ask, "items": ["business.memo"]}, self.other)
+            self.post(memo, self.other)
         self.newer(ref["book"], edits=[{"op": "set", "id": "property:loan.qty", "body": {"unit": "台"}}])
         current = self.get("ontologyOpen", team=TEAM, book=ref["book"])
         self.assertEqual([r["status"] for r in current["requests"]], ["open", "open"])
@@ -498,9 +499,8 @@ class Center(Case):
             self.meta["rev"] = self.load()["rev"]
             self.move(ref, "2.0")
         row = {"label": "数量", "type": "number", "unit": "件", "description": "按台账登记"}
-        for body in ({"edits": [{"op": "set", "id": "property:loan.qty", "body": row}]}, {"items": ["business.memo"]}):
-            with self.assertRaisesRegex(Conflict, "已换为 租借记录 2.0，请按新版核对"):
-                self.post({**page, **body})
+        with self.assertRaisesRegex(Conflict, "已换为 租借记录 2.0，请按新版核对"):
+            self.post({**page, "edits": [{"op": "set", "id": "property:loan.qty", "body": row}]})
         with self.assertRaisesRegex(ValueError, "版本摘要"):
             self.post({k: v for k, v in page.items() if k != "base"})
         opened = self.get("ontologyOpen", team=TEAM, book=ref["book"])
@@ -515,6 +515,31 @@ class Center(Case):
         with self.assertRaisesRegex(Conflict, "已有新版"):
             self.post({"op": "ontologyPreview", "team": TEAM, "book": ref["book"], "base": opened["digest"], "edits": [
                 {"op": "delete", "id": "object:memo"}]})
+
+    def test_a_chosen_definition_is_the_one_that_was_shown(self):
+        """The shared version stays 1.0. Only the Agent's own object changes its meaning under the same id."""
+        ref = self.extract(objects=["loan"])
+        with self.acting(self.first):
+            self.move(ref, "1.0")
+        page = self.asking(self.first, "核对单是各 Agent 公用的复核记录", "business.memo")
+        self.rewrite(self.first, "business.memo", title="仓库", identity="库房编号")
+        self.assertEqual(self.draft(self.first)["ontologyRef"]["version"], "1.0")
+        with self.assertRaisesRegex(Conflict, "重新勾选"):
+            self.post(page)
+        for items in (["business.memo"], [{"id": "business.memo"}]):
+            with self.assertRaisesRegex(ValueError, "标识和内容摘要"):
+                self.post({**page, "items": items})
+        self.assertEqual(self.get("ontologyOpen", team=TEAM, book=ref["book"])["requests"], [])
+        # A property of the chosen object is part of what was shown. An unrelated edit is not.
+        page = self.asking(self.first, "仓库是公用的主数据", "business.memo")
+        props = self.draft(self.first)["items"]["object-business.memo"]["properties"]
+        self.rewrite(self.first, "business.memo", properties=[*props, {"label": "地址", "type": "string"}])
+        with self.assertRaisesRegex(Conflict, "重新勾选"):
+            self.post(page)
+        page = self.asking(self.first, "仓库是公用的主数据", "business.memo")
+        loan = self.draft(self.first)["items"]["object-business.loan"]["properties"]
+        self.rewrite(self.first, "business.loan", properties=[*loan, {"label": "备注", "type": "string"}])
+        self.assertEqual([r["title"] for r in self.post(page)["changes"]], ["仓库", "仓库 · 追查状态", "仓库 · 地址"])
 
     def test_the_maintainer_hands_over_and_a_lost_one_can_be_replaced(self):
         for name in ("建模人", "接手人", "第三人"):

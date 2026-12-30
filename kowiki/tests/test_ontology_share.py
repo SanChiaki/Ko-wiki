@@ -161,7 +161,13 @@ class Reference(unittest.TestCase):
         card = objects(items)["business.site"]
         card["properties"].append({"key": "field-a", "label": "海拔", "type": "number", "unit": "米", "description": ""})
         share.check(items, SITE)
-        self.assertEqual([r["title"] for r in share.extensions(items, SITE)], ["站点 · 海拔", "许可", "许可 针对 站点"])
+        rows = share.extensions(items, SITE)
+        self.assertEqual([r["title"] for r in rows], ["站点 · 海拔", "许可", "许可 针对 站点"])
+        # The digest covers the whole definition behind each title, and nothing beyond it.
+        changed_ = deepcopy(items)
+        objects(changed_)["business.permit"]["identity"] = "文号"
+        self.assertEqual([a["digest"] == b["digest"] for a, b in zip(rows, share.extensions(changed_, SITE), strict=True)],
+                         [True, False, True])
         for change, message in (
             (lambda c: c.update(title="局点"), "名称已改变"),
             (lambda c: c.update(body="另一种边界"), "含义已改变"),
