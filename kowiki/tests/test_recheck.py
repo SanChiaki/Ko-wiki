@@ -2,9 +2,27 @@
 
 import unittest
 
-from kowiki.builder import recheck, service
+from kowiki.builder import gates, recheck, service, workflow
 from kowiki.tests import wiki_fixture as fixture
-from kowiki.tests.test_stability import element, judgment, scripted
+from kowiki.tests.test_stability import element, judgment, scripted, unshown_gap
+
+
+def also_workbook(action):
+    if "pages" in action or "formats" in action:
+        action["formats"] = ["pptx", "xlsx"]
+    return action
+
+
+def three_pages(action):
+    """Two more pages of open conclusions. Skipping the last one, with a single item, still scores well."""
+    if action.get("pages"):
+        first = action["pages"][0]
+        note = next(i for i in first["items"] if i["id"] == "note")
+        for n, (title, texts) in enumerate(fixture.PARTS, 2):
+            action["pages"].append({**first, "id": f"p{n}", "title": title, "items": [
+                {**note, "id": f"n{n}{i}", "box": [60, 120 + 90 * i, 1120, 82], "text": text}
+                for i, text in enumerate(texts)]})
+    return action
 
 
 class Recheck(fixture.Workshop):
@@ -22,11 +40,11 @@ class Recheck(fixture.Workshop):
         self.audit("validate", scope="V", independent=True, consent=True)
         self.sign()
 
-    def sign(self, **fields):
+    def sign(self, pages=None, **fields):
         report = self.latest()
         self.audit("signoff", checked=True, why="已核对独立性与边界", consent=True, validation=report["id"],
                    support={k: {"hash": v["hash"], "checked": True, "reason": "未提交证明，不应断定可利旧"}
-                            for k, v in report["sourceReview"].items()}, **fields)
+                            for k, v in report["sourceReview"].items() if pages is None or k in pages}, **fields)
 
     def reword(self, text="核定可以利旧的数量"):
         items = self.load()["items"]
@@ -47,6 +65,63 @@ class Recheck(fixture.Workshop):
     def refused(self, words, op, **fields):
         with self.assertRaisesRegex(ValueError, words):
             self.edit(op, **fields)
+
+    def test_a_gap_or_a_file_that_no_page_shows_still_ends_the_signature(self):
+        self.signed_trial()
+        self.reword()
+        view = self.rerun(unshown_gap)
+        self.assertEqual((view["next"], view["trial"]["state"], view["trial"]["kept"]), ("sign", "changed", False))
+        found = recheck.report(self.store, self.load(), "trial")
+        self.assertEqual([(d["after"], d["kinds"]) for d in found["decisions"]], [("接地电阻未测 · 没有测试记录", ["gap"])])
+        self.edit("proof", why="已知接地电阻未测")
+        # The reverse is news as well: a known gap that silently went away.
+        self.reword("核定可用的数量")
+        view = self.rerun()
+        self.assertEqual((view["next"], view["trial"]["kept"]), ("sign", False))
+        found = recheck.report(self.store, self.load(), "trial")
+        self.assertEqual([(d["before"], d["after"]) for d in found["decisions"]], [("接地电阻未测 · 没有测试记录", "")])
+        self.edit("proof", why="接地电阻已另行处理")
+        # The run itself decides what it hands over unless the contract fixes the formats.
+        self.reword("核定可沿用的数量")
+        view = self.rerun(also_workbook)
+        self.assertEqual(self.load()["attempts"][-1]["deliveryPlan"]["formats"], ["pptx", "xlsx"])
+        self.assertEqual((view["next"], view["trial"]["kept"]), ("sign", False))
+        found = recheck.report(self.store, self.load(), "trial")
+        self.assertEqual([(d["label"], d["before"], d["after"], d["kinds"]) for d in found["decisions"]],
+                         [("交付文件", "PPTX", "PPTX、XLSX", ["files"])])
+
+    def test_one_unread_page_blocks_the_signature_the_review_and_the_release(self):
+        with scripted(three_pages):
+            self.signed_trial()
+            self.assessment_inputs(parts=fixture.PARTS)
+            self.audit("validate", scope="V", independent=True, consent=True)
+            report = self.latest()
+            pages = sorted(report["sourceReview"], key=lambda k: report["sourceReview"][k]["page"])
+            self.assertEqual([len(report["sourceReview"][k]["items"]) for k in pages], [2, 4, 1])
+            self.sign(pages[:2])
+            told = self.meta["message"]
+            s = self.load()
+            self.assertEqual((s["validation"]["passed"], s["validation"]["delivery"]["unreviewed"]), (True, 1))
+            self.assertNotIn("witness", s)
+            self.assertIn("还有 1 页来源没有核对", told)
+            state = self.state()
+            self.assertFalse(state["gates"]["canAttestReport"])
+            self.assertTrue(state["gates"]["needsReading"])
+            self.assertEqual(state["recheck"]["next"], "signoff")
+            with self.assertRaisesRegex(ValueError, "未通过独立验收"):
+                self.audit("attest", checked=True, why="只看了前两页")
+            # A signature given before this rule existed does not carry an unread page to release.
+            old = {**s, "witness": {"by": "甲", "report": s["validation"]["id"], "why": "旧签认"}}
+            self.assertFalse(gates.ready(old))
+            for op in ("submit", "approve", "publish"):
+                status = {"submit": "draft", "approve": "review", "publish": "approved"}[op]
+                with self.subTest(op), self.assertRaisesRegex(ValueError, "还有 1 页来源没有核对"):
+                    workflow._seal(None, {**old, "status": status}, {"op": op, "why": "送审"}, self.assessor, None)
+            # Pages read earlier stay read. Only the last one is left.
+            self.sign(pages[2:])
+        s = self.load()
+        self.assertEqual((s["validation"]["delivery"]["unreviewed"], s["witness"]["by"]), (0, self.assessor.name))
+        self.edit("submit", why="固定合成版本")
 
     def test_an_edit_that_changes_nothing_in_the_draft_keeps_the_trial_signature_only(self):
         self.signed_draft()
@@ -118,7 +193,7 @@ class Recheck(fixture.Workshop):
         self.signed_draft()
         self.audit("criteria", use="rubric", rows=[
             {"page": "1", "element": "note", "op": "pending", "critical": True, "label": "缺证明不能断定数量"}])
-        self.assertEqual(self.state()["recheck"]["next"], "exam")
+        self.assertEqual(self.state()["recheck"]["next"], "start")
         self.refused("草稿状态已变化", "recheck", stage="validate", consent=True)
 
     def test_drafts_signed_before_this_feature_still_open(self):

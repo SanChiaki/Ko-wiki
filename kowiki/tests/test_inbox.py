@@ -78,6 +78,24 @@ class Inbox(fixture.Workshop):
         self.edit("recheck", stage="validate", consent=True)
         self.assertEqual(self.acts(), ["signSheet"])
 
+    def test_a_rerun_someone_else_was_given_stays_theirs(self):
+        self.signed_draft()
+        account(self.store, self.assessor.name, "developer", [fixture.TEAM])
+        self.reword()
+        self.edit("assign", key="validation", name=self.assessor.name, why="请负责验收")
+        # The edit is still anyone's to rerun. The acceptance after it is not folded into that item.
+        row = self.covered()
+        self.assertEqual([(i["act"], i.get("owner")) for i in row["now"]], [("recheck", None)])
+        later = next(i for i in row["later"] if i["title"] == "本版或对照已变化，需重新验收")
+        self.assertEqual(later["owner"], self.assessor.name)
+        self.rerun()
+        for act in ("recheckExam", "signSheet"):
+            if act == "signSheet":
+                self.edit("recheck", stage="validate", consent=True)
+            with self.subTest(act):
+                self.assertEqual([(i["act"], i.get("owner")) for i in self.covered()["now"]], [(act, self.assessor.name)])
+                self.assertEqual([(i["act"], i.get("owner")) for i in self.listed(self.assessor)["now"]], [(act, None)])
+
     def test_work_outside_the_release_checks_is_listed_too(self):
         self.wiki()
         self.build()

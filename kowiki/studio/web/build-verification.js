@@ -579,7 +579,7 @@ export function validationInputs(s, r) {
 function proofPanel(sources, signable, editable, compared = null) {
   if (!sources.length) return '';
   return (
-    '<h3>逐页核对来源</h3><p>对照原始资料，检查每个结论是否有依据。签认仅计入来源分，仍待确认的条件和缺失的关键项会继续保留。</p>' +
+    '<h3>逐页核对来源</h3><p>对照原始资料，检查每个结论是否有依据。每一页都核对后才能签认。核对仅计入来源分，仍待确认的条件和缺失的关键项会继续保留。</p>' +
     sources
       .map(([page, v], n) => {
         const allowed = signable.includes(page);
@@ -607,6 +607,7 @@ function proofPanel(sources, signable, editable, compared = null) {
     ${against ? changesOn(against, compared.names) : ''}${digest}<h4>来源</h4><ol>${refs || '<li>缺少当前输入。</li>'}</ol>
     ${v.logic.length ? '<h4>判断与处理</h4><ol>' + v.logic.map((a) => '<li>' + e(a) + '</li>').join('') + '</ol>' : ''}
     ${v.review ? notice(v.review.by + ' 已核对 · ' + v.review.reason, 'green', 'check') : ''}
+    ${editable && !allowed ? notice('本页有内容查不到来源，不能核对，也就不能签认。请补齐依据后重新验收。', 'amber') : ''}
     ${editable && allowed ? check('verified' + n, '我已逐项核对结论与资料，确认稿件列出了尚缺的条件。', false) + input('basis' + n, '本页单独说明（可选）', '', '留空则使用下方的签认说明', 'maxlength="720"') : ''}</details>`;
       })
       .join('')
@@ -796,6 +797,7 @@ async function report() {
   modal(
     canReview ? '独立验收报告' : '验收报告 · 只读',
     (current ? '' : notice('这份报告仅供追溯，不再用于本版放行。', 'amber')) +
+      (canReview && space().validation.delivery.unreviewed ? notice('还有 ' + space().validation.delivery.unreviewed + ' 页来源没有核对，全部核对后才能签认。', 'amber') : '') +
       (found ? '<h3>和上次签认的验收稿对照</h3>' + comparison(found) : '') +
       scorecard(o.capability, r, !current) + metrics(space().validation, r.business, r) + dimensions(d) +
       outputReview(r.outputReview) +

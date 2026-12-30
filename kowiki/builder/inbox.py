@@ -99,18 +99,21 @@ def _release(db, s, actor):
     view = recheck.view(db, s, actor)
     now, later = [], []
     joined = RECHECK.get(view["next"]) if view and not view["blocked"] else None
+    owners = [s.get("tasks", {}).get(row["key"], {}).get("name") for row in progress["steps"]]
+
+    def assigned(item, owner):
+        return {**item, "owner": owner} if owner and owner != actor.name else item
+
     if joined:
-        now.append(todo(*joined))
+        now.append(assigned(todo(*joined), owners[progress["step"]]))
     for n, row in enumerate(progress["steps"]):
-        owner = s.get("tasks", {}).get(row["key"], {}).get("name")
         for text in row["missing"]:
             act, arg = getattr(text, "act", "step"), getattr(text, "arg", "")
-            if joined and (act in JOINED or arg in JOINED):
+            # One action settles these, but a part that someone else was given stays theirs.
+            if joined and (act in JOINED or arg in JOINED) and owners[n] in (None, owners[progress["step"]]):
                 now[0]["detail"] += ("；" if now[0]["detail"] else "") + text
                 continue
-            item = todo(text, act, n if act == "step" else arg, step=n)
-            if owner and owner != actor.name:
-                item["owner"] = owner
+            item = assigned(todo(text, act, n if act == "step" else arg, step=n), owners[n])
             (now if n == progress["step"] else later).append(item)
     return progress["label"], now, later
 

@@ -117,7 +117,9 @@ def _next(s, progress):
     if s.get("proof", {}).get("id") != trial["id"]:
         return "sign"
     if not progress["validation"]:
-        return "validate" if _exam(s) else "exam"
+        if _exam(s):
+            return "validate"
+        return "start" if {d["use"] for d in docs.pick(s, docs.SEALED)} == set(docs.SEALED) else "exam"
     if gates.ready(s):
         return None
     return "images" if gates.unpictured(runs.verified(s)) else "signoff"
@@ -189,7 +191,8 @@ def _rerun(store, s, b, actor):
         "allowImages": attempt.get("allowImages") is True,
     }, actor)
     found = stability.compare(runs.get_json(store, s, attempt["rendered"]), runs.get_json(store, s, new["rendered"]),
-                              notes=(_notes(attempt), _notes(new)))
+                              notes=(_notes(attempt), _notes(new)),
+                              plans=(attempt.get("deliveryPlan") or {}, new.get("deliveryPlan") or {}))
     same_input = [d["sha"] for d in new["inputs"]] == [d["sha"] for d in attempt["inputs"]]
     if not same_input:
         found["notes"]["added"].append("试做输入与上次签认时不同")
@@ -214,7 +217,8 @@ def _regrade(store, s, b, actor, render_local):
         **options}, actor, render_local=render_local)
     summary = None
     if exam.get("rendered") and result.get("rendered"):
-        found = stability.compare(runs.get_json(store, s, exam["rendered"]), runs.get_json(store, s, result["rendered"]))
+        found = stability.compare(runs.get_json(store, s, exam["rendered"]), runs.get_json(store, s, result["rendered"]),
+                                  plans=({"formats": list(exam["exports"])}, {"formats": list(result["exports"])}))
         summary = _summary(store, s, result["id"], exam["id"], found)
     return {"stage": "validate", "validation": result, "result": summary}
 
@@ -249,8 +253,9 @@ def apply(store, db, s, b, actor, prepared):
 
     if b["op"] == "signoff":
         step("validate", prepared)
-        if not gates.statuses(s)["canAttestReport"]:
-            return "保存独立验收判读 · 尚不能签认，请查看未通过的项"
+        state = gates.statuses(s)
+        if not state["canAttestReport"]:
+            return "已保存判读，尚不能签认 · " + ("；".join(state["steps"][4]["missing"]) or "请先完成前面的步骤")
         step("attest", None, checked=True, why=b["why"])
         return "判读并签认独立验收"
     record = s.setdefault("recheck", {})

@@ -73,7 +73,7 @@ _ITEM = {"id", "token", "x", "y", "w", "h", "lines", "fit", "label", "font", "si
          "align", "bold", "deps", "text", "value", "status", "start", "end", "cell", "chart", "origin", "excerpt"}
 _TOKEN = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _NAME = re.compile(r"[A-Za-z_]\w*")
-KINDS = {"conclusion": "结论", "number": "数字", "gap": "缺口", "basis": "依据", "layout": "版面", "text": "文字"}
+KINDS = {"conclusion": "结论", "number": "数字", "gap": "缺口", "basis": "依据", "files": "交付文件", "layout": "版面", "text": "文字"}
 
 
 def _rest(row, known):
@@ -87,6 +87,9 @@ class Run:
         self.facts, self.trace, self.pages = rendered["facts"], rendered["trace"], rendered["pages"]
         self._signs = {}
         self.decisions = [self._decision(k) for k, f in self.facts.items() if f.get("judgment")]
+        # A gap or a statement counts even when no page prints it. A plain reading that nothing uses does not.
+        self.claims = [self._claim(k) for k, f in self.facts.items()
+                       if not f.get("judgment") and (f.get("pending") or f.get("origin") == "model")]
         self.sheets = [self._page(p) for p in self.pages]
 
     def sign(self, key):
@@ -151,6 +154,21 @@ class Run:
             "results": j.get("results"),
             "why": str(row.get("logic") or ""),
             "basis": {**self._basis(row), "functions": j.get("functions")},
+        }
+
+    def _claim(self, key):
+        row = self.facts[key]
+        return {
+            "id": key,
+            "label": row.get("label") or ("待核事实" if row.get("pending") else "说明"),
+            "subject": fingerprint([row.get("kind"), normal(row.get("label") or ""), self._basis(row)]),
+            "sign": self.sign(key),
+            "gap": {k: row.get(k) for k in ("pending", "localState", "claim")},
+            "conclusion": "" if row.get("value") is None else str(row["value"]),
+            "effect": "",
+            "results": None,
+            "why": str(row.get("logic") or ""),
+            "basis": self._basis(row),
         }
 
     def _item(self, item, tokens):
@@ -326,8 +344,41 @@ def _multiset(before, after, spell):
     return added, dropped
 
 
-def compare(before, after, *, notes=((), ())):
-    """Compare two rendered drafts. `notes` are the gaps and check failures reported with each."""
+def _records(before, after):
+    """Match records by what they rest on, then by subject. Whatever is left was added or dropped."""
+    changed, worded, left = [], [], list(before)
+    for row in after:
+        old = next((d for d in left if d["sign"] == row["sign"]), None) or next(
+            (d for d in left if d["subject"] == row["subject"]
+             and not any(d["sign"] == other["sign"] for other in after)), None)
+        if old:
+            left.remove(old)
+        kinds = _decision_change(old, row) if old else [_missing(row)]
+        pair = {"label": row["label"], "before": _said(old), "after": _said(row)}
+        if kinds:
+            changed.append({**pair, "id": row["id"], "kinds": kinds})
+        elif pair["before"] != pair["after"]:
+            worded.append(pair)
+    changed += [{"label": d["label"], "id": "", "kinds": [_missing(d)], "before": _said(d), "after": ""} for d in left]
+    return changed, worded
+
+
+def _plan(before, after):
+    """The files handed over and the range they claim to cover, as the run itself decided them."""
+    rows = []
+    old, new = (sorted(p.get("formats") or []) for p in (before, after))
+    if old != new:
+        rows.append({"label": "交付文件", "id": "", "kinds": ["files"],
+                     "before": "、".join(old).upper(), "after": "、".join(new).upper()})
+    said, says = (str(p.get("scope") or "") for p in (before, after))
+    if text(said, says) == CHANGED:
+        rows.append({"label": "交付范围说明", "id": "", "kinds": ["text"], "before": said, "after": says})
+    return rows
+
+
+def compare(before, after, *, notes=((), ()), plans=({}, {})):
+    """Compare two rendered drafts. `notes` are the gaps and check failures reported with each,
+    `plans` the delivery plans they were written to."""
     a, b = Run(before), Run(after)
     pages, pairs = [], _pair(a.sheets, b.sheets, _shared)
     for j, page in enumerate(b.sheets):
@@ -342,21 +393,9 @@ def compare(before, after, *, notes=((), ())):
     kept = set(pairs.values())
     removed = [{k: p[k] for k in ("id", "number", "title")} for i, p in enumerate(a.sheets) if i not in kept]
 
-    decisions, worded = [], []
-    left = list(a.decisions)
-    for row in b.decisions:
-        old = next((d for d in left if d["sign"] == row["sign"]), None) or next(
-            (d for d in left if d["subject"] == row["subject"]
-             and not any(d["sign"] == other["sign"] for other in b.decisions)), None)
-        if old:
-            left.remove(old)
-        kinds = _decision_change(old, row) if old else [_missing(row)]
-        pair = {"label": row["label"], "before": _said(old), "after": _said(row)}
-        if kinds:
-            decisions.append({**pair, "id": row["id"], "kinds": kinds})
-        elif pair["before"] != pair["after"]:
-            worded.append(pair)
-    decisions += [{"label": d["label"], "id": "", "kinds": [_missing(d)], "before": _said(d), "after": ""} for d in left]
+    decisions, worded = _records(a.decisions, b.decisions)
+    claims, said = _records(a.claims, b.claims)
+    decisions, worded = [*_plan(*plans), *decisions, *claims], [*worded, *said]
     added, dropped = _multiset(*notes, normal)
     changed = bool(removed or decisions or added or dropped or any(p["state"] == CHANGED for p in pages))
     moved = sum(1 for p in pages if p["before"] and p["before"]["number"] != p["number"])

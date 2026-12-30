@@ -9,8 +9,10 @@ from __future__ import annotations
 from copy import deepcopy
 
 from ..ontology import require
-from ..workspace.store import short
-from . import criteria, gates
+from ..quality import rubric
+from ..workspace.store import encode, short
+from . import criteria, gates, runs
+from . import definitions as defs
 from . import materials as docs
 
 ACTIONS = {"exam"}
@@ -68,6 +70,10 @@ def prepare(store, s, b, actor):
     missing = [name for use, name in docs.SEALED.items() if not docs.pick(draft, {use})]
     require(not missing, "还缺：" + "、".join(missing))
     require(steps, "请填写要登记的验收资料")
+    # Refuse here what the assessment itself would refuse, while the form still holds every answer.
+    runs.check_exam(store, draft, docs.pick(draft, {"blind"})[0]["case"])
+    project = defs.assemble(store, draft, s["id"], s["name"])
+    rubric.parse_probes(encode(criteria.current(store, draft, project, "probes")))
     return steps
 
 

@@ -96,10 +96,22 @@ def dropped(action):
     return action
 
 
-def another_gap(action):
+def unshown_gap(action):
+    """A pending record that neither a page nor a judgment mentions."""
     if any("decision" in i for i in action.get("items", [])):
         action["items"].append({"id": "more", "statement": "接地电阻未测", "why": "没有测试记录", "refs": ["site"],
                                 "state": "pending"})
+    return action
+
+
+def unshown_claim(action):
+    if any("decision" in i for i in action.get("items", [])):
+        action["items"].append({"id": "more", "statement": "接地合格", "why": "按现场环境归纳", "refs": ["site"]})
+    return action
+
+
+def another_gap(action):
+    action = unshown_gap(action)
     for page in action.get("pages", []):
         page["items"].append({"kind": "text", "id": "ground", "label": "接地", "box": [60, 480, 1120, 82],
                               "text": "{{more}}", "size": 26, "refs": ["more"]})
@@ -137,10 +149,12 @@ CHANGED = {
         "结论变了": both(judgment(value="不可利旧"), element("note", text="不可利旧，全部新增")),
         "页面没有写出的结论": judgment(value="不宜利旧"),
         "影响变了": judgment(effect="不影响新增数量"),
+        "没有挂到页面的说明": unshown_claim,
     },
     "gap": {
         "页面上多一处待核": another_gap,
         "页面没有写出的待核": unseen_gap,
+        "没有挂到页面的待核事实": unshown_gap,
         "少写一项要补的资料": element("reason", text="请补充检测证明"),
         "整句缺口被删": dropped,
         "待核理由变了": judgment(why="缺许可或适用依据"),
@@ -189,9 +203,10 @@ class Reruns(fixture.Workshop):
         for kind, rows in CHANGED.items():
             for name, change in rows.items():
                 with self.subTest(kind=kind, change=name):
-                    found = stability.compare(signed, self.rerun(change))
-                    self.assertEqual(found["state"], stability.CHANGED)
-                    self.assertIn(kind, found["kinds"])
+                    other = self.rerun(change)
+                    for found in (stability.compare(signed, other), stability.compare(other, signed)):
+                        self.assertEqual(found["state"], stability.CHANGED)
+                        self.assertIn(kind, found["kinds"])
 
 
 def load_tests(loader, _tests, _pattern):

@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from ..agent import wiki_review
 from ..ontology import require
-from ..quality import assessment, composition, policy, vision_model, visual, visual_quality, visual_reading
+from ..quality import assessment, composition, policy, rubric, vision_model, visual, visual_quality, visual_reading
 from ..quality.policy import review_percent
 from ..quality.probes import probe_from_sheet
 from ..quality.probes import probe_template as probe_template  # noqa: PLC0414 - public builder export
@@ -561,7 +561,13 @@ def incident(store, s, b, actor):
     return issue
 
 
-def _sealed_inputs(store, s, scope, actor, *, allow_images=False):
+def _exam_items(store, s):
+    require({v["use"] for v in docs.pick(s, docs.SEALED)} == set(docs.SEALED), "独立验收的四类资料尚未备齐")
+    rows = [r for d in docs.pick(s, {"rubric"}) for r in rubric.parse_rows(docs.read(store, s, d))]
+    require(any(r["critical"] for r in rows), "请至少指定一项交付关键项")
+
+
+def _exam_scope(store, s, scope):
     inputs = docs.pick(s, {"blind"})
     require(not docs.overlap(s, scope), "独立项目不能与学习或试做范围相同")
     require(
@@ -573,6 +579,17 @@ def _sealed_inputs(store, s, scope, actor, *, allow_images=False):
                 not docs.mentions_scope(docs.read(store, s, d), scope),
                 "独立项目编号已出现在历史输入或试做资料中，请换一个项目",
             )
+    return inputs
+
+
+def check_exam(store, s, scope):
+    """Everything about the sealed material that can be refused before it is kept or a model is called."""
+    _exam_items(store, s)
+    _exam_scope(store, s, scope)
+
+
+def _sealed_inputs(store, s, scope, actor, *, allow_images=False):
+    inputs = _exam_scope(store, s, scope)
     # PPTX core properties and notes embed the project id. Rechecking one sealed
     # submission must resolve to the same exact bytes, including the notes.
     sealed_id = "assessment-" + fingerprint([s["id"], validation_key(s), scope])[:28]
@@ -621,7 +638,7 @@ def validate(store, s, b, actor, *, render_local=False):
     """Build independently, then attach sealed references. The generator never receives answers."""
     scope = short(b.get("scope"), 120)
     require(b.get("independent") is True, "请核实此案例未参与学习或试做")
-    require({v["use"] for v in docs.pick(s, docs.SEALED)} == set(docs.SEALED), "独立验收的四类资料尚未备齐")
+    _exam_items(store, s)
     visual_options = _visual_options(store, s, b, actor, render_local)
     learned = s.get("mode") == "grow"
     if learned:
@@ -662,7 +679,6 @@ def validate(store, s, b, actor, *, render_local=False):
             require(not b.get("documentReview"), "参考演示按页比对，不接受其他格式的判读")
             require(raw != generated, "不能用当前生成文件作为自己的独立参考")
         assessment.install(store, p, files.register(store, p, name, raw, d["use"]))
-    require(any(r["critical"] for r in p["checks"]["rubric"]["rows"]), "请至少指定一项交付关键项")
     votes = {}
     if b.get("reviews"):
         current = verified(s)

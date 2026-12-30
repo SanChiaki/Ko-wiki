@@ -14,29 +14,34 @@ from contextlib import redirect_stdout
 from kowiki.studio import server
 from kowiki.quality import visual
 from kowiki.tests.studio_accounts import account
-from kowiki.tests.test_page_vision import export
-from kowiki.tests.test_recheck import Recheck, element, judgment, scripted, fixture
+from PIL import Image
+from kowiki.tests.test_recheck import Recheck, element, judgment, scripted, three_pages, fixture
+from kowiki.tests.test_stability import both
 x=Recheck()
-variants={"same":None,"words":element("reason",text="请补充检测证明和客户许可"),"result":judgment(value="不宜利旧")}
-active=None
+variants={"same":three_pages,"words":both(element("reason",text="请补充检测证明和客户许可"),three_pages),"result":both(judgment(value="不宜利旧"),three_pages)}
+active=scripted(three_pages); active.start()
 try:
     with redirect_stdout(sys.stderr):
         x.setUp()
         x.signed_trial()
         dev=account(x.store,x.expert.name,"developer",[fixture.TEAM])
-        visual._renderers=lambda: iter([("合成渲染",export)])
+        seen=[]
+        def draw(root):
+            # The first attempt fails, as a busy desktop renderer would.
+            seen.append(root)
+            for n in range(1 if len(seen)==1 else 3): Image.new("RGB",(1280,720),"#d2edf5").save(root/f"page-{n+1}.png")
+        visual._renderers=lambda: iter([("合成渲染",draw)])
         http=server.Server(x.store,render_local=True)
         threading.Thread(target=http.serve_forever, daemon=True).start()
-    print(json.dumps([http.server_port,dev,x.meta["id"],fixture.encoded(fixture.reference())]))
+    print(json.dumps([http.server_port,dev,x.meta["id"],fixture.encoded(fixture.reference(parts=fixture.PARTS))]))
     for line in sys.stdin:
         command=json.loads(line)
         try:
             with redirect_stdout(sys.stderr):
                 x.meta["rev"]=command["rev"]
                 if command.get("model"):
-                    if active: active.stop(); active=None
-                    if change:=variants[command["model"]]:
-                        active=scripted(change); active.start()
+                    active.stop()
+                    active=scripted(variants[command["model"]]); active.start()
                 if command.get("text"): x.reword(command["text"])
                 s=x.load()
                 result={"rev":s["rev"],"proof":s.get("proof"),"witness":bool(s.get("witness")),"mode":(s.get("validation") or {}).get("delivery",{}).get("deliveryMode")}
@@ -46,7 +51,7 @@ try:
         print(json.dumps(result))
     http.shutdown()
 finally:
-    if active: active.stop()
+    active.stop()
     with redirect_stdout(sys.stderr): x.doCleanups()
 `], { stdio: ['pipe', 'pipe', 'inherit'], cwd: require('node:path').resolve(__dirname, '../..') });
 
@@ -123,6 +128,15 @@ finally:
     await choose('c0-1-want', '待补证');
     await shot('00-exam');
     await send('exam');
+    // The material is kept when the run itself fails, and the page says that only the run is left.
+    await p.locator('#toast').filter({ hasText: '合成渲染 失败' }).waitFor();
+    await todo('请使用独立项目进行验收');
+    await p.locator('#recheck[data-next=start]').waitFor();
+    await act('exam').click();
+    await exam.waitFor();
+    assert.equal(await exam.locator('[type=file], [name=case]:not([readonly])').count(), 0);
+    await exam.locator('[name=independent]').check();
+    await send('exam');
     const first = p.locator('form[data-form=votes]');
     await first.waitFor();
     assert.doesNotMatch(await dialog.innerText(), /和上次签认的验收稿对照/);
@@ -130,8 +144,23 @@ finally:
     assert.equal((await ask({ rev: await rev() })).mode, 'autonomous');
     assert.equal(await first.locator('[name=visualVote]').inputValue(), '', '视觉质量由人判读，不预先给分');
     await first.locator('[name=visualVote]').selectOption('100');
-    for (const box of await first.locator('details.proof-page input[type=checkbox]').all()) await box.check();
+    // The score alone would pass with the last page unread. The signature waits until every page is checked.
+    const boxes = first.locator('details.proof-page input[type=checkbox]');
+    assert.equal(await boxes.count(), 3);
+    await boxes.nth(0).check();
+    await boxes.nth(1).check();
     await first.locator('[name=why]').fill('逐页核对了来源，仍缺检测证明和客户许可。');
+    await first.locator('[name=checked]').check();
+    await send('votes');
+    await p.locator('#toast').filter({ hasText: '还有 1 页来源没有核对' }).waitFor();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal((await ask({ rev: await rev() })).witness, false);
+    await todo('独立验收等你逐页核对并签认');
+    await first.waitFor();
+    assert.equal(await dialog.locator('details.proof-page[open]').count(), 1, '只展开还没核对的一页');
+    await shot('00-one-page-left');
+    await dialog.locator('details.proof-page[open] input[type=checkbox]').check();
+    await first.locator('[name=why]').fill('最后一页也已核对，接地仍待检测。');
     await first.locator('[name=checked]').check();
     await send('votes');
     await dialog.waitFor({ state: 'hidden' });
@@ -201,7 +230,7 @@ finally:
     assert.deepEqual(await left.locator('b').allInnerTexts(), ['独立验收等你逐页核对并签认']);
     await p.locator('.center-tabs a', { hasText: 'Agent 中心' }).click();
     await p.locator('.agent-card').waitFor();
-    assert.deepEqual(errors, []);
+    assert.deepEqual(errors, [['/api/studio/builder', 400]], '只有故意失败的那次渲染报错');
     console.log('OK 改动后一键重跑与签认单');
   } catch (error) {
     await shot('fail');

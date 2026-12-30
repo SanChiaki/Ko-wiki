@@ -2,8 +2,10 @@
 
 import json
 import unittest
+from unittest.mock import patch
 
 from kowiki.builder import service
+from kowiki.quality import rubric
 from kowiki.tests import wiki_fixture as fixture
 from kowiki.tests import test_recheck as signing
 
@@ -63,12 +65,29 @@ class Acceptance(fixture.Workshop):
         for words, changed in [
             ("还缺：参考交付件", {"reference": None}),
             ("还缺：本体验收用例", {"probes": []}),
+            ("请至少指定一项交付关键项", {"rubric": [{**r, "critical": False} for r in RUBRIC]}),
+            ("请至少指定一项交付关键项", {"rubric": {"name": "要素表.xlsx", "data": fixture.encoded(
+                rubric.workbook(rubric.parse_rows({"tables": {"要素表": [rubric.COLUMNS, *[
+                    [{**r, "critical": "否"}.get(k) for k in rubric.FIELDS] for r in RUBRIC]]}})))}}),
             ("用例不得指定判读记录", {"probes": [{**PROBES[0], "pass": True}]}),
             ("独立项目不能与学习或试做范围相同", {"case": next(d["case"] for d in before["docs"].values() if d["case"])}),
         ]:
-            with self.subTest(words), self.assertRaisesRegex(ValueError, words):
+            with self.subTest(words), self.assertRaisesRegex(ValueError, words), patch.object(
+                    fixture, "task", side_effect=AssertionError("登记时不能调用模型")):
                 self.audit("exam", **self.exam(**changed))
-            self.assertEqual(self.load()["docs"], before["docs"])
+            self.assertEqual(self.load(), before)
+
+    def test_an_exam_without_a_key_item_is_refused_before_the_model_runs(self):
+        """The four files can still be registered one by one, so the assessment checks them first as well."""
+        self.ready()
+        self.assessment_inputs()
+        s = self.load()
+        old = next(d["id"] for d in s["docs"].values() if d["use"] == "rubric")
+        self.audit("retire", key=old, why="换一份")
+        self.audit("criteria", use="rubric", rows=[{**r, "critical": False} for r in RUBRIC])
+        with self.assertRaisesRegex(ValueError, "请至少指定一项交付关键项"), patch.object(
+                fixture, "task", side_effect=AssertionError("检查资料时不能调用模型")):
+            self.audit("validate", scope="V", independent=True, consent=True)
 
     def test_only_the_missing_part_is_needed_later(self):
         self.ready()

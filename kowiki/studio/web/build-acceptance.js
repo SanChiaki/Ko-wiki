@@ -75,7 +75,7 @@ async function open() {
   const x = B.exam = await fetchData('exam');
   const s = space(), ready = Object.entries(x.have).filter(([, v]) => v.length);
   modal('用一个没参与构建的项目验收', form('exam',
-    (ready.length ? notice('已登记：' + ready.map(([k, v]) => names[k] + ' ' + v.join('、')).join('；') + '。下面只需补上缺的部分。', 'green', 'check') : '') +
+    (ready.length ? notice('已登记：' + ready.map(([k, v]) => names[k] + ' ' + v.join('、')).join('；') + '。' + (ready.length < 4 ? '下面只需补上缺的部分。' : '') + '要改已登记的内容，请先在“验收资料与对照”里撤下。', 'green', 'check') : '') +
     `<section class="ex-part"><h3>项目和文件</h3><div class="field-row">
       ${input('case', '独立项目编号', x.case, '与输入里的范围一致', x.case ? 'readonly' : 'required maxlength="90"')}
       ${x.have.blind.length ? '' : file('inputs', '项目输入', '没有参加过学习和试做的项目。', 'multiple required')}

@@ -75,6 +75,11 @@ def unpictured(validation):
     return bool(delivery.get("needsVisual") and delivery.get("visualState") == "unmeasured")
 
 
+def unread(validation):
+    """Pages whose sources nobody has checked. A passing score does not stand in for reading them."""
+    return validation["delivery"].get("unreviewed", 0)
+
+
 def ready(s):
     return bool(
         s.get("witness")
@@ -83,6 +88,7 @@ def ready(s):
         and runs.verified(s)
         and s["witness"]["report"] == s["validation"]["id"]
         and s["validation"]["passed"]
+        and not unread(s["validation"])
     )
 
 
@@ -240,13 +246,13 @@ def statuses(s):
         ))
     elif not validation["passed"] and unpictured(validation):
         misses[4].append(Need("验收稿没有成品页图，请登记页图或启用本机渲染后重新验收", "validate"))
-    elif not validation["passed"]:
-        misses[4].append(Need(
-            "有要素等待人工判读"
-            if validation["delivery"]["awaiting"]
-            else "独立验收未通过，请核对扣分原因并回流",
-            "signSheet",
-        ))
+    elif not validation["passed"] or unread(validation):
+        if validation["delivery"]["awaiting"]:
+            misses[4].append(Need("有要素等待人工判读", "signSheet"))
+        if unread(validation):
+            misses[4].append(Need(f"还有 {unread(validation)} 页来源没有核对", "signSheet"))
+        if not validation["passed"] and not validation["delivery"]["awaiting"]:
+            misses[4].append(Need("独立验收未通过，请核对扣分原因并回流", "signSheet"))
     elif not ready(s):
         misses[4].append(Need("请签认两项验收结果", "attest"))
     status = s["status"]
@@ -266,8 +272,8 @@ def statuses(s):
         label = "待复核变更"
     elif cur == 3 and open_issues:
         label = "待解决问题"
-    elif cur == 4 and validation and not validation["passed"]:
-        label = "待判读" if validation["delivery"]["awaiting"] else "验收未通过"
+    elif cur == 4 and validation and (not validation["passed"] or unread(validation)):
+        label = "待判读" if validation["delivery"]["awaiting"] or unread(validation) else "验收未通过"
     elif cur == 5:
         label = {"review": "审核中", "approved": "可以发布"}.get(status, label)
     can_review = bool(status == "draft" and validation and (explore or cur >= TASK_KEYS.index("validation")))
@@ -286,7 +292,7 @@ def statuses(s):
         "canRunTrial": status == "draft" and (explore or cur >= TASK_KEYS.index("trial")),
         "canEvaluate": status == "draft" and (explore or can_sign),
         "canReviewReport": can_review,
-        "canAttestReport": can_review and can_sign and validation["passed"] and not ready(s),
+        "canAttestReport": can_review and can_sign and validation["passed"] and not unread(validation) and not ready(s),
         "needsReading": can_review and bool(report_delivery.get("awaiting") or report_delivery.get("unreviewed")),
         "canExportTrial": explore and not s.get("ontologyLock"),
         "openTasks": _open_tasks(s, cur, pending, open_issues),
