@@ -47,7 +47,7 @@ function entry(row) {
   if (row.kind === 'work') return `<div class="tk-event" data-work="${e(row.state)}">${row.state === 'started' ? '开始' + works[row.label]
     : row.ok ? works[row.label] + '已结束' : works[row.label] + '没有完成。' + e(row.error || '')}</div>`;
   if (row.kind === 'note') return `<div class="tk-event" data-note="${e(row.state || '')}">${e(row.text)}</div>`;
-  if (row.kind === 'proposal') return `<section class="tk-card" data-proposal="${e(row.key)}" >
+  if (row.kind === 'proposal') return `<section class="tk-card" data-proposal="${e(row.key)}">
     <b>${row.about === 'ontology' ? '一组本体修改' : '一处说明修改'}</b><small class="tk-status"></small>
     ${btn('talkReview', '查看', 'eye', 'slim', JSON.stringify([row.about, row.key]))}</section>`;
   if (row.kind === 'draft') return `<section class="tk-card" data-draft="${e(row.decision)}">${form('talkConfirm',

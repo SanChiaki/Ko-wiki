@@ -6,11 +6,11 @@ import http.client
 import json
 import os
 import signal
+import subprocess
 import threading
 import time
 import unittest
 import warnings
-from pathlib import Path
 from unittest.mock import patch
 
 from kowiki.agent import dsh_session
@@ -386,15 +386,12 @@ class RealProcess(Talks):
 
     def processes(self):
         """Runtime processes this test started, found by the private folder on their command line."""
-        rows = []
-        for folder in Path("/proc").glob("[0-9]*"):
-            try:
-                line = (folder / "cmdline").read_bytes().decode(errors="replace")
-            except OSError:
-                continue
-            if str(self.store.root) in line and "--dump-config" not in line:
-                rows.append(int(folder.name))
-        return rows
+        command = ["ps", "-axww", "-o", "pid=,command="] if os.name != "nt" else [
+            "powershell", "-NoProfile", "-Command",
+            "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"]
+        rows = subprocess.run(command, capture_output=True, check=True).stdout.decode(errors="replace").splitlines()
+        return [int(row.split()[0]) for row in rows
+                if str(self.store.root) in row and "--dump-config" not in row and "Get-CimInstance" not in row]
 
     def test_asks_proposes_replays_and_reports_with_only_the_listed_tools(self):
         def play(words, results, body):
@@ -447,7 +444,7 @@ class RealProcess(Talks):
         key = self.start()
         self.assertTrue(waiting.wait(30))
         pid, = self.processes()
-        os.kill(pid, signal.SIGKILL)
+        os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
         self.assertRegex(self.until(key, "failed")["reason"], "中途退出")
         waiting.clear()
         with patch.object(embedded, "IDLE", 3):
