@@ -9,7 +9,7 @@ from ..registry import version
 from ..sources import fingerprint
 from ..workspace import center
 from ..workspace.store import Forbidden, now, short, uid
-from . import acceptance, applicability, criteria, delivery, gates, graph, recheck, runs, study
+from . import acceptance, applicability, change_replay, criteria, delivery, gates, graph, recheck, runs, study
 from . import definitions as defs
 from . import materials as docs
 from . import repository as repo
@@ -145,6 +145,8 @@ def _dependencies(s, b):
         return [*common, s["issues"].get(key), runs.trial_now(s)]
     if op == "contract":
         return common
+    if op == change_replay.ACTION:
+        return [*common, change_replay.dependencies(s, key)]
     return [s["rev"]]
 
 
@@ -184,6 +186,8 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
         require(not set(b).intersection(("title", "body", "target", "reads", "outputs", "properties", "hint")),
                 "调整必查词不能同时改动判断定义")
         wiki.preview_terms(store, s, {"after": card, "proposedTerms": b["wikiTerms"]}, b["wikiTerms"], actor)
+    if op == "change" and "via" in b:
+        return change_replay.cite(store, s, b, actor)
     if op == "review" and b.get("outcome") == "merge":
         change = s["changes"].get(b.get("key"), {})
         if change.get("fromProposal"):
@@ -220,6 +224,8 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
         from .decision_loop import supplement
 
         return supplement(store, s, b)
+    if op == change_replay.ACTION:
+        return change_replay.prepare(store, s, b, actor)
     if op in ("decisionPropose", "decisionAccept"):
         from . import decision_loop
 
@@ -386,7 +392,7 @@ def _session(s, b, actor):
     return "保存访谈草稿 · " + row["subject"]
 
 
-def _propose(s, b, actor):
+def _propose(s, b, actor, via=None):
     require(s.get("connector"), "请先选择交付组件")
     item = b.get("key", "")
     old = s["items"].get(item)
@@ -422,6 +428,8 @@ def _propose(s, b, actor):
     else:
         card = defs.proposed(s, b, old)
     require(terms_only or old != card, "请先修改需要调整的内容")
+    require(bool(via) == ("via" in b), "对话提案缺少已核对的依据")
+    via = change_replay.origin(s, b, actor, via) if via else None
     if old and any(c["item"] == item and c["status"] == "pending" for c in s["changes"].values()):
         repo.changed()
     proposal = _record(
@@ -438,6 +446,10 @@ def _propose(s, b, actor):
     )
     if b.get("op") == "change" and b.get("editAs") == "wording":
         proposal["wordingOnly"] = True
+    if via:
+        lost = change_replay.unhooked(s, old, card)
+        require(not lost, "改写去掉了查库用语 " + "、".join(lost) + "，请保留原用语，或在定义页单独调整必查词")
+        proposal["via"] = via
     if s.get("wiki"):
         from . import wiki
 
@@ -464,6 +476,7 @@ def _review(s, b, actor):
         _own(c["by"] == actor.name, "只有提交人可以撤回变更")
     h = study.suggestions(s).get(c["hint"])
     merged = outcome == "merge"
+    checked = change_replay.gate(s, c, b) if merged else None
     if merged:
         require(
             not c["hint"] or h and h["resolution"]["change"] == c["id"],
@@ -493,7 +506,9 @@ def _review(s, b, actor):
             h["resolution"] = _record(actor, type="adopt", change=c["id"], item=c["item"])
         else:
             h.pop("resolution", None)
-    c.update(status=outcome, review=_record(actor, why=short(b["why"], 900)))
+    if checked:
+        change_replay.settle(s, c, actor)
+    c.update(status=outcome, review=_record(actor, why=short(b["why"], 900), **(checked or {})))
     s.pop("ack", None)
     return {"merge": "复核并合入", "return": "退回", "cancel": "撤回"}[outcome] + " · " + c["after"]["title"]
 
@@ -684,6 +699,8 @@ def apply(db, s, b, actor, prepared, *, store=None):
         prepared["measurement"] = stamp(s, prepared, "history")
         s.setdefault("decisionReports", []).append(prepared)
         return "核对历史案例和客观约束 · " + prepared["name"]
+    if op == change_replay.ACTION:
+        return change_replay.apply(s, b, prepared)
     if op == "decisionReflect":
         from .decision_loop import select
 
@@ -861,7 +878,7 @@ def apply(db, s, b, actor, prepared, *, store=None):
     if op == "resolve":
         return _resolve(s, b, actor)
     if op in ("change", "interview"):
-        note = _propose(s, b, actor)
+        note = _propose(s, b, actor, prepared if op == "change" and "via" in b else None)
         ontology_ref.guard(db, s)
         return note
     if op == "review":

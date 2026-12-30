@@ -23,8 +23,9 @@ RECHECK = {
 JOINED = {"k-confirm", "verify", "proof", "validate", "signSheet", "attest"}
 
 
-def todo(title, act, arg="", *, step=None, detail="", count=1):
-    return {"title": title, "act": act, "arg": arg, "step": step, "detail": detail, "count": count}
+def todo(title, act, arg="", *, step=None, detail="", count=1, own=False):
+    """`own` marks what only this person can settle, even in a draft they never edited."""
+    return {"title": title, "act": act, "arg": arg, "step": step, "detail": detail, "count": count, "own": own}
 
 
 def _feedback(db, s, actor):
@@ -66,7 +67,14 @@ def _interviews(db, s, actor):
                         WHERE agent=? AND lab=? AND owner=? AND version='' AND state='open'""",
                      (s["id"], s["lab"], actor.name)).fetchone()
     if row["n"]:
-        yield todo(f"{row['n']} 次访谈还没有确认纪要", "workPane", "gaps", count=row["n"])
+        yield todo(f"{row['n']} 次访谈还没有确认纪要", "workPane", "gaps", count=row["n"], own=True)
+
+
+def _talks(db, s, actor):
+    from . import embedded
+
+    for key, title, detail in embedded.waiting(db, s, actor):
+        yield todo(title, "talkOpen", key, detail=detail, own=True)
 
 
 def _assessments(db, s, actor):
@@ -101,7 +109,7 @@ def _assigned(db, s, actor):
 
 
 # Other capabilities add a function here. Yield nothing once the work is settled.
-SOURCES = [_feedback, _suggestions, _knowledge, _ontology, _interviews, _assessments, _evolution, _assigned]
+SOURCES = [_feedback, _suggestions, _knowledge, _ontology, _interviews, _talks, _assessments, _evolution, _assigned]
 
 
 def _release(db, s, actor):
@@ -134,7 +142,8 @@ def _draft(db, s, actor):
     label, now, later = ("已发布", [], []) if s["status"] == "published" else _release(db, s, actor)
     return {
         "id": s["id"], "name": s["name"], "version": s["version"], "rev": s["rev"], "label": label,
-        "mine": actor.name in s.get("participants", []) or any(t["name"] == actor.name for t in s.get("tasks", {}).values()),
+        "mine": actor.name in s.get("participants", []) or any(i["own"] for i in extra)
+        or any(t["name"] == actor.name for t in s.get("tasks", {}).values()),
         "now": now + extra, "later": later,
     }
 

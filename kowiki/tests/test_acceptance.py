@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from kowiki.builder import service
+from kowiki.builder import service, session_tools
 from kowiki.quality import rubric
 from kowiki.tests import wiki_fixture as fixture
 from kowiki.tests import test_recheck as signing
@@ -58,6 +58,28 @@ class Acceptance(fixture.Workshop):
         text = json.dumps(self.outline(), ensure_ascii=False)
         self.assertNotIn("需求 9 根", text)
         self.assertIn("独立预期.pptx", text)
+
+    def test_a_conversation_tool_never_reaches_what_one_form_sealed(self):
+        self.ready()
+        self.audit("exam", **self.exam())
+        self.audit("validate", scope="V", independent=True, consent=True)
+        self.sign()
+        docs = self.load()["docs"]
+        sealed = {k for k, d in docs.items() if d["use"] in ("blind", "gold", "rubric", "probes")}
+        self.assertEqual(len(sealed), 4)
+        secrets = {*sealed, *(docs[k]["name"] for k in sealed), "需求 9 根", "缺证明不能断定数量", "回放None"}
+        for kind in ("ontology", "learning"):
+            grant = session_tools.Grant(self.store, self.expert, False, self.meta["id"], "talk-1", kind=kind,
+                                        standing=lambda: self.expert, quotes=list)
+            shown = [grant.call(name, {}) for name in grant.names if name.startswith("read_") or name == "learning_status"]
+            shown += [grant.call("read_source", {"document": d["id"]}) for d in grant.call("read_source", {})["documents"]]
+            text = json.dumps(shown, ensure_ascii=False)
+            self.assertIn("需求 8 根", text)
+            for secret in secrets:
+                self.assertNotIn(secret, text)
+            for key in sealed:
+                with self.subTest(kind=kind, use=docs[key]["use"]), self.assertRaisesRegex(ValueError, "不在本次授权范围"):
+                    grant.call("read_source", {"document": key})
 
     def test_a_rejected_part_leaves_nothing_behind(self):
         self.ready()

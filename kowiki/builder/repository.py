@@ -10,7 +10,7 @@ from ..registry import identifier
 from ..sources import fingerprint
 from ..workspace import ROLES, learning
 from ..workspace.store import Conflict, Forbidden, Store, encode, now, short, uid
-from . import feedback
+from . import feedback, talks
 
 
 @lru_cache(maxsize=32)
@@ -18,6 +18,7 @@ def initialize(store):
     with store.connection() as db:
         db.executescript(feedback.SCHEMA)
         db.executescript(learning.SCHEMA)
+        db.executescript(talks.SCHEMA)
         db.executescript("""
             CREATE TABLE IF NOT EXISTS builds(
                 id TEXT NOT NULL, rev INTEGER NOT NULL, team TEXT NOT NULL, lab INTEGER NOT NULL,

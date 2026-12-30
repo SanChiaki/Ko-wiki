@@ -216,6 +216,18 @@ class Accounts:
         with self.connection() as db:
             return _actor(_session_user(db, session_key, (self.root / ".builder-lab").exists()))
 
+    def standing(self, actor):
+        """Follow one account while no page is open. A reset, role or team change ends work done in its name."""
+        def read(token=None):
+            with self.connection() as db:
+                row = db.execute("SELECT * FROM users WHERE name=?", (actor.name,)).fetchone()
+            if not row or row["role"] not in ROLES or token not in (None, row["token"]) or _actor(row) != actor:
+                raise Forbidden(DENIED)
+            return row
+
+        token = read()["token"]
+        return lambda: _actor(read(token))
+
     def sign_out(self, session_key):
         with self.connection(write=True) as db:
             db.execute("DELETE FROM sessions WHERE digest=?", (_session_digest(session_key),))
