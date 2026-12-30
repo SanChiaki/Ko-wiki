@@ -100,7 +100,7 @@ async function main() {
   assert.equal(await draft(page), id);
   assert.deepEqual((await list()).agents.map(a => [a.id, a.rev, a.status]), [[id,1,'draft']]);
   assert.deepEqual((await read(page, '/api/info')).projects.map(p => p.project), ['existing']);
-  await page.goto(base + '/builder.html');
+  await page.goto(base + '/builder.html#agents');
   await page.getByText('已有项目', {exact:true}).click();
   await project(page);
   assert.deepEqual(errors, []);

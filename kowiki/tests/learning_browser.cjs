@@ -83,7 +83,7 @@ async function main() {
     checkResponses(page, errors);
     page.setDefaultTimeout(6000);
     await page.goto(
-      'http://127.0.0.1:' + port + '/builder.html' + (step === undefined ? '' : '#' + key + '/' + step)
+      'http://127.0.0.1:' + port + '/builder.html' + (step === undefined ? '#agents' : '#' + key + '/' + step)
     );
     await signIn(page, users[role]);
   };
@@ -209,7 +209,7 @@ async function main() {
   await rows.first().waitFor();
   assert.equal(await rows.count(), 2);
   for (const el of await rows.all()) {
-    await el.locator('summary').click();
+    assert.equal(await el.evaluate(node => node.open), true);
     await el
       .getByText(/R9.csv/)
       .first()
@@ -250,8 +250,8 @@ async function main() {
     await decision.selectOption('100');
     await votes.locator('[name=visualReason]').fill('已逐页核对合成演练的成品图');
   }
-  await votes.locator('[name=consent]').check();
-  await send('votes');
+  await votes.locator('button[name=only]').click();
+  await votes.waitFor({state: 'hidden'});
   await step('attest');
   await visible('[data-act="step"][data-arg="5"]').click();
   await step('submit');

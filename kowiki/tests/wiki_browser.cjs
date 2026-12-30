@@ -227,13 +227,11 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   await p.locator('#job-rail [data-arg="4"]').click();
   await p.locator('details.xr-archive > summary').click();
   await click('report');
-  await p.locator('dialog [data-proof-page] summary').first().click();
   await field('verified0').check();
   await fill('basis0','原始输入没有证明，已列出待核条件。');
-  await field('consent').check();
   await scope('02-assessment-scope');
   const votesDone = post('validate');
-  await submit('votes');
+  await p.locator('form[data-form=votes] button[name=only]').click();
   const graded = await (await votesDone).json();
   await done();
   assert.equal((await result({release:graded.rev})).projects.length,0);
@@ -364,7 +362,7 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
 
   const other = await customer.context().newPage();
   p=other;
-  await p.goto(base+'/builder.html');
+  await p.goto(base+'/builder.html#agents');
   const second = await create('另一份方案');
   assert.notEqual(second.id,initial.id);
   assert.equal((await result()).projects.length,2);

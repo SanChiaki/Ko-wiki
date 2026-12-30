@@ -23,6 +23,7 @@ function fill(drafts) {
   $('#todo-count').textContent = count ? count + ' 件' : '';
   $('#todo-list').innerHTML = (mine.map(card).join('') ||
     empty('现在没有等你处理的事', B.index.role === 'user' ? '可以打开已有项目，或用发布版新建一份。' : '新的反馈、改动和验收会出现在这里。', 'check')) +
+    (B.index.previews?.length ? `<p>有 ${B.index.previews.length} 份草稿邀请你试用，<a href="/builder.html#agents">到 Agent 中心打开</a>。</p>` : '') +
     (others.length ? `<details class="todo-others"><summary>团队其他草稿 · ${others.length}</summary>${others.map(card).join('')}</details>` : '');
 }
 
