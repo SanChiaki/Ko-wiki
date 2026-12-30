@@ -565,16 +565,10 @@ def incident(store, s, b, actor):
 
 def _sealed_inputs(store, s, scope, actor, *, allow_images=False):
     inputs = docs.pick(s, {"blind"})
-    require(not docs.overlap(s, scope), "独立项目不能与学习或试做范围相同")
     require(
         inputs and all(not x.get("case") or x["case"] == scope for x in inputs), "请按一个独立范围登记输入"
     )
-    for d in docs.pick(s, {"pastIn", "trial"}) + s["retired"]:
-        if d["use"] in ("pastIn", "trial"):
-            require(
-                not docs.mentions_scope(docs.read(store, s, d), scope),
-                "独立项目编号已出现在历史输入或试做资料中，请换一个项目",
-            )
+    docs.unseen(store, s, scope)
     # PPTX core properties and notes embed the project id. Rechecking one sealed
     # submission must resolve to the same exact bytes, including the notes.
     sealed_id = "assessment-" + fingerprint([s["id"], validation_key(s), scope])[:28]

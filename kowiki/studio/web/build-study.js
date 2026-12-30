@@ -68,7 +68,7 @@ export function documentRow(d, edit) {
   return line(
     typeIcon(d),
     d.relativePath || d.name,
-    [B.index.uses[d.use], d.edition, d.scope, d.by].filter(Boolean).join(' · '),
+    [B.index.uses[d.use], d.edition, d.scope, d.by, d.superseded && `已换成 K${d.superseded.version}，仅供回看`].filter(Boolean).join(' · '),
     (d.use === 'template'
       ? ''
       : (!options().sealed.includes(d.use) ? small('source', '查阅', d.id, 'eye') : '') +

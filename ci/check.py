@@ -389,6 +389,18 @@ def browsers():
             timeout=120,
         ),
         Case(
+            "学完的草稿换知识版本、逐条处理和撤回",
+            ["node", "kowiki/tests/draft_updates_browser.cjs"],
+            marker="OK knowledge edition switched",
+            timeout=120,
+        ),
+        Case(
+            "学完的草稿追加历史项目、对照差异和撤下",
+            ["node", "kowiki/tests/draft_updates_browser.cjs", "--projects"],
+            marker="OK added project compared",
+            timeout=120,
+        ),
+        Case(
             "传回 Office 改稿、逐处核对、数字矛盾说明与定稿",
             ["node", "kowiki/tests/office_return_browser.cjs"],
             marker="OK returned PPT listed",

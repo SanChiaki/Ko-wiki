@@ -31,7 +31,7 @@ def enabled(s):
 
 def source_key(s):
     return fingerprint(
-        [s["contract"], s.get("resetAt"), [(d["id"], d["sha"]) for d in docs.pick(s, docs.TRAIN)],
+        [s["contract"], s.get("resetAt"), [(d["id"], d["sha"]) for d in docs.base(s)],
          *([{"ontology": s["ontologySeed"]["digest"]}] if s.get("ontologySeed") else [])]
     )
 
@@ -61,7 +61,7 @@ def checked_record_study(store, s):
             and all(current.get(k) == v for k, v in pins.items()),
             "学习快照与已保存的构建版本不一致")
     # The handoff verifies standalone receipts before copying and leaves them behind.
-    materials = docs.pick(s, docs.TRAIN)
+    materials = docs.base(s)
     imported = bool(materials) and all(d.get("studyRef") for d in materials)
     return session, version, imported
 
@@ -79,7 +79,7 @@ def row_trial(store, s, pin):
 def pilot_source(s):
     return fingerprint([source_key(s), s["id"], s["team"], bool(s["lab"]),
                         [[d.get(k) for k in ("name", "use", "case", "scope", "edition")]
-                         for d in docs.pick(s, docs.TRAIN)]])
+                         for d in docs.base(s)]])
 
 
 def imported_pilot(s, manifest):
@@ -114,7 +114,7 @@ def activity(store, s):
     checkpoint = folder_for(store, s) / "reading-progress.json"
     if checkpoint.is_file():
         return load(checkpoint)
-    return {"phase":"intake", "completed":0, "files":len(docs.pick(s, docs.TRAIN))}
+    return {"phase":"intake", "completed":0, "files":len(docs.base(s))}
 
 
 def study_findings(store, s, key, start):
@@ -128,6 +128,82 @@ def study_findings(store, s, key, start):
     return reading.findings(folder_for(store,s), pin, ref, start)
 
 
+def _group(doc):
+    return {"use": doc["use"], "purpose": docs.TRAIN[doc["use"]],
+            **{k: doc[k] for k in ("case", "edition", "scope")}}
+
+
+def replay_session(store, s):
+    """The learned originals plus what was registered later, in a separate directory.
+
+    Learning reads only `_session`. Replays, reviews and investigations use this view, so a new
+    case or knowledge edition is visible to them while the original study record stays byte-identical.
+    """
+    learned = _session(store, s)
+    current = {ref: s["docs"][key] for ref, key in docs.references(s).items() if key in s["docs"]}
+    later = {ref: d for ref, d in current.items() if d.get("replayRef") and not d.get("superseded")}
+    stale = {ref for ref, d in current.items() if d.get("superseded")}
+    if not later and not stale:
+        return learned
+    keep = [f for f in learned.manifest["files"] if f["ref"] not in stale]
+    folder = store.root / "growth-replay" / identifier(s["id"]) / fingerprint(
+        [source_key(s), sorted(stale), [(ref, d["sha"], _group(d)) for ref, d in sorted(later.items())]])
+    if not (folder / "intake.json").exists():
+        with staging(folder) as root:
+            learning.init(root, "build", learned.goal)
+            src = sources.Sources(root)
+            files = []
+            for entry in keep:
+                item = learned.source.attachment(entry["ref"], entry["name"])
+                files.append({**entry, **src.add_attachment(item, entry["ref"], entry["role"])})
+            for ref, d in later.items():
+                role = {"pastIn": "input", "pastOut": "history"}.get(d["use"], "reference")
+                files.append({**src.add_attachment(store.attachment(s["id"], d), ref, role), "name": d["name"]})
+            known = learned.manifest.get("groups", {})
+            elements = learned.manifest.get("elementRefs")
+            save(root / "intake.json", {
+                **{k: v for k, v in learned.manifest.items() if k not in ("pilot", "pilotSource", "agent")},
+                "files": files,
+                "groups": {**{f["ref"]: known[f["ref"]] for f in keep if f["ref"] in known},
+                           **{ref: _group(d) for ref, d in later.items()}},
+                **({"elementRefs": [r for r in elements if r not in stale]} if elements else {}),
+            })
+    session = Session(folder, invoke=learned.invoke)
+    if learned.visual:
+        session.visual = {**learned.visual, "rows": [
+            r for r in learned.visual["rows"] if r["source"].partition("/")[0] not in stale]}
+    return session
+
+
+def replayed(store, s):
+    """This same definition now, then as it was before each later case added its delivery to the guards."""
+    from ..workspace.agent_host import _package_for
+    from . import runs
+
+    yield _package_for(store, runs.snapshot(s))
+    def case(doc):
+        return doc.get("added", {}).get("case")
+
+    # A withdrawn case stays guarded, so its originals can never become acceptance material.
+    originals, retired = dict(s["docs"]), list(s["retired"])
+    cases = dict.fromkeys(filter(None, map(case, sorted([*originals.values(), *retired], key=lambda d: d["time"]))))
+    for key in reversed(cases):
+        originals = {k: d for k, d in originals.items() if case(d) != key}
+        retired = [d for d in retired if case(d) != key]
+        yield _package_for(store, runs.snapshot({**s, "docs": originals, "retired": retired}))
+
+
+def replayed_agents(store, s):
+    return (bundle["digest"] for bundle in replayed(store, s))
+
+
+def replayed_bundle(store, s, agent):
+    """The package a saved report was made with. A definition change still makes the report unusable."""
+    bundle = next((b for b in replayed(store, s) if b["digest"] == agent), None)
+    require(bundle, "评测使用的定义已变化，请重新评测")
+    return bundle
+
+
 def _session(store, s, *, study_pilot=None, actor=None):
     validate_sources(s)
     folder = folder_for(store,s)
@@ -137,22 +213,16 @@ def _session(store, s, *, study_pilot=None, actor=None):
             learning.init(base, "build", s["contract"]["deliver"])
             src = sources.Sources(base)
             fs = []
-            for prefix, role, groups in (
-                ("in", "input", docs.pick(s, {"pastIn"})),
-                ("out", "history", docs.pick(s, {"pastOut"})),
-                ("ref", "reference", docs.pick(s, docs.GENERAL)),
+            for prefix, role, uses in (
+                ("in", "input", {"pastIn"}),
+                ("out", "history", {"pastOut"}),
+                ("ref", "reference", docs.GENERAL),
             ):
-                for n, d in enumerate(groups, 1):
+                for n, d in enumerate((d for d in docs.base(s) if d["use"] in uses), 1):
                     ref = f"{prefix}{n}@1"
                     item = store.attachment(s["id"], d)
                     fs.append({**src.add_attachment(item, ref, role), "name": d["name"]})
-                    mapping[ref] = {
-                        "use": d["use"],
-                        "purpose": docs.TRAIN[d["use"]],
-                        "case": d["case"],
-                        "edition": d["edition"],
-                        "scope": d["scope"],
-                    }
+                    mapping[ref] = _group(d)
             save(
                 base / "intake.json",
                 {
@@ -203,7 +273,7 @@ def benchmark(store, s, b, actor):
     element = short(b.get("element", ""), 120, empty=True)
     case = short(b.get("case"), 180)
     bundle = _package_for(store, runs.snapshot(s))
-    source = _session(store, s)
+    source = replay_session(store, s)
     folder = source.path / "benchmarks" / fingerprint([decision, case, element])
     with exclusive(("benchmark", str(folder))):
         report = decision_cases.run(bundle, source, decision, folder, case=case, element=element)
@@ -285,7 +355,7 @@ def package(s, session, status, actor):
     """Only the projection goes into an edition. Historical examples stay in the build revision."""
     pending = status["next"] is not None
     status["references"] = {}
-    remaining = {doc["id"]: doc for doc in docs.pick(s, docs.TRAIN)}
+    remaining = {doc["id"]: doc for doc in docs.base(s)}
     for entry in session.manifest["files"]:
         scope = session.manifest.get("groups", {}).get(entry["ref"], {})
         doc = next(
@@ -400,7 +470,7 @@ def build(store, s, actor, *, allow_images=False, study_pilot=False):
         stage = list(pipeline.STAGES)[len(done)]
         session = _session(store, s, actor=actor, study_pilot=study_pilot if stage == "discover" else None)
         if stage == "discover":
-            require(allow_images is True or not any(d.get("visualOnly") for d in docs.pick(s, docs.TRAIN)),
+            require(allow_images is True or not any(d.get("visualOnly") for d in docs.base(s)),
                     "纯图像资料需另行授权 dsh Flash 读图")
             if study_pilot:
                 pilots.prepare(session, allow_images)
@@ -447,8 +517,13 @@ def reset(s, b, actor):
         "caseReviews",
         "additionalChecks",
         "evolutionState",
+        "addedCases",
+        "wikiRebase",
+        "wikiPositions",
+        "wikiLinks",
     ):
         s.pop(key, None)
+    docs.restart(s, actor)
     s.update(items={}, itemChecks={}, studies={}, resetAt=s["rev"] + 1)
     if s.get("ontologyRef"):
         s["ontologySeed"] = s["ontologyRef"]
@@ -562,7 +637,7 @@ def reflection_trial(s):
     require(
         len(chosen) == 1
         and {v["id"] for v in trial["inputs"]}
-        == {v["id"] for v in docs.pick(s, {"pastIn"}) if v["case"] in chosen},
+        == {v["id"] for v in docs.base(s) if v["use"] == "pastIn" and v["case"] in chosen},
         "请只用一个获准学习的历史项目的完整原输入复盘",
     )
     return trial

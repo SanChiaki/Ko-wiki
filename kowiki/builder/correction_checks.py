@@ -136,7 +136,7 @@ def retest(store, s, actor):
     with exclusive((store.root, s["id"])):
         for key in queued(draft):
             item = draft["additionalChecks"][key]
-            session = copy(bridge._session(store, s))
+            session = copy(bridge.replay_session(store, s))
             session.path = session.path / "additional-checks" / identifier(key)
             original = _baseline(store, draft, key, None)
             plan = {"sessions": [{"decision": item["record"]["decision"]}]}

@@ -305,6 +305,8 @@ def prepare(store, s, b, actor, raw=None):
             require(catalogue, "没有可学习的文本或表格，请提供可读取的原件或截图")
             visual["unreadable"] = data.get("unreadable") or "没有可读取的正文、表格或图片"
     case = short(b.get("case", ""), 90, empty=use not in HISTORY and use != "blind")
+    if use == "blind" and case not in sealed_scopes(s):
+        unseen(store, s, case)
     version = short(b.get("edition", ""), 80, empty=use not in SOURCES)
     scope = short(b.get("scope", ""), 200, empty=use not in GENERAL)
     signature = input_signature(data)
@@ -359,6 +361,25 @@ def reserved(s, scope):
     )
 
 
+def sealed_scopes(s):
+    """Projects held out for independent acceptance, including withdrawn and already assessed ones."""
+    return {d["case"] for d in [*pick(s, {"blind"}), *s["retired"]] if d["use"] == "blind" and d.get("case")} | {
+        v["scope"] for v in s.get("sealedRuns", []) if v.get("scope")}
+
+
+def examined(s):
+    """Originals a study, a comparison or a trial may have read. None may name a held-out project."""
+    return [d for d in [*s["docs"].values(), *s["retired"]] if d["use"] in (*HISTORY, "trial")]
+
+
+def unseen(store, s, scope):
+    """Check a project before it is held out. An earlier delivery can already give its result away."""
+    require(not overlap(s, scope), "独立项目不能与学习或试做范围相同")
+    for doc in examined(s):
+        require(doc.get("unreadable") or not mentions_scope(read(store, s, doc), scope),
+                "独立项目编号已出现在历史输入、历史交付件或试做资料中，请换一个项目")
+
+
 def validate(s, doc):
     private = doc["use"] in SEALED
     if private or doc["use"] in (*HISTORY, "trial", "template"):
@@ -374,7 +395,10 @@ def validate(s, doc):
             if (old["use"] in SOURCES and doc["use"] in SOURCES and old["sha"] != doc["sha"]
                     and old.get("visualKey", "") != doc.get("visualKey", "")):
                 continue
-            if index < len(active):
+            if index < len(active) and not old.get("superseded"):
+                if doc.get("wikiSource") and old["use"] == "knowledge":
+                    # The same manual can already have been read as a supplement.
+                    continue
                 if "knowledge" in (old["use"], doc["use"]):
                     require({old["use"], doc["use"]} - SOURCES, "已登记相同知识，请查看现有材料或重试学习")
                 # A frozen study can cite identical forms under distinct registered references.
@@ -401,7 +425,8 @@ def validate(s, doc):
     if doc["use"] in GENERAL or doc["use"] == "knowledge":
         require(
             not any(
-                (old["use"] in GENERAL or old["use"] == "knowledge")
+                (old["use"] in GENERAL or (old["use"] == "knowledge" and not doc.get("wikiSource")))
+                and not old.get("superseded")
                 and old["name"] == doc["name"]
                 and old["edition"] == doc["edition"]
                 for old in active
@@ -414,9 +439,54 @@ def pick(s, uses):
     return [d for d in s["docs"].values() if d["use"] in uses]
 
 
+def base(s):
+    """Originals read in the learning run. Anything registered later never rewrites that record."""
+    return [d for d in pick(s, TRAIN) if not d.get("added")]
+
+
+def current(s):
+    """Originals that still apply, including later cases and the selected knowledge edition."""
+    return [d for d in pick(s, TRAIN) if not d.get("superseded")]
+
+
+PREFIXES = {"pastIn": "in", "pastOut": "out"}
+
+
+def references(s):
+    """Citations of the learning run, followed by the addresses given to later originals."""
+    return {**s.get("growth", {}).get("references", {}),
+            **{d["replayRef"]: key for key, d in s["docs"].items() if d.get("replayRef")}}
+
+
+def addresses(s, records):
+    """Continue the numbering, including withdrawn originals. An address is never reused."""
+    used = {*references(s), *(d["replayRef"] for d in s["retired"] if d.get("replayRef"))}
+    last = {}
+    for ref in used:
+        if match := re.fullmatch(r"(in|out|ref)(\d+)@1", ref):
+            last[match[1]] = max(last.get(match[1], 0), int(match[2]))
+    for doc in records:
+        prefix = PREFIXES.get(doc["use"], "ref")
+        last[prefix] = last.get(prefix, 0) + 1
+        doc["replayRef"] = f"{prefix}{last[prefix]}@1"
+
+
+def restart(s, actor):
+    """A new learning run reads everything that still applies as one original set."""
+    for doc in pick(s, TRAIN):
+        for key in ("added", "replayRef"):
+            doc.pop(key, None)
+        if doc.pop("superseded", None):
+            doc["withdrawn"] = {"actor": actor.name, "time": now(), "why": "已由后来的知识版本替换"}
+            s["retired"].append(s["docs"].pop(doc["id"]))
+
+
 def groups(s):
+    """Material behind the learned definitions. A later case carries its own comparison record."""
     groups = {}
-    for d in pick(s, TRAIN):
+    for d in current(s):
+        if d.get("added") and d["use"] in HISTORY:
+            continue
         key = "case-" + d["case"] if d["use"] in HISTORY else d["id"]
         groups.setdefault(key, []).append(d)
     return groups

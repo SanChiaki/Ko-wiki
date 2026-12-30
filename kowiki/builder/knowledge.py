@@ -31,8 +31,9 @@ def learned(s):
     ids.update(k for k, v in s.get("supplements", {}).items() if v["state"] == "ready")
     # The source tag "一线输入" is shared by training examples and live jobs.
     # Only the explicit learning purpose may contribute to a knowledge count.
+    ids.update(k for case in s.get("addedCases", []) if case.get("compared") for k in case["docs"])
     return ids.intersection(d["id"] for d in materials.pick(s, materials.SOURCES)
-                            if not d.get("unreadable"))
+                            if not d.get("unreadable") and not d.get("superseded"))
 
 
 def catalog_sources(draft):
@@ -216,7 +217,7 @@ def references(s):
 def origins(s):
     """Annotate copies of the revision's evidence. Keep the signed source record unchanged."""
     result = deepcopy(s.get("growth", {}).get("decisionSources", {}))
-    refs = s.get("growth", {}).get("references", {})
+    refs = materials.references(s)
     for evidence in result.values():
         for rows in (*evidence.get("inputs", {}).values(), *evidence.get("logic", {}).values(),
                      *evidence.get("elements", [])):

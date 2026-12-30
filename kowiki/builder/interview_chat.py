@@ -103,8 +103,10 @@ def begin(s, t, body):
             for r in g.get("evidence", {}).get(name, [])[:6] if isinstance(r, dict)
         ]
         agenda["prior"] = [n["answer"][:1400] for n in s.get("interviewNotes", []) if n["decision"] == name][-3:]
+        from . import materials
+
         names = {
-            ref: s["docs"][doc]["name"] for ref, doc in g.get("references", {}).items()
+            ref: s["docs"][doc]["name"] for ref, doc in materials.references(s).items()
             if doc in s.get("docs", {}) and any(ref in row["source"] for row in agenda["evidence"])
         }
         if body.get("issue"):

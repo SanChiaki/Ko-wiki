@@ -15,6 +15,9 @@ import check
 # First matching prefix per file. Keep integration paths that have no namesake test here.
 PYTHON = [
     (("studio/server.py",), ("session_http", "studio.TestServer")),
+    (("builder/wiki_update", "wiki/revision", "quality/editions"), ("wiki_rebase",)),
+    (("builder/added_cases", "quality/added_case"), ("added_cases",)),
+    (("builder/dispositions",), ("wiki_rebase", "added_cases")),
     (("builder/applicability.py",), ("wiki_applicability.ReleaseApplicability",)),
     (("agent/wiki_review",), ("wiki_applicability.TermReview",)),
     (("agent/artifacts/returned", "agent/artifacts/figures", "agent/artifacts/headings", "agent/artifacts/amounts",
@@ -49,6 +52,7 @@ WEB = [
     (("wiki-", "centers.", "knowledge", "project-delivery", "build-knowledge",
       "build-verification", "workspace-shell"), "wiki"),
     (("live-study", "study-inbox"), "live_study"),
+    (("draft-updates",), "draft_updates"),
     (("harness",), "harness"),
     (("ontology-center", "ontology-reference"), "shared_ontology"),
     (("ontology-evolution",), "evolution"),
