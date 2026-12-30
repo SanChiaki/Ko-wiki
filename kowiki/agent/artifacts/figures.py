@@ -74,23 +74,24 @@ def _mentions(atoms, names):
     split = {i + 1 for i, j in zip(solid, solid[1:]) if j - i > 1 and NUMBER.fullmatch(atoms[i]) and NUMBER.fullmatch(atoms[j])}
     owner = [i for i, a in enumerate(atoms) if i in split or not a.isspace() for _ in a]
     text = "".join(a for i, a in enumerate(atoms) if i in split or not a.isspace())
-    best = {}
+    best, dated = {}, [m.span() for m in amounts.DATED.finditer(text)]
     for name in names:
         for m in re.finditer(re.escape(name) + r"[^\d，。；,;]{0,6}?(" + amounts.WHOLE + ")", text):
             a, b = m.span(1)
             if text[a] in "–‐‑‒" and owner[a] + 1 != owner[a + 1]:
                 a += 1  # A dash between spaces separates the name from its value.
             first, last = owner[a], owner[b - 1] + 1
-            after = amounts.word("".join(atoms[last:last + 24]), names)
+            more = amounts.joined("".join(atoms[last:last + 60]))
+            after = "" if more else amounts.word("".join(atoms[last:last + 24]), names)
             listed = any("\n" in atoms[i] for i in range(owner[a - 1], first)) and re.match(r"[.、)）]", text[b:])
-            if listed or re.fullmatch(r"\d{4}", text[a:b]) and text[b:b + 1] == "年":
-                continue  # The number of the next list item, or a year.
+            if listed or any(i < b and a < j for i, j in dated):
+                continue  # The number of the next list item, or a date.
             number = next(i for i in range(first, last) if NUMBER.fullmatch(atoms[i]))
             rank = m.start() + len(name), len(name)
             if number not in best or rank > best[number][0]:
                 best[number] = rank, {
                     "name": name, "number": number, "atoms": range(first, last), "after": after,
-                    "value": "".join(atoms[first:last]), "text": "".join(atoms[owner[m.start()]:last]),
+                    "value": "".join(atoms[first:last]) + more, "text": "".join(atoms[owner[m.start()]:last]) + more,
                 }
     return [row for _, (_, row) in sorted(best.items())]
 
@@ -106,11 +107,20 @@ def _bare(amount, worn):
     return value[len(head):len(value) - len(tail)]
 
 
+def _rival(atoms, j, unit):
+    """Whether a number typed in front of a figure counts the same thing, as in 9 根（原 2 根）."""
+    text = amounts.counts("".join(atoms[max(0, j - 12):j + 24]), {amounts.unit_of(unit)})
+    at = len("".join(atoms[max(0, j - 12):j]))
+    m = amounts.LITERAL.match(text, at)
+    return bool(m) and m[0][-1] not in "%‰" and amounts.alike(text[m.end():].strip(" "), unit)
+
+
 def _trace(trace, facts, after):
     found, old, new, used, kept = follow(slots(trace, facts), after)
     text, names = compact(plain(after)), _names(facts)
     result = []
-    for key, before, value, worn, behind in found:
+    named = {m["number"] for m in _mentions(new, names)}
+    for key, before, value, worn, behind, (start, a, b) in found:
         name = compact(plain(facts[key]["label"]))
         if not value and text and len(name) >= 2:
             # Moved within the sentence, or replaced by wording such as "no need to add".
@@ -123,6 +133,16 @@ def _trace(trace, facts, after):
         row = {"fact": key, "before": before, "value": value}
         if value and is_numeric(facts[key]):
             was, now = (amounts.word(t, names) for t in behind)
+            unit = now or was or facts[key].get("unit") or ""
+            more, prior = (amounts.joined(t, unit) for t in reversed(behind))
+            # The next number may already belong to another record.
+            follower = next((j for j in range(b, len(new)) if NUMBER.fullmatch(new[j])), None) if NUMBER.search(more) else None
+            crowd = next((j for j in range(start, a) if NUMBER.fullmatch(new[j]) and j not in used and j not in named
+                          and _rival(new, j, unit)), None)
+            if more and NUMBER.sub("#", compact(more)) != NUMBER.sub("#", compact(prior)) and used.get(follower, key) == key:
+                value += more
+            elif crowd is not None:
+                value = "".join(new[crowd:b]) + re.match(r"\s*(?:[A-Za-z]+|[^\W\d_]?)[)\]]?", behind[1])[0]
             if not amounts.clear(value):
                 row.update(value=None, now=value, why=f"写成了“{value}”")
             elif not amounts.follows(now, facts[key], was):
@@ -157,6 +177,8 @@ def claims(facts, after, trace=None):
     result = []
     for m in _mentions(new, names):
         keys, key = names[m["name"]], used.get(m["number"])
+        if m["after"][:1] in ("月", "号") and amounts.unit_of(facts[keys[0]].get("unit") or m["after"]) != m["after"][0]:
+            continue  # 新增（9 月） and 新增 3 号柜 count no 根.
         if key not in keys and compact(m["text"]) not in issued and (key is None or (m["name"], key) not in bound):
             result.append({"fact": keys[0], "facts": keys, **{k: m[k] for k in ("value", "text", "after")}})
     return result
@@ -215,13 +237,16 @@ def _worded(view, sources, cells):
 
 
 def catalog(view, sources):
-    """What the headings of every issued table call each figure, by token."""
-    result = {}
+    """What the headings of every issued table call each figure, by token, and the units this deck counts in."""
+    result, units = {}, {amounts.unit_of(amounts.unit(f)[1]) for f in view["facts"].values() if is_numeric(f)}
+    for trace in sources.values():
+        parts = slots(trace, view["facts"])
+        units |= {amounts.unit_of(amounts.word(text)) for (_, key), (text, _) in zip(parts, parts[1:]) if key and is_numeric(view["facts"][key])}
     for cells in _tables(view).values():
         wording, numeric = _worded(view, sources, cells)
         for at, rows in headings.named_by(wording, numeric).items():
             result[cells[at]] = frozenset(headings.norm(wording[h]) for h in rows.values())
-    return result
+    return result, units - {""}
 
 
 def headed(view, sources, cells, after):
@@ -260,18 +285,32 @@ def heard(sources, facts, token, text, place, moved=None, *, cell=False):
     return rows, claimed
 
 
-def typed_cells(sources, facts, known_names, texts, fresh, place, known=None, moved=None):
+def typed_cells(sources, facts, listed, texts, fresh, place, known=None, moved=None):
     """Read figures typed into table cells nobody issued. Their headings say which record they repeat.
 
     `texts` holds the whole table by position and `fresh` the new positions. In an issued table `known`
-    maps the figures still in it to their tokens, and `moved` comes from `headed`. `known_names` is the
+    maps the figures still in it to their tokens, and `moved` comes from `headed`. `listed` is the
     `catalog`. Returns readings and claims like `heard`.
     """
-    known, moved = known or {}, moved or {}
+    known, moved, (known_names, units) = known or {}, moved or {}, listed
     rows, cols, serial = {r for r, _ in known}, {c for _, c in known}, headings.counters(texts) - known.keys()
     plan = {at: "" if at in serial else text for at, text in texts.items()}
-    numeric = {at for at in fresh if plan[at] and (
-        amounts.lone(plan[at]) or at[1] in cols and at[0] > min(rows) and NUMBER.search(plain(plan[at])))}
+    names, topics = _names(facts), {n for found in known_names.values() for n in found}
+
+    def counted(r, c):
+        text = plan[r, c]
+        if c in cols:
+            return r > min(rows) and bool(NUMBER.search(amounts.counts(text, units)))
+        if known and not all((k, c) in fresh for k in rows):
+            return False  # An issued column of names or remarks.
+        above = {headings.norm(texts[k, c]) for k in range(r)}
+        if any(map(headings.notes, above - topics)):
+            return False
+        if not known and c == 0 and (0, 1) in texts and not above & (topics | names.keys()):
+            return amounts.spot(text, units, led=False) is not None  # The first column usually holds names such as 110kV 站.
+        return amounts.spot(text, units if r or (1, 0) not in texts else ()) is not None
+
+    numeric = {at for at in fresh if counted(*at)}
     heads = headings.named_by(plan, numeric | set(known))
     said = {at: frozenset(headings.norm(plan[h]) for h in found.values()) for at, found in heads.items()}
     names, sightings, loose = _names(facts), [], []
@@ -311,13 +350,16 @@ def typed_cells(sources, facts, known_names, texts, fresh, place, known=None, mo
             # Without such a cell the headings may still spell out a record: its name, alone or with its scope.
             beside = {headings.norm(plan[h]) for (role, _), h in heads[at].items() if role != "column"}
             written = set(map(headings.norm, plan.values()))
+            before = len(loose)
             for name, keys in names.items():
                 scopes = {k: headings.norm(facts[k].get("scope") or "") for k in keys}
                 keys = [k for k in keys if name in own and (own == {name} or scopes[k] in own - {name})
                         or name in beside and scopes[k] not in written  # Otherwise the columns are other sites.
                         or any(a + b == name for a in own for b in own if a != b)]
-                found = claims(facts, f"{facts[keys[0]]['label']} {plan[at]}") if keys else []
+                found = claims(facts, f"{facts[keys[0]]['label']} {amounts.spot(plan[at], units) or plan[at]}") if keys else []
                 loose += [{**row, "fact": keys[0], "facts": keys, "place": where} for row in found if set(keys) & set(row["facts"])]
+            if len(loose) == before:
+                loose += [{**row, "place": where} for row in claims(facts, plan[at])]
     return sightings, loose
 
 
@@ -327,18 +369,20 @@ def drafted(view, before):
         return []
     facts, sources, sightings, loose = view["facts"], bindings(view, before), [], []
     moved, tables = {}, _tables(view).values()
-    named = catalog(view, sources)
+    listed = catalog(view, sources)
+    named = listed[0]
     cells_of = {token for cells in tables for token in cells.values()}
     for cells in tables:
         texts = {at: view["trace"][t]["value"] for at, t in cells.items()}
         change = headed(view, sources, cells, texts.get)
         moved.update(change)
         # Typing into a cell without a figure of its own is new wording under its headings.
-        fresh = {at for at, t in cells.items() if t not in named and amounts.lone(texts[at])
+        fresh = {at for at, t in cells.items() if t not in named and NUMBER.search(plain(texts[at]))
+                 and any(z[1] == at[1] and k in named for z, k in cells.items())
                  and (view["trace"][t].get("origin") or {}).get("type") in ("manual", "model")}
         for at in fresh:
             trace = view["trace"][cells[at]]
-            rows, claimed = typed_cells(sources, facts, named, texts, {at}, {"page": trace["page"], "token": cells[at], "label": "表格"},
+            rows, claimed = typed_cells(sources, facts, listed, texts, {at}, {"page": trace["page"], "token": cells[at], "label": "表格"},
                                         {z: t for z, t in cells.items() if t in named}, change)
             sightings += rows
             loose += claimed
@@ -357,10 +401,11 @@ def _figure(text):
 def follow(parts, after):
     """Locate each supplied value in the new wording.
 
-    Returns (record, old, new, worn, behind) for each value, both texts as atoms, the atoms each record now
+    Returns (record, old, new, worn, behind, at) for each value, both texts as atoms, the atoms each record now
     owns, and the atoms nobody touched. An empty value means the wording was removed. None means the
     passage changed too much to tell. `worn` is the sign or multiplier the page prints around it, and
-    `behind` what followed it before and now.
+    `behind` what followed it before and now. `at` is its place in the new atoms, after the start of
+    the new wording in front of it.
     """
     old, owners, spans = [], [], []
     for text, key in parts:
@@ -407,19 +452,21 @@ def follow(parts, after):
                         b += 1
                     value = "".join(new[a:b]).strip()
         used.update(dict.fromkeys(range(a, b), key))
-        return value
+        front = next((stays[i] + 1 for i in range(start - 1, -1, -1) if i in stays and not old[i].isspace()), 0)
+        return value, (front, a, b)
 
+    stays = {i: j1 + i - i1 for tag, i1, i2, j1, _ in ops if tag == "equal" for i in range(i1, i2)}
     found, used = [], {}
     for key, text, start, stop in spans:
         if start == stop:
             continue
         a, b = edge(start, end=False), edge(stop, end=True)
         value, dress = None, worn(old, start, stop)
-        behind = ["".join(old[stop:stop + 80])[len(dress[1]):], ""]
+        behind, place = ["".join(old[stop:stop + 80])[len(dress[1]):], ""], None
         if any(tag == "delete" and i1 <= start and stop <= i2 for tag, i1, i2, _, _ in ops):
             value = ""
         elif a is not None and b is not None:
-            value = settle(key, text, dress, a, b)
+            value, place = settle(key, text, dress, a, b)
         elif _figure(text) and len(digits := [i for i in range(start, stop) if NUMBER.fullmatch(old[i])]) == 1:
             # Several figures inside one rewritten passage keep their order.
             for _, i1, i2, j1, j2 in ops:
@@ -428,8 +475,8 @@ def follow(parts, after):
                     now = [j for j in range(j1, j2) if NUMBER.fullmatch(new[j])]
                     if len(was) == len(now):
                         j = now[was.index(digits[0])]
-                        value = settle(key, text, dress, j, j + 1)
-        found.append((key, text, value, dress, behind))
+                        value, place = settle(key, text, dress, j, j + 1)
+        found.append((key, text, value, dress, behind, place or (0, 0, 0)))
     kept = {j for tag, _, _, j1, j2 in ops if tag == "equal" for j in range(j1, j2)}
     return found, list(zip(old, owners)), new, used, kept
 

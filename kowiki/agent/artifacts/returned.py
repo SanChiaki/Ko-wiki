@@ -483,7 +483,7 @@ class _Comparison:
         self.changes, self.sightings, self.loose = [], [], []
         self.kept = Counter()
         self.heads = {}
-        self.names = figures.catalog(view, self.sources)
+        self.listed = figures.catalog(view, self.sources)
 
     def label(self, token, shape=None):
         if token in self.view["trace"]:
@@ -582,10 +582,10 @@ class _Comparison:
         # A figure left in place says something else once its heading is another one.
         issued = {(i, c): token(x, i, c) for i, r in enumerate(b["grid"]) for c, x in enumerate(r) if x}
         moved = figures.headed(self.view, self.sources, issued, now)
-        known = {(rows[i], cols[c]): t for (i, c), t in issued.items() if t in self.names and i in rows and c in cols}
+        known = {(rows[i], cols[c]): t for (i, c), t in issued.items() if t in self.listed[0] and i in rows and c in cols}
         back = {(rows[i], cols[c]): b["grid"][i][c] for i in rows for c in cols}
         fresh = {(r, c) for r, row in enumerate(a["grid"]) for c, x in enumerate(row) if x and (r, c) not in known and (
-            (r, c) not in back or back[r, c] and figures.compact(back[r, c]["text"]) != figures.compact(x["text"]) and figures.amounts.lone(x["text"]))}
+            (r, c) not in back or back[r, c] and figures.compact(back[r, c]["text"]) != figures.compact(x["text"]) and c in {k for _, k in known})}
         self.cells(texts, fresh, {"page": page, "token": b["token"], "label": name}, known, moved)
         looks = set()
         for i, j in rows.items():
@@ -608,7 +608,7 @@ class _Comparison:
                      label=name, content="strike" in looks)
 
     def cells(self, texts, fresh, place, known=None, moved=None):
-        sightings, claims = figures.typed_cells(self.sources, self.view["facts"], self.names, texts, fresh, place, known, moved)
+        sightings, claims = figures.typed_cells(self.sources, self.view["facts"], self.listed, texts, fresh, place, known, moved)
         self.sightings += sightings
         self.loose += claims
 

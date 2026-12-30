@@ -27,6 +27,14 @@ def counters(cells):
     return result
 
 
+# Columns that describe a row. Their digits are never the quantity its name announces.
+_NOTES = re.compile("编号|型号|规格|日期|时间|版本|序号|页码|电话|图号|位置|批次|工期|备注")
+
+
+def notes(text):
+    return bool(_NOTES.search(text))
+
+
 def reading(roles):
     """Read the row first, then the column from its outer heading inwards."""
     return sorted(roles, key=lambda k: (k[0] == "column", -k[1] if k[0] == "column" else k[1]))

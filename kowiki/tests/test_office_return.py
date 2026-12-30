@@ -618,6 +618,38 @@ class ReturnedDeck(unittest.TestCase):
         ):
             with self.subTest(rows=rows):
                 self.assertEqual(fresh(rows), expected)
+        # A remark next to the figure does not hide it, and a figure that cannot be read alone needs a reason.
+        for text in ("9 根（已核）", "9根(已核)", "9（已核）", "9 根 已核", "已核 9 根", "已核：9 根", "暂定9根", "本站新增 9 根", "9 根（原 2 根）", "2 根（改为 9 根）",
+                     "2 根 + 7 根", "2 根至 9 根", "2 根以上", "9 根/站", "9 箱（已核）", "2 000 根（已核）"):
+            with self.subTest(text=text):
+                self.assertEqual({key for key, _ in fresh([["站点", "新增"], ["A站", text]])}, {"inc"})
+                self.assertEqual({key for key, _ in fresh([["新增"], [text]])}, {"inc"})
+        for text in ("2 根（已核）", "已核 2 根", "2（已核）", "2 根（占 33%）", "2 根（2026 年 5 月已核）", "2 根（3 号柜）", "2 根（含备用 1 根）",
+                     "2026年5月", "2026-05-01", "5月1日", "9号柜", "第 9 批", "DN200", "A-1024", "待核"):
+            with self.subTest(text=text):
+                self.assertEqual(fresh([["站点", "新增"], ["A站", text]]), [])
+        for rows in ([["站点", "新增"], ["C站", "9 根（已核）"]], [["站点", "新增", "日期"], ["A站", "2 根（已核）", "2026年5月"]],
+                     [["项目", "设备编号", "数量"], ["新增", "1024", "2 根（已核）"]], [["站点", "新增"], ["110kV城南站", "9 根"]],
+                     [["站点", "新增（9 月）"], ["A站", "2 根（已核）"]]):
+            with self.subTest(rows=rows):
+                self.assertEqual(fresh(rows), [])
+
+    def test_a_remark_in_a_table_cell_does_not_hide_its_figure(self):
+        def found(change):
+            return [(c["kind"], c["fact"]) for c in self.detail(change)["conflicts"]]
+        for text, kind in (("9 根（已核）", "inconsistent"), ("9 根（原 2 根）", "unclear"), ("2 根（原 9 根）", "unclear"), ("2 根 + 3 根", "unclear")):
+            with self.subTest(text=text):
+                self.assertEqual(found(lambda t: cells(t, {(1, 3): text})), [(kind, "inc")])
+                self.assertEqual(found(lambda t: add_row(t, (None, None, None, text))), [(kind, "inc")])
+        for text in ("2 根（已核）", "已核 2 根", "2 根（2026年5月）", "3 号柜 2 根"):
+            with self.subTest(text=text):
+                self.assertEqual(found(lambda t: cells(t, {(1, 3): text})), [])
+                self.assertEqual(found(lambda t: add_row(t, (None, None, None, text))), [])
+        # 质保 3 年 is a figure in a deck that counts in 年, although 2026年 never is.
+        for text, units, expected in (("3 年", (), None), ("3 年", {"年"}, "3 年"), ("2026年", {"年"}, None), ("UPS9台", (), None),
+                                      ("UPS9台", {"台"}, "9台"), ("2000.50 m", (), "2000.50 m"), ("2 x10^3", (), "2 x10^3")):
+            with self.subTest(text=text, units=units):
+                self.assertEqual(figures.amounts.spot(text, units), expected)
 
     def test_a_new_row_or_column_is_read_under_its_headings(self):
         def found(change):
@@ -714,6 +746,23 @@ class ReturnedDeck(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual((note(text), head(text)), ([], []))
         for text in ("利旧 4，新增 2", "利旧 4 新增 2", "新增 2\n3. 利旧 4", "新增 2 根、利旧 4 根"):
+            with self.subTest(text=text):
+                self.assertEqual(say("p1/note", text), [])
+        # The unit behind the first figure does not end a sum, a range or a correction.
+        for text in ("2 根 + 3 根", "2 根+3根", "2 根至 9 根", "2 根到 9 根", "2 根~9 根", "2 根-9 根", "2 根—9 根", "2 根至9", "2 根或 3 根", "2 根和 3 根",
+                     "2 根、3 根", "2 根加 3 根", "2 根减 1 根", "2 根，另加 3 根", "2 根（另加 3 根）", "2 根（改为 9 根）", "2 根，改为 9 根", "2 根→9 根",
+                     "2 根，实际 9 根", "2 根以上", "2 根/站", "2 根每站", "2 根/3 根", "2 根乘 3", "2 根 3 根", "2 根 +\n3 根"):
+            with self.subTest(text=text):
+                self.assertEqual([(c["kind"], c["fact"]) for c in note(text)], [("unclear", "inc")])
+                self.assertEqual([(c["kind"], c["fact"]) for c in head(text)], [("unbacked", "inc")])
+        self.assertEqual([c["fact"] for c in (*note("9 根（原 2 根）"), *head("9 根（原 2 根）"))], ["inc", "inc"])
+        # Two statements stay two statements.
+        for text in ("2 根，占 33%", "2 根（占 33%）", "2 根，33%", "2 根，共 3 站", "2 根，需求 6 根", "2 根，合计 6 根", "2 根，原有 4 根", "2 根，其中 1 根备用",
+                     "2 根（含备用 1 根）", "2 根至 5 月完成", "2 根，2026 年 5 月完成", "2 根，3 天完成", "2 根（3 号柜）", "2 根（见第 3 页）",
+                     "2 根和 3 个接头", "2 根。3 根另议", "2 根\n3 根另议"):
+            with self.subTest(text=text):
+                self.assertEqual((note(text), head(text)), ([], []))
+        for text in ("4 根利旧，2 根新增", "利旧 4 根 + 新增 2 根", "新增 2 根、利旧 4 根", "新增 2 根和利旧 4 根"):
             with self.subTest(text=text):
                 self.assertEqual(say("p1/note", text), [])
         many = {"n": fact("数量", 2000)}
@@ -945,6 +994,24 @@ class ReturnToProject(unittest.TestCase):
                 self.modify("officeReturn", drop=state["id"])
         self.settle(self.rewrite("利旧 4 根，新增 2 × 10³ 根"), self.rewrite("利旧 4 根，新增 2 根，占 33%"))
 
+    def test_a_remark_in_a_new_table_does_not_hide_its_figure(self):
+        def table(text):
+            def change(work):
+                grid = work.slides[0].shapes.add_table(2, 2, 100000, 5000000, 4000000, 600000).table
+                for (r, c), value in {(0, 0): "站点", (0, 1): "新增", (1, 0): "A站", (1, 1): text}.items():
+                    grid.cell(r, c).text = value
+            return change
+        self.settle(table("9 根（已核）"), table("2 根（已核）"))
+
+    def test_a_sum_or_range_with_repeated_units_needs_a_correction_or_a_reason(self):
+        for text in ("2 根至 9 根", "2 根 + 3 根"):
+            with self.subTest(text=text):
+                _, view = self.send(self.rewrite("本项目共新增 " + text, "p1/head"))
+                state = view["projectDelivery"]["returned"]
+                self.assertEqual([c["label"] for c in state["conflicts"]], ["新增"])
+                self.modify("officeReturn", drop=state["id"])
+        self.settle(self.rewrite("利旧 4 根，新增 2 根 + 3 根"), self.rewrite("利旧 4 根，新增 2 根，占 33%"))
+
     def test_workbench_shares_and_headings_follow_the_same_rules(self):
         def edit(page, **texts):
             key = self.x.store.get(self.pid)["pages"][page]["id"]
@@ -954,6 +1021,8 @@ class ReturnToProject(unittest.TestCase):
         issued = self.x.store.get(self.pid)["rev"]
         for page, texts, labels in ((0, {"head": "本项目共新增 2%"}, ["新增"]), (0, {"head": "本项目共新增 2 %"}, ["新增"]),
                                     (0, {"note": "利旧 4 根，新增 2 000 根"}, ["新增"]), (0, {"note": "利旧 4 根，新增 2 × 10³ 根"}, ["新增"]),
+                                    (0, {"note": "利旧 4 根，新增 2 根 + 3 根"}, ["新增"]), (0, {"note": "利旧 4 根，新增 2 根至 9 根"}, ["新增"]),
+                                    (0, {"head": "本项目共新增 2 根至 9 根"}, ["新增"]), (3, {"detailr1c2": "9 根（已核）"}, ["新增"]),
                                     (3, {"detailr0c1": "新增", "detailr0c2": "利旧"}, ["哪些电源线可以利旧", "新增"])):
             with self.subTest(texts=texts):
                 found = edit(page, **texts)

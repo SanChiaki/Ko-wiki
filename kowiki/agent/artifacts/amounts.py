@@ -38,7 +38,21 @@ _TAIL = re.compile(r"(?:(?:[ '’]\d{3})+(?!\d)(?:\.\d+)?)?" + _POWER + "?(?:" +
 _HEAD = re.compile("(?:" + _ONE + _JOIN + "|" + _VALUE + r"\s*[/⁄:÷+]\s*)?" + _LIMIT + "?" + _SIGN + "?" + _OF + "?$")
 _AMOUNT = re.compile("(" + _SIGN + "?)(" + _OF + "?)(" + _VALUE + r")\s*(" + _TIMES + r"?)\s*(" + _PART + "?)")
 _FACTOR = re.compile("(" + _DIGITS + r")(?:[eE]([-+−]?\d+)|\s*(?:\^|\*\*)\s*([-+−]?\d+))?")
-_CELL = re.compile(r"[约共计(]?\s*" + WHOLE + r"\s*(?![年月日号期])[^\W\d_]{0,6}[)]?")
+# Digits that count nothing: 2026年5月, 2026-05-01, 第 2 期, then DN200, then 3号柜. 2000.5 stays a figure.
+DATED = re.compile(r"(?<![\d.,])(?:(?:19|20)\d\d(?:\s*年(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*[日号])?|([-./])\d{1,2}\1\d{1,2}(?!\d)"
+                   r"|[-/](?:0[1-9]|1[0-2])(?!\s*[^\W_]))|\d{1,2}\s*月\s*\d{1,2}\s*[日号])|第\s*\d+")
+_CODE = re.compile(r"(?<![\dA-Za-z.])(?:[A-WYZa-wyz]|[A-Za-z]{2,})[-#]?\d[\d.]*")
+_ORDINAL = re.compile(r"(?<![\d.,])\d+\s*([年月日号期楼层级#]|[Ff](?![A-Za-z]))")
+# How a statement goes on behind the unit of its first figure: 2 根至 9 根, 2 根 + 3 根, 2 根（改为 9 根）, 2 根以上.
+_NEXT = "(" + _SIGN + "?" + _OF + "?" + _VALUE + r"(?:\s*" + _TIMES + r")?)(\s*" + _PART + r")?\s*([^\W\d_]*)"
+_LINK = (r"[-−~～—–→⇒+=]{1,2}|至|到|或者?|以及|和|与|及|加上?|减去?|另加?|再加?|外加|(?:调整|更正|变更|改|变|调)(?:为|成)?|(?:实际|应|现|原|实)(?:有|为)?|即|[,、]?")
+# Behind a comma only a word that revises the figure continues it. 原有 4 根 there is another statement.
+_REVISED = r"[,;]\s*(?:另加|再加|外加|加上|减去|(?:调整|更正|变更|改|变|调)(?:为|成)|(?:实际|应)(?:有|为)?|[现原实]为|即)"
+_ON = re.compile(r"\s*([^\W\d_]{0,6}?)\s*[)\]]?\s*[(\[]?\s*(" + _REVISED + "|" + _LINK + r")\s*:?\s*" + _NEXT)
+_ON_BY = re.compile(r"\s*[^\W\d_]{0,6}?\s*(?:[×xX✕✖*·⋅∙/÷]|乘以?|除以)\s*" + _NEXT)
+_ON_WORD = re.compile(r"\s*[^\W\d_]{0,3}?\s*(?:以[上下内外]|不等|开外|每[^\W\d_]{1,2}(?![^\W\d_])|/\s*[^\W\d_]{1,3}(?![^\W\d_]|\s*\d))")
+_LEAD = re.compile(r"(?:(?:[^\W\d_]{1,8}[:)\]]|大?约|近|共计?|合计|总计|暂定|已核|[(\[])\s*){0,3}")
+_CLOSED = re.compile(r"\s*(?:[A-Za-z]{1,4}[23]?|[^\W\d_A-Za-z]{0,6})(?:$|\s|[^\w\s])")
 _NEAR = 60  # Enough for any figure. Longer runs of digits and operators are not one.
 
 
@@ -162,9 +176,57 @@ def word(text, names=()):
     return compact(text)[:12]
 
 
-def lone(text):
-    """Whether a table cell is a figure rather than a name such as 1号柜 or 2026 年."""
-    return bool(_CELL.fullmatch(plain(text).strip())) if len(str(text)) <= _NEAR else False
+def unit_of(text):
+    """The unit a word starts with: its first Chinese character, or the whole of kW."""
+    return re.match(r"[A-Za-z]+[23]?|[^\W\d_]?", compact(text))[0]
+
+
+def counts(text, units=()):
+    """The wording without dates, device numbers and other digits that count nothing.
+
+    质保 3 年 is a figure where this deck counts in 年, and so is UPS9台 where it counts in 台.
+    """
+    text = DATED.sub(lambda m: " " * len(m[0]), plain(text))
+    text = _CODE.sub(lambda m: m[0] if unit_of(text[m.end():]) in units else " " * len(m[0]), text)
+    return _ORDINAL.sub(lambda m: m[0] if m[1] in units else " " * len(m[0]), text)
+
+
+def spot(text, units=(), *, led=True):
+    """A cell from its figure on, or None for a name such as 1号柜. 已核 9 根 and 9 根（已核） are figures.
+
+    With `led` a figure may open the cell. Otherwise it is followed by one of the `units` this deck counts in.
+    """
+    text = counts(text, units)[:4 * _NEAR]
+    for m in re.finditer(WHOLE, text):
+        behind = text[m.end():]
+        if unit_of(behind) in units or led and _LEAD.fullmatch(text[:m.start()].strip()) and _CLOSED.match(behind):
+            return text[m.start():]
+    return None
+
+
+def alike(word, unit):
+    """Whether a number followed by `word` counts the same thing. A bare number may."""
+    return not unit_of(word) or not unit_of(unit) or unit_of(word) == unit_of(unit)
+
+
+def joined(after, unit=""):
+    """What still belongs to a figure although its unit came first, up to the next number. "" if nothing does.
+
+    In 新增 2 根，占 33% the second number is another statement. In 2 根 + 3 根 it is not.
+    """
+    after = re.sub(r"\s+", lambda m: "\n" if "\n" in m[0] else " ", plain(after)[:_NEAR])
+    if m := _ON_WORD.match(after) or _ON_BY.match(after):
+        return m[0]
+    m = _ON.match(after)
+    if not m:
+        return ""
+    own, link, _, share, word = m.groups()
+    loose = link in ("", ",", "、")  # Next to each other, but nothing says that they belong together.
+    if share or not NUMBER.search(counts(after, {unit_of(own or unit)})[m.start(3):m.end(3)]) or loose and ("\n" in m[0] or len(own) > 2 and not own.isascii() or not own):
+        return ""
+    if not alike(word, own or unit) or loose and not word:
+        return ""
+    return m[0] if len(word) <= 3 else after[:m.start(5)]
 
 
 def worn(before, after):
