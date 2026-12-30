@@ -28,8 +28,10 @@ CREATE INDEX IF NOT EXISTS wiki_team ON wiki_editions(team, lab);
 CREATE TABLE IF NOT EXISTS wiki_access(
     digest TEXT, page TEXT, audience TEXT, actor TEXT, time TEXT);
 CREATE INDEX IF NOT EXISTS wiki_grant ON wiki_access(digest, page);
+CREATE TABLE IF NOT EXISTS wiki_review_withdrawals(
+    digest TEXT PRIMARY KEY, actor TEXT NOT NULL, time TEXT NOT NULL, reason TEXT NOT NULL);
 """
-WRITES = {"wikiPreview", "wikiPublish", "wikiAccess"}
+WRITES = {"wikiPreview", "wikiPublish", "wikiAccess", "wikiWithdrawReview"}
 READS = {"wikiList", "wikiOpen"}
 AUDIENCES = ("team", "developers", "off")
 
@@ -94,8 +96,11 @@ def read(db, body, actor, lab):
                if actor.role == "developer" or _visible(rights, actor, doc)]
     if not visible:
         raise Forbidden("没有可供查看的知识页")
+    withdrawn = db.execute("SELECT actor,time,reason FROM wiki_review_withdrawals WHERE digest=?",
+                           (digest,)).fetchone()
     return {**_header(data), **changes(db, data), "sources": visible,
-            "digest": digest, "reviewPrevious": data["reviewPrevious"]}
+            "digest": digest, "reviewPrevious": data["reviewPrevious"] and not withdrawn,
+            **({"withdrawal": dict(withdrawn)} if withdrawn and actor.role == "developer" else {})}
 
 
 def _preview(store, body, actor, lab, recheck):
@@ -171,6 +176,18 @@ def write(store, body, actor, lab, recheck):
     if body["op"] == "wikiPreview":
         return _preview(store, body, actor, lab, recheck)
     require(body.get("checked") is True, "请先核对条款和授权范围")
+    if body["op"] == "wikiWithdrawReview":
+        team, digest = body["team"], body["digest"]
+        _access(actor, team)
+        reason = short(body.get("reason"), 500)
+        with store.connection(write=True) as db:
+            _check(recheck, actor)
+            data = _load(db, team, lab, digest)
+            require(data["reviewPrevious"], "该版本没有发起强制复核")
+            require(not db.execute("SELECT 1 FROM wiki_review_withdrawals WHERE digest=?", (digest,)).fetchone(),
+                    "该版本的强制复核已撤销，请刷新后核对")
+            db.execute("INSERT INTO wiki_review_withdrawals VALUES(?,?,?,?)", (digest, actor.name, now(), reason))
+            return {"digest": digest}
     if body["op"] == "wikiAccess":
         team, digest, page = body["team"], body["digest"], body["page"]
         _access(actor, team)
@@ -217,8 +234,10 @@ def write(store, body, actor, lab, recheck):
 def changes(db, lock):
     """Edition substitution is never implicit. Only the maintainer can flag old rules as obsolete."""
     row = db.execute(
-        """SELECT max(version) latest, max(json_extract(data,'$.reviewPrevious')) mandatory
-           FROM wiki_editions WHERE book=? AND version>?""", (lock["book"], lock["version"])
+        """SELECT max(e.version) latest,
+                  max(w.digest IS NULL AND json_extract(e.data,'$.reviewPrevious')) mandatory
+           FROM wiki_editions e LEFT JOIN wiki_review_withdrawals w ON w.digest=e.digest
+           WHERE e.book=? AND e.version>?""", (lock["book"], lock["version"])
     ).fetchone()
     return {"latest": row["latest"], "mustReview": bool(row["mandatory"])}
 
@@ -262,28 +281,61 @@ def reader(store, actor, team, lab, lock, *, historical=False):
     return lookup
 
 
-def check_run(store, db, actor, team, lab, run):
+def _checks(project, visible):
+    """Show which active judgment needs a project fact or a readable clause, never a hidden page."""
+    for key in project["agentReview"]["active"]:
+        row = project["records"][key]
+        for check in row.get("wikiChecks", ()):
+            if "term" in check:
+                condition = check["term"]
+            elif "fact" in check:
+                fact = project["records"][check["fact"]]
+                condition = f'{fact["label"]} · {fact["value"]}'
+            else:
+                condition = check["field"] + " · 缺少项目取值"
+            yield {"id": key, "label": row["label"], "condition": condition,
+                   "covered": bool(visible.intersection(check["refs"]))}
+
+
+def check_run(store, db, actor, team, lab, run, *, final=None):
     """Recheck after model calls, under the writer lock. A gap grants no new disclosure."""
     if not (lock := run.get("wiki")):
         return
-    hits = {h["page"] for step in run["steps"] for h in step.get("wiki", {}).get("hits", [])}
+    # Only evidence retained by this delivery can block it. Older receipts and
+    # free-form answers lack a scoped evidence list and keep the stricter check.
+    receipts = run.get("wikiEvidence")
+    if receipts is None:
+        receipts = [step["wiki"] for step in run["steps"] if "wiki" in step]
     usable(db, lock)
+    hits = {h["page"] for row in receipts for h in row["hits"]}
+    if final is not None:
+        # A human edit may have changed which records are in the checked PPT.
+        # A previously unused search hit does not count as a verified citation.
+        available = {(h["ref"], h["page"]) for row in receipts if row["status"] == "found" for h in row["hits"]}
+        used = {(w["ref"], w["page"]) for k in final["agentReview"]["active"]
+                for w in final["records"][k].get("wikiRefs", ())}
+        require(used and used <= available and all(c["covered"] for c in _checks(final, {ref for ref, _ in used})),
+                "当前交付判断的条款仍需查证，请复核后再定稿")
+        hits = {page for _, page in used}
     if hits:
         data, allowed = _version(db, actor, team, lab, lock)
         if not hits <= allowed.keys():
-            raise Forbidden("知识授权已变化，请重新查证")
+            missing = hits - allowed.keys()
+            refs = dict.fromkeys(h["ref"] for row in receipts for h in row["hits"] if h["page"] in missing)
+            raise Forbidden("知识授权已变化，请重新查证 " + "、".join(list(refs)[:8]))
         editions.verify(store.root / "wiki-editions" / lock["digest"], data["pages"], hits)
 
 
 def trace(store, actor, project):
     """Earlier results stay readable. Quotes are collected afresh with the viewer's grant."""
     from ..agent.tools import substituted_expression
-    from ..agent.wiki import Lookup
+    from ..agent.wiki import Lookup, history
 
     sel, run = project["selection"], project["agentRun"]
     lock = sel["wiki"]
     lookup = Lookup(lock, reader(store, actor, sel["team"], project["demo"], lock, historical=True))
-    queries = [lookup.reveal(step["wiki"]) for step in run["steps"] if "wiki" in step]
+    receipts = history(run)
+    queries = [lookup.reveal(row) for row in receipts]
     used, calculations = {}, {}
     for k in project["agentReview"]["active"]:
         row = project["records"].get(k, {})
@@ -291,11 +343,17 @@ def trace(store, actor, project):
             calculations[k] = substituted_expression(row, project["records"])
         for citation in row.get("wikiRefs", []):
             used.setdefault(citation["ref"], []).append({"id": k, "label": row["label"], "why": row["logic"]})
-    for query in queries:
+    for row, query in zip(receipts, queries, strict=True):
+        query["records"] = list(dict.fromkeys(u["id"] for h in row["hits"] for u in used.get(h["ref"], ())
+                                             if row["status"] == "found"))
         for hit in query["hits"]:
-            hit["used"] = used.get(hit["ref"], [])
+            hit["used"] = [] if "matched" in hit else used.get(hit["ref"], [])
             hit["building"] = hit["page"] in lock["sources"]
     with store.connection() as db:
         update = changes(db, lock)
+    visible = {h["ref"] for q in queries for h in q["hits"] if h["used"]}
+    if "wikiEvidence" in run:
+        visible.intersection_update(h["ref"] for r in run["wikiEvidence"] for h in r["hits"])
+    checks = list(_checks(project, visible))
     return {**update, "version": lock["version"], "queries": queries, "calculations": calculations,
-            "gap": not queries or any(q["status"] != "found" for q in queries)}
+            "checks": checks, "gap": not used or not used.keys() <= visible or any(not c["covered"] for c in checks)}

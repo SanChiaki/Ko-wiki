@@ -298,7 +298,8 @@ class Run:
         self.sheet_repeats = 0
         self.catalog = Catalog(catalog, catalog_pin, self.bundle) if catalog is not None else None
         require(not wiki_reader or "wiki" in self.bundle, "此版 Agent 未绑定知识库")
-        self.wiki = wiki.Lookup(self.bundle["wiki"], wiki_reader) if "wiki" in self.bundle else None
+        self.wiki = (wiki.Lookup(self.bundle["wiki"], wiki_reader, current=current, graph=self.graph)
+                     if "wiki" in self.bundle else None)
         require(not self.wiki or not (self.tabular or self.sheet_chat), "逐行试算不接收知识查询")
         self.input_graph = self.catalog.input_graph(self.graph) if self.catalog else self.graph
         if current:
@@ -334,7 +335,12 @@ class Run:
             self.ledger.instances = attributes.capture(self.ledger.inputs, self.input_graph, index, self.files.docs.values())
             if prior.get("instanceData"):
                 self.instance_required = True
-                require(attributes.receipt(self.ledger.instances) == prior["instanceData"],
+                # The previous receipt covers every *accepted* input. Keep the complete
+                # capture for the next revision, including this turn's new evidence.
+                previous = self.ledger.instances
+                if supplements:
+                    previous = {**previous, "inputs": previous["inputs"][:-len(supplements)]}
+                require(attributes.receipt(previous) == prior["instanceData"],
                         "实例取值与原工作稿不符，已中止改稿")
         elif not self.current and not self.bound:
             plan, self.instance_required = attributes.default_plan(self.ledger.inputs, self.input_graph)
@@ -422,7 +428,8 @@ class Run:
             )
         if self.wiki:
             self.instructions += wiki.GUIDE
-            self.job["wiki"] = {"version": self.wiki.lock["version"], "connected": bool(wiki_reader)}
+            self.job["wiki"] = {"version": self.wiki.lock["version"], "connected": bool(wiki_reader),
+                                "needs": deepcopy(self.wiki.needs)}
         if self.catalog:
             self.instructions += CATALOG_GUIDE
             self.job["catalog"] = deepcopy(self.catalog.profile)
@@ -488,6 +495,8 @@ class Run:
         result = {}
         for pos, (k, r) in enumerate(facts.items()):
             source = {f: r[f] for f in ("queryBasis", "cellState", "complete") if f in r}
+            if r.get("wikiRefs"):
+                source["wikiRefs"] = [v["ref"] for v in r["wikiRefs"]]
             if pos < compact:
                 value = r.get("value")
                 row = {"label": r["label"][:40], **source}
@@ -866,7 +875,7 @@ class Run:
         if self.catalog and tool == "finish" and msg.get("incomplete") is not True:
             self.catalog.require_complete(self.project, self.view)
         if self.wiki and tool == "finish" and msg.get("incomplete") is not True:
-            self.wiki.complete(self.project, self.checked["active"])
+            self.wiki.complete(self.project, self.checked["active"], self.ledger.instances)
         self.result = {
             "kind": "answer"
             if tool == "answer"
@@ -1414,7 +1423,10 @@ class Run:
             run["catalog"] = self.catalog.lock
             run["catalogReceipts"] = {k: r["catalog"] for k, r in records.items() if "catalog" in r}
         if self.wiki:
-            self.wiki.verify()
+            if self.project and run["kind"] in ("delivery", "proposal"):
+                run["wikiEvidence"], _ = self.wiki.evidence(self.project, self.checked["active"])
+            else:
+                self.wiki.verify()
             run["wiki"] = deepcopy(self.wiki.lock)
         if self.project:
             if self.bound:

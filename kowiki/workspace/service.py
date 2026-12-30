@@ -98,8 +98,13 @@ def state(store, s, actor):
             public["projectDelivery"] = delivery
         if s["selection"].get("wiki"):
             trace = public["wikiTrace"] = knowledge.trace(store, actor, s)
-            if delivery and (trace["mustReview"] or any(q["status"] == "unavailable" for q in trace["queries"])):
-                delivery["disabled"] = "知识已要求复核或权限发生变化，请核实后再定稿"
+            if delivery and trace["mustReview"]:
+                delivery["disabled"] = "知识维护者已要求复核本版，请先核实新版要求"
+            elif delivery and trace["gap"]:
+                missing = [f'{c["label"]} · {c["condition"]}' for c in trace["checks"] if not c["covered"]]
+                delivery["disabled"] = "交付判断缺少可核实的依据，请先查证"
+                if missing:
+                    delivery["disabled"] += " " + "、".join(missing[:3])
         public["execution"] = element_review.report(
             {**graph, "decisions": agent["decisions"]}, model.resolve(s),
             input_tags={ref: tag(doc) for ref, doc in s["docs"].items()},

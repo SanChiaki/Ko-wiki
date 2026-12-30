@@ -20,6 +20,8 @@ def needs(s):
     growth = s.get("growth") or {}
     docs = {ref: s["docs"][key]["wikiSource"] for ref, key in growth.get("references", {}).items()
             if s["docs"].get(key, {}).get("wikiSource")}
+    labels = {item["key"] + "." + p["key"]: item["title"] + "的" + p["label"]
+              for item in s["items"].values() if item["kind"] == "object" for p in item["properties"]}
     rows = []
     for item in s["items"].values():
         if item["kind"] != "decision":
@@ -33,8 +35,10 @@ def needs(s):
                         pos = {"page": page, "location": point["location"]}
                         if pos not in locations:
                             locations.append(pos)
-        rows.append({"id": item["key"], "title": item["title"], "goal": item.get("body", ""),
-                     "sources": locations})
+        row = {"id": item["key"], "title": item["title"], "goal": item.get("body", ""), "sources": locations}
+        if checks := item.get("review", {}).get("wikiNeeds"):
+            row["checks"] = {"terms": checks["terms"], "fields": [labels.get(k, k) for k in checks["fields"]]}
+        rows.append(row)
     return rows
 
 

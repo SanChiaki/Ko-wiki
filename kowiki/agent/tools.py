@@ -546,8 +546,8 @@ class Ledger:
                         ],
                     },
                 )
-        if "wikiRefs" in task:
-            row["wikiRefs"] = self.wiki.cite(task["wikiRefs"])
+        if self.wiki and mode in ("decision", "statement"):
+            self.wiki.record(k, row, facts, self.instances, task)
         if "field" in task:
             require(not self.catalog or task["field"] not in self.catalog.fields or mode == "catalog",
                     "已声明的共享属性只能通过目录匹配和读取取得")

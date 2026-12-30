@@ -38,12 +38,24 @@ def current_rules(row, functions):
     note["rules"] = {sig: link for sig, link in note["rules"].items() if sig in keys}
 
 
+def check_needs(needs, methods, fields):
+    """Only reviewed rule terms and declared input paths can travel to another project."""
+    require(type(needs) is dict and set(needs) == {"terms", "fields"}
+            and all(type(items) is list and all(type(v) is str for v in items)
+                    and len(items) == len(set(items)) for items in needs.values())
+            and 1 <= len(needs["terms"]) + len(needs["fields"]) <= 8, "请列出一至八个不重复的必查条件")
+    for term in needs["terms"]:
+        require(2 <= len(term) <= 60 and term.strip() == term and any(term in method for method in methods),
+                "必查词须逐字出自本判断的现行逻辑，请核对知识需求")
+    require(all(path in fields for path in needs["fields"]), "按值补查须选择本判断的文本型输入属性")
+
+
 def verify_review(graph):
     for key, d in graph["decisions"].items():
         review = d.get("review")
         if review is None:
             continue
-        require(type(review) is dict and set(review) == {"elements", "reads", "rules"},
+        require(type(review) is dict and set(review) - {"wikiNeeds"} == {"elements", "reads", "rules"},
                 "决策索引只能保留可复用定义")
         elements = review["elements"]
         require(type(elements) is list and elements, "需提供决策归属要素")
@@ -63,6 +75,13 @@ def verify_review(graph):
                 group.update(f"{owner}.{k}" for k in obj.get("results", obj.get("fields", {})))
         require(type(review["reads"]) is list and all(type(k) is str and k in inputs for k in review["reads"]),
                 "决策输入字段无效")
+        if "wikiNeeds" in review:
+            fields = {f"{owner}.{k}" for owner in d["inputs"]
+                      for k, spec in graph["objects"].get(owner, {}).get("fields", {}).items()
+                      if isinstance(spec, dict) and spec.get("type") == "string"}
+            methods = [f["statement"] for f in d.get("functions", ())
+                       if isinstance(f, dict) and f.get("kind") == "logic" and isinstance(f.get("statement"), str)]
+            check_needs(review["wikiNeeds"], methods, fields.intersection(review["reads"]))
         require(type(review["rules"]) is dict, "处理逻辑索引无效")
         for rule, link in review["rules"].items():
             require(type(rule) is str and re.fullmatch(r"[a-f0-9]{64}", rule)

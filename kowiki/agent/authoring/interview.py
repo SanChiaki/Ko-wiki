@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from ...ontology import require, text
 from ...sources import fingerprint
+from ..decision_review import check_needs
 from . import corrections
 from .evolution import learning
 from .induction import catalog, evidence_context
@@ -191,6 +192,19 @@ def refine(s, *, follow_up=False):
             next(o for o in revised["base"]["objects"] if o["id"] == key)["fields"][item["key"]] = item[
                 "spec"
             ]
+        for item in answer["patches"]:
+            note = revised.get("decisionNotes", {}).get("business." + item["id"])
+            if "wikiNeeds" not in item and not (note and note.get("wikiNeeds")):
+                continue
+            require(note, "请先建立本判断的专家审阅索引")
+            decision = ds[item["id"]]
+            fields = {"business." + obj["id"] + "." + k for obj in revised["base"]["objects"]
+                      if obj["id"] in decision["inputs"] for k, spec in obj["fields"].items()
+                      if type(spec) is list and len(spec) >= 2 and spec[1] == "string"}
+            needs = item.get("wikiNeeds", note.get("wikiNeeds"))
+            check_needs(needs, [decision["method"]], fields)
+            note["wikiNeeds"] = deepcopy(needs)
+            note["reads"] = list(dict.fromkeys([*note["reads"], *needs["fields"]]))
         if contract:
             corrections.bind(revised, contract)
         catalog(revised["base"], revised["decisions"])
@@ -207,6 +221,9 @@ simulated=false 是人工登记的答复，必须在其明确的适用范围内�
 如有 scopedRules，系统会将这些适用范围与规则原样写入相应 method 的开头。不要重复它们。删除冲突的旧默认和已回答的待核要求。仅将未覆盖的范围保留为待核。
 新规则逻辑应自足，足以在新场景中解释不同输入为什么得到不同结果。不要泄露项目答案、站名、编号、引用位置、一次性数字及型号、客户限制。保留上游与下游联动。
 depends 只追加本判断成立前必须已有结论的上游决策。与原依赖合并后不能形成循环。反馈、背景信息与结果变化后的复核写进 method。
+有通用规范且必须逐字核实条款时，已有 review 的判断可在 patch 中补充或更新 wikiNeeds。
+terms 数组列出新 method 中逐字出现的必查术语（每项 2 至 60 字），fields 数组只列要按本项目实际分类值核实例外的
+文本型输入属性完整路径（business.对象id.属性id，可含本轮新增属性）。合计一至八项。不填历史取值或项目答案，省略沿用原清单。
 只输出 {"patches":[{"id":"受访决策id","method":"完整替换的新规则逻辑，约200字","change":"本次修正与保留的分歧","inputs":["需要追加的对象id"],"outputs":["追加的受影响对象id"],"depends":["新增上游决策id"]}],
 "addFields":[{"object":"已有对象id","key":"新属性英文标识","spec":["中文名","string或boolean或number或integer","单位或空串"]}],"unresolved":["仍需核实的具体事项"]}。无需追加则留空数组。
 """ + learning.INSTRUCTION + "演进提案只引用所给 ontology 中的原标识，宿主会迁移本次追加依赖导致的位置变化。结构修订优先写入 evolution，避免和 addFields 重复。",

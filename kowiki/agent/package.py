@@ -162,8 +162,11 @@ delivery.*、evaluation.json、run.json 和 scene.json 是受控的项目材料�
     if wiki := bundle.get("wiki"):
         guide += f"""
 本版需要查询知识 K{wiki["version"]}。运行包只带版本锁，不含知识库原文或读取权限。
-Python 宿主须按当前身份和版本提供 Run 的 wiki_reader。离线运行或没有授权时，
-wiki 查询返回 unavailable。需要这些依据的结论请保留待核，无法完整交付时使用 incomplete。
+Python 宿主须按当前身份和版本提供 Run 的 wiki_reader(lock, query)。改稿复核可提供
+wiki_reader.reopen(lock, anchors)，按页面、原文位置和偏移返回仍获授权的原文片段。
+未提供位置复核时须重新查证。离线运行或没有授权时，wiki 查询返回 unavailable。
+只有严格查询核实的原文能供新判断引用。候选只供拆查，必查条件见 job.wiki.needs。
+缺少依据的结论请保留待核，无法完整交付时使用 incomplete。
 """
     if trial and "adoption" in bundle["delivery"].get("binding", {}).get("source", {}).get(
             "operation", {}).get("decision", {}):

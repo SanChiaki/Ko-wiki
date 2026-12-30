@@ -13,6 +13,7 @@ from contextlib import redirect_stdout
 from kowiki.studio import server
 from kowiki.tests import wiki_fixture as demo
 from kowiki.tests.studio_accounts import account
+demo.task=demo.exploring("沿海 检测 电源线")
 x=demo.Workshop()
 try:
     x.setUp()
@@ -134,6 +135,7 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   await click('wikiRead');
   const origins = await p.locator('dialog .wiki-needs').innerText();
   assert(origins.includes('哪些电源线可以利旧') && origins.includes('第4条') && !origins.includes('海桐'));
+  assert(origins.includes('必查术语 · 客户许可、检测') && origins.includes('按本次取值补查 · 站点的环境'));
   await shot('03-origins');
   await p.keyboard.press('Escape');
   await click('use');
@@ -173,9 +175,18 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   const evidence = await p.locator('dialog .project-proof').innerText();
   for (const t of ['新增','6-4 = 2 根','海桐','第4条','现场补证','无需留备','勘测.csv','line:1']) assert(evidence.includes(t), t);
   assert(evidence.includes('采用') && evidence.includes('项目补证-r1.txt'));
+  assert(evidence.includes('必查条件') && evidence.includes('环境 · 沿海') && evidence.includes('有原文'));
   await shot('06-evidence');
   await p.locator('dialog .proof-query').last().scrollIntoViewIfNeeded();
   await shot('06-appendix');
+  assert(!evidence.includes('拆查线索'));
+  await p.locator('dialog [data-act=projectProof]').click();
+  const lead = p.locator('dialog .proof-query').filter({hasText:'沿海 检测 电源线'});
+  await lead.scrollIntoViewIfNeeded();
+  const suggestion = await lead.innerText();
+  assert(suggestion.includes('拆查线索 · 命中 沿海、检测 · 未覆盖 电源线'),suggestion);
+  assert(suggestion.includes('本次查询只提供线索，须按命中词核实后再引用'));
+  await shot('06-lead');
   await p.keyboard.press('Escape');
   assert.equal(await p.locator('.thumb.current').getAttribute('data-arg'),'p4');
   await click('finalReview');
@@ -270,7 +281,50 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   assert(unavailable.wikiTrace.gap && unavailable.agentRun.incomplete);
   assert.equal(unavailable.wikiTrace.queries[1].status, 'unavailable');
   assert(!JSON.stringify(unavailable).includes('海桐'));
+  assert(unavailable.wikiTrace.checks.some(c => !c.covered && c.condition.includes('沿海')));
   await shot('10-restricted');
+
+  // A later edition cannot clear a previous order. Explicit withdrawal restores
+  // eligible projects while preserving both the original file and the source ACL.
+  p=developer;
+  await p.locator('.wiki-layout a').filter({hasText:'K2'}).click();
+  await p.locator('.wiki-layout a[aria-current=true]').filter({hasText:'K2'}).waitFor();
+  await click('wikiNext');
+  await field('manuals').setInputFiles(upload('复核要求.txt','新版核对使用范围。'));
+  await fill('scope','站点改造');
+  await field('reviewPrevious').check();
+  await field('authorized').check();
+  await submit('wikiImport');
+  await field('checked').check();
+  await submit('wikiPublish');
+  await p.locator('.wiki-layout a[aria-current=true]').filter({hasText:'K3'}).waitFor();
+  const recheck = async () => {
+    p=customer;
+    const pending = state();
+    const url = base + '/?project=' + initial.id + '#work';
+    if (p.url() === url) await p.reload();
+    else await p.goto(url);
+    const snapshot = await (await pending).json();
+    assert.equal(snapshot.id, initial.id);
+    return snapshot;
+  };
+  const flagged = await recheck();
+  assert(flagged.wikiTrace.mustReview && flagged.projectDelivery.current && !flagged.canRepeatRelease);
+  p=developer;
+  await click('wikiWithdrawReview');
+  await fill('reason','复核范围误选，确认原版可继续使用。');
+  await field('checked').check();
+  const withdrawal = post('wikiWithdrawReview');
+  await submit('wikiWithdrawReview');
+  await withdrawal;
+  await p.locator('.wiki-layout .callout').filter({hasText:'复核范围误选'}).waitFor();
+  assert.equal(await p.locator('[data-act=wikiWithdrawReview]').count(),0);
+  await shot('11-withdrawal');
+  const restored = await recheck();
+  assert(!restored.wikiTrace.mustReview && restored.canRepeatRelease && restored.projectDelivery.current);
+  assert.equal(restored.wikiTrace.version, 1);
+  assert.equal(restored.wikiTrace.latest, 3);
+  assert(restored.wikiTrace.gap && !JSON.stringify(restored).includes('海桐'));
   assert.deepEqual(errors,[]);
   console.log('OK Wiki edition, Agent references, two project entry points, source, proof, final PPT and return');
 })().catch(async error => {

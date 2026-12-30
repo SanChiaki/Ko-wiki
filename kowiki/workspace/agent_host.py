@@ -419,6 +419,8 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_s
         k: s[k]
         for k in ("id", "rev", "name", "kind", "records", "pages", "deliveryPlan")
     }
+    if spec.get("wiki"):
+        current["agentRun"] = s["agentRun"]
     if status(s)["reviewCurrent"]:
         current["review"] = review.summary(s["agentReview"])
     history = [

@@ -5,7 +5,7 @@ from __future__ import annotations
 from ...ontology import require, text
 from ...source_documents import DOCUMENTS
 from ...sources import compact, fingerprint
-from ..decision_review import clauses
+from ..decision_review import check_needs, clauses
 from . import parallel
 from .session import DECISION_STUDY, encode
 
@@ -29,6 +29,9 @@ H 依次是输入件、表、列、表头、非空数。只标注直接同义、
 真正支持这条判断的片段，每条最多三处。要素表只界定关注范围。不能用通用提示当工程规则，不能把历史单次结果说成规范。
 basis 为 stated（原文完整明示）、inferred（部分有据或据案例归纳）或 open（仍缺依据）。
 确无依据时 sources 留空并标 open，不能借用同页无关文字。V 编号表示待核的图像判读，不得定为 stated。编号来自材料索引 evidence，不接受自行填写引文。
+有通用规范且本判断必须按条款取证时，可在该项增加 wikiNeeds 对象。terms 数组只摘取本判断逻辑原文中
+需要逐项查证的规范术语（每个 2 至 60 字）。fields 数组从 lookupFields 中选取必须按项目实际分类值补查例外的输入属性编号 I。
+合计最多八项。只有明确需要在获准原文中逐字核对的条件才列入。不要填历史取值、设备编号、数量、文件名或试做答案。
 只输出 {"reviews":[{"id":"决策id","elements":[{"group":"大类","name":"具体要素","groupSource":"","source":"","results":["O1"]}],
 "inputs":{"I1":["H2"]},"logic":{"L1":{"reads":["I1"],"writes":["O1"],"basis":"inferred","sources":["P1"]}}}]}。
 """
@@ -165,9 +168,11 @@ def fields_for(d, objects):
                 paths[f"{prefix}{len(paths)+1}"] = [f"{key}.{field}", obj["label"], *spec]
         return paths
 
+    inputs = available(d["inputs"] + d["depends"], "I")
     return {
         "id": d["id"], "name": d["label"], "goal": d["goal"],
-        "inputs": available(d["inputs"] + d["depends"], "I"),
+        "inputs": inputs,
+        "lookupFields": [k for k, v in inputs.items() if v[3] == "string" and v[0].partition(".")[0] in d["inputs"]],
         "outputs": available([d["id"], *d["outputs"]], "O"),
         "resultKeys": list(available([d["id"]], "O")),
         "logic": {f"L{i}": sentence for i, sentence in enumerate(clauses(d["method"]), 1)},
@@ -204,7 +209,7 @@ def _elements(s, rows):
     return groups, citations
 
 
-def _review(s, index, info, response):
+def _review(s, index, info, response, prior=None):
     elements, origins = _elements(s, response["elements"])
     inputs, outputs = info["inputs"], info["outputs"]
     sources = {"elements": origins, "inputs": {}, "logic": {}}
@@ -245,7 +250,20 @@ def _review(s, index, info, response):
     for path, *_ in inputs.values():
         if path in info["used"]:
             sources["inputs"].setdefault("business." + path, [])
-    return {"elements": elements, "reads": list(sources["inputs"]), "rules": rules}, sources
+    note = {"elements": elements, "reads": list(sources["inputs"]), "rules": rules}
+    needs = (prior or {}).get("wikiNeeds")
+    if "wikiNeeds" in response:
+        raw = response["wikiNeeds"]
+        require(type(raw) is dict and set(raw) == {"terms", "fields"}, "请核对知识需求清单")
+        keys = _keys(raw["fields"], info["lookupFields"])
+        require(keys == raw["fields"], "请勿重复列出必查属性")
+        needs = {"terms": raw["terms"], "fields": [field(k, inputs) for k in keys]}
+    if needs is not None:
+        check_needs(needs, info["logic"].values(), {field(k, inputs) for k in info["lookupFields"]})
+        for path in needs["fields"]:
+            sources["inputs"].setdefault(path, [])
+        note.update(wikiNeeds=needs, reads=list(sources["inputs"]))
+    return note, sources
 
 
 def organize(s, skills, *, version="contrasted"):
@@ -265,7 +283,8 @@ def organize(s, skills, *, version="contrasted"):
         def parse(answer):
             rows = answer["reviews"]
             require(len(rows) == len(batch) and {r["id"] for r in rows} == set(batch), "请按指定决策逐项标注")
-            return {r["id"]: _review(s, permitted, batch[r["id"]], r) for r in rows}
+            prior = skills.get("decisionNotes", {})
+            return {r["id"]: _review(s, permitted, batch[r["id"]], r, prior.get("business." + r["id"])) for r in rows}
 
         data = {"decisions": list(batch.values()), "evidence": visible}
         answer = s.study(f"review-index{suffix}-{offset // 4 + 1}", INSTRUCTION, data, check=parse)

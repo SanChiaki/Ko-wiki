@@ -440,3 +440,83 @@ class WikiJourney(unittest.TestCase):
                 knowledge.usable(db, self.lock)
             knowledge.usable(db, v2)
             self.assertTrue(knowledge.changes(db, self.lock)["mustReview"])
+
+    def test_partial_matches_are_leads_only_and_strict_search_is_unchanged(self):
+        from kowiki.agent.wiki import Lookup
+
+        reader = self.lookup(self.actor)
+        lookup = Lookup(self.lock, reader)
+
+        def search(query):
+            return lookup.query({"query": query, "purpose": "按现场条件核实附加要求"})
+
+        self.assertEqual(reader(self.lock, "沿海 检测 电源线")["hits"], [])
+        result = search("沿海 检测 电源线")
+        self.assertEqual(result["status"], "candidates")
+        lead = result["hits"][0]
+        self.assertEqual((lead["page"], lead["matched"], lead["missing"]),
+                         (self.x.appendix, ["沿海", "检测"], ["电源线"]))
+        self.assertEqual(lookup.reveal(lookup.log[0]), result)
+        self.assertNotIn("海桐", str(lookup.log))
+        split = search("客户许可 沿海 检测")
+        self.assertEqual([h["page"] for h in split["hits"]], [self.x.appendix, self.x.manual])
+        self.assertEqual(search("沿海 防雷接地")["hits"][0]["missing"], ["防雷接地"])
+        with self.assertRaisesRegex(ValueError, "拆查"):
+            lookup.cite([lead["ref"]])
+        exact = search("沿海 检测")
+        self.assertEqual(exact["status"], "found")
+        self.assertEqual(lookup.cite([exact["hits"][0]["ref"]])[0]["page"], self.x.appendix)
+        self.permission("team", "developers")
+        self.assertNotIn("海桐", str(lookup.reveal(lookup.log[0])))
+        self.assertEqual(search("沿海 防雷接地")["status"], "unavailable")
+        self.assertEqual([h["page"] for h in search("沿海 客户许可")["hits"]], [self.x.manual])
+        self.assertEqual(search("沿海 a b c d e f g h")["hits"], [])
+
+    def test_withdrawal_is_scoped_audited_and_does_not_rewrite_editions(self):
+        x = self.x
+        k2 = self.next_version(mandatory=True)
+
+        def update(previous, text, required):
+            draft = x.post({"op": "wikiPreview", "team": demo.TEAM, "authorized": True,
+                            "base": previous["digest"], "keep": [x.manual], "reviewPrevious": required,
+                            "sources": [demo.source("变更.txt", text)]})
+            return x.post({"op": "wikiPublish", "token": draft["token"], "checked": True})
+
+        def snapshot():
+            with x.store.connection() as db:
+                return [tuple(r) for r in db.execute("SELECT * FROM wiki_editions ORDER BY version")]
+
+        k3 = update(k2, "修订术语", False)
+        self.assertTrue(self.open(self.actor)["mustReview"])
+        k4 = update(k3, "修订范围", True)
+        before = snapshot()
+        request = {"op": "wikiWithdrawReview", "team": demo.TEAM, "digest": k2["digest"], "checked": True,
+                   "reason": "核实为勾选错误，原要求仍适用"}
+        for other in (self.actor, sdk.Actor("外部", "developer", ("team-other",))):
+            with self.assertRaises(Forbidden):
+                x.post(request, other)
+        with self.assertRaises(Forbidden):
+            service.write(x.store, request, x.expert, True, lambda: x.expert)
+        with self.assertRaises(Forbidden):
+            service.write(x.store, request, x.expert, False, lambda: self.actor)
+        for changes in ({"digest": k3["digest"]}, {"checked": False}, {"reason": " "}, {"reason": "字"*501}):
+            with self.assertRaises(ValueError):
+                x.post({**request, **changes})
+        x.post(request)
+        with self.assertRaisesRegex(ValueError, "已撤销"):
+            x.post(request)
+        self.assertTrue(self.open(self.actor)["mustReview"])
+        self.assertTrue(self.open(self.actor, digest=k2["digest"])["mustReview"])
+        with self.assertRaisesRegex(ValueError, "复核"):
+            self.lookup(self.actor)(self.lock, "沿海")
+        x.post({**request, "digest": k4["digest"], "reason": "重新核对后确定可继续沿用"})
+        self.assertEqual(before, snapshot())
+        status = self.open(x.expert, digest=k2["digest"])
+        self.assertFalse(status["reviewPrevious"])
+        self.assertEqual(status["withdrawal"]["actor"], x.expert.name)
+        self.assertEqual(status["withdrawal"]["reason"], request["reason"])
+        self.assertTrue(status["withdrawal"]["time"])
+        self.assertNotIn("withdrawal", self.open(self.actor, digest=k2["digest"]))
+        self.assertFalse(self.open(self.actor)["mustReview"])
+        self.assertEqual(self.open(self.actor)["latest"], 4)
+        self.assertEqual(self.lookup(self.actor)(self.lock, "沿海")["hits"][0]["quote"], demo.APPENDIX)

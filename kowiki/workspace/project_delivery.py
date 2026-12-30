@@ -63,7 +63,7 @@ def confirm(store, db, s, actor, frozen):
             and frozen["run"] == s["agentRun"]["id"] and frozen["actor"] == actor.name,
             "工作稿已变化，请重新核对")
     catalogs.resume(db, actor, s)
-    knowledge.check_run(store, db, actor, s["selection"]["team"], s["demo"], s["agentRun"])
+    knowledge.check_run(store, db, actor, s["selection"]["team"], s["demo"], s["agentRun"], final=s)
     s["finalization"] = {**frozen, "time": now()}
     return f"定稿 · 保存 r{frozen['rev']} 的演示文稿"
 

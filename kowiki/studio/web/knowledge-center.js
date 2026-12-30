@@ -44,6 +44,14 @@ function directory(listing) {
       empty('还没有可用的知识库', canStart ? '从一份获准使用的手册开始。建库无需先创建 Agent 或项目。' : '团队向你开放的规范和出处会显示在这里。', 'book')}`;
 }
 
+function reviewNotice(book, canEdit) {
+  const log = book.withdrawal;
+  if (log) return notice(`K${book.version} 的强制复核已由 ${log.actor} 于 ${date(log.time)} 撤销。原因为${log.reason}`);
+  if (!book.reviewPrevious) return '';
+  return notice('维护者要求复核之前的版本，旧项目仍保留历史稿。', 'amber') +
+    (canEdit ? btn('wikiWithdrawReview','撤销本版强制复核','left','slim') : '');
+}
+
 function workbench(book, listing) {
   const all = listing.books.filter(r => r.book === book.book);
   const current = all[0].digest === book.digest;
@@ -56,8 +64,8 @@ function workbench(book, listing) {
         <b>K${r.version}</b>${i ? '' : pill('最新可见', 'green')}<small>${date(r.time)}</small></a>`).join('')}</aside>
       <section><div class="headrow"><h2>规范与原文 <span class="count">${book.sources.length}</span></h2>
         <input id="wiki-filter" type="search" placeholder="查找标题或原文" aria-label="查找标题或原文"></div>
-        ${book.mustReview ? notice('此版本已暂停用于新任务，仅供核对原稿。','amber') :
-          book.reviewPrevious ? notice('维护者要求复核之前的版本，旧项目仍保留历史稿。', 'amber') : ''}
+        ${book.mustReview ? notice('此版本已暂停用于新任务，仅供核对原稿。','amber') : ''}
+        ${reviewNotice(book, listing.canEdit)}
         <div id="wiki-pages">${sourceRows(book.sources, {manage:listing.canEdit})}</div>
         <p id="wiki-none" hidden>当前可见资料中没有找到匹配项。</p>
       </section>
@@ -168,6 +176,8 @@ async function references(key) {
       return `<blockquote>${e(part.text)}<small>${e(d.name)} · ${e(d.edition)} · ${e(item.location)}</small></blockquote>`;
     }).join('');
     return `<article><b>${e(n.title)}</b><p>${e(n.goal)}</p>
+      ${n.checks?.terms.length ? '<p>必查术语 · ' + e(n.checks.terms.join('、')) + '</p>' : ''}
+      ${n.checks?.fields.length ? '<p>按本次取值补查 · ' + e(n.checks.fields.join('、')) + '</p>' : ''}
       ${proof || '<small>当前没有可展示的条款引用，判断依据仍需核实。</small>'}</article>`;
   }).join('');
   modal('构建依据 · ' + r.name + ' K' + r.version,
@@ -226,6 +236,14 @@ handlers({
     $('#wiki-preview').replaceChildren();
     $('form[data-form=wikiImport]').hidden = false;
   },
+  wikiWithdrawReview: () => {
+    const {digest, team, version} = view.book;
+    modal('撤销 K' + version + ' 发起的强制复核', form('wikiWithdrawReview',
+      hidden('digest',digest) + hidden('team',team) +
+      notice('此前版本可能恢复运行和定稿。其他版本的复核要求、资料权限和历史稿件保持不变。', 'amber') +
+      area('reason','撤销理由','','说明为何可以取消本次要求',3,'required maxlength="500"') +
+      check('checked','已核实影响范围，确认撤销本版要求并留存记录。'), '确认撤销'), 'small-dialog');
+  },
   wikiAccess: id => {
     const d = view.book.sources.find(d => d.id === id);
     modal('调整使用权限', form('wikiAccess', hidden('page', id) + hidden('before', d.audience) +
@@ -240,6 +258,12 @@ forms({
     const saved = await send({op:'wikiPublish', token:data.token, checked:data.checked});
     close();
     location.hash = 'knowledge/' + saved.digest;
+  },
+  wikiWithdrawReview: async data => {
+    await send({op:'wikiWithdrawReview', digest:data.digest, team:data.team, reason:data.reason, checked:data.checked});
+    close();
+    await libraryRoute(view.head);
+    toast('已撤销本版发起的强制复核');
   },
   wikiAccess: async data => {
     const {digest, team} = view.book;

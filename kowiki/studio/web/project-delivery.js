@@ -17,7 +17,7 @@ export function projectScope(s) {
   return `<section class="project-scope"><div><b>${s.selection.trialRev ? '试做 · 未发布' : status(s)}</b>${version}</div>
     ${t?.mustReview ? '<p class="alert">知识维护者要求复核旧版，已保留历史稿。</p>' :
       t?.latest ? `<p>已有 K${t.latest}。本稿沿用 K${t.version}。</p>` : ''}
-    ${t?.gap ? '<p class="alert">存在未查到或无法读取的依据，请核实。</p>' : ''}
+    ${t?.gap ? '<p class="alert">交付判断缺少可核实的依据，请查看查询与依据。</p>' : ''}
     <div class="actions">${t ? btn('projectProof','查询与依据','book','slim') : ''}
       ${s.projectDelivery && s.model && !t?.mustReview ? btn('supplement','补证改稿','add','slim') : ''}</div>
   </section>`;
@@ -31,16 +31,18 @@ export function finalButton(s) {
 
 function query(q, filter) {
   const hits = q.hits.filter(h => !filter || h.used.some(u => filter.has(u.id)));
-  if (!hits.length && q.hits.length && q.status !== 'unavailable') return '';
+  if (filter && !q.records.some(id => filter.has(id))) return '';
   return `<article class="proof-query">
     <h4>${ic('book',16)} “${e(q.query)}”</h4><p>${e(q.purpose)}</p>
     ${hits.length && q.status === 'unavailable' ? tip('部分引用的原文已不可查看。','warn') : ''}
     ${hits.map(h => `<div>${pill(h.building ? '构建与运行共用' : '运行时补查','blue')}
       <b>${e(h.name)} · ${e(h.edition)}</b>
       <small>${e(h.scope)} · ${e(h.location)} +${h.offset}${h.partial ? ' · 原文片段' : ''}</small>
+      ${h.matched ? `<small>拆查线索 · 命中 ${e(h.matched.join('、'))} · 未覆盖 ${e(h.missing.join('、'))}</small>` : ''}
       <blockquote>${e(h.quote)}</blockquote>
       ${h.used.filter(u => !filter || filter.has(u.id)).map(u => `<p><b>${e(u.label)}</b>　${e(u.why)}</p>`).join('')
-        || '<small>已查阅，未用于本稿判断。</small>'}</div>`).join('') ||
+        || (h.matched ? '<small>本次查询只提供线索，须按命中词核实后再引用。</small>' :
+          '<small>已查阅，未用于本稿判断。</small>')}</div>`).join('') ||
         tip(q.status === 'unavailable' ? '原文暂不可用或当前无权查看，请核实。' : '未找到匹配的原文，请补证或换词查找。','warn')}
     </article>`;
 }
@@ -66,6 +68,8 @@ async function projectProof(token) {
   const target = token && s.trace[token];
   const filter = target ? new Set(target.path) : null;
   const rows = t.queries.map(q => query(q, filter)).join('');
+  const checks = t.checks.filter(c => !filter || filter.has(c.id)).map(c =>
+    `<p>${pill(c.covered ? '有原文' : '待核', c.covered ? 'green' : 'amber')} ${e(c.label)} · ${e(c.condition)}</p>`).join('');
   const refs = filter && new Set(target.path.flatMap(k => (s.facts[k]?.evidence || []).map(row => row.ref)));
   const supplements = (s.projectDelivery?.supplements || []).map(v =>
     ({...v, refs: v.refs.filter(ref => !refs || refs.has(ref))})).filter(v => v.refs.length);
@@ -76,6 +80,7 @@ async function projectProof(token) {
       ${target ? `<h3>项目事实与计算</h3><ol class="proof-facts">${target.path.map(k => fact(k,s)).join('')}</ol>` : ''}
       ${supplements.map(v => `<p class="proof-receipt">${v.refs.map(ref => e(s.docs[ref]?.name || ref)).join('、')}
         · ${e(v.actor)} 于 ${e(date(v.time))} 补交 · ${v.inherited ? '原项目 ' : ''}r${v.rev} 采用</p>`).join('')}
+      ${checks ? '<h3>必查条件</h3>' + checks : ''}
       <h3>${target ? '这个要素引用的条款' : '实际查阅的条款'}</h3>
       ${rows || '<p>没有可展示的引用记录。请核实该项是否需要补证。</p>'}
       <div class="actions end">${target ? btn('projectProof','查看本次全部查询','book','slim') : ''}

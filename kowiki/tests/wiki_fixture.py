@@ -95,7 +95,8 @@ def learn(p):
                               "questions": {"D": "如何判断？", "O": "依据？", "R": "限制？", "A": "结果？"}}],
                 "pending": []}
     if "仅将本次 DORA" in p:
-        return {"patches": [{"id": "reuse", "method": "核实环境、检测和客户许可，缺证据待核。", "change": "核实许可"}],
+        return {"patches": [{"id": "reuse", "method": "核实环境、检测和客户许可，缺证据待核。", "change": "核实许可",
+                             "wikiNeeds": {"terms": ["客户许可", "检测"], "fields": ["business.site.place"]}}],
                 "addFields": [{"object": "site", "key": "place", "spec": ["环境", "string", ""]}], "unresolved": []}
     raise AssertionError(p[:150])
 
@@ -106,7 +107,8 @@ def task(data):
         raise AssertionError(events[-1]["result"])
     if not events:
         return {"tool": "record", "items": [
-            {"id": key, "cell": f"T1!{col}2", "label": label}
+            {"id": key, "cell": f"T1!{col}2", "label": label,
+             **({"field": "business.site.place"} if key == "place" else {})}
             for col, key, label in zip("ABCD", ("site", "need", "old", "place"), ("站点", "需求", "已有", "环境"))
         ]}
     if len(events) == 1:
@@ -175,6 +177,22 @@ def task(data):
         return {"tool": "draft", "formats": ["pptx"], "pages": pages}
     return {"tool": "finish", "message": "待补证或核实权限。" if not (revised and valid) else "根据补证同步更新摘要与工程量明细。",
             "incomplete": not valid}
+
+
+def exploring(query):
+    """Ask an extra question before looking up the site. Never cite the exploratory hits."""
+    original = task
+
+    def with_extra(data):
+        events = data["events"]
+        if data["job"]["mode"] != "chat" or len(events) < 2:
+            return original(data)
+        if len(events) == 2:
+            return {"tool": "wiki", "query": query, "purpose": "核实其他适用条件"}
+        assert events[2]["ok"] and events[2]["tool"] == "wiki"
+        return original({**data, "events": events[:2] + events[3:]})
+
+    return with_extra
 
 
 class Host(base.Host):

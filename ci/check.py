@@ -82,8 +82,9 @@ elif suite == "study":
                test_study_checkpoints, test_verify_resume, test_ontology_study, test_record_learning,
                test_study_pilots, test_pilot_host, test_study_inquiry, test_current_host)
 elif suite == "catalog":
-    from kowiki.tests import test_manual_catalog, test_catalog_workspace, test_shared_catalog, test_wiki_journey
-    modules = (test_manual_catalog, test_catalog_workspace, test_shared_catalog, test_wiki_journey)
+    from kowiki.tests import (test_manual_catalog, test_catalog_workspace, test_shared_catalog,
+                              test_wiki_journey, test_wiki_revisions)
+    modules = (test_manual_catalog, test_catalog_workspace, test_shared_catalog, test_wiki_journey, test_wiki_revisions)
 elif suite == "knowledge":
     from kowiki.tests import (
         test_decision_cases, test_knowledge, test_live_study, test_reading, test_study_references,

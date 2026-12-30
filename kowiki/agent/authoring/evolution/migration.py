@@ -292,8 +292,19 @@ def _review(items, result, nodes, mapping, sources, citations, base):
             elements = [{"group": "业务判断", "name": node["label"], "listed": False,
                          "results": [key + "." + p["key"] for p in parent["properties"]]}]
             evidence = [[]]
-        paths = _unique(reads)
+        # Never silently drop a mandatory lookup when a decision or one of
+        # its input fields is renamed. A split needs an explicit reassessment.
+        terms, fields = [], []
+        for old, card in prior:
+            if needs := card.get("review", {}).get("wikiNeeds"):
+                require(len(mapping[old]) == 1 and all(same_input(p) for p in needs["fields"]),
+                        "请先核对拆分或变更涉及的必查条件")
+                terms.extend(needs["terms"])
+                fields.extend(mapping[p][0] for p in needs["fields"])
+        paths = _unique([*reads, *fields])
         parent["review"] = {"elements": elements, "reads": paths, "rules": rules}
+        if terms or fields:
+            parent["review"]["wikiNeeds"] = {"terms": _unique(terms), "fields": _unique(fields)}
         inputs = {p: [] for p in paths}
         for old, _ in prior:
             for path, points in sources.get(old, {}).get("inputs", {}).items():
