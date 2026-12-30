@@ -15,6 +15,7 @@ RECHECK = {
     "trial": ("改动后还没有重跑", "recheck"),
     "sign": ("重跑结果有变化，等你核对", "recheckSign"),
     "validate": ("独立验收还没有按这一版重跑", "recheckExam"),
+    "images": ("独立验收还缺成品页图", "validate"),
     "signoff": ("独立验收等你逐页核对并签认", "signSheet"),
 }
 # The rerun settles these together, so one item carries them.

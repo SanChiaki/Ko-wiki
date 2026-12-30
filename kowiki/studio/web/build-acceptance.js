@@ -7,6 +7,7 @@ import { B, $, e, btn, notice, form, input, check, modal, opts, space, handlers,
   progress } from './build-base.js';
 
 const plain = { none: ['pending', 'exists', 'grounded'], text: ['eq', 'contains', 'excludes', 'number', 'judge'] };
+const slides = ['deliveryMode', 'visualProfile', 'visualGoal', 'render', 'visualQuality'];
 const names = { blind: '项目输入', gold: '参考稿', rubric: '交付要素', probes: '判断用例' };
 const box = (name, label, options, extra = '') =>
   `<select name="${e(name)}" aria-label="${e(label)}" ${extra}>${opts([['', label], ...options])}</select>`;
@@ -69,6 +70,8 @@ function judgment() {
 
 async function open() {
   if (B.step !== 4) await B.go(4);
+  // How to grade is known only to the acceptance view. Without it the host would assume a template.
+  if (!space().validationView) B.s = await fetchData('detail', { section: 'validation' });
   const x = B.exam = await fetchData('exam');
   const s = space(), ready = Object.entries(x.have).filter(([, v]) => v.length);
   modal('用一个没参与构建的项目验收', form('exam',
@@ -149,10 +152,11 @@ forms({
     progress('正在登记独立项目和考题…');
     if (files('inputs').length) Object.assign(body, { case: d.case, inputs: await inputRows(files('inputs')) });
     if (reference) body.reference = { name: reference.name, data: await inputData(reference) };
-    const options = Object.fromEntries(['deliveryMode', 'visualProfile', 'visualGoal', 'render', 'visualQuality', 'allowImages']
-      .filter(k => k in d).map(k => [k, d[k]]));
-    await update('exam', body, () => {});
+    if (Object.values(body).some(Boolean)) await update('exam', body, () => {});
     B.exam = null;
+    // Slide options do not apply once the registered reference turns out to be a document or a sheet.
+    const options = Object.fromEntries(['allowImages', ...(space().pptEvaluation ? slides : [])]
+      .filter(k => k in d).map(k => [k, d[k]]));
     progress('正在生成独立稿，核对成品并执行判断用例…');
     await update('validate', { ...options, scope: d.case, independent: d.independent, consent: true,
       allowDsh: d.visualQuality && space().vision?.remote }, () => B.go(4));

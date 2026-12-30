@@ -118,7 +118,9 @@ def _next(s, progress):
         return "sign"
     if not progress["validation"]:
         return "validate" if _exam(s) else "exam"
-    return "signoff" if not gates.ready(s) else None
+    if gates.ready(s):
+        return None
+    return "images" if gates.unpictured(runs.verified(s)) else "signoff"
 
 
 def view(db, s, actor, *, validation=False):

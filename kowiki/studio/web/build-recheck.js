@@ -20,6 +20,7 @@ export function recheckBar(s) {
     sign: ['重跑后的试做稿与上次签认的不一样，请核对后签认', primary('recheckSign', '核对变化')],
     validate: ['试做已签认，独立验收还没有按这一版重跑', primary('recheckExam', '重跑独立验收')],
     exam: ['试做已签认，请补齐独立验收资料', primary('exam', '一页交齐并验收', '', 'form')],
+    images: ['验收稿没有成品页图，请登记页图或启用本机渲染后重新验收', link('step', '去验收区', 4)],
     signoff: ['独立验收已重跑，请逐页核对后签认', primary('signSheet', '核对并签认')],
   }[r.next];
   return `<div class="draft-note rc-bar" id="recheck" data-next="${e(r.next)}"><span>${e(row[0])}</span>${row[1]}</div>`;

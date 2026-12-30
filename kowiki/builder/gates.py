@@ -69,6 +69,12 @@ def _check_inputs(items):
     check_prerequisites(decisions)
 
 
+def unpictured(validation):
+    """An autonomous deck was graded before anyone could see its pages. A person cannot vote on that yet."""
+    delivery = validation["delivery"]
+    return bool(delivery.get("needsVisual") and delivery.get("visualState") == "unmeasured")
+
+
 def ready(s):
     return bool(
         s.get("witness")
@@ -232,6 +238,8 @@ def statuses(s):
             "请使用独立项目进行验收" if not s.get("validation") else "本版或对照已变化，需重新验收",
             "validate" if {d["use"] for d in docs.pick(s, docs.SEALED)} == set(docs.SEALED) else "exam",
         ))
+    elif not validation["passed"] and unpictured(validation):
+        misses[4].append(Need("验收稿没有成品页图，请登记页图或启用本机渲染后重新验收", "validate"))
     elif not validation["passed"]:
         misses[4].append(Need(
             "有要素等待人工判读"

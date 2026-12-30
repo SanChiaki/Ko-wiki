@@ -55,6 +55,14 @@ class Inbox(fixture.Workshop):
         self.assertGreater(self.load()["rev"], base_rev)
         self.assertIsNone(self.listed())
 
+    def test_a_deck_without_page_images_says_so_instead_of_asking_for_a_signature(self):
+        self.signed_trial()
+        self.assessment_inputs()
+        self.audit("validate", scope="V", independent=True, consent=True, deliveryMode="autonomous")
+        self.assertEqual(self.state()["recheck"]["next"], "images")
+        first = self.covered()["now"][0]
+        self.assertEqual((first["title"], first["act"]), ("独立验收还缺成品页图", "validate"))
+
     def test_an_edit_becomes_one_item_that_covers_the_whole_rerun(self):
         self.signed_draft()
         key = next(k for k, v in self.load()["items"].items() if v["kind"] == "action")

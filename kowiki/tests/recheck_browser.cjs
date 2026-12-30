@@ -12,7 +12,9 @@ const server = spawn(process.env.PYTHON || 'python3', ['-Bu', '-c', `
 import json, sys, threading, traceback
 from contextlib import redirect_stdout
 from kowiki.studio import server
+from kowiki.quality import visual
 from kowiki.tests.studio_accounts import account
+from kowiki.tests.test_page_vision import export
 from kowiki.tests.test_recheck import Recheck, element, judgment, scripted, fixture
 x=Recheck()
 variants={"same":None,"words":element("reason",text="请补充检测证明和客户许可"),"result":judgment(value="不宜利旧")}
@@ -22,7 +24,8 @@ try:
         x.setUp()
         x.signed_trial()
         dev=account(x.store,x.expert.name,"developer",[fixture.TEAM])
-        http=server.Server(x.store)
+        visual._renderers=lambda: iter([("合成渲染",export)])
+        http=server.Server(x.store,render_local=True)
         threading.Thread(target=http.serve_forever, daemon=True).start()
     print(json.dumps([http.server_port,dev,x.meta["id"],fixture.encoded(fixture.reference())]))
     for line in sys.stdin:
@@ -36,7 +39,7 @@ try:
                         active=scripted(change); active.start()
                 if command.get("text"): x.reword(command["text"])
                 s=x.load()
-                result={"rev":s["rev"],"proof":s.get("proof"),"witness":bool(s.get("witness"))}
+                result={"rev":s["rev"],"proof":s.get("proof"),"witness":bool(s.get("witness")),"mode":(s.get("validation") or {}).get("delivery",{}).get("deliveryMode")}
         except Exception:
             traceback.print_exc()
             result={"failed":True}
@@ -94,6 +97,8 @@ finally:
     await exam.waitFor();
     assert.equal(await exam.locator('.ex-picks input:checked, [name=independent]:checked').count(), 0);
     assert.deepEqual(await exam.locator('.ex-row select:not([name$=-result])').evaluateAll(els => [...new Set(els.map(el => el.value))]), ['']);
+    assert.deepEqual([await exam.locator('[name=deliveryMode]').inputValue(), await exam.locator('[name=render]').isChecked()],
+      ['autonomous', true], '验收约定按这份草稿的设置带出');
     const set = (name, value) => exam.locator(`[name="${name}"]`).fill(value);
     const choose = (name, label) => exam.locator(`[name="${name}"]`).selectOption({ label });
     await set('case', 'V');
@@ -122,6 +127,9 @@ finally:
     await first.waitFor();
     assert.doesNotMatch(await dialog.innerText(), /和上次签认的验收稿对照/);
     await shot('00-first-sheet');
+    assert.equal((await ask({ rev: await rev() })).mode, 'autonomous');
+    assert.equal(await first.locator('[name=visualVote]').inputValue(), '', '视觉质量由人判读，不预先给分');
+    await first.locator('[name=visualVote]').selectOption('100');
     for (const box of await first.locator('details.proof-page input[type=checkbox]').all()) await box.check();
     await first.locator('[name=why]').fill('逐页核对了来源，仍缺检测证明和客户许可。');
     await first.locator('[name=checked]').check();
@@ -150,6 +158,8 @@ finally:
     assert(await pages.count() > 0);
     assert.equal(await sheet.locator('input[type=checkbox]:checked').count(), 0, '独立验收不能预先勾选');
     await shot('02-sheet');
+    assert.equal(await sheet.locator('[name=visualVote]').inputValue(), '', '重跑后重新判读');
+    await sheet.locator('[name=visualVote]').selectOption('100');
     await send('votes');
     await p.locator('#toast').filter({ hasText: '请填写签认说明' }).waitFor();
     for (const box of await pages.locator('input[type=checkbox]').all()) await box.check();
