@@ -66,6 +66,7 @@ def _grid(table):
         for cell in row.cells:
             cells.append(None if cell.is_spanned else {
                 "id": cell_token(cell), "text": cell.text, "style": _style(cell._tc, "./a:tcPr"),
+                "span": (cell.span_height, cell.span_width),
             })
         rows.append(cells)
     return rows
@@ -368,8 +369,24 @@ def _pair_grid(before, after):
         return [list(c) for c in zip(*rows)]
 
     if len(before[0]) == len(after[0]):
-        cols = {c: c for c in range(len(before[0]))}
-        rows = _align(before, after, line)
+        # A column moved with its figures keeps its identity. Equal evidence favours the old place.
+        def shared(a, b):
+            left, hits = [x for x in a if x], 0
+            for y in filter(None, b):
+                hit = next((x for x in left if cell(x, y)), None)
+                if hit:
+                    left.remove(hit)
+                    hits += 1
+            return hits
+
+        old, new = column(before), column(after)
+        options = sorted(((shared(a, b), c == d, -abs(c - d), -c, -d) for c, a in enumerate(old) for d, b in enumerate(new)), reverse=True)
+        cols = {}
+        for hits, _, _, c, d in options:
+            if -c not in cols and -d not in cols.values() and (hits or c == d):
+                cols[-c] = -d
+        cols = dict(sorted(cols.items()))
+        rows = _align([[r[c] for c in cols] for r in before], [[r[d] for d in cols.values()] for r in after], line)
     elif len(before) == len(after):
         rows = {r: r for r in range(len(before))}
         cols = _align(column(before), column(after), line)
@@ -452,6 +469,7 @@ class _Comparison:
         self.titles = {p["id"]: p["title"] for p in view["pages"]}
         self.changes, self.sightings, self.loose = [], [], []
         self.kept = Counter()
+        self.heads = {}
 
     def label(self, token, shape=None):
         if token in self.view["trace"]:
@@ -469,18 +487,18 @@ class _Comparison:
         """New wording has no binding. Check the amounts it gives for a record by name."""
         self.loose += [{**row, "place": place} for row in figures.claims(self.view["facts"], text, trace)]
 
-    def quote(self, token, text, place, *, original=False):
+    def quote(self, token, text, place, *, original=False, moved=None):
         """Record what this element says about its evidence, whether or not it was edited."""
         if original and token in self.view["trace"]:
             text = self.view["trace"][token]["value"]
         trace = self.sources.get(token)
-        self.claim(text, place, trace)
+        sightings, claims = figures.heard(self.sources, self.view["facts"], token, text, place, moved,
+                                         cell="cell" in self.items.get(token, {}))
+        self.sightings += sightings
+        self.loose += claims
         if not trace:
             return {}
         found, extra = figures.read(trace, self.view["facts"], text)
-        for row in found:
-            if row["value"] != "":
-                self.sightings.append({**row, "place": place})
         moved = [r for r in found if r["value"] is None or not figures.same(r["before"], r["value"] or "", self.view["facts"][r["fact"]])]
         return {"facts": trace["direct"], **({"figures": moved} if moved else {}),
                 **({"newNumbers": extra} if extra else {})}
@@ -492,19 +510,19 @@ class _Comparison:
             self.add("style", page, base, token, after="、".join(names), label=label,
                      content=before.get("strike") != after.get("strike"))
 
-    def words(self, item, before, after, page, base, token, label, *, copied, how):
+    def words(self, item, before, after, page, base, token, label, *, copied, how, moved=None):
         place = {"page": page, "token": token, "label": label}
         text = _unwrap(item, after)
         old = item["value"] if item else before
         if figures.compact(text) == figures.compact(old):
-            self.quote(token, old, place, original=True)
+            self.quote(token, old, place, original=True, moved=moved)
             if text.split() != old.split() or before.replace("\v", "\n").split("\n") != after.replace("\v", "\n").split("\n"):
                 self.add("spacing", page, base, token, label=label)
             else:
                 self.kept["same"] += 1
             return
         self.kept["changed"] += 1
-        self.add("text", page, base, token, old, text, label, how=how, copy=copied, **self.quote(token, text, place))
+        self.add("text", page, base, token, old, text, label, how=how, copy=copied, **self.quote(token, text, place, moved=moved))
 
     def table(self, b, a, page, base, *, copied, how, mark=""):
         rows, cols = _pair_grid(b["grid"], a["grid"])
@@ -528,9 +546,10 @@ class _Comparison:
                 self.add("rows", page, base, b["token"], "", quoted, f"{name} · 新增第 {j + 1} 行", how=how,
                          newNumbers=figures.numbers(quoted))
                 self.claim(quoted, {"page": page, "token": b["token"], "label": name})
-        moved = [j for _, j in sorted(rows.items())]
-        if moved != sorted(moved):
-            self.add("rowOrder", page, base, b["token"], label=f"{name} · 行的顺序有调整", how=how)
+        for kind, pairs, word in (("rowOrder", rows, "行"), ("columnOrder", cols, "列")):
+            order = [j for _, j in sorted(pairs.items())]
+            if order != sorted(order):
+                self.add(kind, page, base, b["token"], label=f"{name} · {word}的顺序有调整", how=how)
         for c in range(len(head)):
             if c not in cols:
                 self.kept["removed"] += sum(b["grid"][r][c] is not None for r in rows)
@@ -543,6 +562,21 @@ class _Comparison:
                 self.add("columns", page, base, b["token"], "", quoted, f"{name} · 新增第 {c + 1} 列", how=how,
                          newNumbers=figures.numbers(quoted))
                 self.claim(quoted, {"page": page, "token": b["token"], "label": name})
+
+        def now(at):
+            if at[0] not in rows or at[1] not in cols:
+                return None
+            r, c = rows[at[0]], cols[at[1]]
+            # Merged cells share one heading. Merging the same name twice leaves it on two lines.
+            for i, j in ((i, j) for i in range(r, -1, -1) for j in range(c, -1, -1)):
+                cell = a["grid"][i][j]
+                if cell and i + cell["span"][0] > r and j + cell["span"][1] > c:
+                    return "\n".join(dict.fromkeys(cell["text"].split("\n"))) if cell["span"] != (1, 1) else cell["text"]
+            return ""
+
+        # A figure left in place says something else once its heading is another one.
+        issued = {(i, c): token(x, i, c) for i, r in enumerate(b["grid"]) for c, x in enumerate(r) if x}
+        moved = figures.headed(self.view, self.sources, issued, now)
         looks = set()
         for i, j in rows.items():
             for c, d in cols.items():
@@ -552,13 +586,28 @@ class _Comparison:
                 key = token(x, i, c) if x else b["token"]
                 side = (b["grid"][i][0] or {}).get("text", "").strip()
                 label = f"{name} · {side or f'第 {i + 1} 行'} · {head[c] or f'第 {c + 1} 列'}" if i else f"{name} · 表头"
+                named = moved.get(key) if x else None
+                if named:
+                    named = {**named, "label": f"{name} · {named['label']}"}
                 self.words(self.items.get(key), x["text"] if x else "", y["text"] if y else "", page, base, key, label,
-                           copied=copied, how=how)
+                           copied=copied, how=how, moved=named)
                 if x and y:
                     looks.update(k for k in _STYLES if x["style"].get(k) != y["style"].get(k))
         if looks:
             self.add("style", page, base, b["token"], after="、".join(_STYLES[k] for k in _STYLES if k in looks),
                      label=name, content="strike" in looks)
+
+    def boxes(self, before, after):
+        """A table the workbench took apart is exported as single boxes. Its headings still name its figures."""
+        tables, result = defaultdict(dict), {}
+        for x, shape in enumerate(before):
+            cell = self.items.get(shape["token"], {}).get("cell")
+            if cell and shape["kind"] == "text":
+                tables[cell["group"]][cell["row"], cell["col"]] = x
+        for cells in tables.values():
+            result |= figures.headed(self.view, self.sources, {at: before[x]["token"] for at, x in cells.items()},
+                                     lambda at, cells=cells: after.get(cells[at]))
+        return result
 
     def chart(self, b, a, page, base, *, copied, how, mark=""):
         item = self.items.get(b["token"])
@@ -566,9 +615,10 @@ class _Comparison:
         old, new = b["points"], a["points"]
         label = self.label(b["token"]) + mark
         place = {"page": page, "token": b["token"], "label": label}
-        notes, rescaled = [], old["units"] != new["units"]
-        if rescaled:
+        notes, unsure = [], ""  # What makes every figure of the bound series uncertain.
+        if old["units"] != new["units"]:
             notes.append("数值的显示单位或格式有变化")
+            unsure = "图表的显示单位或格式改了"
 
         def wording(name, x, y):
             if x != y:
@@ -585,6 +635,7 @@ class _Comparison:
             other = new["series"][pairs[i]]
             if series["name"] != other["name"]:
                 notes.append(f"系列“{series['name']}”改名为“{other['name'] or _EMPTY}”")
+                unsure = unsure or i == 0 and f"图表{notes[-1]}"
                 self.claim(other["name"], place)
             if series["outer"] != other["outer"]:
                 notes.append("上级类别有变化")
@@ -597,7 +648,7 @@ class _Comparison:
                 if n not in route:
                     notes.append(f"删除类别“{point['label']}”")
                     continue
-                self.point(point, other["points"][route[n]], key, place, notes, rescaled)
+                self.point(point, other["points"][route[n]], key, place, notes, unsure)
             for j, point in enumerate(other["points"]):
                 if j not in route.values():
                     notes.append(f"新增类别“{point['label']}”")
@@ -616,9 +667,9 @@ class _Comparison:
         self.kept["changed"] += 1
         self.add("chart", page, base, b["token"], b["text"], a["text"], label, detail="；".join(notes), how=how, copy=copied)
 
-    def point(self, old, new, key, place, notes, rescaled):
+    def point(self, old, new, key, place, notes, unsure):
         """One issued chart point. Its record is only confirmed by the same category with a value."""
-        why, value = "", new["value"]
+        why, value, shared = "", new["value"], {}
         name = old["label"]
         if figures.compact(figures.plain(name)) != figures.compact(figures.plain(new["label"])):
             notes.append(f"类别“{name}”改为“{new['label'] or _EMPTY}”")
@@ -626,15 +677,15 @@ class _Comparison:
         elif value is None and old["value"] is not None:
             notes.append(f"“{name}”的数值被清空")
             why = "在图表里的数值被清空"
-        elif rescaled:
-            why = "在图表里的显示单位或格式改了"
+        elif unsure:
+            why, shared = unsure, {"group": figures.fingerprint([place, unsure]), "now": value}
         if old["typed"] != new["typed"]:
             notes.append(f"“{name}”的数据标签改为“{new['typed']}”" if new["typed"] else f"“{name}”的数据标签恢复为数值")
         if key is None:
             if old != new:
                 self.claim(_said(new), place)
             return
-        self.sightings.append({"fact": key, "before": old["value"], "value": None if why else value, "why": why, "place": place})
+        self.sightings.append({"fact": key, "before": old["value"], "value": None if why else value, "why": why, "place": place, **shared})
         if new["typed"]:
             # A label typed over the bar is what the reader sees, whatever the data says.
             if typed := figures.amount(new["typed"]):
@@ -674,7 +725,8 @@ class _Comparison:
             else:
                 self.kept["same"] += 1
         else:
-            self.words(self.items.get(token), b["text"], a["text"], page, base, token, label, copied=copied, how=how)
+            self.words(self.items.get(token), b["text"], a["text"], page, base, token, label, copied=copied, how=how,
+                       moved=self.heads.get(token))
             if b.get("graphic") != a.get("graphic"):
                 self.add("picture", page, base, token, label=label)
         if b["kind"] not in ("line", "table") and (b["turn"] != a["turn"] or any(
@@ -744,8 +796,10 @@ class _Comparison:
             elif how[j] == "content":
                 self.add("pageMatched", n, base, "", label=f"按内容对上原第 {base} 页")
             matched, routes, left, free = _pair_shapes(b["shapes"], page["shapes"], owners)
+            self.heads = self.boxes(b["shapes"], {x: page["shapes"][y]["text"] for x, y in matched})
             for x, y in sorted(matched):
                 self.shape(b["shapes"][x], page["shapes"][y], n, base, copied=copied, how=routes[y])
+            self.heads = {}
             lost += [(b["shapes"][x], base, copied, n) for x in left]
             spare += [(page["shapes"][y], n, base) for y in free]
             self.page(b, page, n, base, copied)

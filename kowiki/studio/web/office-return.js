@@ -7,7 +7,7 @@ const names = {
   text:'改字', added:'新增', removed:'删除', copied:'复制', rows:'表格行', columns:'表格列', chart:'图表', picture:'图片',
   unknown:'无法读取', connector:'连线', pageAdded:'新增页', pageRemoved:'删除页', pageCopied:'复制页', pageHidden:'隐藏页',
   notes:'备注', comments:'批注', backdrop:'母版', move:'位置', moved:'移页', style:'格式', spacing:'空格换行',
-  pageMoved:'页序', pageMatched:'页面', rowOrder:'行序', size:'尺寸',
+  pageMoved:'页序', pageMatched:'页面', rowOrder:'行序', columnOrder:'列序', size:'尺寸',
 };
 
 // Mark only the part between the shared beginning and ending.
