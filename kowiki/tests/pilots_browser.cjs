@@ -165,6 +165,8 @@ async function exercise(browser, mode) {
     const row = container.locator('[data-study-question]');
     await row.filter({hasText:'在责任人裁定之前'}).waitFor();
     await ack;
+    // The refresh that brings the question can still carry the checkpoint before its candidate.
+    if (!direct) await container.locator('[data-checkpoint-trial]').waitFor();
     const snapshot = await status();
     const first = direct ? snapshot.studyPanel : snapshot.learning;
     assert.equal(first.inbox.items[0].delivered,true);
