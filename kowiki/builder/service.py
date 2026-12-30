@@ -106,6 +106,13 @@ def _public_cards(record):
             k: {**v, "before": expose(v["before"]), "after": expose(v["after"])}
             for k, v in record["changes"].items()
         }
+        if record.get("wiki"):
+            from . import wiki
+
+            for change in public["changes"].values():
+                if change["status"] == "pending" and change.get("after") and "wikiImpact" not in change:
+                    if affected := wiki.impact(record, change["after"]):
+                        change["wikiImpact"] = affected
     return public
 
 

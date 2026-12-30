@@ -874,8 +874,9 @@ class Run:
             )
         if self.catalog and tool == "finish" and msg.get("incomplete") is not True:
             self.catalog.require_complete(self.project, self.view)
+        wiki_review = []
         if self.wiki and tool == "finish" and msg.get("incomplete") is not True:
-            self.wiki.complete(self.project, self.checked["active"], self.ledger.instances)
+            wiki_review = self.wiki.complete(self.project, self.checked["active"], self.ledger.instances)
         self.result = {
             "kind": "answer"
             if tool == "answer"
@@ -890,6 +891,9 @@ class Run:
                 and self.checked["status"] == "blocked"
             ),
         }
+        if wiki_review and not self.result["incomplete"]:
+            # External hosts and automated acceptance still see an unfinished delivery.
+            self.result.update(incomplete=True, wikiReview=wiki_review)
         return self.result
 
     def context(self):

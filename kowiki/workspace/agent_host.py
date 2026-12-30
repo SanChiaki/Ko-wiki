@@ -149,7 +149,7 @@ def set_review(p, report):
         for row in report["issues"]
         if row["severity"] == "error"
     ]
-    if p["agentRun"]["incomplete"]:
+    if p["agentRun"]["incomplete"] and not p["agentRun"].get("wikiReview"):
         gaps.append({"title": "交付未完成", "reason": p["agentRun"]["message"][:600]})
     p["deliveryCoverage"] = {"coverage": [], "gaps": gaps}
 
@@ -303,6 +303,10 @@ def status(s):
         display = "内容已修改，请重新检查"
     elif counts["error"]:
         display = f"{counts['error']} 项错误待修正"
+    elif s["agentRun"].get("wikiReview"):
+        final = s.get("finalization") or {}
+        display = "适用范围已确认" if (final.get("basis") == s["agentReview"]["basis"]
+                                  and final.get("wikiDecisions")) else "适用范围待确认"
     elif s["agentRun"]["incomplete"]:
         display = "仍有交付缺口"
     elif counts["review"]:

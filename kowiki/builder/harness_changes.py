@@ -197,11 +197,12 @@ def preserve(s, prepared, actor):
             continue
         desired = prior["after"]
         incoming = after.get(key)
-        if incoming == desired:
-            continue
         if incoming == chain[0]["before"] or any(incoming == c["after"] for c in chain):
-            after[key] = deepcopy(desired)
-            continue
+            from . import wiki
+
+            if wiki.restore_terms(s, after, chain):
+                after[key] = deepcopy(desired)
+                continue
         # The new candidate changed or removed the target. Never attach an old instruction
         # to a different action. Retain it as a pending suggestion, which blocks confirmation.
         if (

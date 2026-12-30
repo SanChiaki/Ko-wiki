@@ -10,9 +10,11 @@ const fs = require('node:fs');
 const server = spawn(process.env.PYTHON || 'python3', ['-Bu', '-c', `
 import json, sys, threading, traceback
 from contextlib import redirect_stdout
+from functools import partial
 from kowiki.studio import server
 from kowiki.tests import wiki_fixture as demo
 from kowiki.tests.studio_accounts import account
+demo.task=partial(demo.task,check_scope=True)
 demo.task=demo.exploring("沿海 检测 电源线")
 x=demo.Workshop()
 try:
@@ -31,6 +33,12 @@ try:
                     assert len(draft["wiki"]["sources"])==len(draft["docs"])==1
                     assert next(iter(draft["docs"].values()))["name"]=="手册.txt"
                     x.study()
+                    card=next(c for c in x.load()["items"].values() if c["kind"]=="method")
+                    x.edit("change",key=card["id"],editAs="wording",title=card["title"],
+                           body=card["body"].replace("检测","检验"),why="统一专家用语")
+                if command.get("release"):
+                    x.meta.update(rev=command["release"])
+                    assert x.load()["items"]["decision-business.reuse"]["review"]["wikiNeeds"]["aliases"]=={"检测":"检验"}
                     x.release()
                 rows=x.store.projects()
                 with x.store.connection() as db:
@@ -137,6 +145,20 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   const meta = await (await applied).json();
   await done();
   assert.equal((await result({study:meta.id, rev:meta.rev})).projects.length,0);
+  await p.reload();
+  await p.locator('#job-rail [data-arg="2"]').click();
+  await p.locator('[data-act=k-tab][data-arg=changes]:visible').first().click();
+  await click('k-review');
+  assert.match(await p.locator('dialog .wiki-needs').innerText(), /修改后的判断已不含原用语.*检测/);
+  assert.equal(await field('term1').inputValue(), '检测');
+  await fill('wording1', '检验');
+  await fill('why', '判断改用检验，查原文仍用检测。');
+  await shot('02-terms');
+  const reviewed = post('review');
+  await p.locator('form[data-form=review] .primary').click();
+  const merged = await (await reviewed).json();
+  await done();
+  assert.equal((await result({release:merged.rev})).projects.length,0);
 
   const customer = await login(user, '#projects');
   await click('chooseVersion');
@@ -149,6 +171,7 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   const origins = await p.locator('dialog .wiki-needs').innerText();
   assert(origins.includes('哪些电源线可以利旧') && origins.includes('第4条') && !origins.includes('海桐'));
   assert(origins.includes('必查术语 · 客户许可、检测') && origins.includes('按本次取值补查 · 站点的环境'));
+  assert(origins.includes('判断用语“检验”查询规范原词“检测”'));
   await shot('03-origins');
   await p.keyboard.press('Escape');
   await click('use');
@@ -157,11 +180,11 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   assert.equal((await result()).projects.length,0);
   await tab('我的项目');
   await click('chooseVersion');
-  const create = async name => {
+  const create = async (name, survey = data) => {
     await click('use');
     await fill('name', name);
     await fill('scope','A站');
-    await field('files').setInputFiles(upload('勘测.csv',data));
+    await field('files').setInputFiles(upload('勘测.csv',survey));
     if (await field('investigate').count()) await field('investigate').uncheck();
     const response = state();
     await submit('use');
@@ -267,6 +290,41 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   const second = await create('另一份方案');
   assert.notEqual(second.id,initial.id);
   assert.equal((await result()).projects.length,2);
+  for (const place of ['内陆','沿海地区']) {
+    await p.goto(base + '/builder.html#projects');
+    await click('chooseVersion');
+    await create(place + '方案', data.replace('沿海', place));
+    await click('supplement');
+    await fill('facts', proof);
+    await field('authorizedFacts').check();
+    await submit('projectSupplement');
+    await click('agentPreview');
+    await click('applyAgent');
+    await p.locator('.project-scope').filter({hasText:'适用范围待确认'}).waitFor();
+    await click('finalReview');
+    const question = p.locator('dialog .scope-question');
+    const text = await question.innerText();
+    assert(text.includes('已查，未找到明确条款') && text.includes(place));
+    assert.equal(await field('scope0').inputValue(),'');
+    assert.equal(await field('scope0').locator('optgroup option').count(), place === '内陆' ? 2 : 1);
+    const evidence = question.locator('summary');
+    await evidence.click();
+    assert((await question.innerText()).includes('技术合格且得到客户许可'));
+    await evidence.click();
+    if (place === '内陆') await field('scope0').selectOption('none');
+    else {
+      assert(text.includes('海桐') && text.includes('已引用'));
+      await field('scope0').selectOption({index:1});
+    }
+    const reason = place === '内陆' ? '已核对站点位置，本项目沿用通用要求。' : '本站适用沿海附录，已核实检测证明。';
+    await fill('why0',reason);
+    await field('checked').check();
+    await shot(place === '内陆' ? '08-inland' : '08-coastal');
+    await submit('confirmProject');
+    await p.locator('dialog [data-act=finalDownload]').waitFor();
+    assert((await question.innerText()).includes(reason));
+    await p.keyboard.press('Escape');
+  }
   const again = customer.waitForResponse(r=>r.ok() && new URL(r.url()).pathname.endsWith('/state'));
   await customer.reload();
   assert.equal((await (await again).json()).id, initial.id);

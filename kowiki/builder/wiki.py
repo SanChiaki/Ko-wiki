@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
+from ..agent.authoring.cards import is_logic
+from ..agent.decision_review import check_needs
 from ..agent.separation import equivalent
 from ..ontology import require
 from ..workspace import knowledge
@@ -38,6 +42,8 @@ def needs(s):
         row = {"id": item["key"], "title": item["title"], "goal": item.get("body", ""), "sources": locations}
         if checks := item.get("review", {}).get("wikiNeeds"):
             row["checks"] = {"terms": checks["terms"], "fields": [labels.get(k, k) for k in checks["fields"]]}
+            if checks.get("aliases"):
+                row["checks"]["aliases"] = checks["aliases"]
         rows.append(row)
     return rows
 
@@ -87,13 +93,127 @@ def prepare(store, draft, body, actor):
     return bound, references, guards
 
 
-def check(db, s, actor):
+def _missing(term):
+    return f"锁定知识版本的团队可用原文中未查到必查词“{term}”，请用规范原词重提或请专家核实"
+
+
+def term_checker(store, s, actor):
+    """Check proposed terms using the runtime search, without feeding extra pages into study."""
+    lock = s["wiki"]
+    reader = knowledge.reader(store, actor, s["team"], s["lab"], lock, team_only=True)
+
+    def verify(terms):
+        for term in terms:
+            hits = reader(lock, term)["hits"]
+            require(any(term.casefold() in h["quote"].casefold() for h in hits), _missing(term))
+
+    return verify
+
+
+def _logic(items, decision):
+    return [c["body"] for c in items.values() if is_logic(c) and c.get("target") == decision["key"]]
+
+
+def impact(s, card):
+    """Expose stale wording on the pending proposal, before its reviewer commits a change."""
+    if not s.get("wiki") or not is_logic(card):
+        return
+    items = {**s["items"], card["id"]: card}
+    decision = next((d for d in items.values() if d["kind"] == "decision" and d["key"] == card["target"]), None)
+    rule = decision and decision.get("review", {}).get("wikiNeeds")
+    if not rule or not rule["terms"]:
+        return
+    methods = _logic(items, decision)
+    return {"item": decision["id"], "terms": [
+        {"term": term, "wording": word, "stale": not any(word in method for method in methods)}
+        for term in rule["terms"] for word in [rule.get("aliases", {}).get(term, term)]
+    ]}
+
+
+def preview_terms(store, s, change, edits, actor):
+    """Use the runtime search before entering the write transaction, without changing the draft."""
+    card = change["after"]
+    items = {**s["items"], card["id"]: card}
+    review_terms({**s, "items": items}, dict(change), edits, lookup=term_checker(store, s, actor))
+
+
+def review_terms(s, change, edits, *, lookup=None):
+    before = change.get("wikiImpact")
+    current = impact(s, change["after"])
+    require(not before or before == current, "关联的知识需求已变化，请重新提交本次修改")
+    if edits is None:
+        if current:
+            stale = [r["term"] for r in current["terms"] if r["stale"]]
+            require(not stale, "判断用语已变更，请在复核时更新或移除必查词 " + "、".join(stale))
+        return
+    require(current and type(edits) is list and len(edits) == len(current["terms"]), "请逐项核对本次必查词")
+    decision = s["items"][current["item"]]
+    rule = decision["review"]["wikiNeeds"]
+    terms, aliases = [], {}
+    for prev, edit in zip(current["terms"], edits, strict=True):
+        require(type(edit) is dict and edit.get("original") == prev["term"], "请核对原必查词")
+        if edit.get("remove") is True:
+            require(set(edit) == {"original", "remove"}, "请确认移除的必查词")
+            continue
+        require(set(edit) == {"original", "term", "wording"} and type(edit["term"]) is str
+                and type(edit["wording"]) is str, "请核对判断用语和知识原词")
+        terms.append(edit["term"])
+        if edit["wording"] != edit["term"]:
+            aliases[edit["term"]] = edit["wording"]
+    updated = deepcopy(decision)
+    if terms or rule["fields"]:
+        updated["review"]["wikiNeeds"] = {"terms": terms, "fields": rule["fields"],
+                                          **({"aliases": aliases} if aliases else {})}
+        check_needs(updated["review"]["wikiNeeds"], _logic(s["items"], decision), decision["review"]["reads"],
+                    lookup=lookup)
+    else:
+        updated["review"].pop("wikiNeeds")
+    if rule != updated["review"].get("wikiNeeds"):
+        change["wikiBefore"] = deepcopy(rule)
+    s["items"][decision["id"]] = updated
+    change["wikiImpact"] = current
+    change["wikiTerms"] = deepcopy(edits)
+
+
+def restore_terms(s, items, chain):
+    """Reapply a wording change and its approved search terms as one edit after learning again."""
+    edits = [c for c in chain if "wikiBefore" in c]
+    if not edits:
+        return True
+    target = edits[-1]["wikiImpact"]["item"]
+    prior = s["items"].get(target, {}).get("review")
+    incoming = items.get(target, {}).get("review")
+    if not prior or not incoming:
+        return False
+    approved = prior.get("wikiNeeds")
+    if incoming.get("wikiNeeds") == approved:
+        return True
+    if not any(incoming.get("wikiNeeds") == c["wikiBefore"] for c in edits):
+        return False
+    if approved:
+        incoming["wikiNeeds"] = deepcopy(approved)
+    else:
+        incoming.pop("wikiNeeds")
+    return True
+
+
+def check(db, s, actor, *, definition=False):
     if lock := s.get("wiki"):
         knowledge.usable(db, lock)
         _, allowed = knowledge._version(db, actor, s["team"], s["lab"], lock)
         rights = knowledge._rights(db, lock["digest"])
         require(all(k in allowed and rights[k] == "team" for k in lock["sources"]),
                 "构建依据已撤销或不再向团队开放，请核对知识授权")
+        if definition:
+            # Recheck under the writer lock. Never let developer-only results become team requirements.
+            terms = set()
+            for item in s["items"].values():
+                if item["kind"] == "decision" and (rule := item.get("review", {}).get("wikiNeeds")):
+                    check_needs(rule, _logic(s["items"], item), item["review"]["reads"])
+                    terms.update(rule["terms"])
+            for term in sorted(terms):
+                require(any(term.casefold() in p["text"].casefold() for key, d in allowed.items()
+                            if rights[key] == "team" for p in d["passages"]), _missing(term))
 
 
 def apply(db, s, actor, prepared):

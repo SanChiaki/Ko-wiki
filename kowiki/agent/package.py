@@ -14,7 +14,7 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ _files common ontology registry sources source_catalog source_text source_grids source_documents source_pdf",
-    "agent": "__init__ __main__ cli host definition decision_review catalog wiki runtime checkpoint diagnostics impact prompt_view briefing separation tools recording evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices adoption selection_views historical",
+    "agent": "__init__ __main__ cli host definition decision_review catalog wiki wiki_review runtime checkpoint diagnostics impact prompt_view briefing separation tools recording evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices adoption selection_views historical",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement figures layout_view parallel vision",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word worksheet bound readback visibility",
 }
@@ -166,6 +166,9 @@ Python 宿主须按当前身份和版本提供 Run 的 wiki_reader(lock, query)�
 wiki_reader.reopen(lock, anchors)，按页面、原文位置和偏移返回仍获授权的原文片段。
 未提供位置复核时须重新查证。离线运行或没有授权时，wiki 查询返回 unavailable。
 只有严格查询核实的原文能供新判断引用。候选只供拆查，必查条件见 job.wiki.needs。
+只有查遍获准范围且没有受限资料时，读取接口才可返回 restricted=false。缺少该标记的空结果视为不可查证。
+若回执有 wikiReview，稿件仍是 incomplete，不能自动放行。由宿主在当前授权下用
+kowiki.agent.wiki_review.questions 和 confirm 核对适用范围，分开保存人的确认与原始运行回执。
 缺少依据的结论请保留待核，无法完整交付时使用 incomplete。
 """
     if trial and "adoption" in bundle["delivery"].get("binding", {}).get("source", {}).get(

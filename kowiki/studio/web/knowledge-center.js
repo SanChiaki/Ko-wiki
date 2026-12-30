@@ -177,6 +177,8 @@ async function references(key) {
     }).join('');
     return `<article><b>${e(n.title)}</b><p>${e(n.goal)}</p>
       ${n.checks?.terms.length ? '<p>必查术语 · ' + e(n.checks.terms.join('、')) + '</p>' : ''}
+      ${Object.entries(n.checks?.aliases || {}).map(([term, word]) =>
+        `<small>判断用语“${e(word)}”查询规范原词“${e(term)}”</small>`).join('')}
       ${n.checks?.fields.length ? '<p>按本次取值补查 · ' + e(n.checks.fields.join('、')) + '</p>' : ''}
       ${proof || '<small>当前没有可展示的条款引用，判断依据仍需核实。</small>'}</article>`;
   }).join('');

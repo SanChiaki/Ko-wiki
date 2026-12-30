@@ -39,7 +39,7 @@ A 站需求 6 根、现有 4 根。**能否只新增 2 根？** 先看方案智�
 按[开发说明](../architecture.md)安装依赖后，在仓库根目录执行以下命令。
 
 ```sh
-python3 -B -m unittest -v kowiki.tests.test_wiki_journey
+python3 -B -m unittest -v kowiki.tests.test_wiki_journey kowiki.tests.test_wiki_revisions kowiki.tests.test_wiki_applicability
 NODE_PATH="$PWD/ci/node_modules" node kowiki/tests/wiki_browser.cjs
 python3 -IB ci/check.py
 python3 -B -m unittest discover -s kowiki/tests -v
@@ -324,3 +324,25 @@ python3 -B -m unittest discover -s kowiki/tests -v
 撤销记录保留在发起复核的版本上。K1 原稿和定稿仍在，已经收回的附录权限保持不变。
 
 ![知识中心记录撤销人、时间和理由](screens/48-withdrawal.png)
+
+## 必查词和项目适用范围
+
+后续[专项回归](../../kowiki/tests/test_wiki_applicability.py)沿用同一组虚构资料。图 49 至 51 来自实际操作复核、补证和定稿窗口的 Chromium 走查。两个项目分别提交了自己的勘测表和现场证明。
+
+**49　专家在合入时调整必查词**
+
+判断用语改成“检验”，附录里仍写“检测”。把两个词对应起来，填写处理说明，合入后继续试做。未受影响的“客户许可”保持原样。
+
+![同一复核窗口里将判断用语检验对应到规范原词检测](screens/49-review-terms.png)
+
+**50　内陆站点没有命中例外条款**
+
+Agent 已按完整取值查过“内陆”。核对通用依据和站点事实后，项目人员确认本次没有额外条件并填写理由。若查询受权限限制，不能做这项确认。
+
+![内陆项目在原定稿窗口确认本次无额外条件](screens/50-inland.png)
+
+**51　“沿海地区”与附录用词不同**
+
+工作台展示相近的“沿海”附录原文。项目人员确认该判断已经引用的条款适用于本次选址。两份定稿均可下载，首页和明细均为利旧 4 根、新增 2 根。确认只随本稿保存。
+
+![沿海地区项目人工确认已引用附录的适用范围](screens/51-coastal.png)

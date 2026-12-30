@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import secrets
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
-from ..agent import dsh
+from ..agent import dsh, wiki_review
 from ..agent.artifacts.scene import short
 from ..agent.authoring import library
 from ..agent.separation import equivalent
@@ -259,14 +260,17 @@ def _version(db, actor, team, lab, lock):
     return data, allowed
 
 
-def reader(store, actor, team, lab, lock, *, historical=False):
+def reader(store, actor, team, lab, lock, *, historical=False, team_only=False, transaction=None):
     """Return a capability for exactly one edition. No source text lives in the Agent package."""
     def resolve(requested, select, value):
         require(requested == lock, "请使用锁定的知识版本")
-        with store.connection() as db:
+        with (nullcontext(transaction) if transaction is not None else store.connection()) as db:
             if not historical:
                 usable(db, lock)
             data, allowed = _version(db, actor, team, lab, lock)
+            if team_only:
+                grants = _rights(db, lock["digest"])
+                allowed = {k: v for k, v in allowed.items() if grants[k] == "team"}
         root = store.root / "wiki-editions" / lock["digest"]
         hits = select(root, data["pages"], allowed, value) if allowed else []
         return {"digest": lock["digest"], "restricted": len(allowed) != len(data["sources"]), "hits": hits}
@@ -294,12 +298,14 @@ def _checks(project, visible):
             else:
                 condition = check["field"] + " · 缺少项目取值"
             yield {"id": key, "label": row["label"], "condition": condition,
+                   **({"review": check["review"], "fact": check["fact"]} if check.get("review") else {}),
                    "covered": bool(visible.intersection(check["refs"]))}
 
 
-def check_run(store, db, actor, team, lab, run, *, final=None):
+def check_run(store, db, actor, team, lab, run, *, final=None, answers=None):
     """Recheck after model calls, under the writer lock. A gap grants no new disclosure."""
     if not (lock := run.get("wiki")):
+        require(not answers, "当前稿件没有待确认的知识条件")
         return
     # Only evidence retained by this delivery can block it. Older receipts and
     # free-form answers lack a scoped evidence list and keep the stricter check.
@@ -314,7 +320,8 @@ def check_run(store, db, actor, team, lab, run, *, final=None):
         available = {(h["ref"], h["page"]) for row in receipts if row["status"] == "found" for h in row["hits"]}
         used = {(w["ref"], w["page"]) for k in final["agentReview"]["active"]
                 for w in final["records"][k].get("wikiRefs", ())}
-        require(used and used <= available and all(c["covered"] for c in _checks(final, {ref for ref, _ in used})),
+        require(used and used <= available and all(c["covered"] or c.get("review") == "missing"
+                                                   for c in _checks(final, {ref for ref, _ in used})),
                 "当前交付判断的条款仍需查证，请复核后再定稿")
         hits = {page for _, page in used}
     if hits:
@@ -324,6 +331,14 @@ def check_run(store, db, actor, team, lab, run, *, final=None):
             refs = dict.fromkeys(h["ref"] for row in receipts for h in row["hits"] if h["page"] in missing)
             raise Forbidden("知识授权已变化，请重新查证 " + "、".join(list(refs)[:8]))
         editions.verify(store.root / "wiki-editions" / lock["digest"], data["pages"], hits)
+    if final is not None:
+        from ..agent.wiki import Lookup
+
+        lookup = Lookup(lock, reader(store, actor, team, lab, lock, transaction=db))
+        questions = wiki_review.questions(final, final["agentReview"]["active"], run, lookup)
+        require({q["record"] for q in questions} == set(run.get("wikiReview", ())),
+                "稿件涉及的判断已变化，请按新范围改稿")
+        return wiki_review.confirm(questions, answers if answers is not None else [])
 
 
 def trace(store, actor, project):
@@ -355,5 +370,14 @@ def trace(store, actor, project):
     if "wikiEvidence" in run:
         visible.intersection_update(h["ref"] for r in run["wikiEvidence"] for h in r["hits"])
     checks = list(_checks(project, visible))
+    questions = wiki_review.questions(project, project["agentReview"]["active"], run, lookup)
+    final = project.get("finalization") or {}
+    if final.get("basis") == project["agentReview"]["basis"] and final.get("run") == run["id"]:
+        confirmed = {a["id"]: a for a in final.get("wikiDecisions", [])}
+        for q in questions:
+            if q["available"] and q["id"] in confirmed:
+                q["confirmed"] = confirmed[q["id"]]
+    gap = (not used or not used.keys() <= visible or any(not q["available"] for q in questions)
+           or any(not c["covered"] and c.get("review") != "missing" for c in checks))
     return {**update, "version": lock["version"], "queries": queries, "calculations": calculations,
-            "checks": checks, "gap": not used or not used.keys() <= visible or any(not c["covered"] for c in checks)}
+            "checks": checks, "reviews": questions, "gap": gap}

@@ -202,7 +202,9 @@ def refine(s, *, follow_up=False):
                       if obj["id"] in decision["inputs"] for k, spec in obj["fields"].items()
                       if type(spec) is list and len(spec) >= 2 and spec[1] == "string"}
             needs = item.get("wikiNeeds", note.get("wikiNeeds"))
-            check_needs(needs, [decision["method"]], fields)
+            if "wikiNeeds" in item:
+                require(type(needs) is dict and set(needs) == {"terms", "fields"}, "请核对知识需求清单")
+            check_needs(needs, [decision["method"]], fields, lookup=getattr(s, "wiki_terms", None))
             note["wikiNeeds"] = deepcopy(needs)
             note["reads"] = list(dict.fromkeys([*note["reads"], *needs["fields"]]))
         if contract:
@@ -222,7 +224,8 @@ simulated=false 是人工登记的答复，必须在其明确的适用范围内�
 新规则逻辑应自足，足以在新场景中解释不同输入为什么得到不同结果。不要泄露项目答案、站名、编号、引用位置、一次性数字及型号、客户限制。保留上游与下游联动。
 depends 只追加本判断成立前必须已有结论的上游决策。与原依赖合并后不能形成循环。反馈、背景信息与结果变化后的复核写进 method。
 有通用规范且必须逐字核实条款时，已有 review 的判断可在 patch 中补充或更新 wikiNeeds。
-terms 数组列出新 method 中逐字出现的必查术语（每项 2 至 60 字），fields 数组只列要按本项目实际分类值核实例外的
+terms 只列新 method 和获准规范原文中都逐字出现、各项目均须查证的术语（每项 2 至 60 字）。只在特定取值下生效的
+例外不要列为通用必查词。fields 数组只列要按本项目实际分类值核实例外的
 文本型输入属性完整路径（business.对象id.属性id，可含本轮新增属性）。合计一至八项。不填历史取值或项目答案，省略沿用原清单。
 只输出 {"patches":[{"id":"受访决策id","method":"完整替换的新规则逻辑，约200字","change":"本次修正与保留的分歧","inputs":["需要追加的对象id"],"outputs":["追加的受影响对象id"],"depends":["新增上游决策id"]}],
 "addFields":[{"object":"已有对象id","key":"新属性英文标识","spec":["中文名","string或boolean或number或integer","单位或空串"]}],"unresolved":["仍需核实的具体事项"]}。无需追加则留空数组。

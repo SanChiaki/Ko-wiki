@@ -38,16 +38,23 @@ def current_rules(row, functions):
     note["rules"] = {sig: link for sig, link in note["rules"].items() if sig in keys}
 
 
-def check_needs(needs, methods, fields):
-    """Only reviewed rule terms and declared input paths can travel to another project."""
-    require(type(needs) is dict and set(needs) == {"terms", "fields"}
+def check_needs(needs, methods, fields, *, lookup=None):
+    """Keep the approved source term stable across an explicitly reviewed wording change."""
+    require(type(needs) is dict and set(needs) in ({"terms", "fields"}, {"terms", "fields", "aliases"})
             and all(type(items) is list and all(type(v) is str for v in items)
-                    and len(items) == len(set(items)) for items in needs.values())
+                    and len(items) == len(set(items)) for items in (needs["terms"], needs["fields"]))
             and 1 <= len(needs["terms"]) + len(needs["fields"]) <= 8, "请列出一至八个不重复的必查条件")
+    aliases = needs.get("aliases", {})
+    require(type(aliases) is dict and aliases.keys() <= set(needs["terms"])
+            and all(type(v) is str and 2 <= len(v) <= 60 and v.strip() == v for v in aliases.values()),
+            "请核对知识原词及其对应的判断用语")
     for term in needs["terms"]:
-        require(2 <= len(term) <= 60 and term.strip() == term and any(term in method for method in methods),
-                "必查词须逐字出自本判断的现行逻辑，请核对知识需求")
+        require(2 <= len(term) <= 60 and term.strip() == term, "必查术语应为 2 至 60 字的原词")
+        require(any(aliases.get(term, term) in method for method in methods),
+                f"必查词“{term}”对应的用语已不在当前判断逻辑中，请在复核时更新或移除")
     require(all(path in fields for path in needs["fields"]), "按值补查须选择本判断的文本型输入属性")
+    if lookup and needs["terms"]:
+        lookup(needs["terms"])
 
 
 def verify_review(graph):

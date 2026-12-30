@@ -31,7 +31,8 @@ basis 为 stated（原文完整明示）、inferred（部分有据或据案例�
 确无依据时 sources 留空并标 open，不能借用同页无关文字。V 编号表示待核的图像判读，不得定为 stated。编号来自材料索引 evidence，不接受自行填写引文。
 有通用规范且本判断必须按条款取证时，可在该项增加 wikiNeeds 对象。terms 数组只摘取本判断逻辑原文中
 需要逐项查证的规范术语（每个 2 至 60 字）。fields 数组从 lookupFields 中选取必须按项目实际分类值补查例外的输入属性编号 I。
-合计最多八项。只有明确需要在获准原文中逐字核对的条件才列入。不要填历史取值、设备编号、数量、文件名或试做答案。
+合计最多八项。terms 只列各项目均须核实、且获准规范原文中确有的术语。随取值而变的例外通过 fields 补查，
+不要把仅适用于某种取值的特殊要求列为通用必查词。不要填历史取值、设备编号、数量、文件名或试做答案。
 只输出 {"reviews":[{"id":"决策id","elements":[{"group":"大类","name":"具体要素","groupSource":"","source":"","results":["O1"]}],
 "inputs":{"I1":["H2"]},"logic":{"L1":{"reads":["I1"],"writes":["O1"],"basis":"inferred","sources":["P1"]}}}]}。
 """
@@ -259,7 +260,8 @@ def _review(s, index, info, response, prior=None):
         require(keys == raw["fields"], "请勿重复列出必查属性")
         needs = {"terms": raw["terms"], "fields": [field(k, inputs) for k in keys]}
     if needs is not None:
-        check_needs(needs, info["logic"].values(), {field(k, inputs) for k in info["lookupFields"]})
+        check_needs(needs, info["logic"].values(), {field(k, inputs) for k in info["lookupFields"]},
+                    lookup=getattr(s, "wiki_terms", None))
         for path in needs["fields"]:
             sources["inputs"].setdefault(path, [])
         note.update(wikiNeeds=needs, reads=list(sources["inputs"]))

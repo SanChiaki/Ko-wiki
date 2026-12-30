@@ -23,7 +23,7 @@ def _reason(s):
     report = s["agentReview"]
     if report["basis"] != basis:
         return "稿件已修改，请先重新检查"
-    if s["agentRun"]["incomplete"] or report["pending"]:
+    if report["pending"] or (s["agentRun"]["incomplete"] and not s["agentRun"].get("wikiReview")):
         return "本稿仍有待核项，请补证并确认改稿后再定稿"
     if report["counts"]["error"]:
         return "请先解决成品检查中的错误"
@@ -55,6 +55,7 @@ def prepare(store, s, actor, body):
     asset = store.put(s["id"], raw)
     require(checked["artifacts"]["pptx"]["sha256"] == asset, "文件与核对结果不一致")
     return {"basis": checked["basis"], "actor": actor.name, "rev": s["rev"],
+            "answers": body.get("wikiDecisions", []),
             "asset": asset, "run": s["agentRun"]["id"]}
 
 
@@ -63,8 +64,9 @@ def confirm(store, db, s, actor, frozen):
             and frozen["run"] == s["agentRun"]["id"] and frozen["actor"] == actor.name,
             "工作稿已变化，请重新核对")
     catalogs.resume(db, actor, s)
-    knowledge.check_run(store, db, actor, s["selection"]["team"], s["demo"], s["agentRun"], final=s)
-    s["finalization"] = {**frozen, "time": now()}
+    decisions = knowledge.check_run(store, db, actor, s["selection"]["team"], s["demo"], s["agentRun"],
+                                    final=s, answers=frozen.pop("answers"))
+    s["finalization"] = {**frozen, "time": now(), **({"wikiDecisions": decisions} if decisions else {})}
     return f"定稿 · 保存 r{frozen['rev']} 的演示文稿"
 
 

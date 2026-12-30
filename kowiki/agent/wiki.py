@@ -13,8 +13,13 @@ from .artifacts.scene import short
 GUIDE = """
 本版有授权的知识查询范围。先核实本次输入和决策要求，按适用条件查询，不能假设构建时已列出全部条款。
 从 job.definition.decisions 的 goal、inputs、depends 和 functions 中找出需要核实的条件。
-job.wiki.needs 按决策列出发布版要求逐字查证的最低条件。terms 是必查术语，fields 是要按实际取值补查的输入属性。
-用 record 的 field 绑定真实输入属性，在决策 refs 中直接引用该记录。逐个实例查证。每项决策单独引用覆盖所需条件的原文。
+job.wiki.needs 按决策列出必查条件。terms 是规范原词，aliases 标出原词对应的判断用语。fields 是须按取值补查的输入属性。
+用 record 的 field 绑定真实输入属性，在决策 refs 中直接引用该记录。逐个实例查证。每项决策单独引用覆盖通用条件的原文。
+对 fields 用该实例的完整实际取值单独查询，命中时引用适用的原文。查到多份时要说明选择原因。
+只有取值单独查询返回 missing 或 strictMissing:true 时，才可在通用条款和现场证明齐全后提出待用户确认适用范围的方案。
+此时仍应换词补查相近条款、引用适用依据。在 why 说明尚需确认的范围，不能声称没有例外。最终适用性由用户核实。
+若仅剩上述适用范围待确认，可用 state:"proposal" 正常出稿并 finish，由系统保留待确认状态；其他缺口仍需待核。
+unavailable 不代表没有例外。缺少事实、必查原词或权限时必须保留待核，不能代用户确认。
 逐字出现只说明找到了核对位置，仍须核对上下文和适用性。不得用未核实的例外或其他判断的引用补足缺口。
 先用判断方法中的原词核实依据，再用本次项目中可能改变判断的实际取值补查例外。不要猜测条款号。
 用 {"tool":"wiki","query":"原文关键词","purpose":"要核实的条件或例外"} 补查。多个关键词用空格分隔，需同时命中。
@@ -56,8 +61,8 @@ def requirements(graph):
             if (d.get("review") or {}).get("wikiNeeds")}
 
 
-def coverage(needs, row, facts, visible, index):
-    """Test literal coverage only. The meaning and applicability still require a judgment."""
+def coverage(needs, row, facts, visible, index, *, probe=None):
+    """Terms require original text. An exception lookup additionally belongs to a verified fact."""
     rule = needs.get(row.get("judgment", {}).get("decision"))
     if not rule or row.get("localState") == "outside":
         return []
@@ -83,15 +88,18 @@ def coverage(needs, row, facts, visible, index):
             if not fact.get("verified") or fact.get("pending") or not isinstance(value, str) or not value.strip():
                 continue
             observed.add(fact.get("instance"))
-            checks.append({"field": path, "fact": key, "refs": matched(value.strip())})
+            value = value.strip()
+            refs = matched(value)
+            result = probe(value, refs, rule["terms"]) if probe else {"refs": refs}
+            checks.append({"field": path, "fact": key, **result})
         if not observed or members - observed:
             checks.append({"field": path, "refs": []})
     return checks
 
 
-def check_coverage(key, checks):
+def check_coverage(key, checks, *, allow_review=False):
     missing = [c.get("term") or c["field"] + (" · " + c["fact"] if "fact" in c else " · 缺项目取值")
-               for c in checks if not c["refs"]]
+               for c in checks if not c["refs"] and not (allow_review and c.get("review") == "missing")]
     require(not missing, f"{key} 仍须核实 " + "、".join(missing[:8]) +
             "。请补查原文并在本判断引用，缺证时保留待核 state:pending。")
 
@@ -142,7 +150,7 @@ class Lookup:
                     and re.fullmatch("source-[0-9a-f]{24}", evidence["page"]), "引用位置无效")
             evidence.update(offset=item["offset"], quote=item["quote"], partial=bool(item["partial"]))
             hits.append({**evidence, "ref": "w" + fingerprint([self.lock["digest"], evidence])[:14]})
-        return hits, "found" if hits else "unavailable" if data.get("restricted") else "missing"
+        return hits, "found" if hits else "missing" if data.get("restricted") is False else "unavailable"
 
     @staticmethod
     def _coverage(query, hit):
@@ -169,12 +177,16 @@ class Lookup:
         require(set(msg) <= {"tool", "query", "purpose", "remaining", "focus"}, "只允许查询本版获准的知识")
         query, purpose = short(msg.get("query"), 120), short(msg.get("purpose"), 240)
         hits, state = self._read(query)
+        strict_missing = state == "missing"
         if not hits and (suggestions := self._candidates(query)):
             hits, state = suggestions, "candidates"
         # Persist the address and opaque proof, never the quote. A later change in
         # search ranking should not alter the evidence of an approved project.
         receipt = {"query": query, "purpose": purpose, "status": state,
                    "hits": [_anchor(h) for h in hits]}
+        if state == "candidates" and strict_missing:
+            # An input may itself contain spaces. Suggestions neither prove a hit nor erase the strict search.
+            receipt["strictMissing"] = True
         self.log.append(receipt)
         return {**receipt, "hits": hits}
 
@@ -209,14 +221,47 @@ class Lookup:
     def cite(self, ids):
         return [_anchor(h) for h in self._cited(ids).values()]
 
+    def _probe(self, value, refs, terms):
+        """Only an actual full-value lookup can establish a miss. Never infer one from a partial query."""
+        needle = " ".join(value.casefold().split())
+        conditions = {term.casefold() for term in terms}
+        matching = set()
+        missed = False
+        for receipt in self.log:
+            query = " ".join(receipt["query"].casefold().split())
+            if query == needle and (receipt["status"] == "missing" or receipt.get("strictMissing")):
+                missed = True
+            # Keep earlier combined queries with the decision's required terms. Arbitrary
+            # additional filters can hide the very exception the lookup is meant to find.
+            before, match, after = f" {query} ".partition(f" {needle} ")
+            if receipt["status"] == "found" and match and set((before + " " + after).split()) <= conditions:
+                matching.update(h["ref"] for h in receipt["hits"])
+        if matching:
+            # A coincidental word in a different search result is not the answer to this query.
+            used = [r for r in refs if r in matching]
+            if used and len(matching) > 1:
+                return {"refs": used, "review": "multiple", "query": value}
+            return {"refs": used}
+        if missed:
+            return {"refs": [], "review": "missing", "query": value}
+        return {"refs": []}
+
     def record(self, key, row, facts, index, task):
         cited = self._cited(task["wikiRefs"]) if "wikiRefs" in task else {}
         if cited:
             row["wikiRefs"] = [_anchor(h) for h in cited.values()]
-        checks = coverage(self.needs, row, facts, cited, index)
+        checks = coverage(self.needs, row, facts, cited, index, probe=self._probe)
         if checks:
             if not row.get("pending"):
-                check_coverage(key, checks)
+                check_coverage(key, checks, allow_review=bool(cited))
+                for check in checks:
+                    if index and check.get("review") and (target := facts[check["fact"]].get("instance")):
+                        check["instance"] = index["entities"][target]["key"]
+            else:
+                # A pending judgment is never eligible for confirmation instead of missing facts.
+                for check in checks:
+                    check.pop("review", None)
+                    check.pop("query", None)
             row["wikiChecks"] = checks
 
     def verify(self):
@@ -249,6 +294,25 @@ class Lookup:
     def complete(self, project, active, index=None):
         _, visible = self.evidence(project, active)
         facts = project["records"]
+        review = []
         for key in active:
-            check_coverage(key, coverage(self.needs, facts[key], facts, visible, index))
+            row = facts[key]
+            checks = coverage(self.needs, row, facts, visible, index)
+            # Old decisions may reuse a server-recorded lookup across title edits. New decisions
+            # can only acquire it through record(), never through a model-supplied wikiChecks.
+            saved = row.get("wikiChecks", [])
+            check_coverage(key, saved, allow_review=True)
+            for check in checks:
+                if "fact" not in check:
+                    continue
+                previous = next((c for c in saved if c.get("field") == check["field"]
+                                 and c.get("fact") == check["fact"]), None)
+                if previous and previous.get("review"):
+                    require(not row.get("pending") and row.get("wikiRefs")
+                            and previous["query"] == facts[check["fact"]]["value"].strip(),
+                            "项目取值已改变，请重新查询适用范围")
+                    check["review"] = previous["review"]
+                    review.append(key)
+            check_coverage(key, checks, allow_review=True)
         require(visible, "请核实适用条款并在交付判断中列出 wikiRefs。没有依据时请提交待核工作稿")
+        return list(dict.fromkeys(review))

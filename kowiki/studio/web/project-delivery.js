@@ -18,6 +18,7 @@ export function projectScope(s) {
     ${t?.mustReview ? '<p class="alert">知识维护者要求复核旧版，已保留历史稿。</p>' :
       t?.latest ? `<p>已有 K${t.latest}。本稿沿用 K${t.version}。</p>` : ''}
     ${t?.gap ? '<p class="alert">交付判断缺少可核实的依据，请查看查询与依据。</p>' : ''}
+    ${!t?.gap && t?.reviews?.some(q => !q.confirmed) ? '<p class="alert">有适用范围待确认，' + (s.projectDelivery ? '请在定稿时核对。' : '请核对判断依据。') + '</p>' : ''}
     <div class="actions">${t ? btn('projectProof','查询与依据','book','slim') : ''}
       ${s.projectDelivery && s.model && !t?.mustReview ? btn('supplement','补证改稿','add','slim') : ''}</div>
   </section>`;
@@ -43,7 +44,7 @@ function query(q, filter) {
       ${h.used.filter(u => !filter || filter.has(u.id)).map(u => `<p><b>${e(u.label)}</b>　${e(u.why)}</p>`).join('')
         || (h.matched ? '<small>本次查询只提供线索，须按命中词核实后再引用。</small>' :
           '<small>已查阅，未用于本稿判断。</small>')}</div>`).join('') ||
-        tip(q.status === 'unavailable' ? '原文暂不可用或当前无权查看，请核实。' : '未找到匹配的原文，请补证或换词查找。','warn')}
+        tip(q.status === 'unavailable' ? '原文暂不可用或当前无权查看，请核实。' : '本次查询未命中原文，不能据此推定没有额外条件。','warn')}
     </article>`;
 }
 
@@ -60,16 +61,25 @@ function fact(id, s) {
     </li>`;
 }
 
-async function projectProof(token) {
+async function currentEvidence() {
   // Quotes are always read under the viewer's current grants, even if the tab was left open.
   const s = await call('state');
   if (s.rev !== U.s.rev || s.id !== U.s.id) throw Error('修订已变化，请刷新后核对本稿。');
+  return s;
+}
+
+async function projectProof(token) {
+  const s = await currentEvidence();
   const t = s.wikiTrace;
   const target = token && s.trace[token];
   const filter = target ? new Set(target.path) : null;
   const rows = t.queries.map(q => query(q, filter)).join('');
-  const checks = t.checks.filter(c => !filter || filter.has(c.id)).map(c =>
-    `<p>${pill(c.covered ? '有原文' : '待核', c.covered ? 'green' : 'amber')} ${e(c.label)} · ${e(c.condition)}</p>`).join('');
+  const checks = t.checks.filter(c => !filter || filter.has(c.id)).map(c => {
+    const q = t.reviews?.find(r => r.record === c.id && r.fact === c.fact);
+    const status = q ? (q.confirmed ? '已确认范围' : q.available ? '待确认范围' : '无法查证') : c.covered ? '有原文' : '待核';
+    return `<p>${pill(status, q ? q.confirmed ? 'green' : 'amber' : c.covered ? 'green' : 'amber')}
+      ${e(c.label)} · ${e(c.condition)}</p>${q ? scopeReview(q, t.queries) : ''}`;
+  }).join('');
   const refs = filter && new Set(target.path.flatMap(k => (s.facts[k]?.evidence || []).map(row => row.ref)));
   const supplements = (s.projectDelivery?.supplements || []).map(v =>
     ({...v, refs: v.refs.filter(ref => !refs || refs.has(ref))})).filter(v => v.refs.length);
@@ -100,22 +110,59 @@ function supplement() {
     </form>`, 'small');
 }
 
-function finalReview() {
-  const s = U.s, d = s.projectDelivery;
+function scopeReview(q, queries, index) {
+  const editing = index !== undefined && !q.confirmed;
+  const missing = q.kind === 'missing';
+  const choices = q.options.filter(h => h.cited);
+  const confirmed = q.confirmed?.choice;
+  const option = (value, title) => `<option value="${e(value)}">${e(title)}</option>`;
+  const title = h => h.name + ' · ' + h.location + ' +' + h.offset;
+  const none = '已核实本次无额外条件';
+  const cited = new Map();
+  for (const query of queries) {
+    for (const h of query.hits) {
+      if (h.used.some(u => u.id === q.record) && !choices.some(c => c.ref === h.ref)) cited.set(h.ref, h);
+    }
+  }
+  const source = choices.find(h => h.ref === confirmed) || cited.get(confirmed);
+  const others = q.otherRefs.map(ref => cited.get(ref)).filter(Boolean);
+  return `<article class="proof-query scope-question">
+    <h4>${e(q.scope)} · ${e(q.condition)}</h4>
+    <p>${e(q.label)}</p>
+    ${!q.available ? tip('当前无法查证，请先核对知识授权和原文。', 'warn') :
+      `<p>${missing ? '已查，未找到明确条款。请核对相近表述和通用依据。' : '检索到多个位置，请核实本判断适用哪一条。'}</p>
+       ${cited.size ? `<details><summary>本判断引用的其他依据 · ${cited.size} 处</summary>
+          ${Array.from(cited.values(), h => `<b>${e(title(h))}</b><blockquote>${e(h.quote)}</blockquote>`).join('')}</details>` : ''}
+       ${q.options.map(h => `<div><b>${e(title(h))}</b>　${pill(h.cited ? '已引用' : '候选', h.cited ? 'blue' : 'gray')}
+         <blockquote>${e(h.quote)}</blockquote></div>`).join('')}
+       ${q.options.some(h => !h.cited) ? '<small>若未引用的候选适用，请先返回工作台补查并改稿。</small>' : ''}
+       ${confirmed ? `<p><b>${e(source ? title(source) : none)}</b> · ${e(q.confirmed.why)}</p>` :
+         editing ? `<input type="hidden" name="ticket${index}" value="${e(q.id)}">` +
+           label('本次适用范围', `<select name="scope${index}" required><option value="">请选择</option>
+           ${choices.map(h => option(h.ref, '适用 ' + title(h))).join('')}${missing ? option('none', none) : ''}
+           ${others.length ? `<optgroup label="本判断引用的其他依据">${others.map(h => option(h.ref, '适用 ' + title(h))).join('')}</optgroup>` : ''}</select>`) +
+           label('确认理由', `<textarea name="why${index}" rows="2" maxlength="600" required placeholder="说明核对的事实和适用范围"></textarea>`) : ''}`}
+    </article>`;
+}
+
+async function finalReview() {
+  const s = U.s.wikiTrace?.reviews?.length ? await currentEvidence() : U.s, d = s.projectDelivery;
+  const reviews = s.wikiTrace?.reviews || [];
   modal(d.current ? '已确认的定稿' : '核对本次定稿',
     `<section class="project-proof">
       <h3>${e(s.name)} · r${s.rev}</h3>
       <p>${e(s.selection.agentName)} v${e(s.selection.version)}${s.wikiTrace ? ' · K' + s.wikiTrace.version : ''} · ${s.pages.length} 页</p>
       ${d.final ? `<div class="proof-receipt">${e(d.final.actor)} 于 ${e(date(d.final.time))} 确认了 r${d.final.rev}
          <div class="actions">${btn('finalDownload','下载定稿 PPT','download','primary')}</div></div>` : ''}
-      ${d.current ? '<p>定稿仅保存在本项目。继续编辑会产生新修订，已确认的文件仍可下载。</p>' :
+      ${d.current ? reviews.map(q => scopeReview(q, s.wikiTrace.queries)).join('') + '<p>定稿仅保存在本项目。继续编辑会产生新修订，已确认的文件仍可下载。</p>' :
         d.disabled ? tip(d.disabled, 'warn') + `<div class="actions">${btn('agentReview','查看成品检查','score')}
         ${s.model && !s.wikiTrace?.mustReview ? btn('supplement','补证改稿','add') : ''}</div>` :
         `<form class="vform" data-form="confirmProject">
+          ${reviews.map((q, i) => scopeReview(q, s.wikiTrace.queries, i)).join('')}
           <p>确认后保存本次核对的 PPT。定稿不会提交反馈、追加案例或改动 Agent。</p>
           <label class="proof-consent"><input type="checkbox" name="checked" required> 已检查本稿内容和业务依据，同意将此修订定稿。</label>
           <div class="actions end">${btn('close','返回核对')}${submit('确认定稿')}</div></form>`}
-    </section>`, 'small');
+    </section>`, reviews.length ? 'project-proof-dialog' : 'small');
 }
 
 act({ projectProof, supplement, finalReview, finalDownload: () => download('finalPptx') });
@@ -129,7 +176,9 @@ form({
       supplements, authorizedFacts:!!data.authorizedFacts}, '已生成改稿提案，请预览后确认', () => { U.sent = true; }));
   },
   confirmProject: async data => {
-    await op({kind:'finalize', checked:!!data.checked}, '已保存定稿');
-    finalReview();
+    const wikiDecisions = (U.s.wikiTrace?.reviews || []).map((_, i) =>
+      ({id:data['ticket' + i], choice:data['scope' + i], why:data['why' + i]}));
+    await op({kind:'finalize', checked:!!data.checked, wikiDecisions}, '已保存定稿');
+    await finalReview();
   },
 });

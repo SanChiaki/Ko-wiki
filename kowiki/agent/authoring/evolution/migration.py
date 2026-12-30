@@ -294,17 +294,22 @@ def _review(items, result, nodes, mapping, sources, citations, base):
             evidence = [[]]
         # Never silently drop a mandatory lookup when a decision or one of
         # its input fields is renamed. A split needs an explicit reassessment.
-        terms, fields = [], []
+        terms, fields, wording = [], [], {}
         for old, card in prior:
             if needs := card.get("review", {}).get("wikiNeeds"):
                 require(len(mapping[old]) == 1 and all(same_input(p) for p in needs["fields"]),
                         "请先核对拆分或变更涉及的必查条件")
                 terms.extend(needs["terms"])
+                for term in needs["terms"]:
+                    word = needs.get("aliases", {}).get(term, term)
+                    require(wording.setdefault(term, word) == word, "合并前请统一同一知识原词对应的判断用语")
                 fields.extend(mapping[p][0] for p in needs["fields"])
         paths = _unique([*reads, *fields])
         parent["review"] = {"elements": elements, "reads": paths, "rules": rules}
         if terms or fields:
             parent["review"]["wikiNeeds"] = {"terms": _unique(terms), "fields": _unique(fields)}
+            if aliases := {term: word for term, word in wording.items() if term != word}:
+                parent["review"]["wikiNeeds"]["aliases"] = aliases
         inputs = {p: [] for p in paths}
         for old, _ in prior:
             for path, points in sources.get(old, {}).get("inputs", {}).items():

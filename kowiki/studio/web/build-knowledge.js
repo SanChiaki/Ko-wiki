@@ -604,6 +604,25 @@ function linkCandidate(key) {
     )
   );
 }
+function reviewTerms(change, open) {
+  const terms = change.wikiImpact?.terms;
+  if (!terms?.length) return '';
+  if (!open) return (change.wikiTerms || []).map(t =>
+    `<p>${t.remove ? '移除必查词 · ' + e(t.original) : '判断用语 · ' + e(t.wording) + '　查规范原词 · ' + e(t.term)}</p>`
+  ).join('');
+  const stale = terms.filter(t => t.stale).map(t => t.term);
+  const fields = affected => terms.map((t, i) => t.stale !== affected ? '' : `<article>
+    <div class="wiki-meta">${input('wording' + i, '判断用语', t.wording, '', 'maxlength="60"')}
+      ${input('term' + i, '规范原词', t.term, '', 'maxlength="60"')}</div>
+    ${check('remove' + i, '移除必查词“' + t.term + '”', false)}</article>`).join('');
+  return `<section class="wiki-needs"><h3>核对必查词</h3>
+    ${stale.length ? notice('修改后的判断已不含原用语，请核对 ' + stale.join('、'), 'amber') : ''}
+    <small>填写修改后的判断用语和查库用的规范原词。移除不再通用的必查词时，请在处理说明中注明理由。</small>
+    ${fields(true)}
+    ${terms.length > stale.length ? `<details><summary>未受影响的必查词 · ${terms.length - stale.length} 项</summary>
+      ${fields(false)}</details>` : ''}</section>`;
+}
+
 function review(key) {
   const proposal = space().changes[key]?.evolution;
   if (proposal) return B.handlers.evolutionDetail(proposal);
@@ -623,6 +642,7 @@ function review(key) {
     ? form(
         'review',
         hidden('key', key) +
+          reviewTerms(c, true) +
           area('why', '处理说明', '', '请核对证据、口径、例外与影响。', 2) +
           hidden('outcome', 'merge'),
         '复核并合入',
@@ -635,7 +655,7 @@ function review(key) {
     c.interview ? '复核 DORA 访谈' : '复核定义变更',
     `<div class="headrow"><b>${e(c.by)} · ${date(c.time)}</b>${c.interview?.simulation_only ? pill('模拟访谈', 'amber') : ''}</div>
  <p class="prose">${e(c.why)}</p>${issue ? notice('关联问题　' + issue.label + ' · ' + issue.why, 'amber') : ''}
- ${h ? evidence(h) : ''}${changed}
+ ${h ? evidence(h) : ''}${changed}${open ? '' : reviewTerms(c, false)}
  ${
    c.interview
      ? `<details><summary>访谈原答</summary>${Object.entries(c.interview.answers)
@@ -869,8 +889,15 @@ forms({
     }
     return update('interview', { target: doraTarget, session, issue, ...data }, afterChange);
   },
-  review: (data, _, submitter) =>
-    update('review', { ...data, outcome: submitter?.value || data.outcome }, afterChange),
+  review: (data, _, submitter) => {
+    const {key, why} = data, outcome = submitter?.value || data.outcome;
+    const payload = {key, why, outcome};
+    const terms = space().changes[key].wikiImpact?.terms;
+    if (outcome === 'merge' && terms) payload.wikiTerms = terms.map(({term:original}, i) =>
+      data['remove' + i] ? {original, remove:true} :
+        {original, wording:data['wording' + i].trim(), term:data['term' + i].trim()});
+    return update('review', payload, afterChange);
+  },
 });
 watch({
   filter: (el) => {

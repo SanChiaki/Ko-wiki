@@ -158,10 +158,16 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
 
     if op in evolution.ACTIONS:
         return evolution.prepare(store, s, b, actor)
-    if op == "review" and b.get("outcome") == "merge" and s["changes"].get(b.get("key"), {}).get("fromProposal"):
-        from . import proposals
+    if op == "review" and b.get("outcome") == "merge":
+        change = s["changes"].get(b.get("key"), {})
+        if change.get("fromProposal"):
+            from . import proposals
 
-        proposals.inspect_pending(store, s, actor, b["key"])
+            proposals.inspect_pending(store, s, actor, b["key"])
+        if change and s.get("wiki") and b.get("wikiTerms") is not None:
+            from . import wiki
+
+            wiki.preview_terms(store, s, change, b["wikiTerms"], actor)
     if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge"):
         from . import knowledge
 
@@ -401,6 +407,11 @@ def _propose(s, b, actor):
     )
     if b.get("op") == "change" and b.get("editAs") == "wording":
         proposal["wordingOnly"] = True
+    if s.get("wiki"):
+        from . import wiki
+
+        if affected := wiki.impact(s, card):
+            proposal["wikiImpact"] = affected
     s["changes"][proposal["id"]] = proposal
     if hint:
         h["resolution"] = _record(actor, type="pending", change=proposal["id"])
@@ -435,6 +446,10 @@ def _review(s, b, actor):
                 "已有同名定义，请退回后合并到已有条目",
             )
         s["items"][c["item"]] = c["after"]
+        if s.get("wiki") and defs.is_logic(c["after"]):
+            from . import wiki
+
+            wiki.review_terms(s, c, b.get("wikiTerms"))
         if c["issue"]:
             issue = s["issues"][c["issue"]]
             require(not runs.amending(issue), "请先复核这个问题的预期更正")
@@ -599,10 +614,10 @@ def apply(db, s, b, actor, prepared):
         from . import wiki
 
         return wiki.apply(db, s, actor, prepared)
-    if s.get("wiki") and op in ("grow", "trial", "submit", "approve", "publish", "validate"):
+    if s.get("wiki") and op in ("grow", "confirm", "trial", "submit", "approve", "publish", "validate"):
         from . import wiki
 
-        wiki.check(db, s, actor)
+        wiki.check(db, s, actor, definition=op != "grow")
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
     from . import evolution
@@ -695,6 +710,10 @@ def apply(db, s, b, actor, prepared):
         decision_loop.preserve(s, prepared)
         preserve(s, prepared, actor)
         s.update(prepared)
+        if s.get("wiki") and "items" in prepared:
+            from . import wiki
+
+            wiki.check(db, s, actor, definition=True)
         return "从空白试做 · " + prepared["growth"]["label"]
     if op == "contract":
         defaults = (
@@ -798,7 +817,12 @@ def apply(db, s, b, actor, prepared):
 
             for doc in sorted(proposals.check_pending(db, s, key)):
                 s.setdefault("proposalDocuments", {}).setdefault(doc, []).append(s["changes"][key]["item"])
-        return _review(s, b, actor)
+        note = _review(s, b, actor)
+        if b["outcome"] == "merge" and s.get("wiki") and defs.is_logic(s["changes"][key]["after"]):
+            from . import wiki
+
+            wiki.check(db, s, actor, definition=True)
+        return note
     if op == "confirm":
         require(b.get("checked") is True, "请确认业务问题、定义和执行范围")
         s["intake"] = prepared

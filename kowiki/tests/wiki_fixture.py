@@ -101,7 +101,7 @@ def learn(p):
     raise AssertionError(p[:150])
 
 
-def task(data):
+def task(data, *, check_scope=False):
     job, events = data["job"], data["events"]
     if events and not events[-1]["ok"]:
         raise AssertionError(events[-1]["result"])
@@ -122,9 +122,15 @@ def task(data):
         site = data["records"]["place"]["value"] if job["mode"] == "chat" else next(
             row["value"] for row in events[0]["result"] if row["id"] == "place")
         return {"tool": "wiki", "query": site, "purpose": "按现场环境核对附加要求"}
-    hits = [h["ref"] for q in wiki for h in q["hits"]]
-    valid = len(wiki) == 2 and all(q["hits"] for q in wiki)
+    hits = list(dict.fromkeys(h["ref"] for q in wiki if q["status"] == "found" for h in q["hits"]))
+    valid = len(wiki) == 2 and all(q["status"] == "found" and q["hits"] for q in wiki)
     revised = job["mode"] == "chat"
+    scope_review = check_scope and revised and (wiki[1]["status"] == "missing" or wiki[1].get("strictMissing"))
+    if scope_review and len(wiki) == 2:
+        term = job["wiki"]["needs"][DECISION]["terms"][-1]
+        return {"tool": "wiki", "query": term, "purpose": "核实通用条件，另请用户判断站点例外"}
+    if scope_review:
+        valid = len(wiki) == 3 and bool(wiki[0]["hits"] and wiki[2]["hits"])
     if revised and valid:
         receipt = events[0]["result"][0]
         proof = receipt["rows"][0][receipt["columns"].index("quote")]
@@ -141,6 +147,8 @@ def task(data):
                     "effect": "核算新增数量", "why": "技术与许可已核实" if revised and valid else "缺检测、许可或适用依据",
                     **({"wikiRefs": hits} if hits else {})}
         items = [decision]
+        if scope_review and valid:
+            decision["why"] = "已核对现场证明与许可，环境例外仍需用户确认"
         if revised and valid:
             items.append({"id": "attested", "statement": proof, "why": "本次用户补证原文", "refs": ["proof"]})
             items.append({"id": "increment", "label": "新增", "unit": "根", "formula": "need-usable"})

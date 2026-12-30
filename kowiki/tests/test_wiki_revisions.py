@@ -350,6 +350,58 @@ class WikiRevisions(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "land"):
             agent.wiki.complete({"records": stored}, ["a", "b"], agent.ledger.instances)
 
+    def test_both_sites_reach_the_final_ppt_and_only_the_inland_site_requires_confirmation(self):
+        run = self.run_agent([("勘测.csv", TWO.encode())])
+        self.assertTrue(run.accept({"tool": "instances", "plan": PLAN})["ok"])
+        ids = {e["key"]: i for i, e in run.ledger.instances["entities"].items()}
+        original = demo.task
+
+        def both(data):
+            chat = data["job"]["mode"] == "chat"
+            if not chat and not data["events"]:
+                return {"tool": "instances", "plan": PLAN}
+            events = [e for e in data["events"] if e["tool"] != "instances"]
+            if chat and len(events) == 3:
+                return {"tool": "wiki", "query": data["records"]["bplace"]["value"], "purpose": "核对 B 站的例外"}
+            if chat and len(events) > 3:
+                self.assertEqual(events[3]["result"]["status"], "missing")
+                events = events[:3] + events[4:]
+            msg = original({**data, "events": events})
+            for item in msg.get("items", []):
+                if "decision" in item or "field" in item:
+                    item["targets"] = [ids["A站"]]
+            if msg["tool"] == "record":
+                if msg["items"][0]["id"] == "site":
+                    for col, key in zip("ABCD", ("bsite", "bneed", "bold", "bplace"), strict=True):
+                        cell = {"id": key, "cell": f"T1!{col}3"}
+                        if key == "bplace":
+                            cell.update(field="business.site.place", targets=[ids["B站"]])
+                        msg["items"].append(cell)
+                elif chat:
+                    msg["items"].extend([
+                        {**msg["items"][0], "id": "busable", "targets": [ids["B站"]], "value": "7",
+                         "refs": ["bsite", "bneed", "bold", "bplace", "proof"], "why": "B 站已补证，需确认环境要求"},
+                        {"id": "bincrement", "formula": "bneed-busable", "label": "B 站新增", "unit": "根"}])
+            if chat and msg["tool"] == "draft":
+                for page, keys in ((1, ["bsite", "bneed", "bold", "bplace"]), (3, ["bsite", "busable", "bincrement"])):
+                    table = msg["pages"][page]["items"][0]
+                    table["rows"].append([cell.replace("{{", "{{b") for cell in table["rows"][1]])
+                    table["refs"].extend(keys)
+            return msg
+
+        with patch.object(demo, "task", both):
+            pid = self.x.project(TWO)
+            updated = self.supplement(pid, content=demo.PROOF + "B站现有7根全部通过检测，客户许可全部利旧，无需留备。")
+        q, = updated["wikiTrace"]["reviews"]
+        self.assertEqual((q["record"], q["scope"], q["condition"]), ("busable", "B站", "环境 · 内陆"))
+        self.assertEqual(updated["agentRun"]["wikiReview"], ["busable"])
+        self.modify(pid, "finalize", checked=True, wikiDecisions=[
+            {"id": q["id"], "choice": "none", "why": "已对照 B 站勘测，按通用手册执行"}])
+        ppt = Presentation(BytesIO(project_delivery.download(self.store, self.store.get(pid))[1]))
+        detail = next(s.table for s in ppt.slides[3].shapes if s.has_table)
+        self.assertEqual([[c.text for c in row.cells] for row in list(detail.rows)[1:]],
+                         [["A站", "4 根", "2 根"], ["B站", "7 根", "3 根"]])
+
     def test_old_positions_are_reauthorized_and_cannot_be_attached_to_new_judgments(self):
         pid = self.x.project()
         self.supplement(pid)
