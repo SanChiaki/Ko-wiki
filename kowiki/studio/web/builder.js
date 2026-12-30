@@ -1,8 +1,9 @@
 import { withChatWait } from './harness-review.js';
 import { followStudy, stopStudy } from './live-study.js';
 import { scopeButton, switchContext } from './workspace-shell.js';
-import { centers, recent, versionAction, chooseVersion, projects } from './centers.js';
+import { centers, recent, releaseChoices, versionAction, chooseVersion, projects } from './centers.js';
 import { libraryRoute, clearLibrary, wikiLink } from './knowledge-center.js';
+import { todoPage } from './todo-inbox.js';
 import { openDirectoryTrace } from './directory-trace.js';
 import { localReport } from './business-view.js';
 import { knowledgeLibrary, mountInventory } from './discoveries.js';
@@ -178,8 +179,27 @@ function leaveWorkspace() {
 }
 async function home() {
   leaveWorkspace();
+  history.replaceState(null, '', '/builder.html#agents');
   await loadIndex();
   showHome();
+}
+function showTodo() {
+  clearLibrary();
+  const create = creationTeams().length ? primary('create', '新建 Agent', '', 'add') : '';
+  return todoPage(logoHead('待办'), create + (releaseChoices() ? btn('chooseVersion', '新建项目', 'add') : ''));
+}
+async function todo() {
+  leaveWorkspace();
+  await loadIndex();
+  await showTodo();
+}
+// Each item opens its own release step first, so closing a dialog leaves the person beside the evidence.
+async function openTodo(key) {
+  const [id, act, arg, step] = JSON.parse(key);
+  await open(id, act === 'step' ? Number(arg) : step ?? undefined);
+  if (!B.s || act === 'step') return;
+  if (act === 'validate') $('details.xr-archive')?.setAttribute('open', '');
+  await B.handlers[act]?.(arg);
 }
 async function open(id, n) {
   resetDesk();
@@ -251,13 +271,15 @@ function chat(target) {
 }
 async function centerRoute() {
   const route = location.hash.split('/')[0];
-  if (route !== '#knowledge' && route !== '#projects') return false;
+  if (!['', '#agents', '#knowledge', '#projects'].includes(route)) return false;
   resetDesk();
   resetGraph();
   close();
   B.s = null;
   clearLibrary();
-  if (route === '#projects') projects(logoHead('我的项目'));
+  if (!route) await showTodo();
+  else if (route === '#agents') showHome();
+  else if (route === '#projects') projects(logoHead('我的项目'));
   else await libraryRoute(logoHead('知识中心'));
   return true;
 }
@@ -286,8 +308,8 @@ async function boot(info) {
   const [id, p] = location.hash.slice(1).split('/');
   if (id && B.index.agents.some((a) => a.id === id)) await open(id, p ? Number(p) : undefined);
   else {
-    if (id) history.replaceState(null, '', location.pathname);
-    showHome();
+    history.replaceState(null, '', location.pathname);
+    await showTodo();
   }
 }
 const taskText = (k) =>
@@ -595,6 +617,8 @@ handlers({
   directoryTrace: openDirectoryTrace,
   localLayerReview: localReport,
   home,
+  todo,
+  todoGo: openTodo,
   open,
   edition,
   brief: openBrief,
@@ -710,7 +734,6 @@ function followLocation() {
       if (/^#work(\/|$)/.test(location.hash) && B.index.agents.some(a => a.id === target)) return open(target);
     }
     const [id, n] = location.hash.slice(1).split('/');
-    if (!id) return home();
     await loadIndex();
     if (await centerRoute() || openSameRelease()) return;
     if (!B.index.agents.some((a) => a.id === id)) return home();

@@ -23,6 +23,7 @@ from . import (
     graph,
     harness,
     harness_changes,
+    inbox,
     interview_chat,
     manuals,
     preview_access,
@@ -340,6 +341,9 @@ def get(store, b, actor, lab, *, render_local=False):
                 "uses": docs.USES,
                 "causes": runs.CAUSES,
             }
+        if op == "inbox":
+            actor.check(*repo.ROLES)
+            return inbox.listing(db, actor, lab)
         if op in ("catalogManual", "catalogManualPage"):
             from ..workspace import agent_host
 

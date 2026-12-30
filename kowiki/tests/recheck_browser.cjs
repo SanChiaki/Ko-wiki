@@ -77,10 +77,19 @@ finally:
   try {
     await p.goto(`http://127.0.0.1:${port}/builder.html`);
     await signIn(p, developer);
-    await open();
+    // The first page lists only what waits for this person, and opens the place that settles it.
+    const todo = async title => {
+      await p.goto(`http://127.0.0.1:${port}/builder.html`);
+      await p.locator('[data-todo]').first().waitFor();
+      const row = p.locator('.todo-card > [data-todo]', { hasText: title });
+      await row.locator('[data-act=todoGo]').click();
+    };
+    await p.locator('[data-todo]').first().waitFor();
+    await shot('00-inbox');
+    assert.equal(await p.locator('.agent-card').count(), 0);
     // The whole independent project goes in once. Nothing is filled in or ticked beforehand.
+    await todo('请使用独立项目进行验收');
     await p.locator('#recheck[data-next=exam]').waitFor();
-    await act('exam').click();
     const exam = p.locator('form[data-form=exam]');
     await exam.waitFor();
     assert.equal(await exam.locator('.ex-picks input:checked, [name=independent]:checked').count(), 0);
@@ -124,10 +133,10 @@ finally:
     const signed = state.proof;
 
     // One tick on the list, then everything runs up to the sheet a person must sign.
-    await open();
+    await todo('改动后还没有重跑');
     await p.locator('#recheck[data-next=trial]').waitFor();
-    await act('recheck').click();
     const card = dialog.locator('[data-change]');
+    await card.first().waitFor();
     assert.equal(await card.count(), 1);
     assert.match(await card.innerText(), /核实[\s\S]*核定利旧量[\s\S]*核定可以利旧的数量/);
     assert.equal(await dialog.locator('[name=checked]').isChecked(), false);
@@ -167,9 +176,8 @@ finally:
     assert.match(await dialog.innerText(), /有变化[\s\S]*不宜利旧/);
     await shot('04-changed-trial');
     await p.keyboard.press('Escape');
-    await open();
+    await todo('重跑结果有变化，等你核对');
     await p.locator('#recheck[data-next=sign]').waitFor();
-    await act('recheckSign').click();
     await verdict.locator('[name=why]').fill('新的判断符合这次改动。');
     await ask({ rev: await rev(), model: 'result' });
     await send('recheckSign');
@@ -177,6 +185,12 @@ finally:
     assert.match(await dialog.innerText(), /有变化/);
     await shot('05-changed-sheet');
     assert.equal((await ask({ rev: await rev() })).witness, false);
+    await p.goto(`http://127.0.0.1:${port}/builder.html`);
+    const left = p.locator('.todo-card > [data-todo]');
+    await left.first().waitFor();
+    assert.deepEqual(await left.locator('b').allInnerTexts(), ['独立验收等你逐页核对并签认']);
+    await p.locator('.center-tabs a', { hasText: 'Agent 中心' }).click();
+    await p.locator('.agent-card').waitFor();
     assert.deepEqual(errors, []);
     console.log('OK 改动后一键重跑与签认单');
   } catch (error) {

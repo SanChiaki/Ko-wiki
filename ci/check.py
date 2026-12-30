@@ -379,6 +379,12 @@ def browsers():
             timeout=120,
         ),
         Case(
+            "待办首页、一页验收、改动后重跑与签认",
+            ["node", "kowiki/tests/recheck_browser.cjs"],
+            marker="OK 改动后一键重跑与签认单",
+            timeout=120,
+        ),
+        Case(
             "共享目录提取、授权、锁版和依据回查",
             ["node", "kowiki/tests/catalog_browser.cjs"],
             marker="项目选版、取值、回查与撤权通过",

@@ -3,8 +3,9 @@ import { B, $, btn, e, ic, modal, notice, pill, primary, date, empty } from './b
 import { projectChoices } from './workspace-shell.js';
 
 const areas = [
+  ['todo', '待办', 'check', ''],
   ['knowledge', '知识中心', 'book', '#knowledge'],
-  ['agents', 'Agent 中心', 'cube', ''],
+  ['agents', 'Agent 中心', 'cube', '#agents'],
   ['projects', '我的项目', 'project', '#projects'],
 ];
 
@@ -22,6 +23,7 @@ export function recent() {
     <div class="ws-projects">${projectChoices(rows)}</div>`;
 }
 
+export const releaseChoices = () => releases().length;
 const releases = () => B.index.releases.filter(r => r.ontology && !r.wikiUpdate?.mustReview);
 export function versionAction(r) {
   if (!r.ontology) return pill('历史版，请重新发布', 'amber');
