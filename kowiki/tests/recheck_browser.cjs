@@ -1,0 +1,147 @@
+/* Edit, rerun once, look at the differences, sign on one page. Synthetic material and a scripted model. */
+const { chromium } = require('playwright');
+const { signIn, checkResponses } = require('./browser_accounts.cjs');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+
+const server = spawn(process.env.PYTHON || 'python3', ['-Bu', '-c', `
+import json, sys, threading, traceback
+from contextlib import redirect_stdout
+from kowiki.studio import server
+from kowiki.tests.studio_accounts import account
+from kowiki.tests.test_recheck import Recheck, element, judgment, scripted, fixture
+x=Recheck()
+variants={"same":None,"words":element("reason",text="请补充检测证明和客户许可"),"result":judgment(value="不宜利旧")}
+active=None
+try:
+    with redirect_stdout(sys.stderr):
+        x.setUp()
+        x.signed_draft()
+        dev=account(x.store,x.expert.name,"developer",[fixture.TEAM])
+        http=server.Server(x.store)
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+    print(json.dumps([http.server_port,dev,x.meta["id"]]))
+    for line in sys.stdin:
+        command=json.loads(line)
+        try:
+            with redirect_stdout(sys.stderr):
+                x.meta["rev"]=command["rev"]
+                if command.get("model"):
+                    if active: active.stop(); active=None
+                    if change:=variants[command["model"]]:
+                        active=scripted(change); active.start()
+                if command.get("text"): x.reword(command["text"])
+                s=x.load()
+                result={"rev":s["rev"],"proof":s.get("proof"),"witness":bool(s.get("witness"))}
+        except Exception:
+            traceback.print_exc()
+            result={"failed":True}
+        print(json.dumps(result))
+    http.shutdown()
+finally:
+    if active: active.stop()
+    with redirect_stdout(sys.stderr): x.doCleanups()
+`], { stdio: ['pipe', 'pipe', 'inherit'], cwd: require('node:path').resolve(__dirname, '../..') });
+
+(async () => {
+  const lines = createInterface({ input: server.stdout });
+  const [port, developer, id] = JSON.parse((await once(lines, 'line'))[0]);
+  const ask = async command => {
+    server.stdin.write(JSON.stringify(command) + '\n');
+    const reply = JSON.parse((await once(lines, 'line'))[0]);
+    assert(!reply.failed, '合成数据准备失败，见上方日志');
+    return reply;
+  };
+  const browser = await chromium.launch();
+  const p = await (await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2 })).newPage();
+  p.setDefaultTimeout(9000);
+  const errors = [];
+  checkResponses(p, errors);
+  p.on('pageerror', error => errors.push(error.message));
+  const shot = async name => {
+    if (process.env.KO_SHOTS) await p.screenshot({ path: `${process.env.KO_SHOTS}/${name}.png` });
+  };
+  const open = async () => {
+    await p.goto(`http://127.0.0.1:${port}/?agent=${id}#work`);
+    await p.reload();
+    await p.locator('#job-canvas').waitFor();
+  };
+  const dialog = p.locator('dialog[open]');
+  const act = (name, root = p) => root.locator(`[data-act="${name}"]`).first();
+  const send = name => p.locator(`form[data-form="${name}"] button.primary[type=submit]`).click();
+  const rev = async () => Number((await p.locator('.ws-context small, .crumb-scope small').first().innerText()).match(/r(\d+)/)[1]);
+  try {
+    await p.goto(`http://127.0.0.1:${port}/builder.html`);
+    await signIn(p, developer);
+    await open();
+    assert.equal(await p.locator('#recheck').count(), 0, '没有改动时不提示重跑');
+    let state = await ask({ rev: await rev(), text: '核定可以利旧的数量' });
+    const signed = state.proof;
+
+    // One tick on the list, then everything runs up to the sheet a person must sign.
+    await open();
+    await p.locator('#recheck[data-next=trial]').waitFor();
+    await act('recheck').click();
+    const card = dialog.locator('[data-change]');
+    assert.equal(await card.count(), 1);
+    assert.match(await card.innerText(), /核实[\s\S]*核定利旧量[\s\S]*核定可以利旧的数量/);
+    assert.equal(await dialog.locator('[name=checked]').isChecked(), false);
+    await shot('01-changes');
+    await dialog.locator('[name=checked]').check();
+    await send('recheck');
+    const sheet = p.locator('form[data-form=votes]');
+    await sheet.waitFor();
+    assert.match(await dialog.innerText(), /和上次签认的验收稿对照[\s\S]*与上次签认时相同/);
+    const pages = sheet.locator('details.proof-page');
+    assert(await pages.count() > 0);
+    assert.equal(await sheet.locator('input[type=checkbox]:checked').count(), 0, '独立验收不能预先勾选');
+    await shot('02-sheet');
+    await send('votes');
+    await p.locator('#toast').filter({ hasText: '请填写签认说明' }).waitFor();
+    for (const box of await pages.locator('input[type=checkbox]').all()) await box.check();
+    await sheet.locator('[name=why]').fill('逐页核对了来源，仍缺检测证明和客户许可。');
+    await sheet.locator('[name=checked]').check();
+    await shot('03-signed-sheet');
+    await send('votes');
+    await dialog.waitFor({ state: 'hidden' });
+    await p.locator('.status-trigger', { hasText: /发布检查|可送审/ }).waitFor();
+    assert.equal(await p.locator('#recheck').count(), 0);
+    state = await ask({ rev: await rev() });
+    assert.equal(state.witness, true);
+    assert.equal(state.proof.kept.trial, signed.id, '一致的试做沿用原签认');
+    assert.deepEqual([state.proof.by, state.proof.time, state.proof.why], [signed.by, signed.time, signed.why]);
+
+    // Another wording of the same draft goes back to the person before the holdout is touched.
+    state = await ask({ rev: state.rev, text: '核定现场能利旧的数量', model: 'result' });
+    await open();
+    await act('recheck').click();
+    await dialog.locator('[name=checked]').check();
+    await send('recheck');
+    const verdict = p.locator('form[data-form=recheckSign]');
+    await verdict.waitFor();
+    assert.match(await dialog.innerText(), /有变化[\s\S]*不宜利旧/);
+    await shot('04-changed-trial');
+    await p.keyboard.press('Escape');
+    await open();
+    await p.locator('#recheck[data-next=sign]').waitFor();
+    await act('recheckSign').click();
+    await verdict.locator('[name=why]').fill('新的判断符合这次改动。');
+    await ask({ rev: await rev(), model: 'result' });
+    await send('recheckSign');
+    await sheet.waitFor();
+    assert.match(await dialog.innerText(), /有变化/);
+    await shot('05-changed-sheet');
+    assert.equal((await ask({ rev: await rev() })).witness, false);
+    assert.deepEqual(errors, []);
+    console.log('OK 改动后一键重跑与签认单');
+  } catch (error) {
+    await shot('fail');
+    throw error;
+  } finally {
+    await browser.close();
+    server.stdin.end();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -152,7 +152,7 @@ def report(store, s, part):
     """The stored comparison, for the person who signs."""
     record = (s.get("recheck") or {}).get(part)
     require(part in ("trial", "validation") and record, "没有可查看的重跑对照")
-    return runs.get_json(store, s, record["report"])
+    return {**runs.get_json(store, s, record["report"]), "names": stability.KINDS}
 
 
 def _notes(attempt):

@@ -1,0 +1,52 @@
+/* Rerun after an edit. Each difference keeps its former text beside the new one. */
+.rc-bar .btn {
+  flex: none;
+}
+.rc-card {
+  border-top: 1px solid #e9eef6;
+  padding: 12px 0;
+}
+.rc-card h3 {
+  margin: 0 0 8px;
+}
+.rc-pair {
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.rc-pair del,
+.rc-pair ins {
+  text-decoration: none;
+  white-space: pre-wrap;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.rc-pair span {
+  grid-column: span 2;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f5f7fa;
+}
+.rc-pair span small {
+  display: block;
+}
+.rc-pair del {
+  background: #fff4ee;
+  color: #8a3b1e;
+}
+.rc-pair ins {
+  background: var(--mintbg);
+  color: var(--success-ink);
+}
+@media (max-width: 720px) {
+  .rc-bar {
+    flex-wrap: wrap;
+  }
+  .rc-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

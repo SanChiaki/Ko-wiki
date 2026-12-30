@@ -46,6 +46,7 @@ import {
   progress,
 } from './build-base.js';
 import './build-criteria.js';
+import { comparison, pageMark, changesOn } from './build-recheck.js';
 import { onTrace, runViewer } from './run-lineage.js';
 import { docList } from './build-study.js';
 import { toGraph } from './build-graph.js';
@@ -556,6 +557,7 @@ const reportButtons = () =>
   (Object.keys(space().validation.exports || {})
     .map((fmt) => btn('file', formatNames({ formats: [fmt] }) + ' 验收稿', 'download', '', 'checked|' + fmt))
     .join('') || btn('file', '验收稿', 'download', '', 'checked'));
+const regradeNotice = '提交后用同一份独立稿重算，规则回放的输入会再次交给模型。参考稿、评分规则和期望结果不发送。';
 function validationConsent() {
   return space().mode === 'grow'
     ? check('consent', '允许交给模型处理本次独立项目输入和规则回放的输入。参考稿、评分规则和期望结果将隔离。')
@@ -573,7 +575,7 @@ function validationInputs(s, r) {
     (s.vision?.enabled ? check('visualQuality', visionConsent(s.vision), false)
       : notice(s.vision?.reason || '未启用视觉模型，可人工核对成品页图。'));
 }
-function proofPanel(sources, signable, editable) {
+function proofPanel(sources, signable, editable, compared = null) {
   if (!sources.length) return '';
   return (
     '<h3>逐页核对来源</h3><p>对照原始资料，检查每个结论是否有依据。签认仅计入来源分，仍待确认的条件和缺失的关键项会继续保留。</p>' +
@@ -599,11 +601,12 @@ function proofPanel(sources, signable, editable) {
           })
           .join('');
         const label = v.review ? '已核对' : !editable ? '只读' : allowed ? '待核对' : '暂不可签认';
-        return `<details class="proof-page" data-proof-page="${e(page)}"><summary>第 ${v.page} 页 · ${e(v.title)}  ${pill(label, v.review ? 'green' : 'amber')}</summary>
-    ${digest}<h4>来源</h4><ol>${refs || '<li>缺少当前输入。</li>'}</ol>
+        const against = compared?.pages.find((p) => p.number === v.page);
+        return `<details class="proof-page" data-proof-page="${e(page)}" ${editable && allowed && !v.review ? 'open' : ''}><summary>第 ${v.page} 页 · ${e(v.title)}  ${pill(label, v.review ? 'green' : 'amber')}${pageMark(against)}</summary>
+    ${against ? changesOn(against, compared.names) : ''}${digest}<h4>来源</h4><ol>${refs || '<li>缺少当前输入。</li>'}</ol>
     ${v.logic.length ? '<h4>判断与处理</h4><ol>' + v.logic.map((a) => '<li>' + e(a) + '</li>').join('') + '</ol>' : ''}
     ${v.review ? notice(v.review.by + ' 已核对 · ' + v.review.reason, 'green', 'check') : ''}
-    ${editable && allowed ? check('verified' + n, '我已逐项核对结论与资料，确认稿件列出了尚缺的条件。', false) + input('basis' + n, '核对理由', '', '勾选上项后请说明关键证据及边界', 'maxlength="720"') : ''}</details>`;
+    ${editable && allowed ? check('verified' + n, '我已逐项核对结论与资料，确认稿件列出了尚缺的条件。', false) + input('basis' + n, '本页单独说明（可选）', '', '留空则使用下方的签认说明', 'maxlength="720"') : ''}</details>`;
       })
       .join('')
   );
@@ -764,8 +767,9 @@ async function report() {
         )
       )
       .join('');
+  const found = canReview && space().recheck?.validation ? await fetchData('recheck', { part: 'validation' }) : null;
   const votes =
-    canReview && (pending.length || sources.length || d.documentComparison || visualVote || wikiTrace)
+    canReview
       ? form(
           'votes',
           visualVote + pending
@@ -777,16 +781,20 @@ async function report() {
             )
             .join('') +
             compareDocument(d.documentComparison, true) +
-            proofPanel(sources, signable, true) +
+            proofPanel(sources, signable, true, found) +
             scopePanel(wikiTrace, true) +
-            validationConsent(),
-          '保存判读并重算'
+            `<h3>签认独立验收</h3>${area('why', '签认说明', '', '写明核对了什么、还有哪些风险。没有单独说明的页面使用这段理由', 3, 'maxlength="900"')}
+            ${check('checked', '已核对独立性、扣分原因、例外和使用边界。', false)}
+            ${notice(regradeNotice)}`,
+          '保存判读并签认',
+          '<button class="btn" type="submit" name="only" value="1">只保存判读</button>'
         )
       : compareDocument(d.documentComparison, false) + proofPanel(sources, signable, false) + scopePanel(wikiTrace);
   B.reportPending = pending.map((v) => v.row);
   modal(
     canReview ? '独立验收报告' : '验收报告 · 只读',
     (current ? '' : notice('这份报告仅供追溯，不再用于本版放行。', 'amber')) +
+      (found ? '<h3>和上次签认的验收稿对照</h3>' + comparison(found) : '') +
       scorecard(o.capability, r, !current) + metrics(space().validation, r.business, r) + dimensions(d) +
       outputReview(r.outputReview) +
       failures.map((t) => notice(t, 'amber')).join('') +
@@ -888,6 +896,10 @@ export function release() {
 }
 handlers({
   report,
+  signSheet: async () => {
+    if (B.step !== 4) await B.go(4);
+    await report();
+  },
   feedback: () =>
     modal(
       '将验收问题送回试做环节',
@@ -972,25 +984,30 @@ forms({
     progress('正在生成独立稿，核对成品并执行本体用例…');
     return update('validate', {...v, allowDsh: v.visualQuality && space().vision?.remote});
   },
-  votes: (d) => {
+  votes: (d, f, submitter) => {
     const r = space().validation;
     if (r.id !== B.reportId) throw Error('请重新打开最新报告');
-    if (d.visualVote && !d.visualReason?.trim()) throw Error('请填写视觉质量判读依据');
+    const signing = submitter?.name !== 'only';
+    const why = d.why?.trim();
+    if (signing && !why) throw Error('请填写签认说明');
+    if (signing && !d.checked) throw Error('请核对独立性、扣分原因、例外和使用边界');
+    if (d.visualVote && !d.visualReason?.trim() && !why) throw Error('请填写视觉质量判读依据');
     if (!d.visualVote && d.visualReason?.trim()) throw Error('请选择视觉质量判读结果');
     const support = {};
     B.reportSources.forEach(([pg, v], n) => {
       if (!d['verified' + n]) return;
-      const reason = d['basis' + n]?.trim();
+      const reason = d['basis' + n]?.trim() || why;
       if (!reason) throw Error('请说明第 ' + v.page + ' 页的核对依据');
       support[pg] = { hash: v.hash, checked: true, reason };
     });
     progress('正在按同一份独立稿重算…');
     const wikiDecisions = scopeAnswers(d);
-    return update('validate', {
+    return update(signing ? 'signoff' : 'validate', {
+      ...(signing ? {checked:d.checked, why} : {}),
       support,
       ...(wikiDecisions.length ? {wikiDecisions} : {}),
       ...(d.visualVote ? {visualReview: {
-        hash:B.visualHash, percent:selectedPercent(d.visualVote), reason:d.visualReason,
+        hash:B.visualHash, percent:selectedPercent(d.visualVote), reason:d.visualReason?.trim() || why,
       }} : {}),
       ...(B.documentComparison
         ? {
@@ -1005,7 +1022,7 @@ forms({
             },
           }
         : {}),
-      consent: d.consent,
+      consent: true,
       scope: r.scope,
       independent: true,
       validation: r.id,
