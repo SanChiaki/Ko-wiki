@@ -67,9 +67,27 @@
 2. 上传 A 站勘测表。需求 6 根、现有 4 根、环境为沿海。检查“查询与依据”里是否真的补查了附录，以及判断使用了哪些原文。缺少检测证明或许可时，应先保留待核。无权查阅必要资料时，请由有权人员核实。
 3. 选择“补证改稿”，填写或上传本项目已核实的事实。例子中 4 根线都通过防腐检测，客户许可全部利旧且无需留备。先看提案，确认采用后再写入本次工作稿。未引用补证的改稿不能替换原稿。多站点项目沿用原实例和取值，后续补证会校验原输入和上轮已采用的全部资料。
 4. 在第 4 页选中明细的新增量，点“查依据”。从 `6 - 4 = 2` 回查勘测表、补证、判断理由和 K1 条款。关闭后仍停在同一页。核对摘要和明细一致，再确认定稿并下载 PPT。后续工作稿修改保留上次确认的文件。
-5. 有共性问题时，另外打开“反馈问题”，核对共享内容后提交。定稿无需提交反馈，不自动追加案例、修改本体或改写知识库。
+5. 需要在 PowerPoint 里继续改时，按下文[传回改过的 PPT](#传回在-office-里改过的-ppt)操作。
+6. 有共性问题时，另外打开“反馈问题”，核对共享内容后提交。定稿无需提交反馈，不自动追加案例、修改本体或改写知识库。
 
 多站点的判断、字段取值、待核状态和引用范围一致时，可一次填写理由，也可选择“逐项确认”。系统按站点分别保留记录。仅改无数据引用的标题后，工作台按原版本、原位置和当前权限复核引用，为原确认人预填选择和理由。核对后须重新确认本次修订。改变业务结论或条件时应另建判断并重新取证。请同时核对改写后的正文和标题，自动复核无法判定自由文本是否许下了新的业务承诺。
+
+### 传回在 Office 里改过的 PPT
+
+1. 在项目卡片点“传回改稿”，先“下载本稿 PPT”，改完保存，再选择文件传回。
+2. 系统逐处列出改动。文字、数字、表格、图表、图片、增删和页面变化列在“内容改动”，移动位置、改格式等列在“只涉及版式的改动”。新增、删除和无法读取的内容单独标出。Office 另存后丢失名称的要素，按内容和位置对上并注明。
+3. 数字对不上时会列在最前面。包括同一个数在几处写法不同、与系统记录不符、按公式重算不符，以及改动太大无法确认。请改正后重新传回，或逐项写明理由。缺理由不能定稿，理由随定稿保存。
+4. 勾选确认后，传回的原文件即为定稿，下载得到的就是同一份文件。工作稿、判断记录、发布版和 Agent 都不变。
+5. 想换回系统里的稿子，在“查看定稿”中选“改用系统里的工作稿定稿”。在工作台里手工改过数字时，也按第 3 条核对。
+
+| 情况 | 处理 |
+| --- | --- |
+| 下载之后又改了工作稿的内容 | 不接收。先恢复下载时的修订，或重新下载后修改 |
+| 文件来自另一个项目 | 不接收 |
+| 文件里没有版本标记，例如内容被复制到新文件 | 按当前工作稿对比，并在窗口里提醒核实来源 |
+| 工作稿仍有待核项 | 可以传回并查看改动，不能定稿。应先补证改稿，不能靠在 Office 里填数字补齐 |
+
+本功能只收回 `.pptx`，Word 和 Excel 不在范围内。主题配色、叠放次序和宏不在对比范围。系统只列差异和数字矛盾，不判断改得对不对。对比规则用脚本改动和 LibreOffice 另存的合成文件验证过，尚未用 PowerPoint 或 WPS 实际另存的文件验证。
 
 ## 知识更新与授权变化
 
@@ -89,6 +107,7 @@
 | 构建 | [构建服务](../kowiki/builder/service.py)与[来源关联](../kowiki/builder/wiki.py) | `bindWiki` 选定版本和原件，`wikiReferences` 从草稿修订或发布版查看判断来源。原有隔离、验收与放行检查仍执行 |
 | 运行 | [Run](../kowiki/agent/runtime.py) 和 [Lookup](../kowiki/agent/wiki.py) | 宿主传入 `wiki_reader`。模型用 `wiki` 工具提出查询和用途，通过 `wikiRefs` 记录采用项。条款不能代替现场事实。运行记录和检查点保留引用标识，查看时重新核权 |
 | 交付 | [项目服务](../kowiki/workspace/service.py)和[定稿](../kowiki/workspace/project_delivery.py) | `chat` 传入获授权的 `supplements`，预览后 `accept`。`finalize` 核实实际 PPT 再冻结文件，`finalPptx` 获取确认的版本 |
+| 收回 | [对比](../kowiki/agent/artifacts/returned.py)和[传回](../kowiki/workspace/office_return.py) | `officeReturn` 传入文件名和内容，核对结果在 `projectDelivery.returned`。`finalize` 附上 `returned` 编号，并在 `figures` 中逐项给出 `id` 和 `why`。独立 Agent 用 `python -m kowiki.agent returned` 列出同样的差异，有数字矛盾时返回码为 1 |
 
 判断定义中的可选 `review.wikiNeeds` 由学习或访谈提出，经原有流程核对后随版本发布。`terms` 是规范原词，默认须在判断逻辑中出现。专家可通过合入提案时的 `wikiTerms` 更新原词及对应的判断用语，差异存入 `aliases`。`fields` 是本判断读取的文本型输入属性路径，两项合计 1 至 8 条。未声明条件的历史版本不自动推断或补写。
 
@@ -107,9 +126,10 @@
 以下命令在仓库根目录执行。浏览器依赖按[开发说明](architecture.md)安装。
 
 ```sh
-python3 -B -m unittest -v kowiki.tests.test_wiki_journey kowiki.tests.test_wiki_revisions kowiki.tests.test_wiki_applicability
+python3 -B -m unittest -v kowiki.tests.test_wiki_journey kowiki.tests.test_wiki_revisions kowiki.tests.test_wiki_applicability kowiki.tests.test_office_return
 NODE_PATH="$PWD/ci/node_modules" node kowiki/tests/wiki_browser.cjs
+NODE_PATH="$PWD/ci/node_modules" node kowiki/tests/office_return_browser.cjs
 python3 -IB ci/check.py
 ```
 
-[专项测试](../kowiki/tests/test_wiki_journey.py)使用临时工作区，核对独立运行和工作区运行的结果、真实原文引用、撤权、版本、回退和 PPT 内容。[改稿回归](../kowiki/tests/test_wiki_revisions.py)覆盖单站和双站连续补证、条件缺失、无关查询及旧引用的再次核实。[浏览器走查](../kowiki/tests/wiki_browser.cjs)从空库开始，用真实页面选资料与版本，构建和放行阶段调用同一组无界面服务。设置 `KOWIKI_TEST_ARTIFACTS` 到可写目录可保存合成截图和测试定稿。测试替代了模型传输，只验证协议和产品行为，不能据此认定模型已学会真实业务规则。
+[专项测试](../kowiki/tests/test_wiki_journey.py)使用临时工作区，核对独立运行和工作区运行的结果、真实原文引用、撤权、版本、回退和 PPT 内容。[改稿回归](../kowiki/tests/test_wiki_revisions.py)覆盖单站和双站连续补证、条件缺失、无关查询及旧引用的再次核实。[传回改稿](../kowiki/tests/test_office_return.py)逐类改动合成 PPT，核对列出的差异和数字矛盾。[浏览器走查](../kowiki/tests/wiki_browser.cjs)从空库开始，用真实页面选资料与版本，构建和放行阶段调用同一组无界面服务。设置 `KOWIKI_TEST_ARTIFACTS` 到可写目录可保存合成截图和测试定稿。测试替代了模型传输，只验证协议和产品行为，不能据此认定模型已学会真实业务规则。

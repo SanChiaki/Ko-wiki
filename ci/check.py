@@ -87,8 +87,8 @@ elif suite == "catalog":
     from kowiki.tests import test_manual_catalog, test_catalog_workspace, test_shared_catalog
     modules = (test_manual_catalog, test_catalog_workspace, test_shared_catalog)
 elif suite == "wiki":
-    from kowiki.tests import test_wiki_journey, test_wiki_revisions, test_wiki_applicability
-    modules = (test_wiki_journey, test_wiki_revisions, test_wiki_applicability)
+    from kowiki.tests import test_wiki_journey, test_wiki_revisions, test_wiki_applicability, test_office_return
+    modules = (test_wiki_journey, test_wiki_revisions, test_wiki_applicability, test_office_return)
 elif suite == "knowledge":
     from kowiki.tests import (
         test_decision_cases, test_knowledge, test_live_study, test_reading, test_study_references,
@@ -377,6 +377,12 @@ def browsers():
             ["node", "kowiki/tests/wiki_browser.cjs"],
             marker="OK Wiki edition, Agent references",
             timeout=120,
+        ),
+        Case(
+            "传回 Office 改稿、逐处核对、数字矛盾说明与定稿",
+            ["node", "kowiki/tests/office_return_browser.cjs"],
+            marker="OK returned PPT listed",
+            timeout=90,
         ),
         Case(
             "共享目录提取、授权、锁版和依据回查",

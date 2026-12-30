@@ -1,0 +1,506 @@
+"""Take back a PPT edited in Office. Synthetic decks, edited through OOXML. No model or Office is started."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile
+
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.util import Emu
+
+from kowiki.agent import canvas, cli
+from kowiki.agent.artifacts import figures, returned, scene
+from kowiki.agent.runtime import Run
+from kowiki.tests import wiki_fixture as demo
+from kowiki.tests.test_wiki_revisions import inland_group
+from kowiki.workspace import deck, model, service
+from kowiki.workspace.store import Conflict
+
+
+def fact(label, value, parents=(), **extra):
+    return {"label": label, "value": value, "kind": "input", "parents": list(parents), "scope": "A站", "object": None,
+            "verified": True, "pending": False, "logic": "核对", "unit": "根",
+            "evidence": [{"ref": "in1@1", "name": "勘测.csv", "location": "T1!B2"}], **extra}
+
+
+def draft():
+    records = {
+        "site": fact("站点", "A站"), "need": fact("需求", 6), "old": fact("现有", 4),
+        "usable": fact("利旧", 4, ["old"]), "inc": fact("新增", 2, ["need", "usable"], formula="need-usable"),
+        "need2": fact("B站需求", 9), "usable2": fact("B站利旧", 7),
+        "inc2": fact("B站新增", 2, ["need2", "usable2"], formula="need2-usable2"),
+    }
+    pages = canvas.draw({"pages": [
+        {"title": "电源线改造方案", "items": [
+            {"kind": "text", "id": "note", "label": "工程量", "box": [60, 110, 1120, 60],
+             "text": "利旧 {{usable}} 根，新增 {{inc}} 根", "refs": ["usable", "inc"]},
+            {"kind": "text", "id": "reason", "label": "理由", "box": [60, 250, 560, 170], "refs": ["usable"],
+             "text": "经现场核对，现有电源线的技术状况合格，客户书面许可全部利旧并确认无需另行留备。"
+                     "施工前应再次核对端子型号，涉及断电的步骤须提前与客户约定时间窗口。"},
+            {"kind": "box", "id": "a", "label": "电源柜", "box": [700, 280, 180, 80], "text": "电源柜", "refs": ["site"]},
+            {"kind": "ellipse", "id": "b", "label": "设备", "box": [1000, 280, 180, 80], "text": "设备 {{need}}", "refs": ["need"]},
+            {"kind": "line", "id": "ab", "label": "供电", "from": "a", "to": "b", "refs": ["need"]}]},
+        {"title": "工程量明细", "items": [
+            {"kind": "table", "id": "detail", "box": [60, 140, 1100, 240],
+             "rows": [["站点", "需求", "利旧", "新增"], ["{{site}}", "{{need}} 根", "{{usable}} 根", "{{inc}} 根"],
+                      ["B站", "{{need2}} 根", "{{usable2}} 根", "{{inc2}} 根"]], "refs": ["need", "usable", "inc"]}]},
+        {"title": "数量对比", "items": [
+            {"kind": "chart", "id": "bar", "label": "数量", "box": [60, 140, 1100, 400],
+             "refs": ["need", "usable", "inc"], "unit": "根"},
+            {"kind": "text", "id": "end", "label": "合计", "box": [60, 600, 1100, 50], "text": "合计新增 {{inc}} 根",
+             "refs": ["inc"]}]},
+    ]}, records, {})
+    project = {"id": "demo", "name": "A站方案", "rev": 3, "kind": "generic", "records": records, "pages": pages,
+               "deliveryPlan": {"formats": ["pptx"]}}
+    view = canvas.resolve(project)
+    return view, scene.powerpoint(project, view)
+
+
+VIEW, ISSUED = draft()
+
+
+def named(slide, token):
+    return next(s for s in slide.shapes if s.name == "kw:" + token)
+
+
+def write(shape, text):
+    frame = shape.text_frame
+    for extra in frame.paragraphs[1:]:
+        extra._p.getparent().remove(extra._p)
+    frame.paragraphs[0].runs[0].text = text
+
+
+def edited(change, raw=ISSUED):
+    work = Presentation(BytesIO(raw))
+    change(work)
+    work.core_properties.last_modified_by = "另一位编辑"
+    result = BytesIO()
+    work.save(result)
+    return result.getvalue()
+
+
+def copy_page(work, index):
+    source = work.slides[index]
+    page = work.slides.add_slide(source.slide_layout)
+    for node in list(page.shapes._spTree)[2:]:
+        page.shapes._spTree.remove(node)
+    for node in list(source.shapes._spTree)[2:]:
+        page.shapes._spTree.append(copy.deepcopy(node))
+    return page
+
+
+class ReturnedDeck(unittest.TestCase):
+    def compare(self, change):
+        result = returned.compare(ISSUED, VIEW, edited(change))
+        issued = returned.read(ISSUED)
+        total = sum(returned._size(s) for p in issued["pages"] for s in p["shapes"])
+        kept = result["elements"]
+        # Every issued element is accounted for, whatever happened to it.
+        if not any(c.get("copy") or c["kind"] == "pageCopied" for c in result["changes"]):
+            self.assertEqual(kept.get("same", 0) + kept.get("changed", 0) + kept.get("removed", 0), total, kept)
+        return result
+
+    def only(self, result, kind, **expected):
+        rows = [c for c in result["changes"] if c["kind"] == kind]
+        self.assertEqual(len(rows), 1, result["changes"])
+        for k, v in expected.items():
+            self.assertEqual(rows[0][k], v)
+        return rows[0]
+
+    def test_a_resaved_file_without_edits_reports_nothing(self):
+        result = self.compare(lambda work: None)
+        self.assertEqual((result["changes"], result["conflicts"]), ([], []))
+        with self.assertRaisesRegex(ValueError, "没有改动"):
+            returned.compare(ISSUED, VIEW, ISSUED)
+
+    def test_wording_is_compared_without_our_own_line_breaks(self):
+        def change(work):
+            run = named(work.slides[0], "p1/reason").text_frame.paragraphs[0].runs[0]
+            run.text = run.text.replace("现有", "在用")
+        result = self.compare(change)
+        self.assertGreater(len(named(Presentation(BytesIO(ISSUED)).slides[0], "p1/reason").text_frame.paragraphs), 1)
+        row = self.only(result, "text", token="p1/reason", basePage=1)
+        self.assertEqual(row["after"], row["before"].replace("现有", "在用"))
+        self.assertEqual(result["conflicts"], [])
+
+    def test_one_edited_figure_conflicts_with_the_untouched_detail(self):
+        result = self.compare(lambda work: write(named(work.slides[0], "p1/note"), "利旧 4 根，新增 3 根"))
+        self.assertEqual(result["changes"][0]["figures"], [{"fact": "inc", "before": "2", "value": "3"}])
+        found, = result["conflicts"]
+        self.assertEqual((found["kind"], found["fact"], found["record"]), ("inconsistent", "inc", "2"))
+        self.assertEqual({(p["place"]["page"], p["value"]) for p in found["places"]}, {(1, "3"), (2, "2"), (3, "2")})
+
+    def everywhere(self, usable, increment):
+        def change(work):
+            write(named(work.slides[0], "p1/note"), f"利旧 {usable} 根，新增 {increment} 根")
+            table = named(work.slides[1], "p2/detail").table
+            table.cell(1, 2).text_frame.paragraphs[0].runs[0].text = f"{usable} 根"
+            table.cell(1, 3).text_frame.paragraphs[0].runs[0].text = f"{increment} 根"
+            data = CategoryChartData()
+            data.categories = ["需求", "利旧", "新增"]
+            data.add_series("根", [6, usable, increment])
+            named(work.slides[2], "p3/bar").chart.replace_data(data)
+            write(named(work.slides[2], "p3/end"), f"合计新增 {increment} 根")
+        return self.compare(change)
+
+    def test_formula_is_recounted_from_the_figures_on_the_page(self):
+        # 6 - 3 = 3 explains the new total. Only the changed input needs a reason.
+        found, = self.everywhere(3, 3)["conflicts"]
+        self.assertEqual((found["kind"], found["fact"]), ("record", "usable"))
+        kinds = {(c["kind"], c["fact"]) for c in self.everywhere(3, 2)["conflicts"]}
+        self.assertEqual(kinds, {("record", "usable"), ("formula", "inc")})
+        self.assertEqual(self.everywhere(4, 2)["conflicts"], [])
+
+    def test_ranges_multiples_and_lost_figures_are_never_read_as_the_old_value(self):
+        trace, facts = VIEW["trace"]["p1/note"], VIEW["facts"]
+        for text, expected in {
+            "利旧 4 根，新增 2-3 根": ("4", "2-3"), "利旧4根，新增 2 万根": ("4", "2 万"),
+            "利旧 4 根，新增 12 根": ("4", "12"), "新增 2 根，利旧 4 根": ("4", "2"),
+            "利旧 4 根，无需新增": ("4", None), "利旧 4 根": ("4", ""), "利旧 ４ 根，新增 2 根": ("4", "2"),
+        }.items():
+            with self.subTest(text=text):
+                found, _ = figures.read(trace, facts, text)
+                self.assertEqual(tuple(r["value"] for r in found), expected)
+        for value, ok in (("2", True), ("2.0", True), ("2-3", False), ("2 万", False), ("-2", False), ("2%", False)):
+            self.assertEqual(figures.same("2", value, facts["inc"]), ok, value)
+
+    def test_moves_deletions_and_additions_are_all_listed(self):
+        def change(work):
+            slide = work.slides[0]
+            named(slide, "p1/a").left += Emu(500000)
+            gone = named(slide, "p1/note")._element
+            gone.getparent().remove(gone)
+            box = slide.shapes.add_textbox(100000, 4000000, 5000000, 400000)
+            box.text_frame.text = "另需新增 5 根备用线"
+        result = self.compare(change)
+        self.only(result, "move", token="p1/a")
+        self.only(result, "removed", token="p1/note", before="利旧 4 根，新增 2 根", facts=["usable", "inc"])
+        self.only(result, "added", after="另需新增 5 根备用线", newNumbers=["5"])
+        self.assertEqual(result["counts"]["unmatched"], 2)
+        found, = result["conflicts"]
+        self.assertEqual((found["kind"], found["fact"]), ("unbacked", "inc"))
+
+    def test_a_copied_page_keeps_its_evidence(self):
+        def change(work):
+            write(named(copy_page(work, 0), "p1/note"), "利旧 1 根，新增 9 根")
+        result = self.compare(change)
+        self.only(result, "pageCopied", page=4, basePage=1)
+        self.only(result, "text", token="p1/note", page=4, copy=True)
+        self.assertEqual({c["fact"] for c in result["conflicts"]}, {"usable", "inc"})
+
+    def test_page_removed_reordered_added_and_hidden(self):
+        def change(work):
+            work.slides.add_slide(work.slide_layouts[5]).shapes.title.text = "现场照片"
+            ids = work.slides._sldIdLst
+            work.slides[1]._element.set("show", "0")
+            last, first = ids[2], ids[0]
+            ids.remove(last)
+            ids.insert(0, last)
+            work.part.drop_rel(first.rId)
+            ids.remove(first)
+        result = self.compare(change)
+        self.only(result, "pageRemoved", basePage=1)
+        self.only(result, "pageMoved", page=1, basePage=3)
+        self.only(result, "pageHidden", basePage=2)
+        self.only(result, "pageAdded", after="现场照片")
+
+    def test_table_rows_and_columns(self):
+        def insert(work):
+            table = named(work.slides[1], "p2/detail").table._tbl
+            row = copy.deepcopy(table.tr_lst[2])
+            row.xpath(".//a:t")[0].text = "C站"
+            table.tr_lst[1].addprevious(row)
+        result = self.compare(insert)
+        self.only(result, "rows", after="C站 | 9 根 | 7 根 | 2 根", before="")
+        self.assertFalse([c for c in result["changes"] if c["kind"] == "text"])
+
+        def remove(work):
+            table = named(work.slides[1], "p2/detail").table._tbl
+            table.remove(table.tr_lst[2])
+            for row in table.tr_lst:
+                row.remove(row.tc_lst[1])
+            table.tblGrid.remove(table.tblGrid.gridCol_lst[1])
+        result = self.compare(remove)
+        self.only(result, "rows", before="B站 | 9 根 | 7 根 | 2 根", after="")
+        self.assertIn("需求", self.only(result, "columns", after="")["before"])
+
+    def test_cell_identity_survives_without_our_metadata(self):
+        def change(work):
+            table = named(work.slides[1], "p2/detail").table
+            for node in table._tbl.xpath(".//a:tc/a:extLst"):
+                node.getparent().remove(node)
+            table.cell(1, 3).text_frame.paragraphs[0].runs[0].text = "5 根"
+        result = self.compare(change)
+        self.only(result, "text", token="p2/detailr1c3", before="2 根", after="5 根")
+        self.assertEqual({c["fact"] for c in result["conflicts"]}, {"inc"})
+
+    def test_lost_names_fall_back_to_wording_and_position(self):
+        def change(work):
+            for shape in work.slides[0].shapes:
+                shape.name = f"文本框 {shape.shape_id}"
+            write(work.slides[0].shapes[1], "利旧 4 根，新增 7 根")
+        result = self.compare(change)
+        self.only(result, "pageMatched", basePage=1)
+        self.only(result, "text", token="p1/note", how="content")
+        # A connector has neither wording nor a unique place. Both sides are listed.
+        self.only(result, "added", shape="line")
+        self.only(result, "removed", token="p1/ab")
+        self.assertEqual(result["conflicts"][0]["fact"], "inc")
+
+    def test_grouped_duplicated_and_relocated_shapes(self):
+        def change(work):
+            first, last = work.slides[0], work.slides[2]
+            node = named(first, "p1/note")._element
+            twin = copy.deepcopy(node)
+            twin.xpath(".//a:off")[0].set("y", "5000000")
+            node.addnext(twin)
+            moved = named(first, "p1/reason")._element
+            moved.getparent().remove(moved)
+            last.shapes._spTree.append(moved)
+            first.shapes.add_group_shape([named(first, "p1/a")])
+        result = self.compare(change)
+        self.only(result, "copied", token="p1/note", after="利旧 4 根，新增 2 根")
+        self.only(result, "moved", token="p1/reason", page=3, basePage=1)
+        self.assertEqual({c["kind"] for c in result["changes"]}, {"copied", "moved"})
+
+    def test_visible_formatting_notes_and_unreadable_objects(self):
+        from lxml import etree
+
+        def change(work):
+            run = named(work.slides[0], "p1/reason").text_frame.paragraphs[0].runs[0]
+            run._r.rPr.set("strike", "sngStrike")
+            work.slides[0].notes_slide.notes_text_frame.text += "\n汇报时强调许可"
+            work.slides[2].shapes._spTree.append(etree.fromstring(
+                '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+                '<mc:Choice Requires="x"/></mc:AlternateContent>'))
+        result = self.compare(change)
+        self.assertTrue(self.only(result, "style", token="p1/reason", after="删除线")["content"])
+        self.only(result, "notes", after="汇报时强调许可", before="")
+        self.only(result, "unknown", page=3)
+
+    def test_figures_typed_in_the_workbench_keep_their_evidence(self):
+        project = {"id": "demo", "name": "A站方案", "rev": 4, "kind": "generic", "records": VIEW["facts"],
+                   "pages": [{k: v for k, v in p.items() if k != "number"} for p in copy.deepcopy(VIEW["pages"])],
+                   "deliveryPlan": {"formats": ["pptx"]}}
+        for page in project["pages"]:
+            page["items"] = [{k: v for k, v in i.items() if k not in ("token", "value", "lines", "fit", "overflow", "status", "points")}
+                             for i in page["items"]]
+        self.assertEqual(figures.drafted(canvas.resolve(project), VIEW), [])
+        item = scene.get_shape(project["pages"][0], "note")
+        for text, prior in (("利旧 4 根，新增 8 根", item["text"]), ("利旧 4 根，新增 3 根", "利旧 4 根，新增 8 根")):
+            item.update(text=text, origin={"type": "manual", "by": "甲", "prior": prior, "priorKeys": ["usable", "inc"]})
+        view = canvas.resolve(project)
+        found, = figures.drafted(view, VIEW)
+        self.assertEqual((found["kind"], found["fact"]), ("inconsistent", "inc"))
+        # Correcting it in Office removes the conflict. Leaving it there does not hide it.
+        issued = scene.powerpoint(project, view)
+        fixed = edited(lambda work: write(named(work.slides[0], "p1/note"), "利旧 4 根，新增 2 根"), issued)
+        self.assertEqual(returned.compare(issued, view, fixed, drafted=VIEW)["conflicts"], [])
+        other = edited(lambda work: write(named(work.slides[2], "p3/end"), "新增合计 2 根"), issued)
+        self.assertEqual([c["fact"] for c in returned.compare(issued, view, other, drafted=VIEW)["conflicts"]], ["inc"])
+
+    def test_untrusted_files_are_refused(self):
+        for raw in (b"", b"not a deck", ISSUED[:2000]):
+            with self.assertRaises(ValueError):
+                returned.compare(ISSUED, VIEW, raw)
+        self.assertEqual(returned.stamp(ISSUED), {"project": "demo", "rev": 3})
+        self.assertIsNone(returned.stamp(edited(lambda work: setattr(work.core_properties, "keywords", ""))))
+
+
+class ReturnToProject(unittest.TestCase):
+    """The complete route on one formal project. Only the model transport is scripted."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.x = x = demo.Workshop()
+        cls.addClassCleanup(x.doCleanups)
+        x.setUp()
+        x.wiki()
+        x.build()
+        x.release()
+
+    def setUp(self):
+        self.open("A站方案 " + self.id().rpartition(".")[2][:40])
+        candidate = self.modify("chat", model=True, text="按本次补证修改工作稿", authorizedFacts=True,
+                                supplements=[{"name": "补证.txt", "data": demo.encoded(demo.PROOF)}])
+        self.modify("accept", turn=candidate["messages"][-1]["id"], replace=True)
+
+    def open(self, name):
+        self.pid = self.x.project(name=name)
+        self.actor = self.x.store.session_actor(self.x.user_session)
+
+    def modify(self, kind, **body):
+        rev = self.x.store.get(self.pid)["rev"]
+        return service.modify(self.x.store, self.pid, {"kind": kind, "rev": rev, **body}, self.actor)
+
+    def download(self, what="pptx"):
+        return service.download(self.x.store, self.x.store.get(self.pid), self.actor, {"what": what})[1]
+
+    def send(self, change, **body):
+        raw = edited(change, self.download())
+        return raw, self.modify("officeReturn", name="客户改稿.pptx", base64=base64.b64encode(raw).decode(), **body)
+
+    def rewrite(self, text, token="p1/note"):
+        return lambda work: write(named(work.slides[0], token), text)
+
+    def test_returned_file_is_reviewed_then_becomes_the_deliverable(self):
+        before = self.x.store.get(self.pid)
+        raw, view = self.send(self.rewrite("已核对技术合格证明与客户书面许可", "p1/reason"))
+        state = view["projectDelivery"]["returned"]
+        self.assertEqual((state["disabled"], state["stamped"], state["conflicts"]), ("", True, []))
+        self.assertEqual([(c["kind"], c["token"]) for c in state["changes"]], [("text", "p1/reason")])
+        after = self.x.store.get(self.pid)
+        for key in ("pages", "records", "agentRun", "selection", "docs"):
+            self.assertEqual(after[key], before[key])
+        with self.assertRaisesRegex(ValueError, "确认"):
+            self.modify("finalize", returned=state["id"])
+        done = self.modify("finalize", checked=True, returned=state["id"])["projectDelivery"]
+        self.assertEqual(done["final"]["office"], "客户改稿.pptx")
+        self.assertTrue(done["returned"]["done"])
+        self.assertEqual(self.download("finalPptx"), raw)
+        with self.assertRaisesRegex(ValueError, "已定稿"):
+            self.modify("finalize", checked=True, returned=state["id"])
+        # The draft itself can still be confirmed instead, and that replaces the choice.
+        self.assertEqual(done["disabled"], "")
+        plain = self.modify("finalize", checked=True)["projectDelivery"]
+        self.assertIsNone(plain["final"]["office"])
+        self.assertNotEqual(self.download("finalPptx"), raw)
+
+    def test_contradicting_figure_needs_a_correction_or_a_reason(self):
+        raw, view = self.send(self.rewrite("利旧 4 根，新增 3 根"))
+        state = view["projectDelivery"]["returned"]
+        found, = state["conflicts"]
+        self.assertEqual((found["label"], found["kind"]), ("新增", "inconsistent"))
+        for answers in ({}, {"figures": []}, {"figures": [{"id": found["id"], "why": " "}]},
+                        {"figures": [{"id": "other", "why": "已核对"}]}):
+            with self.subTest(answers=answers), self.assertRaises(ValueError):
+                self.modify("finalize", checked=True, returned=state["id"], **answers)
+        self.assertIsNone(service.state(self.x.store, self.x.store.get(self.pid), self.actor)["projectDelivery"]["final"])
+        done = self.modify("finalize", checked=True, returned=state["id"],
+                           figures=[{"id": found["id"], "why": "客户要求多备 1 根，明细按合同另行更新"}])
+        self.assertEqual(done["projectDelivery"]["final"]["figures"][0]["why"], "客户要求多备 1 根，明细按合同另行更新")
+        self.assertEqual(self.download("finalPptx"), raw)
+        # Returning the corrected file offers the earlier reason only while the same conflict remains.
+        _, view = self.send(self.rewrite("利旧 4 根，新增 3 根，另核"))
+        self.assertEqual(view["projectDelivery"]["returned"]["conflicts"][0]["previous"], "客户要求多备 1 根，明细按合同另行更新")
+        _, view = self.send(self.rewrite("利旧 4 根，新增 2 根，已核"))
+        self.assertEqual(view["projectDelivery"]["returned"]["conflicts"], [])
+
+    def test_workbench_edits_cannot_hide_a_contradiction_either(self):
+        page = self.x.store.get(self.pid)["pages"][0]["id"]
+        self.modify("deck", op="edit", page=page, item="note", props={"text": "利旧 4 根，新增 5 根"})
+        view = self.modify("agentCheck")
+        found, = view["projectDelivery"]["conflicts"]
+        with self.assertRaisesRegex(ValueError, "对不上"):
+            self.modify("finalize", checked=True)
+        self.modify("finalize", checked=True, figures=[{"id": found["id"], "why": "现场多备 3 根"}])
+
+    def test_file_must_match_the_current_draft_of_this_project(self):
+        raw = edited(self.rewrite("利旧 4 根，新增 2 根，已核"), self.download())
+        body = {"name": "改稿.pptx", "base64": base64.b64encode(raw).decode()}
+        page = self.x.store.get(self.pid)["pages"][0]["id"]
+        rev = self.x.store.get(self.pid)["rev"]
+        self.modify("deck", op="edit", page=page, item="head", props={"text": "新标题"})
+        with self.assertRaisesRegex(ValueError, f"下载自 r{rev}"):
+            self.modify("officeReturn", **body)
+        self.modify("restore", revision=rev)
+        view = self.modify("officeReturn", **body)
+        key = view["projectDelivery"]["returned"]["id"]
+        # A later change to the draft invalidates the listing the person reviewed.
+        self.modify("deck", op="edit", page=page, item="head", props={"text": "另一个标题"})
+        view = self.modify("agentCheck")
+        self.assertIn("又改过", view["projectDelivery"]["returned"]["disabled"])
+        with self.assertRaisesRegex(ValueError, "又改过"):
+            self.modify("finalize", checked=True, returned=key)
+        view = self.modify("officeReturn", drop=key)
+        self.assertIsNone(view["projectDelivery"]["returned"])
+        own = self.pid
+        self.open("另一个项目")
+        foreign, self.pid = self.download(), own
+        with self.assertRaisesRegex(ValueError, "另一个项目"):
+            self.modify("officeReturn", name="改稿.pptx", base64=base64.b64encode(foreign).decode())
+        with self.assertRaises(ValueError):
+            self.modify("officeReturn", name="改稿.docx", base64=body["base64"])
+        with self.assertRaises(Conflict):
+            service.modify(self.x.store, self.pid, {"kind": "officeReturn", "rev": 1, **body}, self.actor)
+
+    def test_pending_draft_cannot_be_completed_by_typing_in_office(self):
+        self.open("待核项目")
+        _, view = self.send(self.rewrite("利旧 4 根，新增 2 根"))
+        state = view["projectDelivery"]["returned"]
+        self.assertIn("待核", state["disabled"])
+        with self.assertRaisesRegex(ValueError, "待核"):
+            self.modify("finalize", checked=True, returned=state["id"],
+                        figures=[{"id": c["id"], "why": "已核对"} for c in state["conflicts"]])
+
+    def test_unmarked_file_is_compared_with_the_current_draft(self):
+        raw = edited(lambda work: (self.rewrite("利旧 4 根，新增 2 根，已核")(work),
+                                   setattr(work.core_properties, "subject", "")), self.download())
+        view = self.modify("officeReturn", name="改稿.pptx", base64=base64.b64encode(raw).decode())
+        self.assertFalse(view["projectDelivery"]["returned"]["stamped"])
+        blank = Presentation()
+        blank.slides.add_slide(blank.slide_layouts[5]).shapes.title.text = "无关内容"
+        out = BytesIO()
+        blank.save(out)
+        with self.assertRaisesRegex(ValueError, "对不上任何一页"):
+            self.modify("officeReturn", name="别的.pptx", base64=base64.b64encode(out.getvalue()).decode())
+
+    def test_settled_scope_is_kept_for_a_file_of_the_same_draft(self):
+        self.pid, self.actor = inland_group(self.x), self.x.store.session_actor(self.x.user_session)
+        reviews = service.state(self.x.store, self.x.store.get(self.pid), self.actor)["wikiTrace"]["reviews"]
+        change = self.rewrite("客户改过的标题", "p1/head")
+        key = self.send(change)[1]["projectDelivery"]["returned"]["id"]
+        with self.assertRaisesRegex(ValueError, "适用范围"):
+            self.modify("finalize", checked=True, returned=key)
+        answers = [{"id": q["id"], "choice": "none", "why": "已核对通用手册"} for q in reviews]
+        self.modify("finalize", checked=True, wikiDecisions=answers)
+        self.modify("finalize", checked=True, returned=key)
+        final = self.x.store.get(self.pid)["finalization"]
+        self.assertEqual((final["office"]["id"], [d["why"] for d in final["wikiDecisions"]]),
+                         (key, ["已核对通用手册"] * len(reviews)))
+
+    def test_standalone_agent_lists_the_same_changes(self):
+        spec = json.loads(self.x.download_agent("agentJson"))
+        run = Run(spec, [("勘测.csv", demo.INPUT.encode())], "A站", pin=spec["digest"])
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            with ZipFile(BytesIO(self.x.download_agent("agentZip"))) as archive:
+                archive.extractall(home)
+            cli._save(run.drive(lambda prompt: self.x.runner(prompt, timeout=180)), home / "result")
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("KOWIKI", "PYTHONPATH", "PYTHONHOME"))}
+
+            def ask(raw):
+                (home / "改稿.pptx").write_bytes(raw)
+                return subprocess.run(
+                    [sys.executable, "-B", "-m", "kowiki.agent", "returned", "--agent", "agent.json", "--pin", spec["digest"],
+                     "--dir", "result", "--file", "改稿.pptx"],
+                    cwd=home, env={**env, "PYTHONUTF8": "1"}, capture_output=True, encoding="utf-8", timeout=60)
+
+            source = (home / "result/delivery.pptx").read_bytes()
+            done = ask(edited(self.rewrite("改后的标题", "p1/head"), source))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            report = json.loads(done.stdout)
+            self.assertEqual((report["stamped"], [c["after"] for c in report["changes"]]), (True, ["改后的标题"]))
+            foreign = ask(self.download())
+            self.assertEqual(foreign.returncode, 2)
+            self.assertIn("不是由本次交付", foreign.stderr)
+
+    def test_exported_file_matches_the_download(self):
+        s = self.x.store.get(self.pid)
+        self.assertEqual(deck.powerpoint(s), self.download())
+        self.assertEqual(returned.stamp(self.download()), {"project": self.pid, "rev": s["rev"]})
+        self.assertEqual(figures.drafted(model.resolve(s), model.resolve(s)), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

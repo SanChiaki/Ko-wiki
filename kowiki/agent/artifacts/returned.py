@@ -1,0 +1,651 @@
+"""List what a person changed in Office. Compares the file we issued with the file that came back.
+
+Works on bytes and one rendered draft. It never edits either file, and never decides whether a
+change is right. Everything that cannot be matched is listed instead of dropped.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from difflib import SequenceMatcher
+from io import BytesIO
+from posixpath import basename
+
+from ...ontology import require
+from ...registry import digest
+from ...sources import fingerprint, inspect_package
+from . import figures
+from .fidelity import _dice, _group, _position, _tokens
+from .native import cell_token
+
+FORMAT = "ko-office-return/1"
+_NS = {"mc": "http://schemas.openxmlformats.org/markup-compatibility/2006"}
+_MOVE = 0.004  # About five pixels on the 1280 canvas. Office rounds far below this.
+
+
+def _style(xml, own="./p:spPr"):
+    """Explicit formatting a reader would notice. Theme defaults stay out of the comparison."""
+    def paint(path):
+        for node in xml.xpath(path):
+            return node.get("val", "").upper()
+        return ""
+
+    runs = [r for r in xml.xpath(".//a:r[a:t]") if "".join(r.xpath("./a:t/text()")).strip()]
+
+    def each(attr, off):
+        values = {(r.xpath("string(./a:rPr/@" + attr + ")") or off) for r in runs}
+        return sorted({"0": off, "false": off, "true": "1"}.get(v, v) for v in values)
+
+    return {
+        "fill": paint(own + "/a:solidFill/*"),
+        "line": paint(own + "/a:ln/a:solidFill/*"),
+        "size": sorted({round(int(v) / 100, 1) for v in xml.xpath(".//a:r/a:rPr/@sz") if v.isdigit()}) if runs else [],
+        "color": sorted({v.upper() for v in xml.xpath(".//a:r/a:rPr/a:solidFill/*/@val")}) if runs else [],
+        "bold": each("b", "0"),
+        "italic": each("i", "0"),
+        "underline": each("u", "none"),
+        "strike": each("strike", "noStrike"),
+    }
+
+
+def _turn(xml):
+    for node in xml.xpath("./p:spPr/a:xfrm | ./p:xfrm"):
+        return round(int(node.get("rot") or 0) / 60000) % 360
+    return 0
+
+
+def _grid(table):
+    rows = []
+    for row in table.rows:
+        cells = []
+        for cell in row.cells:
+            cells.append(None if cell.is_spanned else {
+                "id": cell_token(cell), "text": cell.text, "style": _style(cell._tc, "./a:tcPr"),
+            })
+        rows.append(cells)
+    return rows
+
+
+def _points(shape):
+    graph = shape.chart._element
+    labels = [n.text or "" for n in graph.xpath(".//c:ser[1]/c:cat//c:pt/c:v")]
+    values = [n.text or "" for n in graph.xpath(".//c:ser[1]/c:val//c:pt/c:v")]
+    series = len(graph.xpath(".//c:ser"))
+    return {"labels": labels, "values": values, "series": series, "kind": str(shape.chart.chart_type)}
+
+
+def _shape(shape, transform, size, slide):
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    name = shape.name or ""
+    row = {"name": name, "token": name[3:] if name.startswith("kw:") else "", "uid": shape.shape_id,
+           "text": shape.text_frame.text if shape.has_text_frame else "",
+           "box": _position(shape, transform, size), "turn": _turn(shape._element),
+           "style": _style(shape._element), "kind": "text", "placeholder": bool(shape.is_placeholder)}
+    if shape.has_table:
+        row.update(kind="table", grid=_grid(shape.table))
+        row["text"] = "\n".join(" | ".join(c["text"] for c in r if c) for r in row["grid"])
+    elif shape.has_chart:
+        row.update(kind="chart", points=_points(shape))
+        row["text"] = "\n".join(f"{a}  {b}" for a, b in zip(row["points"]["labels"], row["points"]["values"]))
+    elif shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
+        row["kind"] = "picture"
+        for rid in shape._element.xpath(".//a:blip/@r:embed")[:1]:
+            row["graphic"] = digest(slide.part.related_part(rid).blob)
+    elif shape.shape_type == MSO_SHAPE_TYPE.LINE:
+        row["kind"] = "line"
+        row["link"] = [int(v) for v in shape._element.xpath(".//a:stCxn/@id | .//a:endCxn/@id")]
+    elif shape._element.tag.endswith("}graphicFrame"):
+        row["kind"] = "unknown"
+    return row
+
+
+def _walk(shapes, transform, size, slide, out, depth=0):
+    require(depth <= 16 and len(out) <= 1400, "形状组合层次过深或单页内容过多")
+    known = {s._element: s for s in shapes}
+    for node in shapes._spTree.iterchildren("*"):
+        shape = known.get(node)
+        tag = node.tag.rpartition("}")[2]
+        if shape is None:
+            if tag not in ("nvGrpSpPr", "grpSpPr", "extLst"):
+                # Ink, SmartArt fallbacks, video or later features. Say so rather than skip them.
+                texts = node.xpath(".//mc:Choice//*[local-name()='t']/text()", namespaces=_NS)
+                out.append({"name": "", "token": "", "uid": 0, "text": "".join(texts), "box": [0, 0, 0, 0],
+                            "turn": 0, "style": {}, "kind": "unknown", "placeholder": False})
+        elif tag == "grpSp":
+            _walk(shape.shapes, _group(shape, transform), size, slide, out, depth + 1)
+        else:
+            out.append(_shape(shape, transform, size, slide))
+
+
+def _backdrop(slide):
+    """Visible content a layout or master adds to the slide. Exported decks have none."""
+    rows = []
+    for host in (slide.slide_layout, slide.slide_layout.slide_master):
+        for shape in host.shapes:
+            if not shape.is_placeholder:
+                rows.append(f"{shape.shape_type}:{shape.text_frame.text if shape.has_text_frame else ''}")
+    return sorted(rows)
+
+
+def read(raw):
+    """Read a presentation that someone else may have saved. No macros, links or renderers run."""
+    from pptx import Presentation
+
+    inspect_package(raw, ".pptx")
+    try:
+        deck = Presentation(BytesIO(raw))
+        size = (deck.slide_width, deck.slide_height)
+        require(all(n and n > 0 for n in size) and 0 < len(deck.slides) <= 220, "只支持 1 到 220 页的 PPTX")
+        pages = []
+        for number, slide in enumerate(deck.slides, 1):
+            shapes = []
+            _walk(slide.shapes, (1, 1, 0, 0), size, slide, shapes)
+            uids = {s["uid"]: s for s in shapes}
+            for s in shapes:
+                if "link" in s:
+                    s["link"] = [uids[k]["token"] or uids[k]["name"] if k in uids else "" for k in s["link"]]
+            parts = [basename(str(r.reltype)) for r in slide.part.rels.values()]
+            pages.append({
+                "number": number, "shapes": shapes,
+                "hidden": slide._element.get("show") == "0",
+                "notes": slide.notes_slide.notes_text_frame.text
+                if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None else "",
+                "comments": sum(1 for p in parts if p == "comments"),
+                "background": [v.upper() for v in slide._element.xpath("./p:cSld/p:bg//a:solidFill/*/@val")],
+                "motion": bool(slide._element.xpath("./p:timing//p:par//p:cTn[@presetID]")),
+                "backdrop": _backdrop(slide),
+            })
+        core = deck.core_properties
+        return {"size": [size[0], size[1]], "pages": pages, "subject": core.subject or "", "keywords": core.keywords or ""}
+    except (KeyError, AttributeError, TypeError, IndexError) as exc:
+        raise ValueError("无法读取演示文稿，请在 PowerPoint 里另存为 .pptx 后重试") from exc
+
+
+def stamp(raw):
+    """Which project and revision issued this file. Empty when the marking was removed."""
+    from pptx import Presentation
+
+    inspect_package(raw, ".pptx")
+    try:
+        core = Presentation(BytesIO(raw)).core_properties
+    except (KeyError, AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("无法读取演示文稿，请在 PowerPoint 里另存为 .pptx 后重试") from exc
+    project, sep, rev = (core.subject or "").partition(" / r")
+    if core.keywords != "ko-lineage/1" or not sep or not rev.isdigit():
+        return None
+    return {"project": project, "rev": int(rev)}
+
+
+# Matching ---------------------------------------------------------------------------------------
+
+
+def _similar(a, b):
+    if figures.compact(a) == figures.compact(b):
+        return 1.0
+    return _dice(_tokens(a), _tokens(b))
+
+
+def _near(a, b):
+    return all(abs(a["box"][i] + a["box"][i + 2] / 2 - b["box"][i] - b["box"][i + 2] / 2) < 0.15 for i in (0, 1))
+
+
+def _home(page):
+    count = Counter(s["token"].partition("/")[0] for s in page["shapes"] if s["token"])
+    return count.most_common(1)[0][0] if count else ""
+
+
+def _pair_pages(before, after):
+    """Match returned slides to issued ones. The remainder are copies or new slides."""
+    ids = [_home(p) for p in before]
+    text = [" ".join(s["text"] for s in p["shapes"]) for p in before]
+    words = [" ".join(s["text"] for s in p["shapes"]) for p in after]
+    pairs, copies, how = {}, {}, {}
+    claims = defaultdict(list)
+    for j, page in enumerate(after):
+        if (key := _home(page)) and key in ids:
+            claims[ids.index(key)].append(j)
+    for i, rows in claims.items():
+        best = max(rows, key=lambda j: (_similar(text[i], words[j]), -abs(i - j), -j))
+        pairs[best], how[best] = i, "id"
+        copies.update({j: i for j in rows if j != best})
+    left = [i for i in range(len(before)) if i not in pairs.values()]
+    options = sorted(((_similar(text[i], words[j]), -abs(i - j), i, j) for i in left for j in range(len(after))
+                      if j not in pairs and j not in copies and text[i].strip()), reverse=True)
+    for score, _, i, j in options:
+        if score >= 0.5 and i not in pairs.values() and j not in pairs:
+            pairs[j], how[j] = i, "content"
+    return pairs, copies, how
+
+
+def _pair_shapes(before, after, taken):
+    """Names first, then wording and position for shapes whose name was lost."""
+    pairs, how = [], {}
+    free = set(range(len(after)))
+    index = defaultdict(list)
+    for j, s in enumerate(after):
+        if s["token"]:
+            index[s["token"]].append(j)
+    left = []
+    for i, b in enumerate(before):
+        rows = [j for j in index.get(b["token"], ()) if j in free]
+        if not rows:
+            left.append(i)
+            continue
+        j = max(rows, key=lambda j: (_similar(b["text"], after[j]["text"]), _near(b, after[j]), -j))
+        pairs.append((i, j))
+        how[j] = "id"
+        free.discard(j)
+    options = []
+    for i in left:
+        for j in free:
+            a, b = before[i], after[j]
+            # A valid name that belongs to another element is a copy, never a replacement.
+            if (a["kind"] == b["kind"] and a["kind"] != "line" and a["text"].strip()
+                    and b["token"] not in taken):
+                score = _similar(a["text"], b["text"])
+                if score == 1 or (score >= 0.6 and _near(a, b)):
+                    options.append((score, _near(a, b), -abs(i - j), i, j))
+    for _, _, _, i, j in sorted(options, reverse=True):
+        if i in left and j in free:
+            pairs.append((i, j))
+            how[j] = "content"
+            left.remove(i)
+            free.discard(j)
+    return pairs, how, left, sorted(free)
+
+
+def _align(before, after, score):
+    """Order-preserving alignment. Equal gaps between two matches are then paired in order."""
+    n, m = len(before), len(after)
+    best = [[0.0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            s = score(before[i], after[j])
+            best[i][j] = max(best[i + 1][j], best[i][j + 1], best[i + 1][j + 1] + s if s >= 0.5 else 0)
+    pairs, i, j = {}, 0, 0
+    while i < n and j < m:
+        s = score(before[i], after[j])
+        if s >= 0.5 and abs(best[i][j] - best[i + 1][j + 1] - s) < 1e-9:
+            pairs[i] = j
+            i, j = i + 1, j + 1
+        elif best[i + 1][j] >= best[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+    # A row that only changed place keeps its identity.
+    for i in range(n):
+        if i not in pairs:
+            for j in range(m):
+                if j not in pairs.values() and score(before[i], after[j]) >= 0.95:
+                    pairs[i] = j
+                    break
+    marks = [(-1, -1), *sorted(pairs.items()), (n, m)]
+    for (a, b), (c, d) in zip(marks, marks[1:]):
+        rows = [i for i in range(a + 1, c) if i not in pairs]
+        cols = [j for j in range(b + 1, d) if j not in pairs.values()]
+        if rows and len(rows) == len(cols):
+            pairs.update(zip(rows, cols))
+    return pairs
+
+
+def _pair_grid(before, after):
+    def cell(a, b):
+        if a is None or b is None:
+            return float(a is b)
+        if a["id"] and b["id"]:
+            return 1.0 if a["id"] == b["id"] else 0.0
+        return float(figures.compact(a["text"]) == figures.compact(b["text"]))
+
+    def line(a, b):
+        return sum(cell(x, y) for x, y in zip(a, b)) / max(len(a), len(b), 1)
+
+    def column(rows):
+        return [list(c) for c in zip(*rows)]
+
+    if len(before[0]) == len(after[0]):
+        cols = {c: c for c in range(len(before[0]))}
+        rows = _align(before, after, line)
+    elif len(before) == len(after):
+        rows = {r: r for r in range(len(before))}
+        cols = _align(column(before), column(after), line)
+    else:
+        # Both dimensions changed. The heading row settles the columns first.
+        cols = _align([[c] for c in before[0]], [[c] for c in after[0]], line)
+        rows = _align([[r[c] for c in cols] for r in before], [[r[c] for c in cols.values()] for r in after], line)
+    return rows, cols
+
+
+# Comparison -------------------------------------------------------------------------------------
+
+
+def _unwrap(item, text):
+    """Undo our own line wrapping, and keep every break the person typed."""
+    if item is None:
+        return text
+    text = text.replace("\v", "\n")
+    value = item["value"]
+    if figures.compact(text) == figures.compact(value):
+        return value
+    issued = "\n".join(item["lines"])
+    soft, at = set(), 0
+    for i, c in enumerate(issued):
+        if at < len(value) and c == value[at]:
+            at += 1
+        elif c == "\n":
+            soft.add(i)
+    drop = set()
+    for tag, i1, i2, j1, _ in SequenceMatcher(None, issued, text, autojunk=False).get_opcodes():
+        if tag == "equal":
+            drop.update(j1 + i - i1 for i in range(i1, i2) if i in soft)
+    return "".join(c for j, c in enumerate(text) if j not in drop)
+
+
+_STYLES = {"fill": "填充色", "line": "边框", "size": "字号", "color": "文字颜色", "bold": "加粗",
+           "italic": "斜体", "underline": "下划线", "strike": "删除线"}
+_CONTENT = ("text", "added", "removed", "copied", "rows", "columns", "chart", "picture", "connector", "unknown",
+            "pageAdded", "pageRemoved", "pageCopied", "pageHidden", "notes", "comments", "backdrop")
+
+
+class _Comparison:
+    def __init__(self, view, before, after, drafted=None):
+        self.view, self.before, self.after = view, before, after
+        self.sources = figures.bindings(view, drafted)
+        self.items = {i["token"]: i for p in view["pages"] for i in p["items"]}
+        self.titles = {p["id"]: p["title"] for p in view["pages"]}
+        self.changes, self.sightings, self.loose = [], [], []
+        self.kept = Counter()
+
+    def label(self, token, shape=None):
+        if token in self.view["trace"]:
+            return self.view["trace"][token]["label"]
+        return "表格" if shape and shape["kind"] == "table" else token.partition("/")[2] or "要素"
+
+    def add(self, kind, page, base, token, before="", after="", label="", **extra):
+        row = {"kind": kind, "page": page, "basePage": base, "token": token, "label": label or self.label(token),
+               "before": before, "after": after, "content": kind in _CONTENT, **extra}
+        row["id"] = fingerprint([len(self.changes), row])[:20]
+        self.changes.append(row)
+        return row
+
+    def quote(self, token, text, place, *, original=False):
+        """Record what this element says about its evidence, whether or not it was edited."""
+        if original and token in self.view["trace"]:
+            text = self.view["trace"][token]["value"]
+        trace = self.sources.get(token)
+        if not trace:
+            self.loose.append({"value": text, "place": place})
+            return {}
+        found, extra = figures.read(trace, self.view["facts"], text)
+        for row in found:
+            if row["value"] != "":
+                self.sightings.append({**row, "place": place})
+        moved = [r for r in found if r["value"] is None or not figures.same(r["before"], r["value"] or "", self.view["facts"][r["fact"]])]
+        return {"facts": trace["direct"], **({"figures": moved} if moved else {}),
+                **({"newNumbers": extra} if extra else {})}
+
+    def style(self, before, after, page, base, token, label):
+        names = [_STYLES[k] for k in _STYLES if before.get(k) != after.get(k)]
+        if names:
+            # A struck-out figure is a change of content, not of appearance.
+            self.add("style", page, base, token, after="、".join(names), label=label,
+                     content=before.get("strike") != after.get("strike"))
+
+    def words(self, item, before, after, page, base, token, label, *, copied, how):
+        place = {"page": page, "token": token, "label": label}
+        text = _unwrap(item, after)
+        old = item["value"] if item else before
+        if figures.compact(text) == figures.compact(old):
+            self.quote(token, old, place, original=True)
+            if text.split() != old.split() or before.replace("\v", "\n").split("\n") != after.replace("\v", "\n").split("\n"):
+                self.add("spacing", page, base, token, label=label)
+            else:
+                self.kept["same"] += 1
+            return
+        self.kept["changed"] += 1
+        self.add("text", page, base, token, old, text, label, how=how, copy=copied, **self.quote(token, text, place))
+
+    def table(self, b, a, page, base, *, copied, how):
+        rows, cols = _pair_grid(b["grid"], a["grid"])
+        name = self.label(b["token"], b)
+        head = [c["text"].strip() if c else "" for c in b["grid"][0]]
+
+        def text(cells):
+            return " | ".join(c["text"].strip() for c in cells if c)
+
+        def token(cell, r, c):
+            return b["token"].partition("/")[0] + "/" + cell["id"] if cell["id"] else f"{b['token']}#R{r + 1}C{c + 1}"
+
+        for i in range(len(b["grid"])):
+            if i not in rows:
+                self.kept["removed"] += sum(c is not None for c in b["grid"][i])
+                self.add("rows", page, base, b["token"], text(b["grid"][i]), "", f"{name} · 删除第 {i + 1} 行", how=how)
+        for j in range(len(a["grid"])):
+            if j not in rows.values():
+                quoted = text(a["grid"][j])
+                self.kept["added"] += sum(c is not None for c in a["grid"][j])
+                self.add("rows", page, base, b["token"], "", quoted, f"{name} · 新增第 {j + 1} 行", how=how,
+                         newNumbers=figures.numbers(quoted))
+                self.loose.append({"value": quoted, "place": {"page": page, "token": b["token"], "label": name}})
+        moved = [j for _, j in sorted(rows.items())]
+        if moved != sorted(moved):
+            self.add("rowOrder", page, base, b["token"], label=f"{name} · 行的顺序有调整", how=how)
+        for c in range(len(head)):
+            if c not in cols:
+                self.kept["removed"] += sum(b["grid"][r][c] is not None for r in rows)
+                self.add("columns", page, base, b["token"], text([r[c] for r in b["grid"]]), "",
+                         f"{name} · 删除“{head[c] or c + 1}”列", how=how)
+        for c in range(len(a["grid"][0])):
+            if c not in cols.values():
+                quoted = text([r[c] for r in a["grid"]])
+                self.kept["added"] += sum(a["grid"][r][c] is not None for r in rows.values())
+                self.add("columns", page, base, b["token"], "", quoted, f"{name} · 新增第 {c + 1} 列", how=how,
+                         newNumbers=figures.numbers(quoted))
+                self.loose.append({"value": quoted, "place": {"page": page, "token": b["token"], "label": name}})
+        looks = set()
+        for i, j in rows.items():
+            for c, d in cols.items():
+                x, y = b["grid"][i][c], a["grid"][j][d]
+                if x is None and y is None:
+                    continue
+                key = token(x, i, c) if x else b["token"]
+                side = (b["grid"][i][0] or {}).get("text", "").strip()
+                label = f"{name} · {side or f'第 {i + 1} 行'} · {head[c] or f'第 {c + 1} 列'}" if i else f"{name} · 表头"
+                self.words(self.items.get(key), x["text"] if x else "", y["text"] if y else "", page, base, key, label,
+                           copied=copied, how=how)
+                if x and y:
+                    looks.update(k for k in _STYLES if x["style"].get(k) != y["style"].get(k))
+        if looks:
+            self.add("style", page, base, b["token"], after="、".join(_STYLES[k] for k in _STYLES if k in looks),
+                     label=name, content="strike" in looks)
+
+    def chart(self, b, a, page, base):
+        item = self.items.get(b["token"])
+        old, new = b["points"], a["points"]
+        label = self.label(b["token"])
+        names = [figures.compact(v) for v in new["labels"]]
+        for n, point in enumerate(item["chart"]["points"] if item else ()):
+            key = point.get("entry")
+            if key not in self.view["facts"] or names.count(figures.compact(point["label"])) != 1:
+                continue
+            value = new["values"][names.index(figures.compact(point["label"]))]
+            self.sightings.append({"fact": key, "before": old["values"][n], "value": value,
+                                   "place": {"page": page, "token": b["token"], "label": label}})
+        if old == new:
+            self.kept["same"] += 1
+            return
+        self.kept["changed"] += 1
+        detail = "" if (old["kind"], old["series"]) == (new["kind"], new["series"]) else "图表类型或数据列有变化"
+        self.add("chart", page, base, b["token"], b["text"], a["text"], label, detail=detail)
+
+    def shape(self, b, a, page, base, *, copied, how):
+        token, label = b["token"], self.label(b["token"], b)
+        if b["kind"] == "table":
+            self.table(b, a, page, base, copied=copied, how=how)
+        elif b["kind"] == "chart":
+            self.chart(b, a, page, base)
+        elif b["kind"] == "line":
+            if b["link"] != a["link"]:
+                self.kept["changed"] += 1
+                self.add("connector", page, base, token, " → ".join(map(self.label, b["link"])),
+                         " → ".join(self.label(v) if v else "未连接" for v in a["link"]) or "未连接", label)
+            else:
+                self.kept["same"] += 1
+        else:
+            self.words(self.items.get(token), b["text"], a["text"], page, base, token, label, copied=copied, how=how)
+            if b.get("graphic") != a.get("graphic"):
+                self.add("picture", page, base, token, label=label)
+        if b["kind"] not in ("line", "table") and (b["turn"] != a["turn"] or any(
+                abs(x - y) > _MOVE for x, y in zip(b["box"], a["box"]))):
+            resized = any(abs(x - y) > _MOVE for x, y in zip(b["box"][2:], a["box"][2:]))
+            self.add("move", page, base, token, after="改了大小" if resized else "移动了位置", label=label)
+        elif b["kind"] == "table" and any(abs(x - y) > _MOVE for x, y in zip(b["box"][:2], a["box"][:2])):
+            self.add("move", page, base, token, after="移动了位置", label=label)
+        if b["kind"] != "table":
+            self.style(b["style"], a["style"], page, base, token, label)
+
+    def extra(self, s, page, base, owner=None):
+        """A returned shape without a counterpart. Copies keep the evidence of their original."""
+        if s["placeholder"] and not s["text"].strip():
+            return
+        self.kept["added"] += _size(s)
+        names = {"table": "表格", "chart": "图表", "picture": "图片", "line": "连线", "unknown": "无法读取的对象"}
+        kind = "copied" if owner else "unknown" if s["kind"] == "unknown" else "added"
+        label = self.label(owner["token"], owner) if owner else names.get(s["kind"], "文字框" if s["text"].strip() else "图形")
+        info = {}
+        place = {"page": page, "token": owner["token"] if owner else "", "label": label}
+        if owner and owner["kind"] == "text":
+            item = self.items.get(owner["token"])
+            info = self.quote(owner["token"], _unwrap(item, s["text"]), place)
+        elif s["text"].strip():
+            self.loose.append({"value": s["text"], "place": place})
+            info = {"newNumbers": figures.numbers(s["text"])}
+        self.add(kind, page, base, owner["token"] if owner else "", "", s["text"], label, shape=s["kind"], **info)
+
+    def gone(self, b, base):
+        trace = [self.view["trace"][t] for t in self.view["trace"] if t == b["token"] or (
+            b["kind"] == "table" and self.items[t].get("cell", {}).get("group") == b["token"].partition("/")[2]
+            and t.partition("/")[0] == b["token"].partition("/")[0])]
+        self.kept["removed"] += _size(b)
+        self.add("removed", 0, base, b["token"], b["text"].replace("\n", "" if b["kind"] == "text" else "\n"), "",
+                 self.label(b["token"], b), shape=b["kind"],
+                 facts=list(dict.fromkeys(k for t in trace for k in t["direct"])))
+
+    def run(self):
+        before, after = self.before["pages"], self.after["pages"]
+        pairs, copies, how = _pair_pages(before, after)
+        if [round(v / 12700) for v in self.before["size"]] != [round(v / 12700) for v in self.after["size"]]:
+            self.add("size", 0, 0, "", label="页面尺寸有变化")
+        owners = {s["token"]: s for p in before for s in p["shapes"] if s["token"]}
+        lost, spare = [], []
+        for j, page in enumerate(after):
+            n = j + 1
+            i = pairs.get(j, copies.get(j))
+            if i is None:
+                body = "\n".join(s["text"] for s in page["shapes"] if s["text"].strip())
+                self.add("pageAdded", n, 0, "", "", body, "新增的一页", newNumbers=figures.numbers(body),
+                         objects=dict(Counter(s["kind"] for s in page["shapes"])))
+                self.kept["added"] += sum(map(_size, page["shapes"]))
+                for s in page["shapes"]:
+                    if s["text"].strip():
+                        self.loose.append({"value": s["text"], "place": {"page": n, "token": "", "label": "新增的一页"}})
+                continue
+            b, base = before[i], i + 1
+            copied = j in copies
+            if copied:
+                self.add("pageCopied", n, base, "", label=f"复制自原第 {base} 页")
+            elif how[j] == "content":
+                self.add("pageMatched", n, base, "", label=f"按内容对上原第 {base} 页")
+            matched, routes, left, free = _pair_shapes(b["shapes"], page["shapes"], owners)
+            for x, y in sorted(matched):
+                self.shape(b["shapes"][x], page["shapes"][y], n, base, copied=copied, how=routes[y])
+            lost += [(b["shapes"][x], base, copied, n) for x in left]
+            spare += [(page["shapes"][y], n, base) for y in free]
+            self.page(b, page, n, base, copied)
+        for i in range(len(before)):
+            if i not in pairs.values():
+                body = "\n".join(s["text"].replace("\n", "") for s in before[i]["shapes"] if s["text"].strip())
+                self.add("pageRemoved", 0, i + 1, "", body, "", "删除的一页")
+                self.kept["removed"] += sum(map(_size, before[i]["shapes"]))
+                lost += [(s, i + 1, True, 0) for s in before[i]["shapes"]]
+        # A shape cut from one slide and pasted on another keeps its name.
+        for s, n, base in spare:
+            hit = next((r for r in lost if r[0]["token"] == s["token"] and s["token"]), None)
+            if not hit and s["token"] not in owners and figures.compact(s["text"]):
+                hit = next((r for r in lost if r[0]["kind"] == s["kind"] and _similar(r[0]["text"], s["text"]) == 1), None)
+            if hit and hit[1] != base:
+                lost.remove(hit)
+                self.add("moved", n, hit[1], hit[0]["token"], after=f"从原第 {hit[1]} 页移到第 {n} 页",
+                         label=self.label(hit[0]["token"], hit[0]))
+                self.shape(hit[0], s, n, hit[1], copied=False, how="id" if s["token"] in owners else "content")
+            else:
+                self.extra(s, n, base, owners.get(s["token"]) if s["token"] else None)
+        for s, base, silent, n in lost:
+            if not silent:
+                self.gone(s, base)
+            elif n:
+                self.add("removed", n, base, s["token"], s["text"], "", self.label(s["token"], s), shape=s["kind"], copy=True)
+        steady = _steady([(pairs[j], j) for j in sorted(pairs)])
+        for j in sorted(pairs):
+            if pairs[j] not in steady:
+                self.add("pageMoved", j + 1, pairs[j] + 1, "", label=f"原第 {pairs[j] + 1} 页移到第 {j + 1} 页")
+        return self
+
+    def page(self, b, a, n, base, copied):
+        if a["hidden"] and not b["hidden"]:
+            self.add("pageHidden", n, base, "", label="这一页被隐藏，放映时不显示")
+        if figures.compact(a["notes"]) != figures.compact(b["notes"]) and not copied:
+            old, new = (Counter(v.strip() for v in s["notes"].splitlines()) for s in (b, a))
+            self.add("notes", n, base, "", "\n".join((old - new).elements())[:2000], "\n".join((new - old).elements())[:2000],
+                     "备注有改动")
+        if a["comments"]:
+            self.add("comments", n, base, "", label="文件里留有批注")
+        if a["background"] != b["background"]:
+            self.add("style", n, base, "", after="页面背景", label="页面背景")
+        if a["motion"] and not b["motion"]:
+            self.add("style", n, base, "", after="动画", label="加了动画")
+        if fresh := list((Counter(a["backdrop"]) - Counter(b["backdrop"])).elements()):
+            self.add("backdrop", n, base, "", after="\n".join(v.partition(":")[2] for v in fresh).strip(), label="母版或版式带有内容")
+
+
+def _size(shape):
+    return sum(c is not None for r in shape["grid"] for c in r) if shape["kind"] == "table" else 1
+
+
+def _steady(order):
+    """The longest run of (issued, returned) slides still in order. Only the others were moved."""
+    best = []
+    for step in order:
+        prior = max((run for run in best if run[-1][0] < step[0]), key=_run_rank, default=[])
+        best.append([*prior, step])
+    return {i for i, _ in max(best, key=_run_rank, default=[])}
+
+
+def _run_rank(run):
+    return len(run), -sum(abs(i - j) for i, j in run)
+
+
+def compare(issued, view, raw, *, drafted=None):
+    """`issued` is our export, `view` the rendered draft it came from, `raw` the file that came back.
+
+    `drafted` is the same draft before anyone typed over it in the workbench, when that happened.
+    """
+    require(raw != issued, "这份文件和下载时完全一样，没有改动")
+    work = _Comparison(view, read(issued), read(raw), drafted).run()
+    found = figures.conflicts(work.sightings, view["facts"], work.loose)
+    kinds = Counter(c["kind"] for c in work.changes)
+    result = {
+        "format": FORMAT,
+        "issued": digest(issued),
+        "file": {"sha256": digest(raw), "bytes": len(raw), "pages": len(work.after["pages"])},
+        "changes": sorted(work.changes, key=lambda c: (c["page"] or c["basePage"], not c["content"])),
+        "conflicts": found,
+        "counts": {"content": sum(c["content"] for c in work.changes),
+                   "layout": sum(not c["content"] for c in work.changes),
+                   "unmatched": kinds["added"] + kinds["removed"] + kinds["unknown"] + kinds["pageAdded"] + kinds["pageRemoved"],
+                   "conflicts": len(found)},
+        "elements": dict(work.kept),
+        "scope": "逐处对比了文字、数字、表格、图表、图片、连线、位置、显式格式、备注和页序。"
+                 "主题配色、叠放次序和宏不在对比范围。系统不判断改得对不对。",
+    }
+    return {**result, "digest": fingerprint(result)}

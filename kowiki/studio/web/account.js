@@ -76,7 +76,10 @@ export function setupAccount(entry, reset) {
     $('#toast').textContent = '';
     if (message) signIn(message);
   });
-  $('#modal').addEventListener('cancel', close);
+  // Dismissing a file picker inside the dialog also fires a bubbling cancel event.
+  $('#modal').addEventListener('cancel', (e) => {
+    if (e.target === e.currentTarget) close();
+  });
 }
 
 export async function accountInfo() {
