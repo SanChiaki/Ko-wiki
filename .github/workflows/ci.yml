@@ -63,7 +63,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install -r kowiki/requirements.txt
+      - run: python -m pip install -r kowiki/requirements.txt -r kowiki/requirements-dsh.txt
       - name: Verify file and directory publication on Windows
         run: python -B -m unittest -v kowiki.tests.test_file_publication
       - uses: actions/setup-node@v4

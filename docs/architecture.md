@@ -87,9 +87,10 @@ python3 -IB ci/quick.py --browser live_study
 
 本地与 CI 共用浏览器命令、超时和完成标记。浏览器进程超时或明确报出 Playwright 超时时，仅重新启动该场景一次，保留原日志。断言失败、缺少完成标记、第二次超时均报失败。Python 测试组不自动重试。
 
-合入前核对 PR 最新提交的完整 CI。没有可用 CI 或需要复现全量问题时，在最终版本上运行以下两套检查。
+合入前核对 PR 最新提交的完整 CI。没有可用 CI 或需要复现全量问题时，在最终版本上运行以下两套检查。完整检查不接受跳过的测试，所以要先装[和 DSH 对话](talk-with-dsh.md)的可选依赖。
 
 ```sh
+python3 -m pip install -r kowiki/requirements-dsh.txt
 python3 -IB ci/check.py --report /tmp/ko-architecture.json
 python3 -B -m unittest discover -s kowiki/tests
 ```
