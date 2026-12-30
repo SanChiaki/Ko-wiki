@@ -8,6 +8,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from kowiki.builder import bridge, dispositions, runs, service, wiki, wiki_update
 from kowiki.quality import cli, editions
@@ -28,13 +29,16 @@ def text(*lines):
 
 def word(color, *lines):
     """A manual whose drawing carries a requirement of its own."""
-    from docx import Document
-
-    page, out = Document(), BytesIO()
-    for line in lines:
-        page.add_paragraph(line)
-    page.add_picture(BytesIO(bitmap(color=color)))
-    page.save(out)
+    names = {k: "http://schemas.openxmlformats.org/" + v for k, v in {
+        "w": "wordprocessingml/2006/main", "a": "drawingml/2006/main", "r": "officeDocument/2006/relationships"}.items()}
+    paragraphs = "".join(f"<w:p><w:r><w:t>{line}</w:t></w:r></w:p>" for line in lines)
+    out = BytesIO()
+    with ZipFile(out, "w") as z:
+        z.writestr("word/document.xml", "<w:document " + " ".join(f'xmlns:{k}="{v}"' for k, v in names.items())
+                   + f'><w:body>{paragraphs}<w:p><w:r><a:blip r:embed="a"/></w:r></w:p></w:body></w:document>')
+        z.writestr("word/_rels/document.xml.rels",
+                   '<Relationships><Relationship Id="a" Type="r/image" Target="media/a.png"/></Relationships>')
+        z.writestr("word/media/a.png", bitmap(color=color))
     return out.getvalue()
 
 
