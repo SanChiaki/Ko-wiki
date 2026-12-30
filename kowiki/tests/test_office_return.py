@@ -101,6 +101,29 @@ def move_column(table, source, target):
         before.addprevious(cell)
 
 
+def add_row(table, texts, source=1):
+    """Copy a row to the end the way Office does, without our cell marks."""
+    rows = table._tbl.tr_lst
+    row = copy.deepcopy(rows[source])
+    rows[-1].addnext(row)
+    for node in row.xpath(".//a:tc/a:extLst"):
+        node.getparent().remove(node)
+    for cell, text in zip(row.tc_lst, texts):
+        if text is not None:
+            cell.xpath(".//a:t")[0].text = text
+
+
+def add_column(table, texts, source):
+    for row, text in zip(table._tbl.tr_lst, texts):
+        cell = copy.deepcopy(row.tc_lst[source])
+        row.tc_lst[-1].addnext(cell)
+        for node in cell.xpath("./a:extLst"):
+            node.getparent().remove(node)
+        if text is not None:
+            cell.xpath(".//a:t")[0].text = text
+    table._tbl.tblGrid.append(copy.deepcopy(table._tbl.tblGrid.gridCol_lst[-1]))
+
+
 def copy_page(work, index):
     source = work.slides[index]
     page = work.slides.add_slide(source.slide_layout)
@@ -406,6 +429,22 @@ class ReturnedDeck(unittest.TestCase):
             self.assertEqual((found["kind"], len(found["places"])), ("unclear", 3))
             self.assertIn(f"图表系列“根”改名为“{name}”", found["text"])
 
+    def test_a_figure_drawn_next_to_a_record_of_words(self):
+        view = copy.deepcopy(VIEW)
+        view["facts"]["need"]["value"] = "以签收单为准"
+
+        def compare(value):
+            def change(work):
+                data = CategoryChartData()
+                data.categories = ["需求", "利旧", "新增"]
+                data.add_series("根", [value, 4, 2])
+                named(work.slides[2], "p3/bar").chart.replace_data(data)
+            return returned.compare(ISSUED, view, edited(change))["conflicts"]
+        self.assertEqual(compare(6), [])
+        found, = compare(7)
+        self.assertEqual((found["kind"], found["fact"]), ("unclear", "need"))
+        self.assertIn("在图表里从 6 改成了 7", found["text"])
+
     def test_a_copied_chart_is_compared_with_its_original(self):
         def change(work):
             data = CategoryChartData()
@@ -563,6 +602,59 @@ class ReturnedDeck(unittest.TestCase):
         self.only(result, "added", shape="table")
         self.assertEqual(result["conflicts"], [])
 
+        def fresh(rows):
+            def change(work):
+                table = work.slides[0].shapes.add_table(len(rows), len(rows[0]), 100000, 4000000, 4000000, 800000).table
+                for r, row in enumerate(rows):
+                    for c, text in enumerate(row):
+                        table.cell(r, c).text = text
+            return [(c["fact"], c["places"][-1]["place"]["label"]) for c in self.compare(change)["conflicts"]]
+        for rows, expected in (
+            ([["站点", "新增"], ["A站", "2 根"]], []), ([["站点", "新增"], ["A站", "9 根"]], [("inc", "表格 · A站 · 新增")]),
+            ([["站点", "新增"], ["B站", "9 根"]], [("inc2", "表格 · B站 · 新增")]),
+            ([["项目", "A站", "C站"], ["新增", "9 根", "6 根"]], [("inc", "表格 · 新增 · A站")]),
+            ([["项目", "规格", "数量"], ["新增", "35mm²", "9 根"], ["利旧", "35mm²", "4 根"]], [("inc", "表格 · 新增 · 35mm² · 数量")]),
+            ([["新增", "9 根"], ["利旧", "4 根"]], [("inc", "表格 · 新增")]), ([["阶段", "日期"], ["新增", "2026年5月"]], []),
+        ):
+            with self.subTest(rows=rows):
+                self.assertEqual(fresh(rows), expected)
+
+    def test_a_new_row_or_column_is_read_under_its_headings(self):
+        def found(change):
+            return [(c["kind"], c["fact"]) for c in self.detail(change)["conflicts"]]
+        # The same station twice with two numbers. The other station keeps its own figures.
+        self.assertEqual(found(lambda t: add_row(t, (None, None, None, "9 根"))), [("inconsistent", "inc")])
+        self.assertEqual(found(lambda t: add_row(t, ("B站", "9 根", "7 根", "5 根"))), [("inconsistent", "inc2")])
+        self.assertEqual(found(lambda t: add_row(t, (None, None, None, "9 根（备用）"))), [("inconsistent", "inc")])
+        self.assertEqual(found(lambda t: add_column(t, ("新增", "9 根", "2 根"), 3)), [("inconsistent", "inc")])
+        for change in (lambda t: add_row(t, ("C站", "9 根", "3 根", "6 根")), lambda t: add_row(t, ("合计", "15 根", "11 根", "4 根")),
+                       lambda t: add_row(t, (None,) * 4), lambda t: add_column(t, ("备注", "2026年5月", "无"), 3),
+                       lambda t: add_column(t, ("已有", "4 根", "7 根"), 3)):
+            self.assertEqual(found(change), [])
+        # A row or column without a name leaves its numbers without an owner. One reason covers them.
+        for change, text in ((lambda t: add_row(t, ("", "9 根", "7 根", "5 根")), "第 4 行没有写全行名，无法确认这些数字属于哪项记录：9 根、7 根、5 根"),
+                             (lambda t: add_column(t, ("", "9 根", "2 根"), 3), "第 5 列没有写全表头，无法确认这些数字属于哪项记录：9 根、2 根")):
+            row, = self.detail(change)["conflicts"]
+            self.assertEqual((row["kind"], row["fact"], row["label"]), ("unclear", None, ""))
+            self.assertIn(text, row["text"])
+        # A new row follows headings that were swapped in the same edit.
+        both = self.detail(lambda t: (cells(t, {(0, 2): "新增", (0, 3): "利旧"}), add_row(t, (None, None, "2 根", "4 根"))))
+        self.assertEqual({p["value"] for c in both["conflicts"] if c["fact"] == "inc" for p in c["places"]}, {"2", "4"})
+        # The copy of a table is no exception.
+        self.assertEqual([c["fact"] for c in self.duplicate(lambda shape: add_row(shape.table, (None, None, None, "9 根")))["conflicts"]], ["inc"])
+
+    def test_a_new_row_between_rows_of_the_same_name(self):
+        records = {"a": fact("一期新增", 2), "b": fact("二期新增", 5)}
+        pages = canvas.draw({"pages": [{"title": "清单", "items": [
+            {"kind": "table", "id": "list", "box": [60, 140, 1100, 240], "refs": ["a", "b"],
+             "rows": [["名称", "数量"], ["新增", "{{a}} 根"], ["新增", "{{b}} 根"]]}]}]}, records, {})
+        project = {"id": "demo", "name": "x", "rev": 1, "kind": "generic", "records": records, "pages": pages}
+        view = canvas.resolve(project)
+        issued = scene.powerpoint(project, view)
+        raw = edited(lambda work: add_row(named(work.slides[0], "p1/list").table, (None, "5 根")), issued)
+        row, = returned.compare(issued, view, raw)["conflicts"]
+        self.assertEqual(row["text"], "新写的“新增 · 数量”和原有多处同名，无法确认这些数字属于哪项记录：5 根")
+
     def test_new_wording_is_compared_with_its_sign_and_scale(self):
         facts = VIEW["facts"]
         def claims(text):
@@ -589,6 +681,45 @@ class ReturnedDeck(unittest.TestCase):
             row, = figures.claims(paid, text)
             self.assertEqual(len(figures.conflicts([], paid, [{**row, "place": {}}])), count, text)
 
+    def test_a_figure_is_read_to_its_end(self):
+        """Grouping, powers and operators belong to the figure. The 2 in front must not stand in for it."""
+        def say(token, text):
+            """The rules of `returned` and `drafted` without a file. The complete routes are tested below."""
+            sightings, loose = [], []
+            for key, trace in VIEW["trace"].items():
+                place = {"page": trace["page"], "token": key, "label": trace["label"]}
+                rows, claimed = figures.heard(VIEW["trace"], VIEW["facts"], key, text if key == token else trace["value"], place)
+                sightings += rows
+                loose += claimed
+            return figures.conflicts(sightings, VIEW["facts"], loose)
+
+        def note(text):
+            return say("p1/note", "利旧 4 根，新增 " + text)
+
+        def head(text):
+            return say("p1/head", "本项目共新增 " + text)
+        for text in ("2 000 根", "2\u00a0000 根", "2\u2009000 根", "2'000 根", "2 000 000 根", "2e3 根", "2E3根", "2 × 10³ 根", "2×10³根",
+                     "2 x 10^3 根", "2*10^3 根", "2·10³ 根", "2 × 103 根", "2k 根", "10³ 根", "2² 根", "2 × 10⁻³ 根", "2e99999999 根"):
+            with self.subTest(text=text):
+                self.assertEqual([(c["kind"], c["fact"]) for c in note(text)], [("inconsistent", "inc")])
+                self.assertEqual([(c["kind"], c["fact"]) for c in head(text)], [("unbacked", "inc")])
+        # What cannot be read as one amount is never taken for the number at its start.
+        for text in ("2 0000 根", "2 00 根", "2/3 根", "½ 根", "2 1/2 根", "2 根 × 3 处", "2 × 十 根", "2+1 根", "≥2 根", "不足 2 根", "2 箱", "2w 根",
+                     "2 千米", "2 余根"):
+            with self.subTest(text=text):
+                self.assertEqual([(c["kind"], c["fact"]) for c in note(text)], [("unclear", "inc")])
+                self.assertEqual([(c["kind"], c["fact"]) for c in head(text)], [("unbacked", "inc")])
+        for text in ("2 根", "2", "0.2 × 10 根", "2 × 10⁰ 根", "0.2e1 根", "2 根，占 33%", "2 根（占 33 %）", "2 根，预留 3 000 元", "2 根 35mm² 电缆",
+                     "2 根 2026 年完成"):
+            with self.subTest(text=text):
+                self.assertEqual((note(text), head(text)), ([], []))
+        for text in ("利旧 4，新增 2", "利旧 4 新增 2", "新增 2\n3. 利旧 4", "新增 2 根、利旧 4 根"):
+            with self.subTest(text=text):
+                self.assertEqual(say("p1/note", text), [])
+        many = {"n": fact("数量", 2000)}
+        for text, ok in (("2 000", True), ("2,000", True), ("2 × 10³", True), ("2e3", True), ("0.2 万", True), ("2 千", True), ("2", False), ("2 00", False)):
+            self.assertEqual(figures.same("2000", text, many["n"]), ok, text)
+
     def test_a_share_is_never_a_count_however_it_is_spaced(self):
         facts = {**VIEW["facts"], "rate": fact("占比", 33, unit="%"), "ratio": fact("折扣", 0.33, unit=""),
                  "typed": fact("费率", "33%", unit="")}
@@ -602,7 +733,7 @@ class ReturnedDeck(unittest.TestCase):
         for text in (*("新增 " + s for s in shares), "新增百分之 2", "新增百分之2"):
             with self.subTest(text=text):
                 self.assertFalse(agree(text))
-        for text in ("新增 2 根，占 33 %", "新增 2 根（33%）", "新增 2 成套设备",
+        for text in ("新增 2 根，占 33 %", "新增 2 根（33%）", "新增 2 根成套设备",
                      *(f"{name} {value}" for name in ("占比", "折扣", "费率") for value in ("33%", "33 %", "33 ％"))):
             with self.subTest(text=text):
                 self.assertTrue(agree(text))
@@ -799,6 +930,21 @@ class ReturnToProject(unittest.TestCase):
         self.assertEqual(ids, [[("unbacked", "新增")]] * 2)
         self.settle(self.rewrite("本项目共新增 2 %", "p1/head"), self.rewrite("本项目共新增 2 根", "p1/head"))
 
+    def test_a_copied_row_with_another_number_needs_a_correction_or_a_reason(self):
+        def table(texts):
+            return lambda work: add_row(named(work.slides[3], "p4/detail").table, texts)
+        self.settle(table((None, None, "9 根")), table(("C站", None, "9 根")))
+
+    def test_grouped_and_scientific_figures_need_a_correction_or_a_reason(self):
+        for text in ("2 000 根", "2e3 根"):
+            with self.subTest(text=text):
+                _, view = self.send(self.rewrite("利旧 4 根，新增 " + text))
+                state = view["projectDelivery"]["returned"]
+                with self.assertRaisesRegex(ValueError, "对不上"):
+                    self.modify("finalize", checked=True, returned=state["id"])
+                self.modify("officeReturn", drop=state["id"])
+        self.settle(self.rewrite("利旧 4 根，新增 2 × 10³ 根"), self.rewrite("利旧 4 根，新增 2 根，占 33%"))
+
     def test_workbench_shares_and_headings_follow_the_same_rules(self):
         def edit(page, **texts):
             key = self.x.store.get(self.pid)["pages"][page]["id"]
@@ -807,6 +953,7 @@ class ReturnToProject(unittest.TestCase):
             return self.modify("agentCheck")["projectDelivery"]["conflicts"]
         issued = self.x.store.get(self.pid)["rev"]
         for page, texts, labels in ((0, {"head": "本项目共新增 2%"}, ["新增"]), (0, {"head": "本项目共新增 2 %"}, ["新增"]),
+                                    (0, {"note": "利旧 4 根，新增 2 000 根"}, ["新增"]), (0, {"note": "利旧 4 根，新增 2 × 10³ 根"}, ["新增"]),
                                     (3, {"detailr0c1": "新增", "detailr0c2": "利旧"}, ["哪些电源线可以利旧", "新增"])):
             with self.subTest(texts=texts):
                 found = edit(page, **texts)
@@ -819,6 +966,7 @@ class ReturnToProject(unittest.TestCase):
                 self.modify("officeReturn", drop=view["projectDelivery"]["returned"]["id"])
                 self.modify("restore", revision=issued)
         self.assertEqual(edit(3, detailr0c0="局点"), [])
+        self.assertEqual(edit(0, note="利旧 4 根，新增 2 根，占 33%"), [])
 
     def test_title_typed_in_the_workbench_is_checked_like_the_returned_file(self):
         page = self.x.store.get(self.pid)["pages"][0]["id"]

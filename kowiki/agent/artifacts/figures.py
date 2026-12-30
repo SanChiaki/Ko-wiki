@@ -3,103 +3,19 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from decimal import Decimal
 from difflib import SequenceMatcher
-from math import prod
 
 from ...sources import fingerprint
-from . import headings
+from . import amounts, headings
+from .amounts import NUMBER, amount, compact, is_numeric, numbers, plain, same, worth
 from .scene import TOKEN, display, evaluate_template
 
-NUMBER = re.compile(r"\d+(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
-_SCALE = {"十": 10, "百": 100, "千": 1000, "万": 10**4, "亿": 10**8}
-# 2 千根 is two thousand, while 千瓦 and 千克 are units of their own.
-_TIMES = r"(?:[十百千万]?[万亿]|[十百千](?![瓦克米伏安帕卡赫焦乏牛字兆分]))"
-# A share is never the same as a count, with or without a space before the sign.
-_SHARE = {"%": 100, "‰": 1000, "百": 100, "千": 1000, "万": 10**4, "成": 10}
-_PART = r"(?:[%‰]|个?[百千]分点|成(?=$|\W|[以左的])|倍(?![频率]))"
-_OF = r"(?:[百千万]分之\s*)"
-_SIGN = r"(?:[-−负]\s*|[–‐‑‒](?=\d))"
-_JOIN = r"\s*(?:[-−~～—–]|至|到|或)\s*"
-_ONE = _OF + "?(?:" + NUMBER.pattern + r")(?:\s*" + _TIMES + r")?(?:\s*" + _PART + ")?"
-_WHOLE = _SIGN + "?" + _ONE + "(?:" + _JOIN + _ONE + ")?"
-_FIGURE = re.compile(_SIGN + "?" + _ONE)
-_LITERAL = re.compile(r"(?:(?<![\d%‰])" + _SIGN + ")?" + _ONE)
-# Wording that turns one figure into a range, a negative, a multiple or a share. Either side may be empty.
-_TAIL = re.compile(r"(?:\s*" + _TIMES + r")?(?:\s*" + _PART + ")?(?:" + _JOIN + _ONE + ")?")
-_HEAD = re.compile("(?:" + _ONE + _JOIN + ")?" + _SIGN + "?" + _OF + "?$")
 _ATOM = re.compile(NUMBER.pattern + r"|\s+|.", re.S)
-_AMOUNT = re.compile("(" + _SIGN + "?)(" + _OF + "?)(" + NUMBER.pattern + r")\s*(" + _TIMES + r"?)\s*(" + _PART + "?)")
-
-
-def plain(value):
-    """Full-width digits and signs read the same as their ordinary forms."""
-    return unicodedata.normalize("NFKC", str(value))
-
-
-def compact(value):
-    return "".join(str(value).split())
-
-
-def numbers(value):
-    return [compact(n).replace(",", "") for n in re.findall("(?:" + NUMBER.pattern + r")(?:\s*%)?", plain(value))]
-
-
-def _amounts(value):
-    """Every amount with its kind: a plain number, a share such as 2%, or a multiple such as 2 倍."""
-    result = []
-    for sign, of, digits, scale, part in _AMOUNT.findall(plain(value)):
-        n = Decimal(digits.replace(",", "")) * prod(_SCALE[c] for c in scale)
-        for mark in (of, part.removeprefix("个")):
-            n /= _SHARE.get(mark[:1], 1)
-        result.append((-n if sign else n, "倍" if part == "倍" else "%" if of or part else ""))
-    return result
-
-
-def _amount(value):
-    """2 倍 has no value of its own and only equals 2 倍."""
-    found = _amounts(value)
-    return found[0][0] if len(found) == 1 and found[0][1] != "倍" else None
-
-
-def is_numeric(fact):
-    value = fact.get("value")
-    return type(value) in (int, float) or (isinstance(value, str) and bool(re.fullmatch(r"-?\d+(?:\.\d+)?\s*%?", plain(value))))
-
-
-def _unit(fact):
-    """A record in 万元 or % already counts in 万 or %. Returns that part and what follows it."""
-    unit = compact(plain(fact.get("unit") or ""))
-    mark = re.match(_TIMES + "|" + _PART, unit)
-    return (mark[0], unit[mark.end():]) if mark else ("", unit)
-
-
-def _own(value, fact):
-    """The amount as the record counts it, without repeating the unit."""
-    text, (mark, _) = compact(plain(value)), _unit(fact)
-    return text[:-len(mark)] if mark and text != mark and text.endswith(mark) else text
-
-
-def worth(value, fact):
-    return _amount(_own(value, fact))
-
-
-def same(before, after, fact):
-    """Compare the amount of a numeric record. Other values compare the numbers they mention."""
-    if not is_numeric(fact):
-        return _amounts(before) == _amounts(after)
-    for a, b in ((_own(before, fact), _own(after, fact)), (before, after)):
-        a, b = _amounts(a), _amounts(b)
-        if len(a) == len(b) == 1 and a[0][0] == b[0][0]:
-            # 200% is not 2 根. Only a rate without a unit may be written either way, 0.33 or 33%.
-            if a[0][1] == b[0][1] or not fact.get("unit") and abs(a[0][0]) <= 1 and "倍" not in (a[0][1], b[0][1]):
-                return True
-    return False
 
 
 def _atoms(text):
-    return [("\n" if set(a) & set("\n\v\r") else " ") if a.isspace() else a for a in _ATOM.findall(plain(text))]
+    return [("\n" if set(a) & set("\n\v\r\t") else " ") if a.isspace() else a for a in _ATOM.findall(plain(text))]
 
 
 def slots(trace, facts):
@@ -126,15 +42,15 @@ def slots(trace, facts):
             result.append((text, key))
             continue
         text, at = plain(text), 0
-        for m in _LITERAL.finditer(text) if owned else ():
-            span, key = m.span(), cited(m[0])
-            if not key and not trace.get("typed"):
+        for m in amounts.LITERAL.finditer(text) if owned else ():
+            hits = [(m.span(), cited(m[0]))]
+            if not hits[0][1] and not trace.get("typed"):
                 # The Agent issued this wording. Its sign or multiplier is compared separately.
-                digits = NUMBER.search(text, *span)
-                span, key = digits.span(), cited(digits[0])
-            if key:
-                result += [(text[at:span[0]], None), (text[span[0]:span[1]], key)]
-                at = span[1]
+                hits = [(d.span(), cited(d[0])) for d in NUMBER.finditer(text, *m.span())]
+            for (a, b), key in hits:
+                if key:
+                    result += [(text[at:a], None), (text[a:b], key)]
+                    at = b
         result.append((text[at:], None))
     return result
 
@@ -153,18 +69,21 @@ def _mentions(atoms, names):
 
     The nearest name owns the amount, so "B站新增 9" is not also a claim about "新增".
     """
-    owner = [i for i, a in enumerate(atoms) if not a.isspace() for _ in a]
-    text = "".join(a for a in atoms if not a.isspace())
+    # Spaces only matter between two numbers, where they tell 2 000 from the next line.
+    solid = [i for i, a in enumerate(atoms) if not a.isspace()]
+    split = {i + 1 for i, j in zip(solid, solid[1:]) if j - i > 1 and NUMBER.fullmatch(atoms[i]) and NUMBER.fullmatch(atoms[j])}
+    owner = [i for i, a in enumerate(atoms) if i in split or not a.isspace() for _ in a]
+    text = "".join(a for i, a in enumerate(atoms) if i in split or not a.isspace())
     best = {}
     for name in names:
-        for m in re.finditer(re.escape(name) + r"[^\d，。；,;]{0,6}?(" + _WHOLE + ")", text):
+        for m in re.finditer(re.escape(name) + r"[^\d，。；,;]{0,6}?(" + amounts.WHOLE + ")", text):
             a, b = m.span(1)
             if text[a] in "–‐‑‒" and owner[a] + 1 != owner[a + 1]:
                 a += 1  # A dash between spaces separates the name from its value.
             first, last = owner[a], owner[b - 1] + 1
-            after = text[b:b + 6]
-            listed = any("\n" in atoms[i] for i in range(owner[a - 1], first)) and re.match(r"[.、)）]", after)
-            if listed or re.fullmatch(r"\d{4}", text[a:b]) and after[:1] == "年":
+            after = amounts.word("".join(atoms[last:last + 24]), names)
+            listed = any("\n" in atoms[i] for i in range(owner[a - 1], first)) and re.match(r"[.、)）]", text[b:])
+            if listed or re.fullmatch(r"\d{4}", text[a:b]) and text[b:b + 1] == "年":
                 continue  # The number of the next list item, or a year.
             number = next(i for i in range(first, last) if NUMBER.fullmatch(atoms[i]))
             rank = m.start() + len(name), len(name)
@@ -189,19 +108,26 @@ def _bare(amount, worn):
 
 def _trace(trace, facts, after):
     found, old, new, used, kept = follow(slots(trace, facts), after)
-    text = compact(plain(after))
+    text, names = compact(plain(after)), _names(facts)
     result = []
-    for key, before, value, worn in found:
+    for key, before, value, worn, behind in found:
         name = compact(plain(facts[key]["label"]))
         if not value and text and len(name) >= 2:
             # Moved within the sentence, or replaced by wording such as "no need to add".
-            hit = next((m for m in _mentions(new, {*_names(facts), name}) if m["name"] == name and m["number"] not in used), None)
+            hit = next((m for m in _mentions(new, {*names, name}) if m["name"] == name and m["number"] not in used), None)
             if hit:
                 value = _bare(hit["value"], worn)
                 used.update(dict.fromkeys(hit["atoms"], key))
             elif name in text:
                 value = None
-        result.append({"fact": key, "before": before, "value": value})
+        row = {"fact": key, "before": before, "value": value}
+        if value and is_numeric(facts[key]):
+            was, now = (amounts.word(t, names) for t in behind)
+            if not amounts.clear(value):
+                row.update(value=None, now=value, why=f"写成了“{value}”")
+            elif not amounts.follows(now, facts[key], was):
+                row.update(value=None, now=value, why=f"后面改成了“{now[:6]}”")
+        result.append(row)
     return result, old, new, used, kept
 
 
@@ -234,12 +160,6 @@ def claims(facts, after, trace=None):
         if key not in keys and compact(m["text"]) not in issued and (key is None or (m["name"], key) not in bound):
             result.append({"fact": keys[0], "facts": keys, **{k: m[k] for k in ("value", "text", "after")}})
     return result
-
-
-def amount(value):
-    """The single amount written in a short label, as typed. None when there is none or several."""
-    found = re.findall(_WHOLE, plain(value))
-    return found[0].strip() if len(found) == 1 else None
 
 
 def bindings(view, before=None):
@@ -281,12 +201,8 @@ def _tables(view):
     return tables
 
 
-def headed(view, sources, cells, after):
-    """Figures of one table whose headings changed, by token. See `headings.check`.
-
-    `cells` maps positions to tokens, `after` a position to its wording now. The comparison starts from
-    the headings the Agent left, so a file exported after a workbench edit does not hide that edit.
-    """
+def _worded(view, sources, cells):
+    """One table as the Agent left it: the wording at every position, and the positions of figures."""
     wording, numeric = {}, set()
     for at, token in cells.items():
         trace, origin = sources.get(token), (view["trace"].get(token, {}).get("origin") or {})
@@ -295,6 +211,26 @@ def headed(view, sources, cells, after):
         if trace and any(k and is_numeric(view["facts"][k]) for _, k in slots(trace, view["facts"])):
             numeric.add(at)
     wording.update(dict.fromkeys(headings.counters(wording) - numeric, ""))  # Renumbered rows are not renamed.
+    return wording, numeric
+
+
+def catalog(view, sources):
+    """What the headings of every issued table call each figure, by token."""
+    result = {}
+    for cells in _tables(view).values():
+        wording, numeric = _worded(view, sources, cells)
+        for at, rows in headings.named_by(wording, numeric).items():
+            result[cells[at]] = frozenset(headings.norm(wording[h]) for h in rows.values())
+    return result
+
+
+def headed(view, sources, cells, after):
+    """Figures of one table whose headings changed, by token. See `headings.check`.
+
+    `cells` maps positions to tokens, `after` a position to its wording now. The comparison starts from
+    the headings the Agent left, so a file exported after a workbench edit does not hide that edit.
+    """
+    wording, numeric = _worded(view, sources, cells)
     return {cells[at]: {**row, "owner": cells.get(row.get("owner"))}
             for at, row in headings.check(wording, numeric, after).items()}
 
@@ -324,15 +260,88 @@ def heard(sources, facts, token, text, place, moved=None, *, cell=False):
     return rows, claimed
 
 
+def typed_cells(sources, facts, known_names, texts, fresh, place, known=None, moved=None):
+    """Read figures typed into table cells nobody issued. Their headings say which record they repeat.
+
+    `texts` holds the whole table by position and `fresh` the new positions. In an issued table `known`
+    maps the figures still in it to their tokens, and `moved` comes from `headed`. `known_names` is the
+    `catalog`. Returns readings and claims like `heard`.
+    """
+    known, moved = known or {}, moved or {}
+    rows, cols, serial = {r for r, _ in known}, {c for _, c in known}, headings.counters(texts) - known.keys()
+    plan = {at: "" if at in serial else text for at, text in texts.items()}
+    numeric = {at for at in fresh if plan[at] and (
+        amounts.lone(plan[at]) or at[1] in cols and at[0] > min(rows) and NUMBER.search(plain(plan[at])))}
+    heads = headings.named_by(plan, numeric | set(known))
+    said = {at: frozenset(headings.norm(plan[h]) for h in found.values()) for at, found in heads.items()}
+    names, sightings, loose = _names(facts), [], []
+
+    def records(token):
+        return tuple(k for _, k in slots(sources[token], facts) if k)
+
+    def lost(at, why, where):
+        loose.append({"lost": why, "value": " ".join(plan[at].split()), "place": where,
+                      "group": fingerprint([place, why])})
+
+    for at in sorted(fresh):
+        if at not in numeric:
+            loose += [{**row, "place": place} for row in claims(facts, texts[at])]
+            continue
+        own, title = said[at], " · ".join(" ".join(plan[heads[at][k]].split()) for k in headings.reading(heads[at]))
+        where = {**place, "label": f"{place['label']} · {title}" if title else place["label"]}
+        hits = [t for z, t in known.items() if said[z] == own] or [t for t in known.values() if known_names.get(t) == own]
+        hits = hits or [t for t, found in known_names.items() if own and found == own]
+        change = next((moved[t] for t in hits if t in moved), {})
+        owners = {records(t): t for t in (moved.get(t, {}).get("owner") or t for t in hits)}
+        if change.get("why"):
+            lost(at, change["why"], where)
+        elif owners:
+            options = [heard(sources, facts, "", plan[at], where, {"owner": t, "label": where["label"]}, cell=True) for t in owners.values()]
+            if len(owners) == 1 or all(r["value"] and same(display(facts[r["fact"]]["value"]), r["value"], facts[r["fact"]])
+                                       for found, _ in options for r in found):
+                sightings += options[0][0]
+                loose += options[0][1]
+            else:
+                lost(at, f"新写的“{title}”和原有多处同名", where)
+        elif any(own < said[z] and z[1] == at[1] for z in known):
+            lost(at, f"表格第 {at[0] + 1} 行没有写全行名", where)
+        elif any(own < said[z] and z[0] == at[0] for z in known):
+            lost(at, f"表格第 {at[1] + 1} 列没有写全表头", where)
+        else:
+            # Without such a cell the headings may still spell out a record: its name, alone or with its scope.
+            beside = {headings.norm(plan[h]) for (role, _), h in heads[at].items() if role != "column"}
+            written = set(map(headings.norm, plan.values()))
+            for name, keys in names.items():
+                scopes = {k: headings.norm(facts[k].get("scope") or "") for k in keys}
+                keys = [k for k in keys if name in own and (own == {name} or scopes[k] in own - {name})
+                        or name in beside and scopes[k] not in written  # Otherwise the columns are other sites.
+                        or any(a + b == name for a in own for b in own if a != b)]
+                found = claims(facts, f"{facts[keys[0]]['label']} {plan[at]}") if keys else []
+                loose += [{**row, "fact": keys[0], "facts": keys, "place": where} for row in found if set(keys) & set(row["facts"])]
+    return sightings, loose
+
+
 def drafted(view, before):
     """Contradictions typed into the workbench draft itself, before any export."""
     if not any((t.get("origin") or {}).get("type") in ("manual", "model") for t in view["trace"].values()):
         return []
     facts, sources, sightings, loose = view["facts"], bindings(view, before), [], []
     moved, tables = {}, _tables(view).values()
+    named = catalog(view, sources)
     cells_of = {token for cells in tables for token in cells.values()}
     for cells in tables:
-        moved.update(headed(view, sources, cells, lambda at, cells=cells: view["trace"][cells[at]]["value"]))
+        texts = {at: view["trace"][t]["value"] for at, t in cells.items()}
+        change = headed(view, sources, cells, texts.get)
+        moved.update(change)
+        # Typing into a cell without a figure of its own is new wording under its headings.
+        fresh = {at for at, t in cells.items() if t not in named and amounts.lone(texts[at])
+                 and (view["trace"][t].get("origin") or {}).get("type") in ("manual", "model")}
+        for at in fresh:
+            trace = view["trace"][cells[at]]
+            rows, claimed = typed_cells(sources, facts, named, texts, {at}, {"page": trace["page"], "token": cells[at], "label": "表格"},
+                                        {z: t for z, t in cells.items() if t in named}, change)
+            sightings += rows
+            loose += claimed
     for token, trace in view["trace"].items():
         place = {"page": trace["page"], "token": token, "label": trace["label"]}
         rows, claimed = heard(sources, facts, token, trace["value"], place, moved.get(token), cell=token in cells_of)
@@ -341,12 +350,17 @@ def drafted(view, before):
     return conflicts(sightings, view["facts"], loose)
 
 
+def _figure(text):
+    return bool(amounts.FIGURE.fullmatch(text))
+
+
 def follow(parts, after):
     """Locate each supplied value in the new wording.
 
-    Returns (record, old, new, worn) for each value, both texts as atoms, the atoms each record now
+    Returns (record, old, new, worn, behind) for each value, both texts as atoms, the atoms each record now
     owns, and the atoms nobody touched. An empty value means the wording was removed. None means the
-    passage changed too much to tell. `worn` is the sign or multiplier the page prints around it.
+    passage changed too much to tell. `worn` is the sign or multiplier the page prints around it, and
+    `behind` what followed it before and now.
     """
     old, owners, spans = [], [], []
     for text, key in parts:
@@ -369,7 +383,7 @@ def follow(parts, after):
         return None
 
     def worn(atoms, a, b):
-        return _HEAD.search("".join(atoms[:a]))[0], _TAIL.match("".join(atoms[b:]))[0]
+        return amounts.worn("".join(atoms[max(0, a - 80):a]), "".join(atoms[b:b + 80]))
 
     def blank(parts):
         return [NUMBER.sub("#", compact(p)) for p in parts]
@@ -377,8 +391,9 @@ def follow(parts, after):
     def settle(key, text, dress, a, b):
         """A range, sign or multiplier typed around the figure is part of the new one."""
         value = "".join(new[a:b]).strip()
-        if _FIGURE.fullmatch(text) and _FIGURE.fullmatch(value):
+        if _figure(text) and _figure(value):
             now = worn(new, a, b)
+            behind[1] = "".join(new[b:b + 80])[len(now[1]):]
             if blank(now) != blank(dress):
                 if any(dress):
                     value = None
@@ -400,11 +415,12 @@ def follow(parts, after):
             continue
         a, b = edge(start, end=False), edge(stop, end=True)
         value, dress = None, worn(old, start, stop)
+        behind = ["".join(old[stop:stop + 80])[len(dress[1]):], ""]
         if any(tag == "delete" and i1 <= start and stop <= i2 for tag, i1, i2, _, _ in ops):
             value = ""
         elif a is not None and b is not None:
             value = settle(key, text, dress, a, b)
-        elif _FIGURE.fullmatch(text) and len(digits := [i for i in range(start, stop) if NUMBER.fullmatch(old[i])]) == 1:
+        elif _figure(text) and len(digits := [i for i in range(start, stop) if NUMBER.fullmatch(old[i])]) == 1:
             # Several figures inside one rewritten passage keep their order.
             for _, i1, i2, j1, j2 in ops:
                 if i1 <= digits[0] < i2:
@@ -413,20 +429,9 @@ def follow(parts, after):
                     if len(was) == len(now):
                         j = now[was.index(digits[0])]
                         value = settle(key, text, dress, j, j + 1)
-        found.append((key, text, value, dress))
+        found.append((key, text, value, dress, behind))
     kept = {j for tag, _, _, j1, j2 in ops if tag == "equal" for j in range(j1, j2)}
     return found, list(zip(old, owners)), new, used, kept
-
-
-def _agrees(known, row, fact):
-    """Compare typed wording with a record. 投资 2 元 is not a record of 2 万元."""
-    mark, base = _unit(fact)
-    if mark:
-        typed = _amount(row["value"])
-        full = typed is not None and typed == _amount(known + mark)
-        if full or base and row["after"].startswith(base) and _own(row["value"], fact) == compact(plain(row["value"])):
-            return full
-    return same(known, row["value"], fact)
 
 
 def _recount(shown, facts):
@@ -467,7 +472,7 @@ def conflicts(sightings, facts, loose=()):
         sightings = [{**row, "value": None, "now": row["value"], "why": name["why"], "group": fingerprint([name["place"], name["why"]])}
                      if row.get("alone") and row["value"] and row["fact"] in name["renamed"] and row["place"]["page"] == name["place"]["page"]
                      else row for row in sightings]
-    loose = [row for row in loose if "renamed" not in row]
+    lost, loose = [row for row in loose if "lost" in row], [row for row in loose if not {"renamed", "lost"} & row.keys()]
     shown, places = {}, {}
     for row in sightings:
         key = row["fact"]
@@ -509,12 +514,17 @@ def conflicts(sightings, facts, loose=()):
         text = (f"{rows[0]['why']}，无法确认这些数字还对得上：" + "、".join(dict.fromkeys(told)) if isinstance(key, str) else
                 f"“{facts[rows[0]['fact']]['label']}”{rows[0].get('why') or '所在的文字改动较大'}，无法确认数字是否还是 {rows[0]['before']}")
         add("unclear", rows[0]["fact"], text, [{**r, "value": r.get("now", "")} for r in rows], record=rows[0]["before"])
+    for key in dict.fromkeys(row["group"] for row in lost):
+        rows = [row for row in lost if row["group"] == key]
+        add("unclear", None, f"{rows[0]['lost']}，无法确认这些数字属于哪项记录：" + "、".join(r["value"] for r in rows), rows, record="")
     # New wording has no evidence. It may only repeat what the rest of the page or the record says.
     for row in loose:
         known = [(v, k) for k in row["facts"] for v in shown.get(k) or [display(facts[k]["value"])]]
-        if not any(_agrees(v, row, facts[k]) for v, k in known):
+        if not any(amounts.agrees(v, row, facts[k]) for v, k in known):
             told = "、".join(dict.fromkeys(v for v, _ in known))
             where = "系统记录是" if all(same(display(facts[k]["value"]), v, facts[k]) for v, k in known) else "稿件其他位置是"
-            add("unbacked", row["fact"], f"稿件写了“{' '.join(row['text'].split())}”，{where} {told}",
-                [{**row, "value": row["text"]}], record=display(facts[row["fact"]]["value"]))
+            unit = next((facts[k]["unit"] for k in row["facts"] if not amounts.follows(row["after"], facts[k])), "")
+            text = " ".join([*row["text"].split(), *([row["after"][:6]] if unit else [])])
+            add("unbacked", row["fact"], f"稿件写了“{text}”，{where} {told}{unit and ' ' + unit}",
+                [{**row, "value": text if unit else row["text"]}], record=display(facts[row["fact"]]["value"]))
     return result

@@ -27,7 +27,12 @@ def counters(cells):
     return result
 
 
-def _named_by(cells, numeric):
+def reading(roles):
+    """Read the row first, then the column from its outer heading inwards."""
+    return sorted(roles, key=lambda k: (k[0] == "column", -k[1] if k[0] == "column" else k[1]))
+
+
+def named_by(cells, numeric):
     """The heading cells of every figure, by role: the texts above it and the texts that open its row."""
     rows, cols = {r for r, _ in numeric}, {c for _, c in numeric}
 
@@ -72,7 +77,7 @@ def check(cells, numeric, after):
     def said(text):
         return " ".join(text.split())
 
-    heads = _named_by(cells, numeric)
+    heads = named_by(cells, numeric)
     before = {at: {k: norm(cells[h]) for k, h in rows.items()} for at, rows in heads.items()}
     result = {}
     for at, rows in heads.items():
@@ -83,7 +88,7 @@ def check(cells, numeric, after):
         match = [z for z in numeric if before[z].keys() == now.keys() and all(before[z][k] == v for k, v in left.items())]
         if match == [at]:
             continue  # The remaining headings still single it out.
-        label = " · ".join(said(after(rows[k])) for k in sorted(left, reverse=True) if left[k])
+        label = " · ".join(said(after(rows[k])) for k in reading(left) if left[k])
         if len(match) == 1:
             result[at] = {"owner": match[0], "label": label}
             continue

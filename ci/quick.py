@@ -17,7 +17,7 @@ PYTHON = [
     (("studio/server.py",), ("session_http", "studio.TestServer")),
     (("builder/applicability.py",), ("wiki_applicability.ReleaseApplicability",)),
     (("agent/wiki_review",), ("wiki_applicability.TermReview",)),
-    (("agent/artifacts/returned", "agent/artifacts/figures", "agent/artifacts/headings",
+    (("agent/artifacts/returned", "agent/artifacts/figures", "agent/artifacts/headings", "agent/artifacts/amounts",
       "workspace/office_return"), ("office_return",)),
     (("workspace/project_delivery",), ("office_return", "wiki_applicability", "wiki_revisions", "wiki_journey")),
     (("agent/wiki", "workspace/knowledge", "builder/wiki",

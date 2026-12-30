@@ -72,6 +72,19 @@ def _grid(table):
     return rows
 
 
+def _texts(grid):
+    """The wording a reader finds at every position. Merged cells share theirs."""
+    result = {(r, c): "" for r, row in enumerate(grid) for c in range(len(row))}
+    for r, row in enumerate(grid):
+        for c, cell in enumerate(row):
+            if cell:
+                # Merging the same name twice leaves it on two lines.
+                text = "\n".join(dict.fromkeys(cell["text"].split("\n"))) if cell["span"] != (1, 1) else cell["text"]
+                result.update({(i, j): text for i in range(r, r + cell["span"][0]) for j in range(c, c + cell["span"][1])
+                               if (i, j) in result})
+    return result
+
+
 def _written(host):
     """Text typed into a chart. Fields such as [VALUE] repeat the data and are left out."""
     return "\n".join(filter(None, ("".join(p.xpath("./a:r/a:t/text()")).strip() for p in host.xpath(".//a:p"))))
@@ -470,6 +483,7 @@ class _Comparison:
         self.changes, self.sightings, self.loose = [], [], []
         self.kept = Counter()
         self.heads = {}
+        self.names = figures.catalog(view, self.sources)
 
     def label(self, token, shape=None):
         if token in self.view["trace"]:
@@ -545,7 +559,6 @@ class _Comparison:
                 self.kept["added"] += sum(c is not None for c in a["grid"][j])
                 self.add("rows", page, base, b["token"], "", quoted, f"{name} · 新增第 {j + 1} 行", how=how,
                          newNumbers=figures.numbers(quoted))
-                self.claim(quoted, {"page": page, "token": b["token"], "label": name})
         for kind, pairs, word in (("rowOrder", rows, "行"), ("columnOrder", cols, "列")):
             order = [j for _, j in sorted(pairs.items())]
             if order != sorted(order):
@@ -561,22 +574,19 @@ class _Comparison:
                 self.kept["added"] += sum(a["grid"][r][c] is not None for r in rows.values())
                 self.add("columns", page, base, b["token"], "", quoted, f"{name} · 新增第 {c + 1} 列", how=how,
                          newNumbers=figures.numbers(quoted))
-                self.claim(quoted, {"page": page, "token": b["token"], "label": name})
+        texts = _texts(a["grid"])
 
         def now(at):
-            if at[0] not in rows or at[1] not in cols:
-                return None
-            r, c = rows[at[0]], cols[at[1]]
-            # Merged cells share one heading. Merging the same name twice leaves it on two lines.
-            for i, j in ((i, j) for i in range(r, -1, -1) for j in range(c, -1, -1)):
-                cell = a["grid"][i][j]
-                if cell and i + cell["span"][0] > r and j + cell["span"][1] > c:
-                    return "\n".join(dict.fromkeys(cell["text"].split("\n"))) if cell["span"] != (1, 1) else cell["text"]
-            return ""
+            return texts[rows[at[0]], cols[at[1]]] if at[0] in rows and at[1] in cols else None
 
         # A figure left in place says something else once its heading is another one.
         issued = {(i, c): token(x, i, c) for i, r in enumerate(b["grid"]) for c, x in enumerate(r) if x}
         moved = figures.headed(self.view, self.sources, issued, now)
+        known = {(rows[i], cols[c]): t for (i, c), t in issued.items() if t in self.names and i in rows and c in cols}
+        back = {(rows[i], cols[c]): b["grid"][i][c] for i in rows for c in cols}
+        fresh = {(r, c) for r, row in enumerate(a["grid"]) for c, x in enumerate(row) if x and (r, c) not in known and (
+            (r, c) not in back or back[r, c] and figures.compact(back[r, c]["text"]) != figures.compact(x["text"]) and figures.amounts.lone(x["text"]))}
+        self.cells(texts, fresh, {"page": page, "token": b["token"], "label": name}, known, moved)
         looks = set()
         for i, j in rows.items():
             for c, d in cols.items():
@@ -596,6 +606,11 @@ class _Comparison:
         if looks:
             self.add("style", page, base, b["token"], after="、".join(_STYLES[k] for k in _STYLES if k in looks),
                      label=name, content="strike" in looks)
+
+    def cells(self, texts, fresh, place, known=None, moved=None):
+        sightings, claims = figures.typed_cells(self.sources, self.view["facts"], self.names, texts, fresh, place, known, moved)
+        self.sightings += sightings
+        self.loose += claims
 
     def boxes(self, before, after):
         """A table the workbench took apart is exported as single boxes. Its headings still name its figures."""
@@ -685,7 +700,14 @@ class _Comparison:
             if old != new:
                 self.claim(_said(new), place)
             return
-        self.sightings.append({"fact": key, "before": old["value"], "value": None if why else value, "why": why, "place": place, **shared})
+        fact = self.view["facts"][key]
+        if not figures.is_numeric(fact) and not figures.same(figures.display(fact["value"]), old["value"] or "", fact):
+            # The Agent drew a figure of its own next to a record made of words. Only a change is in question.
+            if value != old["value"] and not why:
+                why = f"在图表里从 {old['value']} 改成了 {value}"
+            value = None
+        if why or value is not None:
+            self.sightings.append({"fact": key, "before": old["value"], "value": None if why else value, "why": why, "place": place, **shared})
         if new["typed"]:
             # A label typed over the bar is what the reader sees, whatever the data says.
             if typed := figures.amount(new["typed"]):
@@ -701,8 +723,8 @@ class _Comparison:
     def fresh(self, s, place):
         """A shape nobody issued. Tables and charts keep their structure, so a heading never runs into the next row."""
         if s["kind"] == "table":
-            for row in s["grid"]:
-                self.claim(" | ".join(c["text"].strip() for c in row if c), place)
+            texts = _texts(s["grid"])
+            self.cells(texts, {(r, c) for r, c in texts if s["grid"][r][c]}, place)
         elif s["kind"] == "chart":
             points = s["points"]
             self.claim("\n".join([points["title"], *points["axes"], *points["drawn"]]), place)
