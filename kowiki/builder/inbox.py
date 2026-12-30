@@ -8,6 +8,7 @@ its cause is settled. Each item names a page action, never a result or a held-ou
 from __future__ import annotations
 
 from ..workspace import knowledge as libraries
+from ..workspace import ontologies
 from . import feedback, gates, harness_changes, recheck
 from . import repository as repo
 
@@ -46,6 +47,16 @@ def _knowledge(db, s, actor):
         yield todo(f"知识 K{change['latest']} 已发布，旧规范须复核后才能继续使用", "library", "wiki")
     elif change["latest"]:
         yield todo(f"知识 K{change['latest']} 已发布，请决定是否换用", "library", "wiki")
+
+
+def _ontology(db, s, actor):
+    """A newer shared ontology changes nothing by itself. The developer of each Agent decides."""
+    ref = s.get("ontologyRef")
+    newest = ontologies.latest(db, ref) if ref else None
+    if newest and s["status"] == "draft":
+        yield todo(f"共用本体“{ref['name']}”已有 {newest}，请决定是否换用", "library", "ontology")
+    elif newest and s["status"] == "published":
+        yield todo(f"共用本体“{ref['name']}”已有 {newest}，另开新版后可以换用", "step", 5)
 
 
 def _interviews(db, s, actor):
@@ -90,7 +101,7 @@ def _assigned(db, s, actor):
 
 
 # Other capabilities add a function here. Yield nothing once the work is settled.
-SOURCES = [_feedback, _suggestions, _knowledge, _interviews, _assessments, _evolution, _assigned]
+SOURCES = [_feedback, _suggestions, _knowledge, _ontology, _interviews, _assessments, _evolution, _assigned]
 
 
 def _release(db, s, actor):
@@ -128,6 +139,16 @@ def _draft(db, s, actor):
     }
 
 
+def _shared(db, actor, lab):
+    """Suggestions wait for the maintainer of a shared ontology, not for a draft."""
+    for row in ontologies.read(db, {"op": "ontologyList"}, actor, lab)["ontologies"]:
+        if row["requests"]:
+            mine = row["owner"] == actor.name
+            item = todo(f"{row['requests']} 条修改建议等待处理", "ontology", row["book"], count=row["requests"])
+            yield {"id": row["book"], "book": True, "name": row["name"], "version": row["version"], "label": "共用本体",
+                   "mine": mine, "now": [item if mine else {**item, "owner": row["owner"]}], "later": []}
+
+
 def listing(db, actor, lab):
     """Developers settle drafts. Projects are listed by the page from its own authorized list."""
     if actor.role != "developer":
@@ -137,4 +158,4 @@ def listing(db, actor, lab):
         if record["learning"]:
             continue
         rows.append(_draft(db, repo.load(db, record["id"], actor, lab), actor))
-    return {"drafts": [r for r in rows if r["now"] or r["later"]]}
+    return {"drafts": [*_shared(db, actor, lab), *(r for r in rows if r["now"] or r["later"])]}

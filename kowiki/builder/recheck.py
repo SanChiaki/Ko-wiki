@@ -27,7 +27,8 @@ FIELDS = {
     "review": "依据与必查词",
 }
 PARTS = {
-    "contract": "交付目标", "connector": "交付组件", "wiki": "知识库版本", "evolutionHead": "本体演进",
+    "contract": "交付目标", "connector": "交付组件", "wiki": "知识库版本", "ontologyRef": "共用本体版本",
+    "evolutionHead": "本体演进",
     "runtime": "运行方式", "capabilityPins": "工具版本", "delivery": "交付定义", "outputPolicy": "交付表达与文件",
     "version": "版本号", "componentHash": "学习结果", "impacts": "资料变化的复核",
 }
@@ -58,6 +59,8 @@ def _text(value):
     if isinstance(value, dict):
         if value.get("label"):
             return " ".join(str(value[k]) for k in ("label", "unit", "description") if value.get(k))
+        if value.get("book") and value.get("name"):
+            return f"{value['name']} {value['version']}"
         return "；".join(f"{k} {_text(v)}" for k, v in value.items() if v not in (None, "", [], {}))
     return str(value)
 

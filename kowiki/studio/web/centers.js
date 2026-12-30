@@ -1,16 +1,17 @@
 // Entry points select an object. Only the shared use form can create a customer project.
-import { B, $, btn, e, ic, modal, notice, pill, primary, date, empty } from './build-base.js';
+import { B, $, btn, e, ic, modal, notice, pill, primary, date, empty, role } from './build-base.js';
 import { projectChoices } from './workspace-shell.js';
 
 const areas = [
   ['todo', '待办', 'check', ''],
   ['knowledge', '知识中心', 'book', '#knowledge'],
+  ['ontology', '本体中心', 'graph', '#ontology'],
   ['agents', 'Agent 中心', 'cube', '#agents'],
   ['projects', '我的项目', 'project', '#projects'],
 ];
 
 export function centers(active) {
-  return `<nav class="center-tabs" aria-label="工作入口">${areas.map(([key, label, icon, hash]) =>
+  return `<nav class="center-tabs" aria-label="工作入口">${areas.filter(([key]) => key !== 'ontology' || role() === 'developer').map(([key, label, icon, hash]) =>
     `<a href="/builder.html${hash}" aria-current="${active === key ? 'page' : 'false'}">${ic(icon, 17)}${label}</a>`
   ).join('')}</nav>`;
 }

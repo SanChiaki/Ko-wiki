@@ -128,8 +128,10 @@ def validate(operations, evidence):
 class Edits:
     """Resolve an atomic set against one base. Never interpret an output as another edit's source."""
 
-    def __init__(self, base, operations):
+    def __init__(self, base, operations, assigned=None):
+        """The host may assign the addresses of a published ontology. A proposal never can."""
         self.base, self.after = base, deepcopy(base)
+        self.assigned = assigned or {}
         self.operations, self.owners = operations, {}
         self.edits, self.supplied, self.used = {}, {}, set()
         self.reaffirm = set()
@@ -178,7 +180,8 @@ class Edits:
             if NEW.fullmatch(key):
                 kind = row["kind"]
                 prefix = "" if kind in ("object", "decision") else kind + "-"
-                ident = prefix + "business." + kind + "-" + fingerprint([namespace, key])[:16]
+                ident = self.assigned.get(key) or (
+                    prefix + "business." + kind + "-" + fingerprint([namespace, key])[:16])
                 require(ident not in self.base, "分配标识冲突")
             self.ids[key] = ident
         # extension imports business. A cross-module edge must therefore live in extension,
@@ -219,7 +222,9 @@ class Edits:
             dest = self.resolve(owner, key, explicit="owner" in self.supplied.get(key, ()))
             require(self.after[dest]["kind"] in ("object", "decision"), "属性只能属于对象或决策")
             self.owners[key] = dest
-            name = "field-" + fingerprint([namespace, key])[:16] if NEW.fullmatch(key) else key.rpartition(".")[2]
+            name = key.rpartition(".")[2]
+            if NEW.fullmatch(key):
+                name = self.assigned.get(key) or "field-" + fingerprint([namespace, key])[:16]
             ident = self.ids[dest] + "." + name
             if ident != key and (ident in self.base or ident in allocated):
                 # Never steal even a removed field's address in the same revision.

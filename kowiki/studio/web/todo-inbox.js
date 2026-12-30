@@ -5,13 +5,13 @@ import { centers, recent } from './centers.js';
 
 const target = (draft, item) => JSON.stringify([draft.id, item.act, item.arg, item.step]);
 const row = (draft, item, main) => line(item.owner ? 'user' : main ? 'target' : 'check', item.title,
-  [item.owner && '已分给 ' + item.owner, cut(item.detail || '', 120)].filter(Boolean).join(' · '),
+  [item.owner && (draft.book ? '由 ' + item.owner + ' 维护' : '已分给 ' + item.owner), cut(item.detail || '', 120)].filter(Boolean).join(' · '),
   btn('todoGo', '去处理', 'arrow', main ? 'small primary' : 'small', target(draft, item)), main ? 'amber' : 'gray', 'data-todo');
 
 function card(draft) {
   const now = draft.now.filter(i => !i.owner), rest = [...draft.now.filter(i => i.owner), ...draft.later];
   return `<section class="card pad todo-card" data-draft="${e(draft.id)}">
-    <div class="headrow"><h2>${e(draft.name)}　<small>v${e(draft.version)} · r${draft.rev}</small></h2>${pill(draft.label, 'blue')}</div>
+    <div class="headrow"><h2>${e(draft.name)}　<small>${draft.book ? e(draft.version) : `v${e(draft.version)} · r${draft.rev}`}</small></h2>${pill(draft.label, 'blue')}</div>
     ${now.map((item, i) => row(draft, item, i === 0)).join('')}
     ${rest.length ? `<details ${now.length ? '' : 'open'}><summary>${now.length ? '之后还有' : '还差'} ${rest.length} 项</summary>
       ${rest.map(item => row(draft, item, false)).join('')}</details>` : ''}</section>`;

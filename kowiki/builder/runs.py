@@ -34,6 +34,8 @@ def definition(s):
     values = [s.get(k) for k in keys]
     if s.get("wiki"):
         values.append({"wiki": s["wiki"]})
+    if s.get("ontologyRef"):
+        values.append({"ontologyRef": s["ontologyRef"]})
     if s.get("evolutionHead"):
         values.append({"evolutionHead": s["evolutionHead"]})
     if s.get("runtime"):
@@ -157,6 +159,9 @@ def snapshot(s):
 
         payload["wiki"] = deepcopy(s["wiki"])
         payload["wikiNeeds"] = wiki.needs(s)
+    for key in ("ontologyRef", "ownLine"):
+        if s.get(key):
+            payload[key] = deepcopy(s[key])
     if s.get("evolutionHead"):
         payload["evolutionHead"] = s["evolutionHead"]
     if s.get("runtime"):

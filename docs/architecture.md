@@ -4,7 +4,7 @@
 
 评审改动时先回答一个问题。**明天移除整个 `kowiki/studio`，外部宿主还能使用这项能力、查到依据并验证成品吗？** 如果答案是否定的，先把业务能力做成独立入口。只涉及交互、可视化、登录或浏览器兼容性的改动例外。
 
-[知识中心、Agent 中心与我的项目](knowledge-projects.md)共用工作区服务。知识版本由工作区核权，运行时按需查询，项目独立保留事实、修订与定稿。
+[知识中心、Agent 中心与我的项目](knowledge-projects.md)共用工作区服务。知识版本由工作区核权，运行时按需查询，项目独立保留事实、修订与定稿。[本体中心](shared-ontology.md)单独发布对象、属性和关系，由多个 Agent 引用并锁定。
 
 ## 先决定谁拥有这项能力
 
@@ -12,6 +12,7 @@
 |---|---|---|
 | 从授权历史、通用资料、交付差异学习，决定需要追问什么 | [agent/authoring](../kowiki/agent/authoring/) | 选择材料、展示差异、提交原答和来源 |
 | [本体演进](ontology-evolution.md)的提案、迁移和历史回放 | [Agent 生成迁移计划](../kowiki/agent/authoring/evolution/)，[评测器核对前后结果](../kowiki/quality/ontology_replay.py) | 展示提案、依赖去向和案例。工作区只在版本与回放一致、复核人确认后整组更新草稿 |
+| [共用本体](shared-ontology.md)的提取、比较和换版影响 | [核心规则](../kowiki/agent/authoring/ontology_share.py)，[版本、维护人和建议](../kowiki/workspace/ontologies.py)，[草稿的引用与换版](../kowiki/builder/ontology_ref.py) | 收集修改、展示差异和受影响的判断，提交维护人或开发者的确认。版本号、标识和差异由服务端给出 |
 | 发现问题、自主取证、提出修改和访谈首问 | [独立调查](../kowiki/agent/authoring/discovery.py)与[宿主约定](discovery.md) | 展示模型原始发现、取证过程、复核留言及同条件复验。网页不得注入待查答案、推断根因或代替专家批准 |
 | 团队建模、变更评审、试做、独立验证、签认、锁版 | [builder](../kowiki/builder/) | 查看当前状态、阻塞原因、他人提议，发起明确操作 |
 | 选择证据、计算、判断、调用工具、绘制、改稿、核对原生文件 | [agent](../kowiki/agent/)，宿主通过 [JSONL](../examples/jsonl_host.py) 或 Python 接入 | 原样提交用户请求和授权输入，展示记录、预览、确认或放弃 |

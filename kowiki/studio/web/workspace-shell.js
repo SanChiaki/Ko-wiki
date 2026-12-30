@@ -47,5 +47,6 @@ export function switchContext({projects = [], index, agent, current = '', versio
     ${drafts.length ? '<h3>Agent 与团队草稿</h3>' + drafts.map(v => row(v,false)).join('') : ''}
     ${versions.length ? '<h3>使用发布版</h3>' + versions.map(v => row(v,true)).join('') : ''}
     <div class="actions"><a class="btn" href="/builder.html#knowledge">知识中心</a>
+      ${index?.role === 'developer' ? '<a class="btn" href="/builder.html#ontology">本体中心</a>' : ''}
       <a class="btn" href="/builder.html#agents">Agent 中心</a><a class="btn" href="/builder.html#projects">我的项目</a>${extra}</div></section>`, 'small-dialog');
 }

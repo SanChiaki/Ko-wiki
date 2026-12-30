@@ -8,6 +8,7 @@ from ...sources import fingerprint
 from ..definition import check_prerequisites
 from ..evidence import extract
 from ..projection import separate_decisions
+from . import ontology_share
 from .session import load
 from .trial import compact_results, requirements
 
@@ -159,8 +160,11 @@ def _decision_evidence(history, choices):
 
 def induce(s):
     needs = requirements(s)
+    shared = ontology_share.registered(s.manifest)
 
     def check_base(base):
+        if shared:
+            base = ontology_share.combine(shared, base)
         names = identifiers(base["objects"])
         require(
             names and all(text(item["identity"]) and text(item["description"]) for item in base["objects"]),
@@ -174,10 +178,13 @@ def induce(s):
 你已试做。先识别在后续项目中需要稳定区分、复用、核实、计算、关联或写入的对象和关系。把实际发生冲突的口径拆开。兼顾相互影响的多项结果要共享同一范围。不要把决策、文档、页号、流程步骤、每一列都做成对象。不得存储本项目记录、结论、具体数字、固定类别清单或客户名。
 输出 {"objects":[{"id":"英文短标识","label":"中文名","identity":"同一实例由什么标识","description":"含义与边界","fields":{"属性英文短标识":["中文名","string或integer或number或boolean","计量单位或空串"]}}],"relations":[["对象id","关系中文名","对象id"]]}。
 id 仅英文字母开头加字母、数字、短横线或下划线。只写对交付有用的必要属性。
-""",
-        dict(requirements=needs, **s.inputs.overview(), **evidence_context(s)),
+""" + (ontology_share.LEARN if shared else ""),
+        dict(requirements=needs, **({"sharedOntology": shared} if shared else {}),
+             **s.inputs.overview(), **evidence_context(s)),
         check=check_base,
     )
+    if shared:
+        base = ontology_share.combine(shared, base)
 
     def check_choices(answer):
         choices = answer["decisions"]

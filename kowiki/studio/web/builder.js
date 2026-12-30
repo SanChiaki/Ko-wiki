@@ -4,6 +4,8 @@ import { scopeButton, switchContext } from './workspace-shell.js';
 import { centers, recent, releaseChoices, versionAction, chooseVersion, projects } from './centers.js';
 import { libraryRoute, clearLibrary, wikiLink } from './knowledge-center.js';
 import { todoPage } from './todo-inbox.js';
+import { ontologyRoute, clearOntologies } from './ontology-center.js';
+import { ontologyOptions, ontologySelect, ontologyChoice } from './ontology-reference.js';
 import { openDirectoryTrace } from './directory-trace.js';
 import { localReport } from './business-view.js';
 import { knowledgeLibrary, mountInventory } from './discoveries.js';
@@ -111,6 +113,8 @@ function creationTeams() {
 watch({
   team: (el) => {
     const mode = el.form?.elements.namedItem('mode');
+    const shared = $('#create-ontology');
+    if (shared) shared.innerHTML = ontologySelect(B.ontologyOptions, el.value);
     const growth = mode?.querySelector('option[value="grow"]');
     if (!growth) return;
     growth.disabled = !B.index.growthTeams.includes(el.value);
@@ -197,6 +201,11 @@ async function todo() {
 // Each item opens its own release step first, so closing a dialog leaves the person beside the evidence.
 async function openTodo(key) {
   const [id, act, arg, step] = JSON.parse(key);
+  if (act === 'ontology') {
+    history.pushState(null, '', '#ontology/' + encodeURIComponent(arg));
+    await centerRoute();
+    return landOn('requests');
+  }
   await open(id, act === 'step' ? Number(arg) : step ?? undefined);
   if (!B.s || act === 'step') return;
   if (act === 'validate') $('details.xr-archive')?.setAttribute('open', '');
@@ -282,7 +291,7 @@ function chat(target) {
 }
 async function centerRoute() {
   const route = location.hash.split('/')[0];
-  if (!['', '#agents', '#knowledge', '#projects'].includes(route)) return false;
+  if (!['', '#agents', '#knowledge', '#ontology', '#projects'].includes(route)) return false;
   resetDesk();
   resetGraph();
   close();
@@ -291,6 +300,7 @@ async function centerRoute() {
   if (!route) await showTodo();
   else if (route === '#agents') showHome();
   else if (route === '#projects') projects(logoHead('我的项目'));
+  else if (route === '#ontology') await ontologyRoute(logoHead('本体中心'));
   else await libraryRoute(logoHead('知识中心'));
   return true;
 }
@@ -605,6 +615,7 @@ function newProject(key, sameRelease = false, trial = null) {
 }
 export function clearWorkspace() {
   clearLibrary();
+  clearOntologies();
   B.projects = [];
   resetDesk();
   B.brief = null;
@@ -652,7 +663,10 @@ handlers({
   useTrial: () => newProject(B.s.id + '|' + B.s.version, false, B.s),
   ...accountActions,
   login: accountActions.account,
-  create: () =>
+  create: async () => {
+    const teams = creationTeams();
+    const options = B.index.growthTeams?.length ? await ontologyOptions() : [];
+    const first = B.index.growthTeams?.[0] || teams[0];
     modal(
       '从零开始构建',
       form(
@@ -662,14 +676,17 @@ handlers({
           select(
             'team',
             '协作团队',
-            creationTeams().map((t) => [t, t]),
-            B.index.growthTeams?.[0] || ''
+            teams.map((t) => [t, t]),
+            first
           ) +
-          (modePicker() || notice('本团队使用已接入的交付组件构建。如需从零学习，请联系管理员启用 dsh Flash。')),
+          (modePicker() || notice('本团队使用已接入的交付组件构建。如需从零学习，请联系管理员启用 dsh Flash。')) +
+          (options.length ? `<div id="create-ontology">${ontologySelect(options, first)}</div>` : ''),
         '开始构建'
       ),
       'small-dialog'
-    ),
+    );
+    B.ontologyOptions = options;
+  },
   note: () =>
     modal(
       '给同事留言',
@@ -701,10 +718,10 @@ handlers({
 });
 forms({
   ...accountForms,
-  create: async (data) => {
+  create: async ({ontology, ...data}) => {
     if (data.mode === 'grow' && !B.index.growthTeams.includes(data.team))
       throw Error('所选团队未开通 dsh Flash，请联系管理员或选择已开通团队');
-    const result = await send({ op: 'create', ...data, ...(data.mode === 'grow' ? {runtime:'ko-agent/1'} : {}) });
+    const result = await send({ op: 'create', ...data, ...(data.mode === 'grow' ? {runtime:'ko-agent/1', ...ontologyChoice(ontology)} : {}) });
     close();
     await open(result.id);
   },
