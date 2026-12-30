@@ -157,7 +157,13 @@ def read(db, body, actor, lab):
 def _viewed(request, history):
     base = next(d for d in history if d["version"] == request["base"])
     shown = {k: request[k] for k in ("id", "by", "time", "status", "answer", "why", "agent", "base")}
-    return {**shown, "changes": share.diff(base["content"], request["content"])}
+    result = {**shown, "changes": share.diff(base["content"], request["content"])}
+    if request["status"] == "open":
+        try:
+            share.merge(base["content"], request["content"], history[-1]["content"])
+        except ValueError as exc:
+            result["stale"] = str(exc)[:500]
+    return result
 
 
 def suggest(db, actor, team, lab, ref, content, why, agent):
@@ -168,9 +174,9 @@ def suggest(db, actor, team, lab, ref, content, why, agent):
     data = edition(db, ref, team, lab)
     packet = {"base": ref["version"], "content": share.content(content), "why": short(why, 1200),
               "agent": {k: agent[k] for k in ("id", "name", "version")}}
+    require(packet["content"] != data["content"], "没有需要提交的变化")
     for row in _requests(db, ref["book"], "open"):
-        require(row["content"] != packet["content"] or row["base"] != packet["base"]
-                or packet["content"] == data["content"], "相同的修改建议正在等待维护人处理")
+        require(row["content"] != packet["content"] or row["base"] != packet["base"], "相同的修改建议正在等待维护人处理")
     ident = uid("request")
     db.execute("INSERT INTO shared_ontology_requests VALUES(?,?,?,?,?,?,?,?,NULL)",
                (ident, ref["book"], team, int(lab), encode(packet), actor.name, now(), "open"))
@@ -236,6 +242,9 @@ def _preview(store, body, actor, lab, recheck, derived):
         after = share.merge(history[row["base"]], row["content"], after)
     if body.get("edits"):
         after = share.amend(after, _allocate(body["edits"]))
+    lost = [title for key in requests for title in
+            share.unmet(history[open_requests[key]["base"]], open_requests[key]["content"], after)]
+    require(not lost, "纳入的建议有内容没有进入新版：" + "、".join(lost[:6]) + "。请取消纳入，或放弃与它冲突的修改")
     changes = share.diff(before, after)
     require(changes, "没有需要发布的变化")
     packet = {"book": book, "name": name, "team": team, "lab": bool(lab), "content": after,

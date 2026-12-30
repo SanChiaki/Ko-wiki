@@ -80,7 +80,11 @@ def _plan(db, s, b, actor):
         return ref, target, None
     current = s.get("ontologyRef")
     require(not current or current["book"] == ref["book"], "请先移除当前本体引用，再改用另一份本体")
-    context = {"sources": s["growth"].get("decisionSources", {}), "origins": s.get("ontologySources", {})}
+    accept = b.get("accept") or []
+    # A read arrives as a query string. An id never contains a comma.
+    accept = accept.split(",") if isinstance(accept, str) else accept
+    context = {"sources": s["growth"].get("decisionSources", {}), "origins": s.get("ontologySources", {}),
+               "accept": accept}
     return ref, target, (_content(db, s, current), target, context)
 
 
@@ -204,16 +208,18 @@ def suggest(store, b, actor, lab, reauthorize):
         require(ref, "当前 Agent 没有引用共用本体")
         require(lab or not s.get("simulationOnly"), "模拟答复形成的定义不能提给正式本体")
         base = content = ontologies.edition(db, ref, s["team"], s["lab"])["content"]
+        kept = []
         if b.get("evolution"):
             from . import evolution
 
-            content = share.revision(evolution.candidate(s, b["evolution"]), content)
+            after = evolution.candidate(s, b["evolution"])
+            content, kept = share.revision(s["items"], after, content), share.private(s["items"], after)
         if b.get("items"):
             content = share.proposal(s["items"], content, b["items"])
         if b.get("edits"):
             content = share.amend(content, ontologies._allocate(b["edits"]))
         result = ontologies.suggest(db, actor, s["team"], lab, ref, content, b.get("why"), s)
-        return {**result, "changes": share.diff(base, content)}
+        return {**result, "changes": share.diff(base, content), "kept": kept}
 
 
 def with_usage(db, result, lab):

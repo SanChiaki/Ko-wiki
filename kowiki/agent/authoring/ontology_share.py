@@ -27,12 +27,22 @@ PROPERTY = ("label", "type", "unit", "description")
 NAMES = {"label": "名称", "identity": "唯一标识", "description": "含义", "type": "类型", "unit": "单位",
          "qualification": "适用条件"}
 EMPTY = {"objects": {}, "relations": []}
+MEASURE = {"type", "unit"}
 LEARN = """
 sharedOntology 是团队已发布的共用本体，其中的对象、属性和关系直接可用，会原样保留。不要重复、改名或改写。
 objects 只写本次交付另外需要的对象。共用对象缺少属性时，在 objects 中用它的原 id，只写 id 和新增的 fields。
 relations 只写另外需要的关系，两端可以是共用对象。不需要补充时两个数组都留空。
 """
 KEEP = "\n以下对象来自共用本体，名称、含义和已有属性不能改写，可以新增属性、对象和关系。"
+
+
+class Conflict(ValueError):
+    """An Agent's own fields measure something else than the shared ones. A person has to decide on each."""
+
+    def __init__(self, rows):
+        self.rows = rows
+        super().__init__("这些共用属性与本 Agent 已有属性的类型或单位不同，不会自动改写："
+                         + "、".join(r["title"] for r in rows[:6]) + "。请逐项核对")
 
 
 def _words(value, limit, *, empty=False):
@@ -159,8 +169,17 @@ def extract(items, selected=None):
                     "relations": list(rows.values())})
 
 
+def _renamed(left, right):
+    """A relation has no identity of its own. The only one replaced between the same two ends was renamed."""
+    lost, found = {}, {}
+    for side, other, table in ((left, right, lost), (right, left, found)):
+        for key in side.keys() - other.keys():
+            table.setdefault(key[:2], []).append(key)
+    return {rows[0]: found[ends][0] for ends, rows in lost.items() if len(rows) == len(found.get(ends, ())) == 1}
+
+
 def diff(old, new):
-    """Per-definition changes. A renamed relation is a removal and an addition."""
+    """Per-definition changes. The row of a renamed relation keeps the id of the old one."""
     rows = []
 
     def compare(kind, key, before, after, title):
@@ -178,10 +197,14 @@ def diff(old, new):
             compare("property", key + "." + name, left.get(name), right.get(name),
                     (b or a)["label"] + " · " + (right.get(name) or left[name])["label"])
     left, right = ({relation(r): r for r in data["relations"]} for data in (old, new))
+    renamed = _renamed(left, right)
     for key in dict.fromkeys([*left, *right]):
-        row = right.get(key) or left[key]
+        if key in renamed.values():
+            continue
+        before, after = left.get(key), right.get(renamed.get(key, key))
+        row = after or before
         ends = [(new["objects"].get(row[s]) or old["objects"][row[s]])["label"] for s in ("from", "to")]
-        compare("relation", _edge(row), left.get(key), right.get(key), f"{ends[0]} {row['label']} {ends[1]}")
+        compare("relation", _edge(before or after), before, after, f"{ends[0]} {row['label']} {ends[1]}")
     return rows
 
 
@@ -269,51 +292,136 @@ def proposal(items, data, selected):
     return content(result)
 
 
-def revision(items, data):
-    """Read an edited copy of the shared definitions back as a suggestion. The Agent's own parts stay out."""
-    cards = {k: _definition(c) for k, c in _objects(items).items() if c["key"] == MODULE + "." + k}
-    result = {"objects": {}, "relations": []}
-    for key, shared in data["objects"].items():
-        if key in cards:
-            props = {n: f for n, f in cards[key]["properties"].items() if n in shared["properties"]}
-            result["objects"][key] = {**cards[key], "properties": props}
-    known = {relation(r) for r in data["relations"]}
-    for card in _relations(items):
-        edge = {"from": _local(card["start"]), "to": _local(card["target"]), "label": card["title"],
-                "qualification": card["body"]}
-        if relation(edge) in known:
-            result["relations"].append(edge)
-    result = content(result)
-    require(result != data, "这次修改没有涉及共用定义")
-    return result
+def _outline(items):
+    """An Agent's whole business ontology in the shared format, including what is only its own."""
+    return {"objects": {k: _definition(c) for k, c in _objects(items).items()}, "relations": [
+        {"from": _local(c["start"]), "to": _local(c["target"]), "label": c["title"], "qualification": c["body"]}
+        for c in _relations(items)]}
+
+
+def _found(data, kind, key, edge=None):
+    """The definition that a row of `diff` names, or None."""
+    if kind == "relation":
+        return next((r for r in data["relations"] if relation(r) == relation(edge)), None)
+    owner, _, name = key.partition(".")
+    row = data["objects"].get(owner)
+    if kind == "object" or not row:
+        return {n: row[n] for n in OBJECT} if row else None
+    return row["properties"].get(name)
+
+
+def _around(row):
+    """The objects without which a row of `diff` has no meaning."""
+    kind, _, key = row["id"].partition(":")
+    edge = row["after"] or row["before"]
+    return {edge["from"], edge["to"]} if kind == "relation" else {key.partition(".")[0]}
+
+
+def _created(rows):
+    return {r["id"].partition(":")[2] for r in rows if r["kind"] == "object" and r["op"] == "add"}
+
+
+def _replay(rows, target):
+    """Apply rows of `diff` to another version. The caller has already checked that each one fits."""
+    objects = deepcopy(target["objects"])
+    edges = {relation(r): r for r in target["relations"]}
+    for row in rows:
+        key, after = row["id"].partition(":")[2], row["after"]
+        if row["kind"] == "relation":
+            if row["before"]:
+                edges.pop(relation(row["before"]), None)
+            if after:
+                edges[relation(after)] = after
+        elif row["kind"] == "object":
+            if after:
+                objects[key] = {**after, "properties": objects.get(key, {}).get("properties", {})}
+            else:
+                objects.pop(key, None)
+    for row in rows:
+        owner, _, name = row["id"].partition(":")[2].partition(".")
+        if row["kind"] == "property" and owner in objects:
+            if row["after"]:
+                objects[owner]["properties"][name] = row["after"]
+            else:
+                objects[owner]["properties"].pop(name, None)
+    return content({"objects": objects, "relations": list(edges.values())})
+
+
+def revision(before, after, data):
+    """Turn a reviewed proposal on a draft into a suggestion, as a whole or not at all.
+
+    Sending only the parts that happen to fit would change the meaning. A moved field would
+    reach the maintainer as a plain removal.
+    """
+    rows = diff(_outline(before), _outline(after))
+    reach = data["objects"].keys() | _created(rows)
+    fits, own = [], []
+    for row in rows:
+        kind, _, key = row["id"].partition(":")
+        known = row["op"] == "add" or _found(data, kind, key, row["before"])
+        (fits if known and (row["op"] == "delete" or _around(row) <= reach) else own).append(row)
+    require(fits, "这次修改没有涉及共用定义")
+    require(not own, "这组提案还改了本 Agent 自有的定义，无法整组提给维护人："
+            + "、".join(r["title"] for r in own[:6]) + "。请分成两组，或打开共用定义直接修改后再提")
+    return _replay(rows, data)
+
+
+def private(before, after):
+    """What a proposal also changes in the Agent's judgements. A shared ontology never holds these."""
+    old, new = inventory(before), inventory(after)
+    rows = []
+    for row in evolution.diff(old, new):
+        nodes, node = (new, row["after"]) if row["after"] else (old, row["before"])
+        shared = row["kind"] in ("object", "property") or row["kind"] == "relation" and all(
+            nodes[node[side]]["kind"] == "object" for side in ("start", "target"))
+        if not shared:
+            rows.append(node["label"])
+    return list(dict.fromkeys(rows))
+
+
+def _stale(rows, base, current):
+    """Rows whose own definition, object or relation end has moved on since they were suggested."""
+    theirs = {r["id"]: r for r in diff(base, current)}
+    reach = current["objects"].keys() | _created(rows)
+    for row in rows:
+        kind, _, key = row["id"].partition(":")
+        other = theirs.get(row["id"])
+        if other and other["after"] != row["after"]:
+            yield row
+        elif row["after"] is None:
+            # Removing an object also removes what others have added to it since.
+            if kind == "object" and any(r["op"] == "add" and key in _around(r) for r in theirs.values()):
+                yield row
+        elif not _around(row) <= reach:
+            yield row
+        elif kind == "relation" and _found(current, kind, key, row["after"]) not in (None, row["after"], row["before"]):
+            yield row
 
 
 def merge(base, proposed, current):
     """Replay a suggestion made on an older version. Refuse to choose between two edits of one item."""
-    ours = {r["id"]: r for r in diff(base, proposed)}
-    theirs = {r["id"]: r for r in diff(base, current)}
-    clash = [r["title"] for k, r in ours.items() if k in theirs and theirs[k]["after"] != r["after"]]
-    require(not clash, "建议提出后，这些定义已被另行修改，请退回后按新版重提：" + "、".join(clash[:6]))
-    result = deepcopy(current)
-    edges = {_edge(r): r for r in result["relations"]}
-    for row in ours.values():
+    rows = diff(base, proposed)
+    clash = list(dict.fromkeys(r["title"] for r in _stale(rows, base, current)))
+    require(not clash, "建议提出后，这些定义或所属对象已被另行修改，请退回后按新版重提：" + "、".join(clash[:6]))
+    try:
+        return _replay(rows, current)
+    except ValueError as exc:
+        raise ValueError("建议与现在的版本不相容，请退回后按新版重提：" + str(exc)) from exc
+
+
+def unmet(base, proposed, final):
+    """Suggested changes that a version does not contain. Only a change that landed counts as adopted."""
+    titles = []
+    for row in diff(base, proposed):
         kind, _, key = row["id"].partition(":")
-        if kind == "relation":
-            edges.pop(key, None) if row["after"] is None else edges.update({key: row["after"]})
-        elif kind == "object":
-            if row["after"] is None:
-                result["objects"].pop(key, None)
-            else:
-                result["objects"][key] = {**row["after"], "properties":
-                                          result["objects"].get(key, {}).get("properties", {})}
-    for row in ours.values():
-        kind, _, key = row["id"].partition(":")
-        if kind == "property":
-            owner, _, name = key.partition(".")
-            if owner in result["objects"]:
-                props = result["objects"][owner]["properties"]
-                props.pop(name, None) if row["after"] is None else props.update({name: row["after"]})
-    return content({"objects": result["objects"], "relations": list(edges.values())})
+        found = _found(final, kind, key, row["after"] or row["before"])
+        landed = found is None if row["after"] is None else found and all(
+            found[n] == row["after"][n] for n in row["fields"] or row["after"])
+        if landed and kind == "relation" and "label" in row["fields"]:
+            landed = _found(final, kind, key, row["before"]) is None
+        if not landed:
+            titles.append(row["title"])
+    return titles
 
 
 def amend(data, edits):
@@ -370,8 +478,9 @@ class _Plan:
     untouched decision and lists the ones that a change reaches. Only addresses are fixed here.
     """
 
-    def __init__(self, items, old, new):
+    def __init__(self, items, old, new, accept=()):
         self.base, self.old, self.new = inventory(items), old, new
+        self.accept, self.replaced, self.conflicts, self.withdrawn = set(accept), [], [], set()
         self.cards, self.items = _objects(items), items
         self.edits, self.assigned, self.notes = [], {}, []
         self.confirmed = set()
@@ -391,30 +500,50 @@ class _Plan:
     def _note(self, op, title):
         self.notes.append({"op": op, "title": title})
 
+    def _adopt(self, kind, key, title, own, shared, *, twin=False):
+        """The Agent's own words give way to the shared ones. A person sees each, and accepts a new measure by name.
+
+        A twin has another identity and only the same name. Merging it cannot convert a measure, renaming it can part them.
+        """
+        self._note("adopt", title)
+        fields = [n for n in shared if own[n] != shared[n]]
+        if fields:
+            row = {"id": kind + ":" + key, "kind": kind, "title": title, "op": "modify",
+                   "before": own, "after": shared, "fields": fields}
+            if kind == "property" and MEASURE & set(fields) and (twin or row["id"] not in self.accept):
+                self.conflicts.append({**row, "choice": "rename" if twin else "accept"})
+            else:
+                self.replaced.append(row)
+
+    def settle(self):
+        if self.conflicts:
+            raise Conflict(self.conflicts)
+        known = {r["id"] for r in self.replaced if MEASURE & set(r["fields"])}
+        require(self.accept <= known, "差异已变化，请重新核对类型和单位")
+
     def _properties(self, source, handle, key, shared):
         """Match the Agent's fields by address first, then by an identical name."""
         own = {p["key"]: p for p in self.cards[_local(source)].get("properties", [])} if source else {}
+        words = {n: {f: p.get(f) or "" for f in PROPERTY} for n, p in own.items()}
         free = {n for n in own if n not in shared["properties"]}
         for name, field in shared["properties"].items():
             title = shared["label"] + " · " + field["label"]
             if name in own:
                 path = source + "." + name
+                if name not in self.old["objects"].get(key, {"properties": {}})["properties"]:
+                    self._adopt("property", key + "." + name, title, words[name], field)
                 patch = self._modify("property", path, field)
                 if patch:
                     self.confirmed.add(path)
-                    if {"type", "unit"} & patch.keys():
+                    if MEASURE & patch.keys():
                         self._reaffirm(path)
-                if name not in self.old["objects"].get(key, {"properties": {}})["properties"]:
-                    self._note("adopt", title)
                 continue
             twin = next((n for n in own if n in free and _same(own[n]["label"], field["label"])), None)
             if twin:
-                require((own[twin]["type"], own[twin].get("unit") or "") == (field["type"], field["unit"]),
-                        f"“{title}”与本 Agent 已有的同名属性类型或单位不同，请先核对并改名")
                 free.discard(twin)
+                self._adopt("property", key + "." + name, title, words[twin], field, twin=True)
                 self.confirmed.add(source + "." + twin)
                 self._new("merge", "property", [source + "." + twin], name, {"owner": handle, **field})
-                self._note("adopt", title)
             else:
                 self._new("add", "property", [], name, {"owner": handle, **field})
 
@@ -460,7 +589,8 @@ class _Plan:
             else:
                 handle = self._new("merge", "object", [source], address, body)
             if key not in self.old["objects"]:
-                self._note("adopt", shared["label"])
+                own = _definition(self.cards[twin])
+                self._adopt("object", key, shared["label"], {n: own[n] for n in OBJECT}, body)
             self._properties(source, handle, key, shared)
 
     def _drop(self, kind, key):
@@ -489,6 +619,7 @@ class _Plan:
             own = {p["key"] for p in self.cards[key]["properties"]} - shared["properties"].keys()
             if own or any(u == address or u.startswith(address + ".") for u in used):
                 kept.add(key)
+                self.withdrawn.update((address, *(address + "." + n for n in shared["properties"])))
                 self._note("keep", shared["label"])
             else:
                 self._drop("object", address)
@@ -503,6 +634,7 @@ class _Plan:
             if edit:
                 continue
             if address in used:
+                self.withdrawn.add(address)
                 self._note("keep", row["title"])
             else:
                 self._drop("property", address)
@@ -525,6 +657,10 @@ class _Plan:
                    if e["kind"] == "object" and e["to"] and e["to"][0]["id"] in self.assigned}
         for key, row in new.items():
             if key in current:
+                own = self.base[current[key]]["description"]
+                if key not in old and own != row["qualification"]:
+                    ends = " ".join((self.new["objects"][key[0]]["label"], row["label"], self.new["objects"][key[1]]["label"]))
+                    self._adopt("relation", _edge(row), ends, {**row, "qualification": own}, row)
                 self._modify("relation", current[key], {"description": row["qualification"]})
                 continue
             ends = {side: handles.get(MODULE + "." + row[n], MODULE + "." + row[n])
@@ -536,28 +672,40 @@ class _Plan:
                 self._drop("relation", current[key])
 
 
-def rebase(items, old, new, *, sources=None, origins=None):
-    """Plan a first reference (old is None) or a change of version. Nothing is written here."""
+def rebase(items, old, new, *, sources=None, origins=None, accept=()):
+    """Plan a first reference (old is None) or a change of version. Nothing is written here.
+
+    `accept` names the fields whose shared type or unit a person has chosen over the Agent's own.
+    """
     require(all(c.get("origin") != "delivery" for c in items.values()), "绑定交付组件的 Agent 由组件维护者管理本体")
+    require(type(accept) in (list, tuple) and all(isinstance(k, str) for k in accept), "请重新核对类型和单位")
     old = old or EMPTY
     if old["objects"]:
         check(items, old)
-    work = _Plan(items, old, new)
+    work = _Plan(items, old, new, accept)
     work.objects()
+    work.settle()
     work.relations(work.removals())
     result = {"items": deepcopy(items), "decisionSources": deepcopy(sources or {}), "origins": deepcopy(origins or {}),
-              "changes": [], "migrations": {}, "affected": {"before": [], "after": []}, "recheck": []}
+              "changes": [], "migrations": {}}
+    mapping = {}
     if work.edits:
         ident = fingerprint([FORMAT, digest(old), digest(new)])
         edits = Edits(work.base, work.edits, work.assigned)
         result = evolution.compiled(items, edits, ident, {}, sources=sources, origins=origins, confirmed=work.confirmed)
         result.pop("digest")
-        # A pure addition widens what a judgement may look at. It does not change what the judgement says.
-        edited = {c["id"] for c in result["changes"] if c["op"] != "add"}
-        result["recheck"] = evolution.impact.scope(work.base, inventory(result["items"]), edited,
-                                                   edits.mapping())["after"]
+        mapping = edits.mapping()
     check(result["items"], new)
-    result = {**result, "notes": work.notes}
+    after = inventory(result["items"])
+
+    def reached(ops):
+        # A withdrawn definition stays in the draft unchanged, yet nobody else vouches for it any more.
+        touched = {c["id"] for c in result["changes"] if c["op"] in ops} | work.withdrawn
+        return evolution.impact.scope(work.base, after, touched, mapping)
+
+    # A pure addition widens what a judgement may look at. It does not change what the judgement says.
+    result = {**result, "affected": reached(("add", "modify", "delete")), "recheck": reached(("modify", "delete"))["after"],
+              "notes": work.notes, "replaced": work.replaced}
     return {**result, "digest": fingerprint([digest(new), result])}
 
 
@@ -565,8 +713,8 @@ def preview(items, old, new, **context):
     try:
         plan = rebase(items, old, new, **context)
     except ValueError as exc:
-        return {"blocked": str(exc)[:500]}
-    return {k: plan[k] for k in ("digest", "changes", "migrations", "affected", "recheck", "notes")}
+        return {"blocked": str(exc)[:500], "conflicts": exc.rows if isinstance(exc, Conflict) else []}
+    return {k: plan[k] for k in ("digest", "changes", "migrations", "affected", "recheck", "notes", "replaced")}
 
 
 def registered(manifest):

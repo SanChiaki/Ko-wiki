@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from copy import deepcopy
 
-from kowiki.agent.authoring import cards, induction
+from kowiki.agent.authoring import cards, evolution, induction
 from kowiki.agent.authoring import ontology_share as share
 from kowiki.agent.authoring.evolution import inventory
 
@@ -78,7 +78,7 @@ class Content(unittest.TestCase):
         self.assertTrue(share.breaking(share.diff(room, less)))
         renamed = share.amend(SITE, [{"op": "set", "id": next(r["id"] for r in share.listing(SITE) if r["kind"] == "relation"),
                                       "body": {"label": "服务于"}}])
-        self.assertEqual([r["op"] for r in share.diff(SITE, renamed)], ["delete", "add"])
+        self.assertEqual([(r["op"], r["fields"]) for r in share.diff(SITE, renamed)], [("modify", ["label"])])
         for edit in ({"op": "delete", "id": "property:site.none"}, {"op": "set", "id": "object:site", "body": {"note": "x"}},
                      {"op": "set", "id": "decision:reuse", "body": {"label": "x"}}):
             with self.assertRaises(ValueError):
@@ -92,6 +92,52 @@ class Content(unittest.TestCase):
         other = share.amend(SITE, [{"op": "set", "id": "property:site.qty", "body": {"unit": "米"}}])
         with self.assertRaisesRegex(ValueError, "另行修改.*现有根数"):
             share.merge(SITE, other, theirs)
+
+    def test_a_suggestion_never_lands_on_ground_that_moved(self):
+        """Each pair touches different definitions, so comparing them one by one finds no conflict."""
+        def edited(*edits):
+            return share.amend(SITE, [{"op": "delete", "id": i} if b is None else {"op": "set", "id": i, "body": b}
+                                      for i, b in edits])
+
+        room = ("object:room", {"label": "机房", "identity": "房号", "description": "设备间"})
+        link = ("relation:", {"from": "plan", "to": "site", "label": "引用"})
+        grown = edited(("property:plan.owner", {"label": "复核人", "type": "string"}))
+        gone = edited(("object:plan", None))
+        for name, mine, theirs in (
+                ("新增属性，对象已删", grown, gone), ("删对象，其下已有新属性", gone, grown),
+                ("新增关系，一端已删", edited(link), gone), ("删对象，已有新关系", gone, edited(link)),
+                ("改关系名，关系已删", self.renamed("复核"), edited((self.edge(), None))),
+                ("改关系名，已改为别名", self.renamed("复核"), self.renamed("核对"))):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "退回后按新版重提"):
+                share.merge(SITE, mine, theirs)
+        with self.assertRaisesRegex(ValueError, "不相容.*同名属性"):
+            share.merge(SITE, grown, edited(("property:plan.checker", {"label": "复核人", "type": "string"})))
+        # Independent work on the same object still combines, also when both did the same.
+        both = share.merge(SITE, grown, edited(room, ("property:plan.state", {"unit": "项"})))
+        self.assertEqual({r["id"] for r in share.diff(SITE, both)},
+                         {"object:room", "property:plan.owner", "property:plan.state"})
+        self.assertEqual(share.merge(SITE, gone, gone), gone)
+        self.assertEqual(share.merge(SITE, self.renamed("复核"), grown)["relations"][0]["label"], "复核")
+
+    def test_only_a_change_that_landed_counts_as_adopted(self):
+        mine = share.amend(SITE, [{"op": "set", "id": "property:site.qty", "body": {"unit": "条"}},
+                                  {"op": "delete", "id": "property:site.place"},
+                                  {"op": "set", "id": "property:site.owner", "body": {"label": "归属", "type": "string"}}])
+        self.assertEqual(share.unmet(SITE, mine, mine), [])
+        self.assertEqual(share.unmet(SITE, mine, SITE), ["站点 · 现有根数", "站点 · 环境", "站点 · 归属"])
+        # A later edit of another word keeps the suggestion. Replacing the suggested word does not.
+        noted = share.amend(mine, [{"op": "set", "id": "property:site.qty", "body": {"description": "含备用"}}])
+        self.assertEqual(share.unmet(SITE, mine, noted), [])
+        self.assertEqual(share.unmet(SITE, mine, share.amend(
+            mine, [{"op": "set", "id": "property:site.qty", "body": {"unit": "米"}}])), ["站点 · 现有根数"])
+        self.assertEqual(share.unmet(SITE, self.renamed("复核"), SITE), ["工程量 复核 站点"])
+
+    @staticmethod
+    def edge():
+        return next(r["id"] for r in share.listing(SITE) if r["kind"] == "relation")
+
+    def renamed(self, label):
+        return share.amend(SITE, [{"op": "set", "id": self.edge(), "body": {"label": label}}])
 
 
 class Reference(unittest.TestCase):
@@ -135,6 +181,42 @@ class Reference(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "自己补充"):
             share.proposal(items, SITE, ["business.site"])
 
+    def test_a_proposal_is_suggested_whole_or_not_at_all(self):
+        """The candidate comes from the reviewed migration, so ids survive exactly as they do in a draft."""
+        items = agent()
+        relation = next(c["id"] for c in items.values() if c["kind"] == "relation" and c["title"] == "对应")
+        quote = {"kind": "reference", "ref": "合成", "location": "1", "quote": "口径说明", "sha": "0" * 64}
+
+        def suggested(*operations, data=SITE):
+            packet = evolution.propose(items, [{"why": "口径", "test": "核对", "evidence": [1], **o} for o in operations], [quote])
+            after = evolution.plan(items, packet)["items"]
+            return share.diff(data, share.revision(items, after, data)), share.private(items, after)
+
+        rename = {"op": "modify", "kind": "relation", "from": [relation], "to": [{"id": relation, "label": "复核"}]}
+        rows, kept = suggested(rename)
+        self.assertEqual([(r["op"], r["before"]["label"], r["after"]["label"]) for r in rows], [("modify", "对应", "复核")])
+        self.assertEqual(kept, [])
+        # Moving a field to a new object is an addition and a removal. Both reach the maintainer.
+        room = {"op": "add", "kind": "object", "from": [],
+                "to": [{"id": "+1", "label": "机房", "identity": "房号", "description": "设备间"}]}
+        place = {"op": "delete", "kind": "property", "from": ["business.site.place"], "to": []}
+        moved = {"op": "add", "kind": "property", "from": [],
+                 "to": [{"id": "+2", "owner": "+1", "label": "环境", "type": "string", "unit": "", "description": ""}]}
+        rows, _ = suggested(room, place, moved)
+        self.assertEqual({(r["op"], r["title"]) for r in rows},
+                         {("add", "机房"), ("add", "机房 · 环境"), ("delete", "站点 · 环境")})
+        # Judgements and rules stay with the Agent, and the caller can say so.
+        rule = "function-business.reuse-f1"
+        rows, kept = suggested({"op": "modify", "kind": "function", "from": [rule], "to": [{"id": rule, "description": "不为负"}]},
+                               {"op": "modify", "kind": "object", "from": ["business.site"], "to": [{"id": "business.site", "label": "局点"}]})
+        self.assertEqual(([r["title"] for r in rows], kept), (["局点"], ["哪些可以利旧", "核量"]))
+        alone = share.extract(items, ["site"])
+        mine = {"op": "modify", "kind": "object", "from": ["business.plan"], "to": [{"id": "business.plan", "label": "复核单"}]}
+        with self.assertRaisesRegex(ValueError, "没有涉及共用定义"):
+            suggested(mine, data=alone)
+        with self.assertRaisesRegex(ValueError, "本 Agent 自有的定义.*复核单"):
+            suggested(mine, place, data=alone)
+
     def test_learning_receives_shared_definitions_and_adds_only_its_own(self):
         extra = {"objects": [{"id": "site", "fields": {"owner": ["归属", "string", ""]}},
                              {"id": "permit", "label": "许可", "identity": "证号", "description": "许可", "fields": {}}],
@@ -174,7 +256,7 @@ class ChangeVersion(unittest.TestCase):
         items = agent()
         plan = share.rebase(items, None, SITE)
         self.assertEqual(plan["items"], items)
-        self.assertEqual(plan["changes"], [])
+        self.assertEqual((plan["changes"], plan["replaced"]), ([], []))
 
     def test_additions_and_a_new_unit_name_the_rules_to_recheck(self):
         items = agent()
@@ -211,6 +293,10 @@ class ChangeVersion(unittest.TestCase):
         gone = share.rebase(items, SITE, share.amend(SITE, [{"op": "delete", "id": "object:site"}]))
         self.assertIn("business.site", objects(gone["items"]))
         self.assertEqual({n["op"] for n in gone["notes"]}, {"keep"})
+        # The draft keeps the definition, but the judgement now rests on one that the team withdrew.
+        for plan in (gone, share.rebase(items, SITE, share.amend(SITE, [{"op": "delete", "id": "property:site.qty"}]))):
+            self.assertEqual((plan["affected"]["before"], plan["affected"]["after"], plan["recheck"]),
+                             (["business.reuse"],) * 3)
 
     def test_the_agents_own_twin_is_merged_and_its_references_follow(self):
         own = {"objects": [{"id": "loc", "label": "站点", "identity": "编号", "description": "自学的定义",
@@ -224,10 +310,42 @@ class ChangeVersion(unittest.TestCase):
         self.assertEqual(plan["migrations"]["business.loc"], ["business.site"])
         self.assertEqual(items["function-business.fix-f1"]["reads"], ["site.qty"])
         self.assertCountEqual([r["title"] for r in share.extensions(items, SITE)], ["站点 · 海拔", "加固表", "加固表 说明 站点"])
+        self.assertEqual({(r["title"], *r["fields"]) for r in plan["replaced"]}, {("站点", "identity", "description")})
         other = deepcopy(own)
         other["objects"][0]["fields"]["n"][2] = "米"
         blocked = share.preview(agent(other, [decision]), None, SITE)
         self.assertIn("类型或单位不同", blocked["blocked"])
+        self.assertEqual([(r["title"], r["choice"]) for r in blocked["conflicts"]], [("站点 · 现有根数", "rename")])
+        self.assertIn("blocked", share.preview(agent(other, [decision]), None, SITE, accept=["property:site.qty"]))
+        other["objects"][0]["fields"]["n"][0] = "可用长度"
+        apart = share.rebase(agent(other, [decision]), None, SITE)["items"]
+        self.assertEqual(apart["function-business.fix-f1"]["reads"], ["site.n"])
+
+    def test_a_first_reference_never_replaces_a_measure_on_its_own(self):
+        items = agent()
+        tons = share.amend(SITE, [{"op": "set", "id": "property:site.qty", "body": {"unit": "吨", "label": "现有重量"}},
+                                  {"op": "set", "id": "property:site.place", "body": {"type": "number"}},
+                                  {"op": "set", "id": "object:site", "body": {"description": "台账站点"}}])
+        blocked = share.preview(items, None, tons)
+        self.assertIn("类型或单位不同", blocked["blocked"])
+        self.assertEqual([(r["id"], r["fields"], r["before"]["unit"], r["after"]["unit"]) for r in blocked["conflicts"]],
+                         [("property:site.qty", ["label", "unit"], "根", "吨"), ("property:site.place", ["type"], "", "")])
+        self.assertEqual({r["choice"] for r in blocked["conflicts"]}, {"accept"})
+        for accept in (["property:site.qty"], ["property:site.qty", "property:site.place", "property:plan.state"], "x", [1]):
+            with self.subTest(accept), self.assertRaises(ValueError):
+                share.rebase(items, None, tons, accept=accept)
+        # A person may choose the shared measure. Its readers are named, and every replaced word is listed.
+        plan = share.rebase(items, None, tons, accept=["property:site.qty", "property:site.place"])
+        self.assertEqual({(r["id"], *r["fields"]) for r in plan["replaced"]}, {
+            ("object:site", "description"), ("property:site.qty", "label", "unit"), ("property:site.place", "type")})
+        self.assertEqual({n["title"] for n in plan["notes"] if n["op"] == "recheck"}, {"核量", "核实"})
+        self.assertEqual(plan["recheck"], ["business.reuse"])
+        # The same holds for a field that a later version shares for the first time.
+        less = share.amend(SITE, [{"op": "delete", "id": "property:site.qty"}])
+        held = share.rebase(items, SITE, less)["items"]
+        self.assertEqual([r["id"] for r in share.preview(held, less, tons)["conflicts"]], ["property:site.qty"])
+        # An ordinary move of a field that is already shared needs no such choice.
+        self.assertNotIn("blocked", share.preview(items, SITE, tons))
 
     def test_a_shared_id_never_overwrites_a_judgement(self):
         clash = share.content({"objects": {"reuse": record("复用登记")}})

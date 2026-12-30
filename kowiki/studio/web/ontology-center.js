@@ -14,12 +14,12 @@ export const ontologyPath = (...parts) => '/builder.html#ontology' + parts.map(p
 const back = (label = '全部本体') => `<a class="btn link" href="${ontologyPath()}">${ic('left',16)}${label}</a>`;
 
 const shown = (key, v) => v == null || v === '' ? '未填写' : key === 'type' ? types[v] || v : v;
+export const fieldChanges = (r, word = '改为') => r.fields.map(k => `<p><small>${fields[k]}</small> ${e(shown(k, r.before[k]))}
+  <span class="on-to">${word}</span> ${e(shown(k, r.after[k]))}</p>`).join('');
 export function changeRows(rows) {
   return `<ul class="on-changes">${rows.map(r => `<li>${pill(...ops[r.op])}<div>
     <b>${kinds[r.kind]} · ${e(r.title)}</b>
-    ${r.op === 'modify' ? r.fields.map(k => `<p><small>${fields[k]}</small> ${e(shown(k, r.before[k]))}
-      <span class="on-to">改为</span> ${e(shown(k, r.after[k]))}</p>`).join('') :
-      `<p>${e(summary(r.after || r.before))}</p>`}</div></li>`).join('')}</ul>`;
+    ${r.op === 'modify' ? fieldChanges(r) : `<p>${e(summary(r.after || r.before))}</p>`}</div></li>`).join('')}</ul>`;
 }
 const summary = d => d.type ? [types[d.type], d.unit, d.description].filter(Boolean).join(' · ') :
   [d.identity && '标识 ' + d.identity, d.description, d.qualification].filter(Boolean).join(' · ');
@@ -81,10 +81,11 @@ function requestCard(r, canAnswer) {
   return `<article class="card on-request" data-request="${e(r.status)}"><div class="headrow">
       <b>${e(r.agent.name)} v${e(r.agent.version)} 提出</b>${pill(label, color)}</div>
     <small>${e(r.by)} · ${date(r.time)} · 基于 ${e(r.base)}</small><p>${e(r.why)}</p>${changeRows(r.changes)}
+    ${r.stale ? notice(r.stale,'amber') : ''}
     ${r.answer ? `<p class="on-answer">${e(r.answer.by)} · ${r.answer.version ? '纳入 ' + e(r.answer.version) : '退回'}
       ${e(r.answer.why || '')}</p>` : ''}
     ${canAnswer && r.status === 'open' ? `<div class="actions"><label class="tick"><input type="checkbox" name="ontologyTake"
-      value="${e(r.id)}" ${view.taken.has(r.id) ? 'checked' : ''}><span>纳入新版</span></label>
+      value="${e(r.id)}" ${r.stale ? 'disabled' : view.taken.has(r.id) ? 'checked' : ''}><span>纳入新版</span></label>
       ${btn('ontologyReturn','退回','left','slim',r.id)}</div>` : ''}</article>`;
 }
 

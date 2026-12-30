@@ -28,6 +28,12 @@ try:
                 if key:=command.get("learn"):
                     with x.acting({"id":key}):
                         x.learn()
+                if key:=command.get("heavier"):
+                    # The team moves to tons while an older request still counts pieces.
+                    book=x.get("ontologyList")["ontologies"][0]["book"]
+                    x.post({"op":"suggestOntology","id":key,"why":"按个更清楚",
+                            "edits":[{"op":"set","id":"property:loan.qty","body":{"unit":"个"}}]}, x.other)
+                    x.newer(book, edits=[{"op":"set","id":"property:loan.qty","body":{"unit":"吨"}}])
                 if key:=command.get("release"):
                     x.release(x.first if key==x.first["id"] else {"id":key})
                 s=x.draft({"id":command["show"]}) if command.get("show") else {}
@@ -222,6 +228,36 @@ const fits = async () => assert.equal(await p.evaluate(() =>
   await fits();
   await shot('08-narrow', false);
   await p.keyboard.press('Escape');
+
+  // A shared field in another unit is never taken over unasked. The difference is shown and chosen by name.
+  await host({heavier:made.id});
+  await click('ontologyChoose');
+  await click('ontologyPlan', published.book + '|2.0');
+  await dialog().getByText('先核对口径 · 租借记录 2.0').waitFor();
+  assert.match(await dialog().innerText(), /不会自动改写[\s\S]*租约 · 数量[\s\S]*单位\s+件\s+共用为 吨/);
+  assert.equal((await host({show:first})).ref, null);
+  await fits();
+  await shot('10-measure', false);
+  await field('accept').check();
+  await submit('ontologyAccept');
+  await dialog().getByText('首次引用 · 租借记录 2.0').waitFor();
+  const adopted = await dialog().innerText();
+  assert.match(adopted, /会改成共用定义 · 1 项[\s\S]*单位\s+件\s+改为 吨[\s\S]*请重新核对[\s\S]*是否追查/);
+  await fits();
+  await shot('11-adopt', false);
+  await field('why').fill('团队统一按吨登记');
+  await field('checked').check();
+  await submit('ontologyBind', 'bindOntology');
+  await panel.filter({hasText:'共用本体 · 租借记录 2.0'}).waitFor();
+
+  // The maintainer sees at once that an older request no longer fits, and can only return it.
+  p = owner;
+  await p.reload();
+  await requests.first().waitFor();
+  assert.match(await requests.innerText(), /已被另行修改，请退回后按新版重提：租约 · 数量/);
+  assert.equal(await requests.locator('[name=ontologyTake]').isDisabled(), true);
+  await shot('12-stale', false);
+  p = developer;
   await p.goto(base + '/builder.html#ontology/' + published.book);
   await p.locator('.on-object').first().waitFor();
   await fits();

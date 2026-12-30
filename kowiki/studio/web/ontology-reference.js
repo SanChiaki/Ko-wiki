@@ -1,7 +1,7 @@
 // A draft's reference to a team ontology. The server plans every move and names what it reaches.
-import { B, e, ic, btn, select, check, area, hidden, form, modal, notice, empty, close, toast,
+import { B, e, ic, btn, select, check, area, hidden, form, modal, notice, empty, close, toast, pill,
   canEdit, handlers, forms, fetchData, send, space, update } from './build-base.js';
-import { changeRows, ontologyPath, sizes } from './ontology-center.js';
+import { changeRows, fieldChanges, ontologyPath, sizes } from './ontology-center.js';
 
 const notes = {adopt:'沿用本 Agent 已有的定义', keep:'共用本体已移除，仍被使用，改为本 Agent 自有', recheck:'取值口径有变，请复核'};
 
@@ -44,9 +44,20 @@ async function choose() {
       ${ref ? btn('ontologyDetach','取消引用') : ''}</div>`, 'small-dialog');
 }
 
-async function plan(key) {
+// The same field counts something else here. Only the developer can say whether the shared measure is right.
+function conflicts(rows, fields, title, back) {
+  const ready = rows.every(r => r.choice === 'accept');
+  const list = `<ul class="on-changes">${rows.map(r => `<li>${pill('不同','amber')}<div><b>${e(r.title)}</b>
+    ${fieldChanges(r, '共用为')}${r.choice === 'rename' ? '<p>请先在“本体”页给本 Agent 的属性改名，再来引用。</p>' : ready ?
+      `<label class="tick"><input type="checkbox" name="accept" value="${e(r.id)}" required>
+        <span>采用共用定义，随后核对读写它的规则</span></label>` : ''}</div></li>`).join('')}</ul>`;
+  const text = notice('这些属性的类型或单位与本 Agent 现有定义不同，不会自动改写。共用定义不对时，请联系本体维护人。','amber');
+  modal('先核对口径 · ' + title, ready ? form('ontologyAccept', fields + text + list, '继续核对', back) : text + list + `<div class="actions end">${back}</div>`, 'on-dialog');
+}
+
+async function plan(key, _, accept = []) {
   const [book, version] = key.split('|');
-  const s = space(), r = await fetchData('ontologyPlan', {book, version});
+  const s = space(), r = await fetchData('ontologyPlan', {book, version, accept:accept.join(',')});
   if (s !== space()) return;
   const {plan, names = {}} = r, title = r.ref.name + ' ' + r.ref.version;
   const back = btn('ontologyChoose','返回选版');
@@ -55,14 +66,17 @@ async function plan(key) {
     return modal('引用 · ' + title, form('ontologyBind', fields + `<p>${sizes(r.rows)}</p>` +
       changeRows(r.rows.map(v => ({...v, op:'add', after:v.definition}))) +
       check('checked','学习从这一版开始，之后不会自动换版。'), '引用 ' + r.ref.version, back), 'on-dialog');
+  if (plan.conflicts?.length) return conflicts(plan.conflicts, fields, title, back);
   if (plan.blocked)
     return modal('暂时不能换 · ' + title, notice(plan.blocked,'amber') + `<div class="actions end">${back}</div>`, 'on-dialog');
   const name = key => names[key] || key;
   const near = plan.affected.after.filter(key => !plan.recheck.includes(key));
   modal((r.from ? '核对变化 · ' : '首次引用 · ') + title, form('ontologyBind', fields + hidden('plan', plan.digest) +
+    accept.map(id => hidden('accept', id)).join('') +
     (r.from ? `<h3>${e(r.from.version)} 到 ${e(r.ref.version)} · ${r.changes.length} 项变化</h3>${changeRows(r.changes)}` :
       `<p>${sizes(r.rows)}</p>`) +
-    `<h3>对这个 Agent 的影响</h3>${plan.recheck.length ? `<p>这些判断用到了变化的定义，请重新核对。</p>
+    (plan.replaced.length ? `<h3>本 Agent 的定义会改成共用定义 · ${plan.replaced.length} 项</h3>${changeRows(plan.replaced)}` : '') +
+    `<h3>对这个 Agent 的影响</h3>${plan.recheck.length ? `<p>这些判断用到了被修改或移除的定义，请重新核对。</p>
       <ul class="on-reach">${plan.recheck.map(key => `<li>${ic('flow',15)}${e(name(key))}</li>`).join('')}</ul>` :
       '<p>没有判断需要重新核对。</p>'}
     ${near.length ? `<p>${e(near.map(name).join('、'))} 只是多了可用的定义，原有依据不变。</p>` : ''}
@@ -88,6 +102,7 @@ async function ask() {
 
 /** A learning proposal reached a shared definition. Pass it to the maintainer instead of merging it here. */
 export const sharedProposal = key => form('ontologyFromProposal', hidden('evolution', key) +
+  '<p>整组提交对象、属性和关系的改动。判断和规则留在这个 Agent。</p>' +
   area('why','提给本体维护人的理由','','说明哪里不够用',2,'required maxlength="1200"'), '提给本体维护人');
 
 handlers({
@@ -98,10 +113,11 @@ handlers({
 const suggest = async body => {
   const saved = await send({op:'suggestOntology', id:B.s.id, ...body});
   close();
-  toast('已提给维护人 ' + saved.owner);
+  toast('已提给维护人 ' + saved.owner + (saved.kept.length ? '。没有提交判断和规则的改动：' + saved.kept.join('、') : ''));
 };
 forms({
-  ontologyBind: data => update('bindOntology', data),
+  ontologyAccept: (data, f) => plan(data.book + '|' + data.version, null, new FormData(f).getAll('accept')),
+  ontologyBind: (data, f) => update('bindOntology', {...data, accept:new FormData(f).getAll('accept')}),
   ontologyDetach: () => update('bindOntology', {clear:true}),
   ontologyAsk: (data, f) => {
     const items = new FormData(f).getAll('item');
