@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS ontology_versions(
     team TEXT NOT NULL, lab INTEGER NOT NULL, module TEXT NOT NULL, version TEXT NOT NULL,
     hash TEXT NOT NULL, body TEXT NOT NULL, data TEXT NOT NULL, actor TEXT NOT NULL, time TEXT NOT NULL,
     PRIMARY KEY(team, lab, module, version), UNIQUE(team, lab, module, body));
+CREATE TABLE IF NOT EXISTS agent_modules(
+    agent TEXT NOT NULL, lab INTEGER NOT NULL, module TEXT NOT NULL, version TEXT NOT NULL,
+    hash TEXT NOT NULL, body TEXT NOT NULL, data TEXT NOT NULL, actor TEXT NOT NULL, time TEXT NOT NULL,
+    PRIMARY KEY(agent, lab, module, version), UNIQUE(agent, lab, module, body));
 """
 # No facts, evidence, conversations, approvals, or examples belong in this projection.
 SPEC = (
@@ -64,15 +68,30 @@ def _scope(s):
     return (s["team"], int(s["lab"]))
 
 
+def _line(s, module, pin=None):
+    """Component modules share a team line. A learned Agent numbers its own `business` module.
+
+    The marker is set when a draft is created. Drafts and releases from before it keep the team line,
+    so their locks and digests stay as signed.
+    """
+    agent = pin.get("agent") if pin is not None else s["id"] if s.get("ownLine") else None
+    if agent:
+        require(agent == s.get("id", agent), "本体模块属于另一个 Agent")
+        return "agent_modules", "agent=? AND lab=? AND module=?", (agent, int(s["lab"]), module)
+    return "ontology_versions", "team=? AND lab=? AND module=?", (*_scope(s), module)
+
+
+def stored(db, s, key, pin):
+    table, where, values = _line(s, key, pin)
+    return db.execute(f"SELECT * FROM {table} WHERE {where} AND version=?", (*values, pin["version"])).fetchone()
+
+
 def resolve(db, s, lock):
     pins = lock["modules"]
     require(pins and fingerprint(pins) == lock["hash"], "本体选版摘要不匹配")
     out = {}
     for key, pin in pins.items():
-        row = db.execute(
-            "SELECT * FROM ontology_versions WHERE team=? AND lab=? AND module=? AND version=?",
-            (*_scope(s), key, pin["version"]),
-        ).fetchone()
+        row = stored(db, s, key, pin)
         out[key] = _read(row)
         require(
             row["hash"] == pin["hash"] and pin.get("name", key) == (out[key].get("label") or key),
@@ -84,12 +103,21 @@ def resolve(db, s, lock):
     return out
 
 
+def _releases(db, s, name):
+    """An Agent published before it had its own line continues from the versions it already released."""
+    for row in db.execute("SELECT json_extract(data,'$.ontologyLock.modules') pins FROM editions WHERE id=? AND lab=?",
+                          (s["id"], int(s["lab"]))).fetchall():
+        pin = json.loads(row["pins"] or "{}").get(name)
+        if pin and "agent" not in pin:
+            yield stored(db, s, name, pin)
+
+
 def _next(db, s, module, initial):
     name = module["module"]
-    rows = db.execute(
-        "SELECT version,body,hash FROM ontology_versions WHERE team=? AND lab=? AND module=?",
-        (*_scope(s), name),
-    ).fetchall()
+    table, where, values = _line(s, name)
+    rows = db.execute(f"SELECT version,body,hash FROM {table} WHERE {where}", values).fetchall()
+    if s.get("ownLine"):
+        rows.extend(_releases(db, s, name))
     content = digest(module)
     for row in rows:
         if row["body"] == content:
@@ -128,6 +156,7 @@ def plan(db, s, p, template):
     pinned = s.get("ontologyLock")
     if pinned:
         saved = resolve(db, s, pinned)
+        require(pinned.get("shared") == s.get("ontologyRef"), "发布版引用的共用本体与锁定记录不一致")
         # The plug-in may construct fields and tools, never reinterpret a reviewed definition.
         require(set(saved) == set(modules), "发布版模块与交付组件不一致")
         for key, m in saved.items():
@@ -164,6 +193,7 @@ def plan(db, s, p, template):
             "version": m["version"],
             "hash": fingerprint(m),
             "name": m.get("label") or key,
+            **({"agent": s["id"]} if s.get("ownLine") else {}),
         }
         visiting.remove(key)
 
@@ -171,7 +201,8 @@ def plan(db, s, p, template):
         bind(key)
     # Validate the reusable modules on their own, before attaching any Agent decisions.
     Catalog(modules, {})
-    return {"hash": fingerprint(pins), "modules": {key: pins[key] for key in modules}}
+    return {"hash": fingerprint(pins), "modules": {key: pins[key] for key in modules},
+            **({"shared": deepcopy(s["ontologyRef"])} if s.get("ontologyRef") else {})}
 
 
 def freeze(db, s, p, actor, stamp):
@@ -184,18 +215,17 @@ def freeze(db, s, p, actor, stamp):
             m["version"] == pin["version"] and fingerprint(m) == pin["hash"],
             "锁定内容已发生变化",
         )
-        row = db.execute(
-            "SELECT * FROM ontology_versions WHERE team=? AND lab=? AND module=? AND (version=? OR body=?)",
-            (*_scope(s), key, pin["version"], digest(m)),
-        ).fetchone()
+        table, where, values = _line(s, key, pin)
+        row = db.execute(f"SELECT * FROM {table} WHERE {where} AND (version=? OR body=?)",
+                         (*values, pin["version"], digest(m))).fetchone()
         if row:
             require(_read(row) == m, "其他 Agent 已发布冲突版本，请重新核对")
         else:
+            columns = "agent,lab,module" if table == "agent_modules" else "team,lab,module"
             db.execute(
-                "INSERT INTO ontology_versions VALUES(?,?,?,?,?,?,?,?,?)",
+                f"INSERT INTO {table}({columns},version,hash,body,data,actor,time) VALUES(?,?,?,?,?,?,?,?,?)",
                 (
-                    *_scope(s),
-                    key,
+                    *values,
                     pin["version"],
                     pin["hash"],
                     digest(m),
@@ -207,6 +237,13 @@ def freeze(db, s, p, actor, stamp):
     require(resolve(db, s, lock) == p["modules"], "本体发布校验未通过")
     s["ontologyLock"] = lock
     s["agentSpec"] = spec(p)
+
+
+def copy(src, dst, s, lock):
+    """Transfer exactly the pinned rows, for an isolated review workspace."""
+    for key, pin in lock["modules"].items():
+        table = _line(s, key, pin)[0]
+        dst.execute(f"INSERT OR IGNORE INTO {table} VALUES(?,?,?,?,?,?,?,?,?)", tuple(stored(src, s, key, pin)))
 
 
 def released(db, key, ver, lab, expected=None):
