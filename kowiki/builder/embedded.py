@@ -18,7 +18,7 @@ import traceback
 from ..agent import dsh_session
 from ..ontology import require
 from ..workspace.store import short
-from . import bridge, session_mcp, session_tools, talks
+from . import bridge, evolution, session_mcp, session_tools, talks
 from . import repository as repo
 
 READS = ("talk", "talks")
@@ -303,7 +303,12 @@ def read(store, db, b, actor, lab):
     rows = [e for e in talks.events(db, row["id"], after, limit=talks.PAGE)]
     question = talks.open_question(db, row["id"])
     live = _busy(row["id"])
-    return {**view, "available": available(s), "rev": s["rev"], "events": [e for e in rows if e["kind"] != "begun"],
+    # What became of each proposal follows the live draft, whoever decided it and wherever.
+    proposed = {c["id"]: c["status"] for c in s["changes"].values() if c.get("via", {}).get("conversation") == row["id"]}
+    if s.get("evolutionState", {}).get("talks"):
+        proposed |= {p["id"]: p["status"] for p in evolution.public(s)["proposals"]
+                     if p.get("via", {}).get("conversation") == row["id"]}
+    return {**view, "proposals": proposed, "available": available(s), "rev": s["rev"], "events": [e for e in rows if e["kind"] != "begun"],
             "last": rows[-1]["n"] if rows else after, "more": len(rows) == talks.PAGE,
             "question": question and {k: question[k] for k in ("request", "questions")},
             "work": live.grant.job["label"] if live and live.grant.busy() else ""}

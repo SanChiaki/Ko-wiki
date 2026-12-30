@@ -18,6 +18,7 @@ from kowiki.builder import embedded, service
 from kowiki.tests import test_change_replay as replay
 from kowiki.tests import test_decision_cases as cases
 from kowiki.tests.scripted_provider import Provider
+from kowiki.tests.test_evolution import edit
 from kowiki.tests.wiki_fixture import TEAM
 from kowiki.workspace.store import Actor, Forbidden
 
@@ -51,20 +52,26 @@ class Script:
     def ask(self, questions=ASK):
         return self.on_question("ask-" + str(len(self.log)), questions, self.closed)
 
+    def names(self):
+        return [t["name"] for t in self.rpc("tools/list", {})["tools"]]
+
     def tool(self, name, **args):
+        reply = self.rpc("tools/call", {"name": name, "arguments": args})
+        if not isinstance(reply, dict):
+            return reply
+        value = json.loads(reply["content"][0]["text"])
+        return "错误：" + value if reply["isError"] else value
+
+    def rpc(self, method, params):
         link = http.client.HTTPConnection("127.0.0.1", int(self.url.split(":")[2].split("/")[0]), timeout=60)
         try:
-            link.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                                     "params": {"name": name, "arguments": args}}),
+            link.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}),
                          {"Authorization": "Bearer " + self.token})
             response = link.getresponse()
             body = json.loads(response.read())
         finally:
             link.close()
-        if response.status != 200:
-            return "HTTP " + str(response.status)
-        value = json.loads(body["result"]["content"][0]["text"])
-        return "错误：" + value if body["result"]["isError"] else value
+        return body["result"] if response.status == 200 else "HTTP " + str(response.status)
 
 
 class Talks(replay.ChangeHosts):
@@ -295,6 +302,29 @@ class Conversation(Talks):
         self.send("talkStop", talk=theirs, person=colleague)
 
 
+def learn(turn, words):
+    """Studies until an interview is due, and later rephrases one object."""
+    if "propose_ontology" in turn.names():
+        if words.startswith("后台工作"):
+            return turn.say("本体修改可以复核了" if turn.tool("replay_status")["state"] == "done" else "重跑没有完成")
+        turn.tool("read_ontology", id="business.loan")
+        turn.tool("propose_ontology", basis=[{"from": "expert", "quote": words}], operations=[
+            edit("modify", "object", ["business.loan"], {"id": "business.loan", "label": "借用合同"})])
+        turn.tool("start_replay")
+        return turn.say("已经提出，正在重跑")
+    status = turn.tool("learning_status")
+    if status["interviews"]:
+        question, = status["interviews"]
+        if "签收凭证" not in words:
+            return turn.say(question["questions"][0]["question"])
+        return turn.say(turn.tool("draft_answer", decision=question["id"], quotes=["签收凭证必须留存"], answers=[
+            {"field": q["field"], "text": "签收凭证必须留存"} for q in question["questions"]])["state"])
+    if status["finished"]:
+        return turn.say("学完了")
+    turn.tool("continue_learning")
+    return turn.say("开始学习，需要你时再问")
+
+
 class FromScratch(Talks):
     """Learning runs behind the conversation for as long as it needs, and only a click records an answer."""
 
@@ -313,20 +343,7 @@ class FromScratch(Talks):
     def test_learning_continues_in_the_background_and_the_expert_confirms_each_answer(self):
         self.early = False
 
-        def play(turn, words):
-            status = turn.tool("learning_status")
-            if status["interviews"]:
-                question, = status["interviews"]
-                if "签收凭证" not in words:
-                    return turn.say(question["questions"][0]["question"])
-                return turn.say(turn.tool("draft_answer", decision=question["id"], quotes=["签收凭证必须留存"], answers=[
-                    {"field": q["field"], "text": "签收凭证必须留存"} for q in question["questions"]])["state"])
-            if status["finished"]:
-                return turn.say("学完了")
-            turn.tool("continue_learning")
-            turn.say("开始学习，需要你时再问")
-
-        Script.play = play
+        Script.play = learn
         with self.assertRaisesRegex(ValueError, "先完成学习"):
             self.start(kind="ontology", report=None)
         key = self.start("帮我从这个项目学一个", kind="learning", report=None)

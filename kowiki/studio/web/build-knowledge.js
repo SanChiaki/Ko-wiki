@@ -3,6 +3,7 @@ import { delivery } from './build-delivery.js';
 import { U } from './ui.js';
 import { mountGraph, toGraph } from './build-graph.js';
 import { startDora } from './harness.js';
+import { origin, replayPanel } from './change-replay.js';
 import {
   B,
   $,
@@ -237,7 +238,7 @@ function reviewRows() {
         line(
           c.interview ? 'interview' : names[c.after.kind],
           c.after.title,
-          [c.removed ? '已移出当前定义' : c.interview ? 'DORA' : kindName(c.after.kind), c.by, date(c.time), c.why].join(' · '),
+          [c.removed ? '已移出当前定义' : c.interview ? 'DORA' : kindName(c.after.kind), c.by, date(c.time), c.via ? '经 DSH 提出' : '', c.why].filter(Boolean).join(' · '),
           pill(
             { merge: '已合入', return: '已退回', cancel: '已撤回', pending: '待复核' }[c.status],
             c.status === 'pending' ? 'amber' : c.status === 'merge' ? 'green' : 'gray'
@@ -643,11 +644,14 @@ function reviewTerms(change, open, editingTerms = false) {
       ${fields(false)}</details>` : ''}</section>`;
 }
 
-function review(key) {
+async function review(key) {
   const proposal = space().changes[key]?.evolution;
   if (proposal) return B.handlers.evolutionDetail(proposal);
-  const c = space().changes[key],
-    isMe = c.by === mine(),
+  const s = space(), c = s.changes[key];
+  const replay = await replayPanel(c);
+  if (s !== space()) return;
+  const merges = !replay || !c.via || replay.ready;
+  const isMe = c.by === mine(),
     open = c.status === 'pending' && canEdit();
   const h = hintBy(c.hint),
     issue = space().issues[c.issue];
@@ -662,11 +666,11 @@ function review(key) {
     ? form(
         'review',
         hidden('key', key) +
-          reviewTerms(c, true) +
+          (merges ? reviewTerms(c, true) + (replay?.fields || '') : '') +
           area('why', '处理说明', '', '请核对证据、口径、例外与影响。', 2) +
-          hidden('outcome', 'merge'),
-        '复核并合入',
-        isMe
+          hidden('outcome', merges ? 'merge' : isMe ? 'cancel' : 'return'),
+        merges ? '复核并合入' : isMe ? '撤回修改' : '退回修改',
+        !merges ? '' : isMe
           ? '<button type="submit" value="cancel" class="btn">撤回修改</button>'
           : '<button type="submit" value="return" class="btn warn">退回修改</button>'
       )
@@ -674,8 +678,8 @@ function review(key) {
   modal(
     c.interview ? '复核 DORA 访谈' : '复核定义变更',
     `<div class="headrow"><b>${e(c.by)} · ${date(c.time)}</b>${c.interview?.simulation_only ? pill('模拟访谈', 'amber') : ''}</div>
- <p class="prose">${e(c.why)}</p>${issue ? notice('关联问题　' + issue.label + ' · ' + issue.why, 'amber') : ''}
- ${h ? evidence(h) : ''}${changed}${open ? '' : reviewTerms(c, false)}
+ ${origin(c)}<p class="prose">${e(c.why)}</p>${issue ? notice('关联问题　' + issue.label + ' · ' + issue.why, 'amber') : ''}
+ ${h ? evidence(h) : ''}${changed}${replay?.html || ''}${open ? '' : reviewTerms(c, false)}
  ${
    c.interview
      ? `<details><summary>访谈原答</summary>${Object.entries(c.interview.answers)
@@ -685,7 +689,7 @@ function review(key) {
          .join('')}</details>`
      : ''
  }
- ${open && isMe ? notice('这是你提交的修改。请核对依据后合入，也可以撤回或请其他开发者复核。') : ''}${reviewers + button}`,
+ ${open && isMe && !c.via ? notice('这是你提交的修改。请核对依据后合入，也可以撤回或请其他开发者复核。') : ''}${reviewers + button}`,
     'wide-dialog'
   );
 }
@@ -916,7 +920,8 @@ forms({
   },
   review: (data, _, submitter) => {
     const {key, why} = data, outcome = submitter?.value || data.outcome;
-    const payload = {key, why, outcome};
+    const payload = {key, why, outcome, ...(outcome === 'merge' && data.replay ? {replay:data.replay,
+      ...(data.acceptRegressions ? {acceptRegressions:true, regressionWhy:data.regressionWhy} : {})} : {})};
     const change = space().changes[key], terms = change.wikiImpact?.terms;
     if (outcome === 'merge' && terms && !change.proposedTerms) payload.wikiTerms = termEdits(terms, data);
     return update('review', payload, afterChange);

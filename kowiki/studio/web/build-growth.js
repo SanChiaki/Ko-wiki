@@ -1,4 +1,5 @@
 import { wikiPanel } from './knowledge-center.js';
+import { talkButton } from './talk.js';
 import { correctionPanel } from './correction-view.js';
 import { consent, coverage, monitor, showFindings } from './study-progress.js';
 import { inboxButton, openStudyInbox, studyHistory } from './study-inbox.js';
@@ -122,6 +123,7 @@ function activity(s) {
     <div class="job-kicker">${ic('spark', 16)} dsh Flash</div><h2>${e(status)}</h2>
     ${!g ? '<p>登记同一个项目的输入和交付件。学习中遇到影响结果的分歧，Agent 会在这里提问。</p>' : ''}
     ${run}
+    ${(!g || g.next) && s.embeddedDsh && canEdit() ? `<div class="growth-actions">${talkButton('learning', '和 DSH 一起学')}</div>` : ''}
     ${inboxButton(s)}
     ${s.canConverse && pending ? `<div class="growth-actions">${primary('hWork','先试做','','ppt')}${btn('workPane','查看知识缺口','interview','','gaps')}</div>` : ''}
     ${s.gates.steps[2].view === 'preview' ? `${small('growthMap', '预览本体候选', '', 'graph')}
