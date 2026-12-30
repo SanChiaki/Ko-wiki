@@ -14,26 +14,34 @@ from ..sources import fingerprint
 from ..workspace.agent_host import _package_for
 from ..workspace.exclusive import exclusive
 from ..workspace.store import now, short, uid
-from . import bridge, decision_loop, runs
+from . import bridge, citations, decision_loop, runs
 
 ACTION = "replayChange"
 HOSTS = {"dsh": "DSH"}
+SUPERSEDED = "由同一次对话的新版本取代"
 LIMITS = {"atMost": "至多", "atLeast": "至少", "sum": "合计"}
 
 
-def origin(s, b, actor):
-    """Mark a change drafted with a Harness. Its own earlier version is withdrawn, never another person's."""
-    via = b["via"]
+def talk(via):
     require(isinstance(via, dict) and via.get("host") in HOSTS and isinstance(via.get("conversation"), str)
-            and via["conversation"] and isinstance(via.get("basis"), list) and via["basis"],
-            "对话提案需要注明来源和依据")
+            and 0 < len(via["conversation"]) <= 80, "对话提案需要注明来自哪次对话")
+    return {k: via[k] for k in ("host", "conversation")}
+
+
+def cite(store, s, b, actor):
+    """Quotes are checked before the writer lock. The draft keeps only what was found."""
+    return {**talk(b["via"]), "basis": citations.verify(store, s, b["via"].get("basis"), actor)}
+
+
+def origin(s, b, actor, via):
+    """Mark a change drafted with a Harness. Its own earlier version is withdrawn, never another person's."""
     require(b.get("editAs") == "wording", "对话中只能提出文字修改")
     if old := b.get("replaces"):
         prior = s["changes"].get(old)
         require(prior and prior["status"] == "pending" and prior["by"] == actor.name
                 and prior.get("via", {}).get("conversation") == via["conversation"], "只能替换本次对话里待复核的修改")
-        prior.update(status="cancel", review={"by": actor.name, "time": now(), "why": "由同一次对话的新版本取代"})
-    return {k: via[k] for k in ("host", "conversation", "basis")}
+        prior.update(status="cancel", review={"by": actor.name, "time": now(), "why": SUPERSEDED})
+    return via
 
 
 def unhooked(s, before, after):

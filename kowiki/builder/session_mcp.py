@@ -14,7 +14,6 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .session_tools import TOOLS
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26")
 LIMIT = 512_000
@@ -34,7 +33,7 @@ def reply(grant, message):
     if method == "ping":
         return {}
     if method == "tools/list":
-        return {"tools": [{"name": name, **spec} for name, spec in TOOLS.items()]}
+        return {"tools": [{"name": name, **spec} for name, spec in grant.tools().items()]}
     if method == "tools/call":
         try:
             result, failed = grant.call(params.get("name"), params.get("arguments") or {}), False

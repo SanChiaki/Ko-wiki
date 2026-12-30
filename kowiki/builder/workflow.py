@@ -172,6 +172,8 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
         require(not set(b).intersection(("title", "body", "target", "reads", "outputs", "properties", "hint")),
                 "调整必查词不能同时改动判断定义")
         wiki.preview_terms(store, s, {"after": card, "proposedTerms": b["wikiTerms"]}, b["wikiTerms"], actor)
+    if op == "change" and "via" in b:
+        return change_replay.cite(store, s, b, actor)
     if op == "review" and b.get("outcome") == "merge":
         change = s["changes"].get(b.get("key"), {})
         if change.get("fromProposal"):
@@ -376,7 +378,7 @@ def _session(s, b, actor):
     return "保存访谈草稿 · " + row["subject"]
 
 
-def _propose(s, b, actor):
+def _propose(s, b, actor, via=None):
     require(s.get("connector"), "请先选择交付组件")
     item = b.get("key", "")
     old = s["items"].get(item)
@@ -412,7 +414,8 @@ def _propose(s, b, actor):
     else:
         card = defs.proposed(s, b, old)
     require(terms_only or old != card, "请先修改需要调整的内容")
-    via = change_replay.origin(s, b, actor) if "via" in b else None
+    require(bool(via) == ("via" in b), "对话提案缺少已核对的依据")
+    via = change_replay.origin(s, b, actor, via) if via else None
     if old and any(c["item"] == item and c["status"] == "pending" for c in s["changes"].values()):
         repo.changed()
     proposal = _record(
@@ -846,7 +849,7 @@ def apply(db, s, b, actor, prepared, *, store=None):
     if op == "resolve":
         return _resolve(s, b, actor)
     if op in ("change", "interview"):
-        return _propose(s, b, actor)
+        return _propose(s, b, actor, prepared if op == "change" and "via" in b else None)
     if op == "review":
         if b.get("outcome") == "merge" and s["changes"][key].get("fromProposal"):
             from . import proposals

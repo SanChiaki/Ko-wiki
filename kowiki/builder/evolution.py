@@ -13,9 +13,9 @@ from ..sources import fingerprint
 from ..workspace.agent_host import _package_for
 from ..workspace.exclusive import exclusive
 from ..workspace.store import now, short, uid
-from . import bridge, decision_loop, materials, runs, study
+from . import bridge, change_replay, citations, decision_loop, materials, runs, study
 
-ACTIONS = ("proposeEvolution", "replayEvolution", "reviewEvolution")
+ACTIONS = ("proposeEvolution", "draftEvolution", "replayEvolution", "reviewEvolution")
 
 
 def _packets(s):
@@ -27,7 +27,8 @@ def _packets(s):
                 yield packet, s["docs"][key]["name"]
     state = s.get("evolutionState", {})
     for packet in state.get("proposals", {}).values():
-        yield packet, "决策复盘纪要" if packet["id"] in state.get("assessments", {}) else "本体复查"
+        yield packet, ("决策复盘纪要" if packet["id"] in state.get("assessments", {}) else
+                       "网页对话" if packet["id"] in state.get("talks", {}) else "本体复查")
 
 
 def _ready(s):
@@ -84,6 +85,8 @@ def public(s):
         row = rows[key] = {"id": key, "source": source, "status": review.get("outcome", "pending" if current else "stale"),
                            "operations": list(_headlines(packet, labels if current else {}, review)),
                            "count": len(packet["evidence"])}
+        if key in state.get("talks", {}):
+            row["via"] = state["talks"][key]
         if replay and (review or replay["basis"] == basis):
             row["replay"] = {k: replay[k] for k in ("status", "id", "time", "by")}
     counts = {status: evolution.counts(packets[k] for k, row in rows.items() if row["status"] == status)
@@ -133,6 +136,33 @@ def _points(store, s, source):
             yield {**row, "kind": "reference", "ref": key, "sha": doc["sha"], "location": row["where"]}
 
 
+def _spoken(s, conversation, row):
+    return {"kind": "interview", "ref": "", "location": "talk:" + conversation, "quote": row["quote"],
+            "simulated": bool(s["lab"]), "by": row["by"]}
+
+
+def draft(store, s, b, actor):
+    """Seal operations agreed in a conversation. The same plan a learned proposal needs must already build."""
+    via = change_replay.talk(b.get("via"))
+    require(s.get("status") == "draft" and s.get("runtime") == definition.FORMAT
+            and s["growth"].get("source") == bridge.source_key(s) and not s["growth"].get("next"),
+            "请先完成本次学习，再修改本体")
+    rows = citations.verify(store, s, b.get("basis"), actor)
+    require(all(r["from"] != "report" for r in rows), "修改本体要引用原文或专家原话，评测结果不能作为依据")
+    points = [_spoken(s, via["conversation"], r) if r["from"] == "expert" else
+              {"kind": "history" if r["use"] in materials.HISTORY else "reference", "ref": r["document"],
+               "sha": r["sha"], "location": r["location"], "quote": r["quote"]} for r in rows]
+    packet = evolution.propose(s["items"], b.get("operations"), points)
+    require(packet["id"] not in {p["id"] for p, _ in _packets(s)}, "这组修改已经提过，请查看原提案")
+    evolution.plan(s["items"], packet, **_context(s))
+    old = b.get("replaces")
+    state = s.get("evolutionState", {})
+    talk = state.get("talks", {}).get(old)
+    require(not old or talk and talk["conversation"] == via["conversation"] and talk["by"] == actor.name
+            and old not in state.get("reviews", {}), "只能替换本次对话里待复核的提案")
+    return {"packet": packet, "via": {**via, "by": actor.name, "time": now()}, "replaces": old}
+
+
 def _stage(s, packet):
     plan = evolution.plan(s["items"], packet, **_context(s))
     candidate = deepcopy(s)
@@ -142,6 +172,10 @@ def _stage(s, packet):
         if point["kind"] == "interview":
             if point["location"].startswith("note:"):
                 require(point in learning.confirmed_notes(s.get("interviewNotes", [])), "复盘纪要已变化")
+            if point["location"].startswith("talk:"):
+                talk = s.get("evolutionState", {}).get("talks", {}).get(packet["id"], {})
+                require(point["location"] == "talk:" + talk.get("conversation", "") and point["by"] == talk["by"],
+                        "对话依据与提案不一致")
             require(not point.get("simulated") or s.get("simulationOnly"), "模拟记录不得升格为生产依据")
             continue
         doc = s["docs"].get(refs.get(point["ref"], point["ref"]))
@@ -170,6 +204,8 @@ def prepare(store, s, b, actor):
     op, key = b["op"], b.get("key")
     state = s.get("evolutionState", {})
     require(s.get("mode") == "grow" and s.get("learned"), "需要自主学习的候选")
+    if op == "draftEvolution":
+        return draft(store, s, b, actor)
     if op != "reviewEvolution":
         decision_loop.authorized(s, b)
     if op != "proposeEvolution":
@@ -230,6 +266,14 @@ def apply(s, b, actor, prepared):
         state.setdefault("proposals", {}).update((p["id"], p) for p in packets)
         state["scan"] = {**prepared, "by": actor.name, "time": now(), "count": len(packets)}
         return f"本体复查完成，提出 {len(packets)} 组变更"
+    if op == "draftEvolution":
+        packet = prepared["packet"]
+        if old := prepared["replaces"]:
+            state.setdefault("reviews", {})[old] = {"by": actor.name, "time": now(), "outcome": "dismiss",
+                                                    "why": change_replay.SUPERSEDED}
+        state.setdefault("proposals", {})[packet["id"]] = packet
+        state.setdefault("talks", {})[packet["id"]] = prepared["via"]
+        return f"在对话中提出本体修改 · {len(packet['operations'])} 项，等待复核"
     if op == "replayEvolution":
         state.setdefault("replays", {})[key] = prepared
         return {"passed": "本体回放未发现退化", "structural": "无关联决策，仅完成结构验证",

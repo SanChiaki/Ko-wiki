@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import cached_property
 from pathlib import Path
 
@@ -17,6 +18,19 @@ from ...ontology import require
 from .. import dsh
 from ..evidence import Inputs, visible
 from ..host import Host
+
+_permit = ContextVar("study_permit", default=lambda: None)
+
+
+@contextmanager
+def while_permitted(check):
+    """Ask before every model request, so work a person has stopped sends nothing more."""
+    token = _permit.set(check)
+    try:
+        yield
+    finally:
+        _permit.reset(token)
+
 
 # New sessions opt in at intake. Older sessions must still replay their exact requests.
 ACTION_STYLE = "semantic-v2"
@@ -491,6 +505,7 @@ class Session:
         self.blind_cache = folder / sources.fingerprint([anchors, self.manifest["hold"]])
 
     def _invoke(self, prompt):
+        _permit.get()()
         if any(entry["role"] != "input" for entry in self.manifest.get("files", ())):
             from . import parallel
 
