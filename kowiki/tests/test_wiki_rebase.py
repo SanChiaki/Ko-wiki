@@ -15,6 +15,7 @@ from kowiki.quality import cli, editions
 from kowiki.sources import fingerprint
 from kowiki.tests import wiki_fixture as demo
 from kowiki.tests.test_multimodal_study import bitmap
+from kowiki.wiki import revision
 
 FIRST = "第4条 使用不超过 36 个月、技术合格且得到客户许可后方可利旧。"
 SPARE = "第5条 每站备用电源线按现场走线长度预留。"
@@ -159,6 +160,48 @@ class Relations(Rebased):
         rows, _ = self.rows(FIRST, moved, SPARE.replace("第5条", "第6条"), RADIO, LABEL)
         self.assertEqual([[v["key"] for v in r["subjects"]] for r in rows if r["kind"] == "renumbered"], [[OTHER]])
 
+    def test_a_leading_quantity_is_content_and_not_a_clause_number(self):
+        def compare(old, new):
+            docs = [{"id": f"d{i}", "name": "规范.txt", "edition": "v", "scope": "全体", "passages": [
+                {"location": f"line:{n}", "text": line} for n, line in enumerate(lines, 1)]}
+                for i, lines in enumerate((old, new))]
+            return revision.Comparison(docs[:1], docs[1:])
+
+        clauses = [f"{n} 条款{chr(0x4e00 + n)}的要求。" for n in range(1, 33)]
+        for old, new in (
+            (["30 工作日内须完成整改。"], ["15 工作日内须完成整改。"]),
+            (["1.5 倍安全系数。"], ["1.2 倍安全系数。"]),
+            (["整改要求如下。30 工作日内须完成整改。"], ["整改要求如下。15 工作日内须完成整改。"]),
+            # Unknown words, among real clauses of the same numbers.
+            ([*clauses, "30 班次内须完成整改。"], [*clauses, "15 班次内须完成整改。"]),
+            (["第3条件下须停机。"], ["第4条件下须停机。"]),
+            (["第3节点须停机。"], ["第4节点须停机。"]),
+            (["一、三级负荷须双路供电。"], ["二、三级负荷须双路供电。"]),
+        ):
+            with self.subTest(new=new[-1]):
+                self.assertEqual([c["kind"] for c in compare(old, new).changes], ["changed"])
+        # Two lines compete for one number, so neither is trusted. Noise is fine, a lost deadline is not.
+        result = compare(["1 总则", "2 班次内答复。", "2 范围"], ["1 总则", "3 班次内答复。", "2 范围"])
+        self.assertIn("3 班次内答复。", [c["after"]["text"] for c in result.changes])
+        for old, new in (
+            (["1 总则", "2 范围", "3 术语"], ["1 总则", "2 引用文件", "3 范围", "4 术语"]),
+            (["3 验收", "3.1 外观完好。", "3.2 接线牢固。"], ["4 验收", "4.1 外观完好。", "4.2 接线牢固。"]),
+            (["第5条 外观完好。", "（1）接线牢固。"], ["第6条 外观完好。", "（2）接线牢固。"]),
+            (["1. 外观完好。", "2. 接线牢固。"], ["2. 外观完好。", "3. 接线牢固。"]),
+        ):
+            with self.subTest(renumbered=new[-1]):
+                result = compare(old, new)
+                self.assertLessEqual({c["kind"] for c in result.changes}, {"added"})
+                self.assertGreaterEqual(len(result.renumbered), 2)
+
+    def test_a_shortened_deadline_is_listed_for_the_draft(self):
+        deadline = "30 工作日内须完成整改。"
+        self.x.edit("rebaseWiki", **self.second(FIRST, SPARE, RADIO, LABEL, deadline))
+        for row in self.view()["wikiRebase"]["rows"]:
+            self.x.edit("settleWiki", rows=[row["id"]], outcome="keep", why="由另一流程跟踪", confirmed=True)
+        row, = self.rebase(FIRST, SPARE, RADIO, LABEL, deadline.replace("30", "15"))["rows"]
+        self.assertEqual((row["before"]["text"], row["after"]["text"]), (deadline, deadline.replace("30", "15")))
+
     def test_uncited_wording_in_a_definition_is_still_found(self):
         self.s["items"]["decision-" + OTHER]["body"] = "射频线缆由另一专业核定，不计入预留"
         rows, _ = self.rows(FIRST, SPARE, "第6条 射频线缆由总包单位统筹。", LABEL)
@@ -170,6 +213,17 @@ class Relations(Rebased):
     def test_a_cited_manual_cannot_be_left_out(self):
         with self.assertRaisesRegex(ValueError, "手册.txt.*一并选为"):
             self.rows(FIRST, SPARE, RADIO, LABEL.replace("张贴", "粘贴"), names=("附录.txt",))
+
+    def test_a_cited_manual_stays_selected_when_only_another_one_changed(self):
+        lines = (FIRST, SPARE, RADIO, LABEL)
+        body = self.second(*lines, appendix=demo.APPENDIX + "\n内陆站点另行核定。", names=("附录.txt",))
+        with self.assertRaisesRegex(ValueError, "手册.txt.*一并选为"):
+            self.x.edit("rebaseWiki", **body)
+        before = wiki.needs(self.x.load())
+        body["sources"] = [self.x.manual, *body["sources"]]
+        self.x.edit("rebaseWiki", **body)
+        self.assertEqual(before, wiki.needs(self.x.load()))
+        self.assertTrue(before[0]["sources"])
 
     def test_many_new_clauses_are_grouped_and_every_sentence_is_kept(self):
         added = [f"第{n}条 新增要求{n}须单独核对。" for n in range(20, 30)]
@@ -257,7 +311,7 @@ class Journey(Rebased):
         self.first()
         x.build()
         long = "第20条 " + "新增要求须单独核对" * 40 + "。"
-        state = self.rebase(FIRST.replace("36", "24"), SPARE, RADIO, LABEL, long, *[f"第{n}条 要求{n}单独核对。" for n in range(21, 30)])
+        state = self.rebase(FIRST.replace("36", "24"), SPARE, RADIO, LABEL.replace("第7条", "第9条"), long, *[f"第{n}条 要求{n}单独核对。" for n in range(21, 30)])
 
         def read(row):
             return service.get(x.store, {"op": "wikiChange", "id": x.meta["id"], "key": row["id"]}, x.expert, False)["changes"]
@@ -267,6 +321,7 @@ class Journey(Rebased):
         self.assertNotIn(long, str(added["parts"]))
         self.assertEqual([len(read(added)), read(added)[0]["after"]["text"]], [10, long])
         self.assertEqual([c["before"]["text"] for c in read(changed)], [FIRST])
+        self.assertEqual((state["renumbered"], [c["before"]["text"] for c in read({"id": "renumbered"})]), (1, [LABEL]))
         with self.assertRaisesRegex(ValueError, "没有找到"):
             read({"id": "unknown"})
 
@@ -361,6 +416,39 @@ class Journey(Rebased):
         self.assertEqual([p["location"] for p in need["sources"]], ["line:1"])
         active = [d for d in x.load()["docs"].values() if d.get("wikiSource") and not d.get("superseded")]
         self.assertEqual([d["wikiSource"] for d in active], x.load()["wiki"]["sources"])
+
+    def test_a_definition_already_moved_to_an_unfinished_edition_is_checked_again(self):
+        x = self.x
+        self.first()
+        x.build()
+        state = self.rebase(FIRST.replace("36", "24"), SPARE, RADIO, LABEL, "第8条 海上平台禁止利旧。")
+        changed, added = state["rows"]
+        change = self.reword("核实环境", "核实使用不超过 24 个月、环境")
+        back = self.second(FIRST, SPARE, RADIO, LABEL)
+        # Merged but not yet settled, then settled with one clause still open.
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "先处理完"):
+                x.edit("rebaseWiki", **back)
+            if self.view()["wikiRebase"]["open"] == 2:
+                self.settle([changed], "revised", changes=[change])
+        self.assertFalse(self.view()["wikiRebase"]["canUndo"])
+        self.settle([added], why="本 Agent 不处理海上平台")
+        x.edit("rebaseWiki", **back)
+        state = self.view()["wikiRebase"]
+        self.assertEqual([r["kind"] for r in state["rows"]], ["changed", "removed"])
+        row = state["rows"][0]
+        self.assertEqual([row["before"]["text"], row["after"]["text"]], [FIRST.replace("36", "24"), FIRST])
+        self.assertEqual([v["key"] for v in row["subjects"]], [demo.DECISION])
+        with self.assertRaisesRegex(ValueError, "2 处变化"):
+            x.approve_definition()
+        # Released only after the judgment went back as well.
+        change = self.reword("不超过 24 个月", "不超过 36 个月")
+        self.settle([row], "revised", changes=[change])
+        self.settle([state["rows"][1]], why="本 Agent 不处理海上平台")
+        x.release()
+        package = json.loads(x.download_agent("agentJson"))
+        decision = str(package["graph"]["decisions"][demo.DECISION])
+        self.assertEqual((package["wiki"]["version"], "36 个月" in decision, "24 个月" in decision), (3, True, False))
 
     def test_a_draft_learned_from_its_own_manual_can_bind_later(self):
         x = self.x

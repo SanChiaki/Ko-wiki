@@ -38,11 +38,6 @@ def _unused(s, case):
                 if d["use"] in materials.HISTORY), "已有同名历史项目，请换一个名称")
 
 
-def _sealed_scopes(s):
-    return {d["case"] for d in [*materials.pick(s, {"blind"}), *s["retired"]] if d["use"] == "blind"} | {
-        v["scope"] for v in s.get("sealedRuns", []) if v.get("scope")}
-
-
 def _files(rows, kind):
     require(isinstance(rows, list) and rows, f"请提供至少一份{kind}")
     for row in rows:
@@ -66,7 +61,7 @@ def prepare(store, draft, body, actor, *, origin=None):
     ident = uid("case")
     shared = {"case": case, "edition": body.get("edition"), "scope": body.get("scope", ""), "authorized": True}
     pending = {**draft, "docs": dict(draft["docs"])}
-    records = []
+    records, sealed = [], materials.sealed_scopes(draft)
     for use, field, kind in (("pastIn", "inputs", "原始输入"), ("pastOut", "outputs", "历史交付件")):
         for file in _files(body.get(field), kind):
             doc = materials.prepare(store, pending, {**shared, **file, "use": use}, actor)
@@ -76,17 +71,19 @@ def prepare(store, draft, body, actor, *, origin=None):
             same = [d["case"] for d in materials.pick(pending, {use}) if materials.equivalent(d, doc)]
             require(use != "pastOut" or not same, "这份交付件已经登记在历史项目 " + "、".join(same))
             data = materials.read(store, pending, doc)
-            require(not any(materials.mentions_scope(data, scope) for scope in _sealed_scopes(draft)),
+            require(not any(materials.mentions_scope(data, scope) for scope in sealed),
                     "资料里出现了独立验收项目的编号，不能用作学习案例")
             pending["docs"][doc["id"]] = doc
             records.append(doc)
-    return {"id": ident, "case": case, "docs": records, **({"origin": origin} if origin else {})}
+    return {"id": ident, "case": case, "docs": records, "sealed": sorted(sealed), **({"origin": origin} if origin else {})}
 
 
 def apply(draft, prepared, actor):
     """Register inside the write transaction, after checking the live draft again."""
     require(can_add(draft), "请先完成学习和访谈，再追加历史项目")
     _unused(draft, prepared["case"])
+    # The originals were only searched for the projects that were held out at that time.
+    require(materials.sealed_scopes(draft) <= set(prepared["sealed"]), "独立验收项目刚有变化，请刷新后重新追加")
     materials.addresses(draft, prepared["docs"])
     for doc in prepared["docs"]:
         materials.validate(draft, doc)

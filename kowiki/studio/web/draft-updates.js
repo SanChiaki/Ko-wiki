@@ -100,7 +100,7 @@ export function rebasePanel(s) {
   return `<section class="card pad du-panel" data-du="wiki"><div class="disc-title">
       <h2>${r.from ? `K${r.from.version} 换到 K${r.to.version}` : `绑定 K${r.to.version}`} · ${r.open ? r.open + ' 处待处理' : '已全部处理'}</h2>
       ${canEdit() && r.canUndo ? link('duUndo', '撤回这次更换', '', 'left') : ''}</div>
-    <p>定义和学习记录没有改动。${r.open ? '下面是两版规范的差异，处理完才能确认定义。' : ''}${r.renumbered ? `另有 ${r.renumbered} 条只改了条号，内容没变。` : ''}</p>
+    <p>定义和学习记录没有改动。${r.open ? '下面是两版规范的差异，处理完才能确认定义。' : ''}${r.renumbered ? `另有 ${r.renumbered} 条只改了条号，内容没变。${link('duFull', '查看', 'renumbered')}` : ''}</p>
     ${r.rows.length ? list(r.rows, 'wiki', editionRow) : notice('选用的规范内容没有变化。', 'green', 'check')}
     <small>${e(r.name)} · ${e(r.by)} · ${date(r.time)}</small></section>`;
 }
@@ -216,7 +216,7 @@ handlers({
     btn('close', '取消')), 'small-dialog'),
   duFull: async key => {
     const {changes} = await fetchData('wikiChange', {key});
-    modal('完整原文', changes.map(c => `<article class="du-row">${pill(changeName[c.kind])}
+    modal(key === 'renumbered' ? '只改了条号的条款' : '完整原文', changes.map(c => `<article class="du-row">${pill(changeName[c.kind])}
       <div class="du-compare">${side(c.before, '原版')}${side(c.after, '新版')}</div></article>`).join(''), 'wiki-dialog');
   },
   duAdd: () => modal('追加历史项目', form('duAdd',

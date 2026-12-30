@@ -14,8 +14,8 @@ from pptx import Presentation
 
 from kowiki.agent import host
 from kowiki.agent.authoring.__main__ import main as authoring
-from kowiki.builder import bridge, definitions, materials, runs, service
-from kowiki.quality import cli
+from kowiki.builder import added_cases, bridge, definitions, materials, runs, service
+from kowiki.quality import cli, reassessment
 from kowiki.sources import fingerprint
 from kowiki.tests import test_decision_cases as decision
 from kowiki.tests.test_evolution_learning import Learner
@@ -157,6 +157,54 @@ class AddedCases(Finished):
         with self.assertRaises(ValueError):
             f.post("upload", name="预期.pptx", use="gold", case="C", scope="C", edition="v1", data=encoded(delivery()))
 
+    def test_a_sealed_project_and_a_later_case_exclude_each_other_in_either_order(self):
+        f = self.f
+        blind = {"name": "独立.csv", "use": "blind", "case": "V", "scope": "V", "edition": "v1",
+                 "data": encoded("租约,借出,归还\nZ1,7,2\n".encode())}
+        case = {"case": "B", "edition": "v1", "scope": "第二批", "authorized": True,
+                "inputs": [{"name": "清单B.csv", "data": encoded(TABLE.replace("R1", "K7").encode())}],
+                "outputs": [{"name": "盘点B.pptx", "data": encoded(delivery(extra="V 项目有现有电源线 5 根"))}]}
+        opened = dict(f.meta)
+
+        def stale(op, **body):
+            """Submit from a page that was opened before the other registration."""
+            service.write(self.store, {**opened, "op": op, **body}, f.person, False, lambda: f.person)
+
+        f.post("upload", **blind)
+        prepared = added_cases.prepare(self.store, {**f.state(), "docs": {
+            k: d for k, d in f.state()["docs"].items() if d["use"] != "blind"}}, case, f.person)
+        with self.assertRaisesRegex(ValueError, "独立验收"):
+            f.post("addCase", **case)
+        with self.assertRaises(ValueError):
+            stale("addCase", **case)
+        with self.assertRaisesRegex(ValueError, "独立验收"):
+            added_cases.apply(f.state(), prepared, f.person)
+        self.assertFalse(f.get().get("addedCases"))
+
+        key = next(d["id"] for d in f.state()["docs"].values() if d["use"] == "blind")
+        f.post("retire", key=key, why="改用另一项目")
+        with self.assertRaisesRegex(ValueError, "独立验收"):
+            f.post("addCase", **case)
+
+    def test_a_case_registered_first_keeps_the_project_it_names_out_of_acceptance(self):
+        f = self.f
+        opened = dict(f.meta)
+        f.post("addCase", case="B", edition="v1", scope="第二批", authorized=True,
+               inputs=[{"name": "清单B.csv", "data": encoded(TABLE.replace("R1", "K7").encode())}],
+               outputs=[{"name": "盘点B.pptx", "data": encoded(delivery(extra="V 项目有现有电源线 5 根"))}])
+        blind = {"op": "upload", "name": "独立.csv", "use": "blind", "scope": "V", "edition": "v1",
+                 "data": encoded("租约,借出,归还\nZ1,7,2\n".encode())}
+        for meta in (opened, f.meta):
+            with self.subTest(rev=meta["rev"]), self.assertRaises(ValueError):
+                service.write(self.store, {**meta, **blind, "case": "V"}, f.person, False, lambda: f.person)
+        self.assertFalse([d for d in f.state()["docs"].values() if d["use"] == "blind"])
+        # A draft that already holds both cannot start this acceptance either.
+        f.post(**{**blind, "case": "W", "scope": "W"})
+        both = f.state()
+        next(d for d in both["docs"].values() if d["use"] == "blind")["case"] = "V"
+        with self.assertRaisesRegex(ValueError, "历史交付件"):
+            runs._sealed_inputs(self.store, both, "V", f.person)
+
     def original(self):
         s = self.f.state()
         doc = next(d for d in s["docs"].values() if d["use"] == "pastOut" and d["ext"] == ".pptx")
@@ -248,6 +296,28 @@ class AddedCases(Finished):
         self.assertNotEqual(before["items"], after["items"])
         self.assertEqual(bridge.source_key(before), bridge.source_key(after))
         self.assertTrue(self.compare(f.get()["addedCases"][0])["compared"])
+
+    def test_an_earlier_report_and_the_later_case_are_replayed_together(self):
+        """The study record stays as it was, and a proposal is checked against both projects."""
+        f = self.f
+        f.assessed()
+        files = self.study_files()
+        self.compare(self.add())
+        self.assertEqual(files, self.study_files())
+        s = f.state()
+        reports = {r["case"]: runs.get_json(self.store, s, r["report"]) for r in s["decisionReports"]}
+        self.assertEqual(set(reports), {"A", "B"})
+        self.assertNotEqual(reports["A"]["agent"], reports["B"]["agent"])
+        for name, report in reports.items():
+            with self.subTest(case=name):
+                bundle = bridge.replayed_bundle(self.store, s, report["agent"])
+                folder = self.store.root / "again" / name
+                again = reassessment.replay(bundle, bridge.replay_session(self.store, s), report, folder)
+                self.assertEqual(again["cases"][0]["source"], report["cases"][0]["source"])
+        key = f.get()["evolution"]["proposals"][-1]["id"]
+        f.post("replayEvolution", key=key, authorized=True)
+        replayed = f.get("evolution", key=key)["replay"]
+        self.assertEqual({r["case"] for r in replayed["runs"]}, {"A", "B"})
 
     def test_the_same_comparison_runs_from_the_command_line_without_a_workspace(self):
         bundle = agent_host._package_for(self.store, runs.snapshot(self.f.state()))

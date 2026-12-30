@@ -16,22 +16,24 @@ from ..registry import digest
 SENTENCE = re.compile(r"[^\n。！？；]*[。！？；]+|[^\n。！？；]+")
 PAGE_NUMBER = re.compile(r"[-—\s]*(第\s*)?\d+(\s*/\s*\d+)?(\s*页)?([\s,，]*共\s*\d+\s*页)?[-—\s]*")
 NUMBER = r"[一二三四五六七八九十百零〇两\d]+"
-# A leading measurement such as "3.5 毫米" is content. Only an unambiguous clause number is a marker.
+# "3.5 毫米" or "30 工作日内" is content. A bare number needs more evidence than its place in the line.
 UNITS = ("年月日天时分秒小米毫厘千公里吨克斤升度摄安伏瓦赫欧牛帕兆个根台套组件处种项条张页块只支片面层级次人倍元"
          "折成平立方株头颗路端口芯对串并节段座间栋户")
 MARKERS = (
-    (re.compile(rf"第\s*{NUMBER}\s*[章篇编]\s*"), 1),
-    (re.compile(rf"第\s*{NUMBER}\s*节\s*"), 2),
-    (re.compile(rf"第\s*{NUMBER}\s*条\s*"), 4),
-    (re.compile(rf"第\s*{NUMBER}\s*[款项]\s*"), 8),
+    # "第3条件", "第3节点" and "第3项目" name a thing. They do not number a clause.
+    (re.compile(rf"第\s*{NUMBER}\s*[章篇编](?![程节幅号组制码])\s*"), 1),
+    (re.compile(rf"第\s*{NUMBER}\s*节(?![点能约目日奏流制])\s*"), 2),
+    (re.compile(rf"第\s*{NUMBER}\s*条(?![件形目例款码纹])\s*"), 4),
+    (re.compile(rf"第\s*{NUMBER}\s*[款项](?![目项式额])\s*"), 8),
     (re.compile(r"附录\s*[A-Z一二三四五六七八九十\d]*\s+"), 1),
-    (re.compile(r"[一二三四五六七八九十]+、\s*"), 3),
+    (re.compile(r"[一二三四五六七八九十]+、\s*(?![一二三四五六七八九十])"), 3),
     (re.compile(r"[（(]\s*[一二三四五六七八九十\d]+\s*[）)]\s*"), 9),
     (re.compile(r"\d+\s*[）)、]\s*(?!\d)"), 10),
     (re.compile(r"\d+[.．]\s*(?!\d)(?=\S)"), 10),
 )
-DOTTED = re.compile(rf"(\d+(?:\.\d+){{0,5}})\s+(?=[\u4e00-\u9fff])(?![{UNITS}])")
 MARKDOWN = re.compile(r"(#{1,6})\s+")
+BARE = re.compile(rf"(\d+(?:\.\d+){{0,5}})[^\S\n]+(?=[\u4e00-\u9fff])(?![{UNITS}周季]|工作日|自然日|日历日|星期|以[上下内])")
+LINE = re.compile(r"^[^\S\n]*((?:#{1,6}[^\S\n]+)?)", re.M)
 CLAUSE = 4
 
 
@@ -41,7 +43,43 @@ def normal(text):
                   lambda m: "" if m[1] else " ", text)
 
 
-def _marker(text):
+def _numbered(passages):
+    """Where a bare leading number really numbers a clause: 2 follows 1, or 3.1 follows 3.
+
+    A number without such neighbours stays in the text, so a changed period or quantity is a change.
+    """
+    found = []
+    for n, row in enumerate(passages):
+        for line in LINE.finditer(row["text"]):
+            if match := BARE.match(row["text"], line.end()):
+                found.append(((n, line.start(1)), tuple(map(int, match[1].split(".")))))
+    groups, places = defaultdict(list), defaultdict(list)
+    for order, (at, number) in enumerate(found):
+        groups[number[:-1]].append((order, at, number[-1]))
+        places[number].append(order)
+    proven = set()
+    for prefix, rows in groups.items():
+        back, ahead = {}, {}
+        for reach, sequence, step in ((back, rows, -1), (ahead, rows[::-1], 1)):
+            longest = {}
+            for order, _, last in sequence:
+                reach[order] = 1 + longest.get(last + step, 0)
+                longest[last] = max(longest.get(last, 0), reach[order])
+        best = defaultdict(list)
+        for order, at, last in rows:
+            size = back[order] + ahead[order] - 1
+            nested = (last == 1 and any(p < order for p in places.get(prefix, ()))) or any(
+                p > order for p in places.get((*prefix, last, 1), ()))
+            best[last].append((size + nested, at))
+        for options in best.values():
+            size, at = max(options)
+            # Two equally good places for one number prove neither of them.
+            if size > 1 and sum(s == size for s, _ in options) == 1:
+                proven.add(at)
+    return proven
+
+
+def _marker(text, bare=False):
     """Split the clause number from its wording, so inserting a clause does not change the rest."""
     head = MARKDOWN.match(text)
     level = len(head[1]) - 6 if head else 0
@@ -49,12 +87,12 @@ def _marker(text):
     for pattern, rank in MARKERS:
         if match := pattern.match(text, start):
             return normal(match[0]), level or rank, match.end()
-    if match := DOTTED.match(text, start):
+    if bare and (match := BARE.match(text, start)):
         return match[1], level or CLAUSE + match[1].count("."), match.end()
     return "", level, start
 
 
-def _split(row):
+def _split(row, bare):
     """Sentences in one passage. Wrapped PDF lines are joined unless a new clause starts."""
     pending = None
     for match in SENTENCE.finditer(row["text"]):
@@ -67,7 +105,7 @@ def _split(row):
         page = row["location"].startswith("page:")
         if page and PAGE_NUMBER.fullmatch(text):
             continue
-        number, level, _ = _marker(text)
+        number, level, _ = _marker(text, start in bare)
         joins = (page and pending and not number and not level and pending[1] - pending[0] >= 16
                  and row["text"][pending[1]-1] not in "。！？；：:"
                  and row["text"][pending[1]:start].count("\n") == 1)
@@ -84,10 +122,12 @@ def _split(row):
 def units(doc):
     """Addressable sentences and the clause or heading each belongs to."""
     rows, open_ = [], []
-    for row in doc["passages"]:
-        for start, end in _split(row):
+    numbered = _numbered(doc["passages"])
+    for n, row in enumerate(doc["passages"]):
+        bare = {start for at, start in numbered if at == n}
+        for start, end in _split(row, bare):
             text = row["text"][start:end]
-            number, level, cut = _marker(text)
+            number, level, cut = _marker(text, start in bare)
             body = normal(text[cut:])
             if level:
                 open_ = [p for p in open_ if rows[p]["level"] < level]

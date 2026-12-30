@@ -197,8 +197,16 @@ def _result_checks(before, after, prior, current, mapping):
     return issues, unsupported
 
 
-def run(before, after, plan, source, folder, *, reports=()):
-    """Only the examiner reads historical output. Never promote this comparison to independent acceptance."""
+def _content(bundle):
+    """What a decision is answered from. Registering another project only adds its delivery to the guards."""
+    return {k: v for k, v in bundle.items() if k not in ("digest", "guards")}
+
+
+def run(before, after, plan, source, folder, *, reports=(), earlier=()):
+    """Only the examiner reads historical output. Never promote this comparison to independent acceptance.
+
+    `earlier` are packages that saved reports were made with. They count only with the same definition.
+    """
     for bundle in (before, after):
         definition.verify(bundle, pin=bundle["digest"], allow_trial=True)
     require(plan["digest"] == fingerprint({k: v for k, v in plan.items() if k != "digest"}),
@@ -206,6 +214,7 @@ def run(before, after, plan, source, folder, *, reports=()):
     require(before["digest"] != after["digest"], "编译后的定义没有变化")
     _check_materials(source)
     prior, current = _impact(before, after, plan)
+    known = {b["digest"] for b in (before, *earlier) if _content(b) == _content(before)}
     root = Path(folder)
     baselines, seen = [], set()
     scope = projects(source)
@@ -228,7 +237,7 @@ def run(before, after, plan, source, folder, *, reports=()):
     for report in reports:
         if report["decision"] not in prior:
             continue
-        require(report["agent"] == before["digest"] and report["case"] in scope, "历史评测与当前版本或材料不符")
+        require(report["agent"] in known and report["case"] in scope, "历史评测与当前版本或材料不符")
         reassessment.original(report)
         key = (report["case"], report["decision"], report["element"], report["baseline"])
         if key not in seen:

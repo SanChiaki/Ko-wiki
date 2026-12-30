@@ -18,7 +18,7 @@ fixture = wiki.Journey()
 fixture.setUp()
 fixture.first()
 fixture.x.build()
-fixture.second(wiki.FIRST.replace("36", "24"), wiki.SPARE, wiki.RADIO, "第8条 海上平台禁止利旧。", "第9条 完工照片留存一年。")
+fixture.second(wiki.FIRST.replace("36", "24"), wiki.SPARE, wiki.RADIO.replace("第6条", "第7条"), "第8条 海上平台禁止利旧。", "第9条 完工照片留存一年。")
 store, meta, team, files = fixture.x.store, fixture.x.meta, wiki.demo.TEAM, {}
 `;
 const server = spawn(process.env.PYTHON || 'python3', ['-u', '-c', `
@@ -94,6 +94,10 @@ async function editions() {
 
   await row('海上平台').locator('summary').click();
   await row('海上平台').getByText('第9条 完工照片留存一年。').waitFor();
+
+  await panel.getByText('查看', {exact:true}).click();
+  assert.match(await dialog().innerText(), /第6条 射频线缆[^]*第7条 射频线缆/);
+  await page.keyboard.press('Escape');
 
   // A judgment is never settled in a batch, so its row offers no tick.
   assert.equal(await row('24 个月').locator('[data-du-pick]').count(), 0);

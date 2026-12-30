@@ -200,14 +200,16 @@ def prepare(store, s, b, actor):
     if op == "replayEvolution":
         # An otherwise unchanged draft may have acquired a new guard since its last
         # benchmark. Only compare reports bound to this exact portable definition.
-        reports, comparable = [], set(bridge.replayed_agents(store, s))
+        reports, earlier = [], list(bridge.replayed(store, s))
+        comparable = {bundle["digest"] for bundle in earlier}
         for record in reversed(s.get("decisionReports", [])):
             if decision_loop.current(s, record):
                 report = runs.get_json(store, s, record["report"])
                 if report["agent"] in comparable:
                     reports.append(report)
         with exclusive((store.root, s["id"], "evolution")):
-            result = ontology_replay.run(before, after, plan, source, root / plan["digest"], reports=reports)
+            result = ontology_replay.run(before, after, plan, source, root / plan["digest"], reports=reports,
+                                         earlier=earlier)
         summary = result["summary"]
         return {"asset": runs.put_json(store, s, result), "status": summary["status"], "id": summary["id"],
                 "basis": _basis(s), "time": now(), "by": actor.name}

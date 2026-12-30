@@ -305,6 +305,8 @@ def prepare(store, s, b, actor, raw=None):
             require(catalogue, "没有可学习的文本或表格，请提供可读取的原件或截图")
             visual["unreadable"] = data.get("unreadable") or "没有可读取的正文、表格或图片"
     case = short(b.get("case", ""), 90, empty=use not in HISTORY and use != "blind")
+    if use == "blind" and case not in sealed_scopes(s):
+        unseen(store, s, case)
     version = short(b.get("edition", ""), 80, empty=use not in SOURCES)
     scope = short(b.get("scope", ""), 200, empty=use not in GENERAL)
     signature = input_signature(data)
@@ -357,6 +359,25 @@ def reserved(s, scope):
             or any(normal(v["scope"]) == key for v in s.get("sealedRuns", []))
         )
     )
+
+
+def sealed_scopes(s):
+    """Projects held out for independent acceptance, including withdrawn and already assessed ones."""
+    return {d["case"] for d in [*pick(s, {"blind"}), *s["retired"]] if d["use"] == "blind" and d.get("case")} | {
+        v["scope"] for v in s.get("sealedRuns", []) if v.get("scope")}
+
+
+def examined(s):
+    """Originals a study, a comparison or a trial may have read. None may name a held-out project."""
+    return [d for d in [*s["docs"].values(), *s["retired"]] if d["use"] in (*HISTORY, "trial")]
+
+
+def unseen(store, s, scope):
+    """Check a project before it is held out. An earlier delivery can already give its result away."""
+    require(not overlap(s, scope), "独立项目不能与学习或试做范围相同")
+    for doc in examined(s):
+        require(doc.get("unreadable") or not mentions_scope(read(store, s, doc), scope),
+                "独立项目编号已出现在历史输入、历史交付件或试做资料中，请换一个项目")
 
 
 def validate(s, doc):

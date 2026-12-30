@@ -73,7 +73,11 @@ def _dependencies(s, b):
         # Another independent addition is safe. Changes to the learning context
         # or the sealed pool must force a new authorization before inference.
         return [*common, s["items"], docs.pick(s, docs.SEALED), s["retired"]]
-    if op in ("upload", "reuse", "note", "addCase"):
+    if op == "addCase":
+        return [*common, sorted(docs.sealed_scopes(s))]
+    if op == "upload" and b.get("use") == "blind":
+        return [*common, sorted(d["id"] for d in docs.examined(s))]
+    if op in ("upload", "reuse", "note"):
         return common
     if op == "retire":
         return [*common, s["docs"].get(key), study.active(s)]

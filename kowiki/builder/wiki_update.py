@@ -101,10 +101,25 @@ def _parsed(store, s, doc):
         return None
 
 
+def _definition(s):
+    """Everything a person can revise against an edition: the cards and the citations behind them."""
+    growth = s.get("growth") or {}
+    return fingerprint([s["items"], growth.get("decisionSources"), growth.get("evidence"), s.get("ontologySources")])
+
+
+def touched(s):
+    """Whether a definition was revised after the last switch. It then rests on that edition, not on the earlier one."""
+    return s["wikiRebase"].get("definition") != _definition(s)
+
+
 def _before(store, s, actor, after):
-    """Where the comparison starts, and who keeps its files: the last edition whose changes were all settled."""
+    """Where the comparison starts, and who keeps its files: the last edition whose changes were all settled.
+
+    An unfinished switch may only be skipped while the definitions still are what they were before it.
+    """
     state = s.get("wikiRebase") or {}
-    if state and dispositions.outstanding(rows(s)):
+    if state and (left := len(dispositions.outstanding(rows(s)))):
+        require(not touched(s), f"换用 K{state['to']['version']} 后已经改过定义，请先处理完剩下的 {left} 处变化，再换到其他版本")
         origin = state["origin"]
     else:
         origin = {"wiki": s.get("wiki"), "positions": s.get("wikiPositions", {}), "links": links(s),
@@ -176,14 +191,14 @@ class Plan:
         self.subjects = _subjects(s)
         self.related = defaultdict(lambda: defaultdict(set))
         self.positions, self.members = {}, {}
-        self._cite(store)
+        self.cited = set()
+        self._cite()
         self._terms()
         self.links = self._links()
 
-    def _cite(self, store):
+    def _cite(self):
         pages = {v: k for k, v in self.origin["docs"].items()}
-        known, extra = {d["id"] for d in self.after}, {}
-        targets = {fingerprint([c["new"]]): n for n, c in enumerate(self.comparison.changes) if c["new"]}
+        known, comparison = {d["id"] for d in self.after}, self.comparison
         for row in _citations(self.s):
             doc = self.s["docs"][row["doc"]]
             points = self.origin["positions"].get(row["id"])
@@ -192,20 +207,14 @@ class Plan:
                 points = [{"page": page, "location": row["location"], "quote": row["quote"]}] if page else []
             placed = []
             for point in points:
+                require(point["page"] in comparison.old, f"“{doc['name']}”不在草稿当前的知识版本里，请先核对引用它的判断")
                 self.citing[point["page"]].add(row["subject"])
-                comparison = self.comparison
-                if point["page"] not in comparison.old:
-                    # Cited while an earlier switch was still open. Read it from that edition's own copy.
-                    if point["page"] not in extra:
-                        page = _parsed(store, self.s, doc)
-                        extra[point["page"]] = revision.compare([page] if page else [], self.after)
-                    comparison = extra[point["page"]]
                 for n, how in comparison.touched(point["page"], point["location"], point["quote"]).items():
-                    if comparison is not self.comparison:
-                        n = targets.get(fingerprint([comparison.changes[n]["new"]]))
-                    if n is not None and row["subject"] in self.subjects:
+                    if row["subject"] in self.subjects:
                         self.related[n][row["subject"]].add(how)
                 placed.extend(comparison.position(point["page"], point["location"], point["quote"]))
+            # Unchanged citations count as well. Leaving their manual out would silently drop the ground.
+            self.cited.update(p["page"] for p in placed)
             if points and (placed != points or doc.get("wikiSource") not in known):
                 self.positions[row["id"]] = placed
 
@@ -217,8 +226,9 @@ class Plan:
                 for n, how in self.comparison.touched(point["page"], point["location"], point["quote"]).items():
                     if key in self.subjects:
                         self.related[n][key].add(how)
-                result.setdefault(key, []).extend(
-                    self.comparison.position(point["page"], point["location"], point["quote"]))
+                placed = self.comparison.position(point["page"], point["location"], point["quote"])
+                self.cited.update(p["page"] for p in placed)
+                result.setdefault(key, []).extend(placed)
         return result
 
     def _terms(self):
@@ -347,8 +357,7 @@ def prepare(store, s, body, actor):
     data, rights, docs, lock, guards = wiki.edition(store, s, body, actor)
     require(lock != s.get("wiki"), "草稿已经使用这个知识版本和这些规范")
     plan = Plan(store, s, actor, data, rights, docs)
-    cited = {p["page"] for points in (*plan.positions.values(), *plan.links.values()) for p in points}
-    left = [d["name"] for d in data["sources"] if d["id"] in cited - set(lock["sources"])]
+    left = [d["name"] for d in data["sources"] if d["id"] in plan.cited - set(lock["sources"])]
     require(not left, "现有判断引用了" + "、".join(f"“{n}”" for n in left) + "，请一并选为构建依据")
     earlier = {r["id"]: r for r in (s.get("wikiRebase") or {}).get("rows", ())}
     rows = []
@@ -407,6 +416,7 @@ def apply(db, s, prepared, actor):
         "id": uid("rebase"), "from": origin and {k: origin[k] for k in ("book", "version", "digest")},
         "to": {k: s["wiki"][k] for k in ("book", "version", "digest")}, "name": prepared["name"],
         "by": actor.name, "time": now(), "prior": list(dispositions.merged(s)), "origin": prepared["origin"],
+        "definition": _definition(s),
         "undo": undo, **{k: prepared[k] for k in ("rows", "asset", "renumbered", "documents")},
     }
     left = len(dispositions.outstanding(rows(s)))
@@ -443,9 +453,7 @@ def _undo(db, s, actor):
     state = s["wikiRebase"]
     undo = state.get("undo")
     require(undo, "没有可以撤回的更换")
-    require(not any(r["status"] == "revised" for r in state["rows"]),
-            "已按新版改过定义，不能撤回。需要时可以再换回原版本并逐条核对")
-    require(not any(r["doc"] in undo["added"] for r in _citations(s)), "已有定义引用了新版条款，不能撤回")
+    require(not touched(s), "更换后已经改过定义，不能撤回。需要时处理完这一版，再换回原版本并逐条核对")
     for key in undo["added"]:
         doc = s["docs"].pop(key)
         doc["withdrawn"] = {"actor": actor.name, "time": now(), "why": "撤回更换知识版本"}
@@ -487,6 +495,9 @@ def misses(s):
 
 def detail(store, s, key):
     """Everything behind one row, for a reader who wants the complete wording."""
+    if key == "renumbered":
+        moved = runs.get_json(store, s, s["wikiRebase"]["asset"])["renumbered"] if s.get("wikiRebase") else []
+        return {"changes": [{"kind": key, "before": c["before"], "after": c["after"]} for c in moved]}
     row = next((r for r in rows(s) if r["id"] == key), None)
     require(row, "没有找到这处变化，请刷新")
     report = runs.get_json(store, s, s["wikiRebase"]["asset"])
@@ -501,6 +512,6 @@ def public(s):
     current = rows(s)
     return {**{k: state[k] for k in ("id", "from", "to", "name", "by", "time", "renumbered", "documents")},
             "open": len(dispositions.outstanding(current)),
-            "canUndo": bool(state.get("undo") and not any(r["status"] == "revised" for r in state["rows"])),
+            "canUndo": bool(state.get("undo") and not touched(s)),
             "rows": [{**r, "candidates": dispositions.candidates(s, r, state["prior"])}
                      if r["status"] == "open" and r["kind"] != "term" else r for r in current]}
