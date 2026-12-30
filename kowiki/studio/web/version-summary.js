@@ -17,6 +17,7 @@ export const changeList = (rows) =>
 export function versionStrip(lock, title = '锁定本体') {
   if (!lock) return '';
   return `<div class="vc-lock"><b>${ic('lock', 15)}${e(title)}</b>
+    ${lock.shared ? `<span>共用本体 ${e(lock.shared.name)} ${stamp(lock.shared.version)}</span>` : ''}
     ${Object.entries(lock.modules)
       .map(([key, m]) => `<span title="${e(key)}">${e(m.name || key)} ${stamp(m.version)}</span>`)
       .join('')}

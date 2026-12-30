@@ -21,7 +21,7 @@ from ..sources import fingerprint
 from ..workspace import model
 from ..workspace.exclusive import exclusive
 from ..workspace.store import now, short
-from . import definitions, study
+from . import definitions, ontology_ref, study
 from . import materials as docs
 
 
@@ -31,7 +31,8 @@ def enabled(s):
 
 def source_key(s):
     return fingerprint(
-        [s["contract"], s.get("resetAt"), [(d["id"], d["sha"]) for d in docs.base(s)]]
+        [s["contract"], s.get("resetAt"), [(d["id"], d["sha"]) for d in docs.base(s)],
+         *([{"ontology": s["ontologySeed"]["digest"]}] if s.get("ontologySeed") else [])]
     )
 
 
@@ -234,6 +235,7 @@ def _session(store, s, *, study_pilot=None, actor=None):
                     "recordStudy": ledger.VERSION,
                     "groups": mapping,
                     "contract": s["contract"],
+                    **ontology_ref.seed(store, s),
                     **(pilots.paired(fs, s["team"], pilot_source(s)) if study_pilot else {}),
                 },
             )
@@ -523,6 +525,10 @@ def reset(s, b, actor):
         s.pop(key, None)
     docs.restart(s, actor)
     s.update(items={}, itemChecks={}, studies={}, resetAt=s["rev"] + 1)
+    if s.get("ontologyRef"):
+        s["ontologySeed"] = s["ontologyRef"]
+    else:
+        s.pop("ontologySeed", None)
     return "重新学习，历史版本已保留 · " + why
 
 

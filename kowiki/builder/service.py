@@ -11,7 +11,7 @@ from ..quality import capability, layers, policy, reports, rubric, vision_model,
 from ..quality import validation as evidence_review
 from ..tasks import catalog as capabilities
 from ..sources import fingerprint
-from ..workspace import catalogs, knowledge as libraries, providers as assistant
+from ..workspace import catalogs, knowledge as libraries, ontologies, providers as assistant
 from ..workspace.store import Forbidden
 from . import (
     applicability,
@@ -24,6 +24,7 @@ from . import (
     harness_changes,
     interview_chat,
     manuals,
+    ontology_ref,
     preview_access,
     proposals,
     run_history,
@@ -187,6 +188,7 @@ def detail(db, s, actor, *, validation=False):
         public["wikiRebase"] = wiki_update.public(s)
     if s.get("addedCases"):
         public["addedCases"] = added_cases.public(s)
+    public.update(ontology_ref.view(db, s))
     if s.get("wiki"):
         public["wikiUpdate"] = libraries.changes(db, s["wiki"])
     public["sizes"] = overview.counts(s)
@@ -313,6 +315,8 @@ def get(store, b, actor, lab, *, render_local=False):
             return wiki.references(db, source, actor)
         if op in libraries.READS:
             return libraries.read(db, b, actor, lab)
+        if op in ontologies.READS:
+            return ontology_ref.with_usage(db, ontologies.read(db, b, actor, lab), lab)
         if op in ("conversation", "conversationPreview", "conversationProgress", "conversationContext"):
             return harness.read(store, db, b, actor, lab)
         if op == "list":
@@ -405,6 +409,8 @@ def get(store, b, actor, lab, *, render_local=False):
             if op == "evolutionCases":
                 return evolution.cases(store, s, b.get("key"), b.get("replay"), b.get("run"))
             return evolution.detail(store, s, b.get("key"))
+        if op in ontology_ref.READS:
+            return ontology_ref.read(db, s, b, actor)
         if op == "graph":
             return graph.view(store, db, s, actor, b)
         if op == "overview":
@@ -621,6 +627,10 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
     op = b["op"]
     if op in libraries.WRITES:
         return libraries.write(store, b, actor, lab, reauthorize)
+    if op in ontologies.WRITES:
+        return ontologies.write(store, b, actor, lab, reauthorize, derived=ontology_ref.derived(store, b, actor, lab))
+    if op in ontology_ref.WRITES:
+        return ontology_ref.suggest(store, b, actor, lab, reauthorize)
     if op in proposals.ACTIONS:
         return proposals.dispatch(store, b, actor, lab, reauthorize)
     if op in ("receiveStudy", "replyStudy"):
@@ -731,6 +741,8 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
             if reauthorize() != actor:
                 raise Forbidden("登录状态或团队授权已变化，请重新登录")
             s = repo.create(db, b, actor, lab)
+            if b.get("ontology"):
+                repo.save(db, s, actor, ontology_ref.start(db, s, b["ontology"], actor))
             return {"id": s["id"], "rev": s["rev"]}
     if op in ("use", "useTrial"):
         actor.check(*repo.ROLES)
