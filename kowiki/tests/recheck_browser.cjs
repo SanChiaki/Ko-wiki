@@ -43,6 +43,10 @@ try:
                     active.stop()
                     active=scripted(variants[command["model"]]); active.start()
                 if command.get("text"): x.reword(command["text"])
+                if command.get("swap"):
+                    table="站点,需求根数,现有根数,环境\\nH站,8,3,沿海\\n"
+                    x.edit("upload",name="试做.csv",use="trial",case="T",data=fixture.encoded(table))
+                    x.photo("后图.png","black")
                 s=x.load()
                 result={"rev":s["rev"],"proof":s.get("proof"),"witness":bool(s.get("witness")),"images":(s.get("validation") or {}).get("allowImages"),"mode":(s.get("validation") or {}).get("delivery",{}).get("deliveryMode")}
         except Exception:
@@ -184,6 +188,8 @@ finally:
     assert.equal(await dialog.locator('[name=checked]').isChecked(), false);
     const pictures = p.locator('form [name=images]');
     assert.equal(await pictures.inputValue(), 'yes', '带出首次验收时的选择');
+    assert.match(await dialog.innerText(), /用上次签认的那份输入重新出稿/);
+    assert.equal(await dialog.locator('[data-input], [name=trialImages]').count(), 0, '输入没换时不多问');
     await shot('01-changes');
     await dialog.locator('[name=checked]').check();
     await send('recheck');
@@ -229,15 +235,26 @@ finally:
     await shot('04-choose-pictures');
     await p.unroute('**/api/studio/builder?*', older);
     assert.equal((await ask({ rev: await rev() })).rev, state.rev);
+    // The trial input was replaced as well. The files are named, and pictures need a new answer before the rerun.
+    state = await ask({ rev: state.rev, swap: true });
     await open();
+    assert.match(await p.locator('#recheck').innerText(), /1 处改动，试做输入也换过/);
     await act('recheck').click();
+    const files = dialog.locator('[data-input]');
+    assert.match(await files.innerText(), /试做\.csv\s*新增[^]*后图\.png\s*新增[^]*勘测\.csv\s*不再使用/);
+    await dialog.locator('[name=checked]').check();
+    await send('recheck');
+    assert.equal(await dialog.locator('[name=trialImages]').evaluate(el => el.validity.valueMissing), true);
+    await shot('04-swapped-input');
+    assert.equal((await ask({ rev: state.rev })).rev, state.rev);
+    await dialog.locator('[name=trialImages]').selectOption('no');
     await pictures.selectOption('no');
     await dialog.locator('[name=checked]').check();
     await send('recheck');
     const verdict = p.locator('form[data-form=recheckSign]');
     await verdict.waitFor();
     assert.equal(await pictures.inputValue(), 'no', '同一轮里改过的选择带到签认这一步');
-    assert.match(await dialog.innerText(), /有变化[\s\S]*不宜利旧/);
+    assert.match(await dialog.innerText(), /有变化[\s\S]*不宜利旧[\s\S]*试做输入与上次签认时不同/);
     await shot('04-changed-trial');
     await p.keyboard.press('Escape');
     await todo('重跑结果有变化，等你核对');

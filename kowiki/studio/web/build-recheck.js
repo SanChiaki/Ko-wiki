@@ -16,7 +16,8 @@ export function recheckBar(s) {
   const r = canEdit() && s.recheck;
   if (!r?.next) return '';
   const row = {
-    trial: [`上次签认后有 ${r.changes.length} 处改动，试做和验收还没有重跑`, primary('recheck', '核对改动并重跑')],
+    trial: [(r.changes.length ? `上次签认后有 ${r.changes.length} 处改动${r.input.changed ? '，试做输入也换过' : ''}` :
+      r.input.changed ? '上次签认后换过试做输入' : '上次签认后内容有变化') + '，试做和验收还没有重跑', primary('recheck', '核对改动并重跑')],
     sign: ['重跑后的试做稿与上次签认的不一样，请核对后签认', primary('recheckSign', '核对变化')],
     validate: ['试做已签认，独立验收还没有按这一版重跑', primary('recheckExam', '重跑独立验收')],
     exam: ['试做已签认，请补齐独立验收资料', primary('exam', '一页交齐并验收', '', 'form')],
@@ -29,11 +30,23 @@ export function recheckBar(s) {
 
 // Each new round shows whether the model may look at pictures, starting from the choice behind the last report.
 const looks = { yes: '允许模型按需识别', no: '不识别，只读取文字和表格' };
+const look = (name, label, chosen) => select(name, label, [...(chosen == null ? [['', '请选择']] : []), ...Object.entries(looks)],
+  chosen == null ? '' : chosen ? 'yes' : 'no');
 const sight = (r, chosen = r?.sight?.allowed) => r?.exam && r.sight.pictures ?
   (chosen == null ? notice('上次的验收报告没有记录是否允许识别图片，请重新选择。', 'amber') : '') +
-  select('images', '重跑独立验收时，独立输入中的图片和扫描页', [...(chosen == null ? [['', '请选择']] : []), ...Object.entries(looks)],
-    chosen == null ? '' : chosen ? 'yes' : 'no') : '';
-const allowed = d => d.images ? d.images === 'yes' : undefined;
+  look('images', '重跑独立验收时，独立输入中的图片和扫描页', chosen) : '';
+// Name every file that would be sent. Files other than the signed ones carry no earlier permission.
+const swapped = { added: '新增', removed: '不再使用', edited: '内容不同', same: '没有变化' };
+function inputs({ input: f, signed }) {
+  const known = typeof f.allowed === 'boolean';
+  return (f.changed ? `<section class="rc-card" data-input><h3>试做输入 ${pill('和上次签认时不同', 'amber')}</h3>
+      ${f.files.map(v => `<p>${e(v.name)} ${pill(swapped[v.state], v.state === 'same' ? 'gray' : 'amber')}</p>`).join('')}</section>
+    ${notice(`确认后，上面在用的文件会交给模型，仍按上次的交付范围“${signed.scope}”和要求出稿。试做需要重新签认。范围或要求也要改的，请到试做页重新试做。`, 'amber')}
+    ${link('step', '到试做页核对输入', 3)}` :
+    notice('用上次签认的那份输入重新出稿' + (f.pictures && known ? `，沿用上次的选择，${f.allowed ? '允许模型按需识别其中的图片' : '不识别其中的图片'}` : '') + '。结果完全一致就沿用试做签认。')) +
+    (f.pictures && !known ? look('trialImages', '重跑试做时，试做输入中的图片和扫描页', null) : '');
+}
+const allowed = (d, name = 'images') => d[name] ? d[name] === 'yes' : undefined;
 const dialogTitle = { trial: '核对改动并重跑', sign: '核对重跑后的变化' };
 function changed() {
   const r = space().recheck;
@@ -41,9 +54,9 @@ function changed() {
     ${r.changes.map(c => `<section class="rc-card" data-change><h3>${e(c.title)} ${pill(edits[c.state], 'blue')}</h3>
       ${c.fields.map(f => pair(f.field, f.before, f.after)).join('')}</section>`).join('') || notice('定义没有改动。')}
     ${r.blocked.length ? r.blocked.map(t => notice(t, 'amber')).join('') + link('step', '去处理', 2) :
-      form('recheck', hidden('basis', r.basis) +
-        notice('用上次签认的那份输入重新出稿。结果完全一致就沿用试做签认，接着用封存的独立输入重跑验收。参考稿和期望结果不发给模型。') +
-        sight(r) + check('checked', '以上改动符合预期，按改动后的定义重跑。'),
+      r.input.problem ? notice('试做输入和上次签认时不同。' + r.input.problem, 'amber') + link('step', '到试做页处理', 3) :
+      form('recheck', hidden('basis', r.basis) + inputs(r) +
+        (r.exam ? notice('试做签认后，接着用封存的独立输入重跑验收。参考稿和期望结果不发给模型。') + sight(r) : '') + check('checked', `以上改动${r.input.changed ? '和试做输入' : ''}符合预期，按改动后的定义重跑。`),
       '允许模型处理并重跑', btn('close', '取消'))}`, 'wide-dialog');
 }
 
@@ -100,7 +113,9 @@ forms({
   recheckExam: d => regrade(allowed(d)),
   recheck: async d => {
     progress('正在按改动重新出稿，并与签认过的稿子对照…');
-    await update('recheck', { stage: 'trial', basis: d.basis, checked: d.checked, consent: true });
+    const trialImages = allowed(d, 'trialImages');
+    await update('recheck', { stage: 'trial', basis: d.basis, checked: d.checked, consent: true,
+      ...(trialImages === undefined ? {} : { trialImages }) });
     await next(allowed(d));
   },
   recheckSign: async d => {

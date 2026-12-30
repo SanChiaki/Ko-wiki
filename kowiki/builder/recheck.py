@@ -100,6 +100,36 @@ def _baseline(db, s, actor):
     return proof, attempt, changes(old, s)
 
 
+def _input(s, attempt):
+    """The files a rerun would hand to the model now, against the ones behind the signed draft.
+
+    A permission to look at pictures was given for those files only. It does not carry over to others.
+    """
+    def named(files):
+        rows = {}
+        for d in files:
+            rows.setdefault(d["name"], []).append(d["sha"])
+        return {name: sorted(shas) for name, shas in rows.items()}
+
+    old, files, problem = named(attempt["inputs"]), [], ""
+    try:
+        files = runs.trial_inputs(s, attempt.get("historicalCase"))
+    except ValueError as err:
+        problem = str(err)
+    new = named(files)
+    rows = [{"name": name, "state": "added" if name not in old else "removed" if name not in new else
+             "same" if old[name] == new[name] else "edited"} for name in dict.fromkeys([*new, *old])]
+    changed = old != new
+    return {"changed": changed, "files": rows, "problem": problem, "pictures": runs.pictured(files),
+            "allowed": None if changed else runs.images_allowed(attempt.get("agentRun") or {}),
+            "basis": fingerprint([[d["name"], d["sha"]] for d in files])}
+
+
+def _basis(s, rows, files):
+    """What the person had in front of them. Any later edit or replaced file asks again."""
+    return fingerprint([runs.authoring(s), rows, files["basis"]])
+
+
 def _exam(s):
     """The last signed report, if the same material is still sealed.
 
@@ -112,7 +142,7 @@ def _exam(s):
 
 def _sight(s, exam):
     """Whether the sealed input holds pictures, and whether the signed round was allowed to read them."""
-    return {"pictures": runs.pictured(s), "allowed": exam.get("allowImages")}
+    return {"pictures": runs.pictured(docs.pick(s, {"blind"})), "allowed": exam.get("allowImages")}
 
 
 def _next(s, progress):
@@ -142,10 +172,12 @@ def view(db, s, actor, *, validation=False):
     record = s.get("recheck") or {}
     current = runs.trial_now(s)
     exam = _exam(s)
+    files = _input(s, attempt)
     result = {
         "next": step,
         "changes": rows,
-        "basis": fingerprint([runs.authoring(s), rows]),
+        "basis": _basis(s, rows, files),
+        "input": {k: v for k, v in files.items() if k != "basis"},
         "blocked": [] if step != "trial" or progress["confirmable"] else [
             m for part in progress["steps"][:3] for m in part["missing"] if m != "请检查业务问题和本体，确认当前定义"],
         "signed": {"by": proof["by"], "time": proof["time"], "scope": attempt["scope"], "rev": attempt["rev"]},
@@ -184,9 +216,13 @@ def _rerun(store, s, b, actor):
     with store.connection() as db:
         proof, attempt, rows = _baseline(db, s, actor)
     require(attempt, "还没有签认过的试做稿，请先完成一次试做并签认")
-    require(b.get("checked") is True and b.get("basis") == fingerprint([runs.authoring(s), rows]),
-            "请核对本次改动后再重跑")
+    files = _input(s, attempt)
+    require(not files["problem"], files["problem"])
+    require(b.get("checked") is True and b.get("basis") == _basis(s, rows, files), "请核对本次改动后再重跑")
     require(b.get("consent") is True, "请允许模型处理本次重跑")
+    # The same files keep the choice they were read under. Others need a new one before anything is sent.
+    images = files["allowed"] if type(files["allowed"]) is bool else b.get("trialImages")
+    require(type(images) is bool or not files["pictures"], "请先选择是否识别试做输入中的图片和扫描页")
     gates.can_ack(s)
     why = "核对了 " + "、".join(r["title"] for r in rows)[:600] if rows else "定义没有改动，重新核对"
     draft = deepcopy(s)
@@ -195,13 +231,12 @@ def _rerun(store, s, b, actor):
     new = runs.trial(store, draft, {
         "scope": attempt["scope"], "historicalCase": attempt.get("historicalCase"),
         "request": attempt.get("request", ""), "formats": attempt.get("requestedFormats", []),
-        "allowImages": runs.images_allowed(attempt.get("agentRun") or {}) is True,
+        "allowImages": images is True,
     }, actor)
     found = stability.compare(runs.get_json(store, s, attempt["rendered"]), runs.get_json(store, s, new["rendered"]),
                               notes=(_notes(attempt), _notes(new)),
                               plans=(attempt.get("deliveryPlan") or {}, new.get("deliveryPlan") or {}))
-    same_input = [d["sha"] for d in new["inputs"]] == [d["sha"] for d in attempt["inputs"]]
-    if not same_input:
+    if files["changed"]:
         found["notes"]["added"].append("试做输入与上次签认时不同")
         found["state"] = stability.CHANGED
     return {"stage": "trial", "intake": intake, "why": why, "attempt": new, "proof": deepcopy(proof),

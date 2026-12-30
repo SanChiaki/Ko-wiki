@@ -309,16 +309,22 @@ def trial_sources(s):
     return inputs, options
 
 
-def trial(store, s, b, actor):
+def trial_inputs(s, case=None):
+    """The exact files a trial would hand to the model. Nothing is read or sent here."""
     inputs, source = trial_sources(s)
     if source["history"]:
         ids = source["cases"]
-        selected = b.get("historicalCase") or (ids[0] if len(ids) == 1 else None)
+        selected = case or (ids[0] if len(ids) == 1 else None)
         require(selected in ids, "请选择一个历史项目，试做会使用这组原始输入")
         inputs = [v for v in inputs if v["case"] == selected]
     elif s.get("mode") == "grow":
         require(len({v.get("case") for v in inputs}) <= 1, "试做只接受同一项目的一组输入")
     require(inputs, "先选择本次试做的输入资料")
+    return inputs
+
+
+def trial(store, s, b, actor):
+    inputs = trial_inputs(s, b.get("historicalCase"))
     scope = short(b.get("scope"), 120)
     require(not docs.reserved(s, scope), "请换一个未用于验收的试做范围")
     payload = snapshot(s)
@@ -563,9 +569,9 @@ def images_allowed(run):
     return run.get("inputCoverage", {}).get("imagesAllowed")
 
 
-def pictured(s):
-    """Whether the sealed input holds pictures or scanned pages that need a separate permission."""
-    return any(d.get("visualCount") for d in docs.pick(s, {"blind"}))
+def pictured(files):
+    """Whether any of these files holds pictures or scanned pages that need a separate permission."""
+    return any(d.get("visualCount") for d in files)
 
 
 def _exam_items(store, s):
@@ -652,7 +658,7 @@ def validate(store, s, b, actor, *, render_local=False):
         require(b.get("consent") is True, "请允许本次独立输入和回放用例的输入项交由模型处理")
     p = _sealed_inputs(store, s, scope, actor, allow_images=b.get("allowImages") is True)
     # One submission per version, so a permission given afterwards must not look as if it had been used.
-    require(b.get("allowImages") is not True or not pictured(s) or images_allowed(p.get("agentRun") or {}) is not False,
+    require(b.get("allowImages") is not True or not pictured(docs.pick(s, {"blind"})) or images_allowed(p.get("agentRun") or {}) is not False,
             "这一版的独立稿已经封存，生成时没有允许识别图片。请改为不识别图片，沿用这份稿子。要识别图片，请修改定义后重新验收")
     generated = deck.powerpoint(p)
     review = comparison = view = None

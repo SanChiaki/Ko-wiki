@@ -36,8 +36,8 @@ def three_pages(action):
 
 
 @contextmanager
-def looking(host, scope="V"):
-    """The scripted model asks for the picture of the sealed project once, then writes the same draft."""
+def looking(host, scope="V", seen=None):
+    """The scripted model asks for the picture of one project once, then writes the same draft."""
     asked, original = [], fixture.task
 
     def task(data, **kwargs):
@@ -54,6 +54,8 @@ def looking(host, scope="V"):
     def run(prompt, *, timeout, images=()):
         if not images:
             return host(prompt, timeout=timeout)
+        if seen is not None:
+            seen.extend(registry.digest(raw) for raw in images)
         _, receipt = flash(prompt, images=images, timeout=timeout)
         text = json.dumps({"observation": "合成现场照片", "uncertain": "", "zoom": []}, ensure_ascii=False)
         return text, {**receipt, "output_sha256": registry.digest(text.encode())}
@@ -62,9 +64,9 @@ def looking(host, scope="V"):
         yield asked
 
 
-def picture():
+def picture(color="white"):
     stream = BytesIO()
-    Image.new("RGB", (320, 240), "white").save(stream, format="PNG")
+    Image.new("RGB", (320, 240), color).save(stream, format="PNG")
     return stream.getvalue()
 
 
@@ -195,6 +197,85 @@ class Recheck(fixture.Workshop):
                 self.assertEqual(len(asked), 1)
                 self.edit("recheck", stage="validate", consent=True, allowImages=True)
             self.assertEqual(asked, ["读到", "读到"])
+
+    def pictured_trial(self):
+        """The trial has a table and a picture. The person allowed the model to look at that picture."""
+        self.wiki()
+        self.build()
+        self.approve_definition()
+        table = "站点,需求根数,现有根数,环境\nH站,8,3,沿海\n"
+        self.edit("upload", name="试做.csv", use="trial", case="T", data=fixture.encoded(table))
+        self.photo("前图.png", "white")
+        self.edit("trial", scope="合成试做", consent=True, allowImages=True)
+        self.edit("proof", why="检查演示稿的判断与来源")
+
+    def photo(self, name, color):
+        self.edit("upload", name=name, use="trial", case="T", data=fixture.encoded(picture(color)))
+
+    def withdraw(self, name):
+        key = next(k for k, d in self.load()["docs"].items() if d["name"] == name)
+        self.edit("retire", key=key, why="换一份")
+
+    def swapped_picture(self, choice):
+        """Everything up to the rerun with another picture. Returns the pictures that the model was given."""
+        seen = []
+        with looking(self.runner, "合成试做", seen) as asked:
+            self.pictured_trial()
+            self.assertEqual((asked, len(seen)), (["读到"], 1))
+            self.reword()
+            before = self.state()["recheck"]
+            self.assertEqual((before["input"]["changed"], before["input"]["allowed"]), (False, True))
+            self.withdraw("前图.png")
+            self.photo("后图.png", "black")
+            view = self.state()["recheck"]
+            self.assertEqual({f["name"]: f["state"] for f in view["input"]["files"]},
+                             {"试做.csv": "same", "后图.png": "added", "前图.png": "removed"})
+            self.assertEqual([view["input"][k] for k in ("changed", "pictures", "allowed")], [True, True, None])
+            calls, tried = len(self.runner.prompts), len(self.load()["attempts"])
+            ask = {"stage": "trial", "checked": True, "consent": True}
+            # Neither the page opened before the swap nor one without an answer reaches the model.
+            self.refused("请核对本次改动后再重跑", "recheck", basis=before["basis"], trialImages=True, **ask)
+            self.refused("请先选择是否识别试做输入", "recheck", basis=view["basis"], **ask)
+            self.assertEqual((len(self.runner.prompts), len(self.load()["attempts"]), len(seen)), (calls, tried, 1))
+            self.edit("recheck", basis=view["basis"], trialImages=choice, **ask)
+        view = self.state()["recheck"]
+        self.assertEqual((view["next"], view["trial"]["kept"]), ("sign", False))
+        found = recheck.report(self.store, self.load(), "trial")
+        self.assertIn("试做输入与上次签认时不同", found["notes"]["added"])
+        return asked, set(seen)
+
+    def test_a_replaced_trial_picture_stays_unread_without_a_new_permission(self):
+        asked, seen = self.swapped_picture(False)
+        self.assertEqual(len(seen), 1)
+        self.assertIn("未获读图授权", asked[1])
+
+    def test_a_replaced_trial_picture_is_read_only_after_the_person_allows_it(self):
+        asked, seen = self.swapped_picture(True)
+        self.assertEqual((asked, len(seen)), (["读到", "读到"], 2))
+
+    def test_the_same_trial_picture_keeps_its_permission_and_the_signature(self):
+        seen = []
+        with looking(self.runner, "合成试做", seen) as asked:
+            self.pictured_trial()
+            self.reword()
+            # Registered again, it is still the file that was signed.
+            self.withdraw("前图.png")
+            self.photo("前图.png", "white")
+            view = self.state()["recheck"]
+            self.assertEqual((view["input"]["changed"], view["input"]["allowed"]), (False, True))
+            self.edit("recheck", stage="trial", basis=view["basis"], checked=True, consent=True)
+        self.assertEqual((asked, len(set(seen))), (["读到", "读到"], 1))
+        self.assertTrue(self.state()["recheck"]["trial"]["kept"])
+
+    def test_a_missing_trial_input_is_named_before_the_rerun(self):
+        with looking(self.runner, "合成试做"):
+            self.pictured_trial()
+            self.edit("upload", name="别处.csv", use="trial", case="T2", data=fixture.encoded(
+                "站点,需求根数,现有根数,环境\nJ站,2,1,内陆\n"))
+            self.reword()
+            view = self.state()["recheck"]
+            self.assertIn("同一项目的一组输入", view["input"]["problem"])
+            self.refused("同一项目的一组输入", "recheck", stage="trial", basis=view["basis"], checked=True, consent=True)
 
     def test_one_unread_page_blocks_the_signature_the_review_and_the_release(self):
         with scripted(three_pages):
