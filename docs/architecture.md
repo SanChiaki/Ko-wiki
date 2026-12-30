@@ -13,6 +13,7 @@
 | 从授权历史、通用资料、交付差异学习，决定需要追问什么 | [agent/authoring](../kowiki/agent/authoring/) | 选择材料、展示差异、提交原答和来源 |
 | [本体演进](ontology-evolution.md)的提案、迁移和历史回放 | [Agent 生成迁移计划](../kowiki/agent/authoring/evolution/)，[评测器核对前后结果](../kowiki/quality/ontology_replay.py) | 展示提案、依赖去向和案例。工作区只在版本与回放一致、复核人确认后整组更新草稿 |
 | [和 DSH 谈着改](talk-with-dsh.md)判断、本体和学习 | [工具与授权](../kowiki/builder/session_tools.py)、[合入前重跑](../kowiki/builder/change_replay.py)、[DSH 进程](../kowiki/agent/dsh_session.py) | 展示对话、提问卡片和重跑对比。DSH 只能提出，合入和确认访谈只接受本人的网页登录 |
+| 学完后[追加案例、更换知识版本](draft-updates.md)的差异 | [规范逐句对照](../kowiki/wiki/revision.py)，[新案例对照](../kowiki/quality/added_case.py)，[草稿登记与处理结论](../kowiki/builder/dispositions.py) | 展示差异、涉及的判断和原文，收集每条的处理结论。网页不判断变化是否重要 |
 | [共用本体](shared-ontology.md)的提取、比较和换版影响 | [核心规则](../kowiki/agent/authoring/ontology_share.py)，[版本、维护人和建议](../kowiki/workspace/ontologies.py)，[草稿的引用与换版](../kowiki/builder/ontology_ref.py) | 收集修改、展示差异和受影响的判断，提交维护人或开发者的确认。版本号、标识和差异由服务端给出 |
 | 发现问题、自主取证、提出修改和访谈首问 | [独立调查](../kowiki/agent/authoring/discovery.py)与[宿主约定](discovery.md) | 展示模型原始发现、取证过程、复核留言及同条件复验。网页不得注入待查答案、推断根因或代替专家批准 |
 | 团队建模、变更评审、试做、独立验证、签认、锁版 | [builder](../kowiki/builder/) | 查看当前状态、阻塞原因、他人提议，发起明确操作 |

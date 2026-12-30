@@ -320,6 +320,9 @@ class StagedInputs(unittest.TestCase):
             self.assertEqual(preview["file"].read(), b"deck")
             self.assertEqual([im.read() for im in preview["looks"]], [b"first", b"second"])
             self.assertEqual(preview["renders"][0].read(), b"page")
+        added = {"op": "addCase", "inputs": [{"name": "a", "data": ticket(b"in")}], "outputs": [{"name": "b", "data": ticket(b"out")}]}
+        with commands.bind_uploads(self.store, "user1", added):
+            self.assertEqual([added[k][0]["data"].read() for k in ("inputs", "outputs")], [b"in", b"out"])
         for op in ("export", "inspect"):
             form = {"op": op, "format": "docx", "data": ticket(b"doc")}
             with commands.bind_uploads(self.store, "user1", form):

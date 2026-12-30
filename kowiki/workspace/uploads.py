@@ -118,8 +118,9 @@ def bind(store, session, body):
                     for row in entries:
                         if isinstance(row, dict):
                             resolve(row, "data", row.get("name"))
-            if body.get("op") in ("conversation", "use", "useTrial"):
-                for row in body.get("inputs", []) or []:
+            if body.get("op") in ("conversation", "use", "useTrial", "addCase"):
+                fields = ("inputs", "outputs") if body["op"] == "addCase" else ("inputs",)
+                for row in (row for field in fields for row in body.get(field, []) or []):
                     if isinstance(row, dict):
                         resolve(row, "data", row.get("name"))
                 if isinstance(body.get("style"), dict):

@@ -9,13 +9,13 @@ from ..sources import fingerprint
 from ..workspace.agent_host import _package_for
 from ..workspace.exclusive import exclusive
 from ..workspace.store import now, uid
-from . import bridge, runs
+from . import bridge, materials, runs
 
 
 def current(s, record):
     proof = s.get("growth", {}).get("decisionSources", {}).get(record["decision"])
     return (record["source"] == s.get("growth", {}).get("source") == bridge.source_key(s)
-            and record.get("proposal", {}).get("status") != "applied"
+            and record.get("proposal", {}).get("status") != "applied" and not record.get("withdrawn")
             and ("provenance" not in record or record["provenance"] == fingerprint(proof))
             and record["definition"] == runs.definition(s))
 
@@ -57,7 +57,7 @@ def _labels(s, *, legacy=False):
     # the library today must not change the meaning of yesterday's assessment.
     return {
         ref: tag({"use": doc["use"]} if legacy else doc)
-        for ref, key in s.get("growth", {}).get("references", {}).items()
+        for ref, key in materials.references(s).items()
         if (doc := s["docs"].get(key))
     }
 
@@ -72,8 +72,9 @@ def replay_metrics(store, s, record):
     return baseline, score
 
 
-def record(store, s, bundle, source, report, actor, *, previous=None):
-    review = _reflect(store, s, bundle, source, report, previous)
+def record(store, s, bundle, source, report, actor, *, previous=None, review=True):
+    # A replay without differences can still be reviewed later, on request.
+    review = _reflect(store, s, bundle, source, report, previous) if review else {}
     item = {
         "id": uid("benchmark"), "decision": report["decision"], "case": report["case"],
         "name": report["name"], "element": report["element"], "summary": report["summary"],
@@ -95,8 +96,9 @@ def reflect(store, s, b):
     rec = select(s, b.get("key"))
     require(rec.get("reflection", {}).get("state") in (None, "failed"), "这份报告已经复盘")
     previous = next((v for v in s["decisionReports"] if v["id"] == rec.get("previous")), None)
-    return _reflect(store, s, _package_for(store, runs.snapshot(s)), bridge._session(store, s),
-                    runs.get_json(store, s, rec["report"]), previous)
+    report = runs.get_json(store, s, rec["report"])
+    return _reflect(store, s, bridge.replayed_bundle(store, s, report["agent"]), bridge.replay_session(store, s),
+                    report, previous)
 
 
 def investigation(store, s, rec):
@@ -180,10 +182,10 @@ def proposal(store, s, b, actor):
         returned = {"reason": old["reason"], "previous": old["preview"]}
     basis = fingerprint([_basis(s, rec), selected])
     path = fingerprint([basis, returned]) if returned else basis
-    bundle = _package_for(store, runs.snapshot(s))
-    source = bridge._session(store, s)
+    source = bridge.replay_session(store, s)
     key = rec["decision"]
     report = runs.get_json(store, s, rec["report"])
+    bundle = bridge.replayed_bundle(store, s, report["agent"])
     proof = s["growth"]["decisionSources"][key]
     with exclusive(("decision-amendment", str(source.path), path)):
         data = remediation.propose(source, source.path / "amendments" / path, s["items"], bundle,
@@ -193,7 +195,7 @@ def proposal(store, s, b, actor):
                 "by": actor.name, "asset": runs.put_json(store, s, data)}}
     candidate = _overlay(s, key, data)
     compiled = _package_for(store, runs.snapshot(candidate))
-    require(compiled["digest"] != bundle["digest"] or data["proof"] != proof, "尚无可以合入的定义或依据变化")
+    require(compiled["digest"] not in bridge.replayed_agents(store, s) or data["proof"] != proof, "尚无可以合入的定义或依据变化")
     affected = _affected(bundle["graph"], key, data["cards"])
     references = _references(s, rec, affected)
     require(rec["id"] in references, "请先取得可复测的基准")
@@ -217,20 +219,20 @@ def accept(store, s, b, actor):
             and edit["basis"] == fingerprint([_basis(s, rec), edit["selected"]]), "请核对最新纪要、修订和复测范围后再确认")
     data = runs.get_json(store, s, edit["asset"])
     require(data["audit"] == rec["reflection"]["digest"] and data["preview"] == edit["preview"]
-            and data["agent"] == _package_for(store, runs.snapshot(s))["digest"], "修订依据或内容已变化")
+            and data["agent"] in bridge.replayed_agents(store, s), "修订依据或内容已变化")
     require(not any(c["status"] == "pending" and c["item"] in data["cards"] for c in s["changes"].values()),
             "同一项已有待复核变更，请先处理冲突")
     candidate = _overlay(s, rec["decision"], data)
     updated = _package_for(store, runs.snapshot(candidate))
-    require(updated["digest"] == edit["agent"], "修订与预览版本不同")
+    require(edit["agent"] in bridge.replayed_agents(store, candidate), "修订与预览版本不同")
     affected = _affected(updated["graph"], rec["decision"], data["cards"])
     require(_references(s, rec, affected) == edit["references"], "关联评测已变化，请重新整理修订")
-    source = bridge._session(store, s)
-    completed = []
+    source = bridge.replay_session(store, s)
+    completed, comparable = [], set(bridge.replayed_agents(store, s))
     for key in edit["references"]:
         ref = select(s, key)
         before = runs.get_json(store, s, ref["report"])
-        require(before["agent"] == data["agent"], "回放对象与修改前定义不一致")
+        require(before["agent"] in comparable, "回放对象与修改前定义不一致")
         folder = source.path / "retests" / fingerprint([edit["basis"], updated["digest"], ref["report"]])
         with exclusive(("benchmark", str(folder))):
             after = reassessment.replay(updated, source, before, folder)
@@ -365,9 +367,9 @@ def control(store, s, b):
     before = runs.get_json(store, s, previous["report"])
     active = runs.get_json(store, s, rec["report"])
     bundle = _package_for(store, runs.snapshot(s))
-    require(active["agent"] == bundle["digest"] and active["previous"] == fingerprint(before),
+    require(active["agent"] in bridge.replayed_agents(store, s) and active["previous"] == fingerprint(before),
             "请核对当前候选和前次评测")
-    source = bridge._session(store, s)
+    source = bridge.replay_session(store, s)
     folder = source.path / "controls" / fingerprint([before, bundle["digest"]])
     with exclusive(("fixed", str(folder))):
         result = reassessment.replay(bundle, source, before, folder, fixed_evidence=True)
@@ -380,8 +382,8 @@ def supplement(store, s, b):
     rec = select(s, b.get("key"))
     require(not rec.get("supplement"), "已经补查过这次试答")
     before = runs.get_json(store, s, rec["report"])
-    bundle = _package_for(store, runs.snapshot(s))
-    source = bridge._session(store, s)
+    bundle = bridge.replayed_bundle(store, s, before["agent"])
+    source = bridge.replay_session(store, s)
     return _supplement(store, s, bundle, source, before)
 
 

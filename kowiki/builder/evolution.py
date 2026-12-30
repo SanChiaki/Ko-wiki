@@ -168,7 +168,7 @@ def draft(store, s, b, actor):
 def _stage(s, packet):
     plan = evolution.plan(s["items"], packet, **_context(s))
     candidate = deepcopy(s)
-    refs = candidate["growth"]["references"]
+    refs = materials.references(candidate)
     docs = set(s.get("evolutionDocuments", []))
     for point in packet["evidence"]:
         if point["kind"] == "interview":
@@ -219,7 +219,7 @@ def prepare(store, s, b, actor):
         if b["outcome"] == "dismiss":
             return {"review": review}
     require(_ready(s), "请先完成学习并处理待复核的定义修改")
-    source = bridge._session(store, s)
+    source = bridge.replay_session(store, s)
     root = source.path / "evolution"
     if op == "proposeEvolution":
         with exclusive((store.root, s["id"], "evolution")):
@@ -238,14 +238,16 @@ def prepare(store, s, b, actor):
     if op == "replayEvolution":
         # An otherwise unchanged draft may have acquired a new guard since its last
         # benchmark. Only compare reports bound to this exact portable definition.
-        reports = []
+        reports, earlier = [], list(bridge.replayed(store, s))
+        comparable = {bundle["digest"] for bundle in earlier}
         for record in reversed(s.get("decisionReports", [])):
             if decision_loop.current(s, record):
                 report = runs.get_json(store, s, record["report"])
-                if report["agent"] == before["digest"]:
+                if report["agent"] in comparable:
                     reports.append(report)
         with exclusive((store.root, s["id"], "evolution")):
-            result = ontology_replay.run(before, after, plan, source, root / plan["digest"], reports=reports)
+            result = ontology_replay.run(before, after, plan, source, root / plan["digest"], reports=reports,
+                                         earlier=earlier)
         summary = result["summary"]
         return {"asset": runs.put_json(store, s, result), "status": summary["status"], "id": summary["id"],
                 "basis": _basis(s), "time": now(), "by": actor.name}

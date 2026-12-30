@@ -8,6 +8,7 @@ from ..agent.authoring.cards import is_logic
 from ..agent.decision_review import check_needs
 from ..agent.separation import equivalent
 from ..ontology import require
+from ..sources import fingerprint
 from ..workspace import knowledge
 from ..workspace.store import now
 from . import gates, materials
@@ -19,11 +20,18 @@ def can_bind(s):
                 and not s.get("outputPolicy", {}).get("binding"))
 
 
+def citation(doc, point):
+    """A stable name for one quoted position, independent of the edition it is read in."""
+    return fingerprint([doc, point["location"], point.get("quote", "")])[:24]
+
+
 def needs(s):
     """Connect actual decision origins to selected documents. Never project historical examples."""
+    from . import wiki_update
+
     growth = s.get("growth") or {}
-    docs = {ref: s["docs"][key]["wikiSource"] for ref, key in growth.get("references", {}).items()
-            if s["docs"].get(key, {}).get("wikiSource")}
+    docs = {ref: s["docs"][key] for ref, key in materials.references(s).items() if key in s["docs"]}
+    placed, links = s.get("wikiPositions", {}), wiki_update.links(s)
     labels = {item["key"] + "." + p["key"]: item["title"] + "的" + p["label"]
               for item in s["items"].values() if item["kind"] == "object" for p in item["properties"]}
     rows = []
@@ -35,10 +43,15 @@ def needs(s):
         for group in ("inputs", "logic"):
             for evidence in origin.get(group, {}).values():
                 for point in evidence:
-                    if page := docs.get(point.get("ref")):
-                        pos = {"page": page, "location": point["location"]}
-                        if pos not in locations:
-                            locations.append(pos)
+                    if doc := docs.get(point.get("ref")):
+                        key = citation(doc["id"], point)
+                        page = None if doc.get("superseded") else doc.get("wikiSource")
+                        # A citation of an earlier edition is read at the same clause in the current one.
+                        locations.extend(placed[key] if key in placed else
+                                         [{"page": page, "location": point["location"]}] if page else [])
+        locations.extend(links.get(item["key"], ()))
+        locations = [dict(pos) for pos in dict.fromkeys(
+            (("page", p["page"]), ("location", p["location"])) for p in locations)]
         row = {"id": item["key"], "title": item["title"], "goal": item.get("body", ""), "sources": locations}
         if checks := item.get("review", {}).get("wikiNeeds"):
             row["checks"] = {"terms": checks["terms"], "fields": [labels.get(k, k) for k in checks["fields"]]}
@@ -58,13 +71,8 @@ def references(db, s, actor):
             "restricted": len(docs) != len(lock["sources"]), **knowledge.changes(db, lock)}
 
 
-def prepare(store, draft, body, actor):
-    require(can_bind(draft), "请在保存目标后、开始学习前选择知识版本")
-    gates.previous(draft, 1)
-    require(body.get("authorized") is True, "请确认允许将选中原文用于团队学习及在运行时按权限查库")
-    if body.get("clear") is True:
-        require(draft.get("wiki"), "当前未绑定知识库")
-        return None
+def edition(store, draft, body, actor):
+    """One published edition, the sources chosen from it, and what may never become a project input."""
     selected = body.get("sources")
     digest = body["digest"]
     with store.connection() as db:
@@ -83,14 +91,26 @@ def prepare(store, draft, body, actor):
             "知识范围不能含历史案例、试做、样式或验收材料")
     bound = {"book": data["book"], "version": data["version"], "digest": digest,
              "sources": [d["id"] for d in docs]}
-    references = []
-    for doc in docs:
-        record = materials.prepare(store, draft, {**doc, "use": "standard", "shared": False}, actor,
-                                   store.attachment(data["book"], doc))
-        require(equivalent(record, doc), "所选原文与知识版本不一致")
-        record["wikiSource"] = doc["id"]
-        references.append(record)
-    return bound, references, guards
+    return data, grants, docs, bound, guards
+
+
+def register(store, draft, book, doc, actor):
+    record = materials.prepare(store, draft, {**doc, "use": "standard", "shared": False}, actor,
+                               store.attachment(book, doc))
+    require(equivalent(record, doc), "所选原文与知识版本不一致")
+    record["wikiSource"] = doc["id"]
+    return record
+
+
+def prepare(store, draft, body, actor):
+    require(can_bind(draft), "请在保存目标后、开始学习前选择知识版本")
+    gates.previous(draft, 1)
+    require(body.get("authorized") is True, "请确认允许将选中原文用于团队学习及在运行时按权限查库")
+    if body.get("clear") is True:
+        require(draft.get("wiki"), "当前未绑定知识库")
+        return None
+    data, _, docs, bound, guards = edition(store, draft, body, actor)
+    return bound, [register(store, draft, data["book"], doc, actor) for doc in docs], guards
 
 
 def _missing(term):
@@ -210,9 +230,11 @@ def check(db, s, actor, *, definition=False):
                 "构建依据已撤销或不再向团队开放，请核对知识授权")
         if definition:
             # Recheck under the writer lock. Never let developer-only results become team requirements.
+            # A merged change answers for its own decision. Confirming the draft covers all of them.
             terms = set()
             for item in s["items"].values():
-                if item["kind"] == "decision" and (rule := item.get("review", {}).get("wikiNeeds")):
+                if (item["kind"] == "decision" and (definition is True or item["key"] in definition)
+                        and (rule := item.get("review", {}).get("wikiNeeds"))):
                     check_needs(rule, _logic(s["items"], item), item["review"]["reads"])
                     terms.update(rule["terms"])
             for term in sorted(terms):

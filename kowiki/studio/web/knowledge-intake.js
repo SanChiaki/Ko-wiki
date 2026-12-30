@@ -72,7 +72,7 @@ export function studyResult(doc) {
 export function documentTags(doc) {
   if (doc.learned === undefined) return '';
   const failed = space().supplements?.[doc.id]?.state === 'failed';
-  const state = doc.learned ? '已学习' : doc.unreadable ? '未读 · ' + doc.unreadable : failed ? '学习失败' : '待学习';
+  const state = doc.superseded ? '学习时的原版' : doc.added ? doc.added.case ? '学完后追加' : `随 K${doc.added.wiki} 换入` : doc.learned ? '已学习' : doc.unreadable ? '未读 · ' + doc.unreadable : failed ? '学习失败' : '待学习';
   const origin = doc.studyRef ? 'Harness 学习记录 · ' : '';
   return `<div class="ki-meta">${sourceBadge(doc.sourceTag)}<small>${origin}${doc.tagReview?'人工确认 · ':''}${e(state)}</small>
     ${canEdit()?btn('tagKnowledge','调整标签','edit','slim plain',doc.id):''}</div>`;

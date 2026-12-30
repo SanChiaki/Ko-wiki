@@ -73,6 +73,10 @@ def _dependencies(s, b):
         # Another independent addition is safe. Changes to the learning context
         # or the sealed pool must force a new authorization before inference.
         return [*common, s["items"], docs.pick(s, docs.SEALED), s["retired"]]
+    if op == "addCase":
+        return [*common, sorted(docs.sealed_scopes(s))]
+    if op == "upload" and b.get("use") == "blind":
+        return [*common, sorted(d["id"] for d in docs.examined(s))]
     if op in ("upload", "reuse", "note"):
         return common
     if op == "retire":
@@ -159,8 +163,12 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
         from . import wiki
 
         return wiki.prepare(store, s, b, actor)
-    from . import evolution, ontology_ref
+    from . import added_cases, evolution, ontology_ref, wiki_update
 
+    if op in wiki_update.ACTIONS:
+        return wiki_update.dispatch(store, s, b, actor)
+    if op in added_cases.ACTIONS:
+        return added_cases.dispatch(store, s, b, actor)
     if op in ontology_ref.ACTIONS:
         return ontology_ref.prepare(store, s, b, actor)
     if op in evolution.ACTIONS:
@@ -651,6 +659,10 @@ def apply(db, s, b, actor, prepared, *, store=None):
         from . import wiki
 
         return wiki.apply(db, s, actor, prepared)
+    from . import wiki_update
+
+    if op in wiki_update.ACTIONS:
+        return wiki_update.commit(db, s, b, actor, prepared)
     if s.get("wiki") and op in ("grow", "confirm", "trial", "proof", "submit", "approve", "publish", "validate", "attest"):
         from . import wiki
 
@@ -659,8 +671,10 @@ def apply(db, s, b, actor, prepared, *, store=None):
             applicability.recheck(store, db, s, actor)
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
-    from . import evolution, ontology_ref
+    from . import added_cases, evolution, ontology_ref
 
+    if op in added_cases.ACTIONS:
+        return added_cases.commit(s, b, actor, prepared)
     if op in ontology_ref.ACTIONS:
         return ontology_ref.apply(db, s, actor, prepared)
     if op in evolution.ACTIONS:
@@ -870,7 +884,7 @@ def apply(db, s, b, actor, prepared, *, store=None):
         if b["outcome"] == "merge" and s.get("wiki") and defs.is_logic(s["changes"][key]["after"]):
             from . import wiki
 
-            wiki.check(db, s, actor, definition=True)
+            wiki.check(db, s, actor, definition={s["changes"][key]["after"].get("target")})
         return note
     if op == "confirm":
         require(b.get("checked") is True, "请确认业务问题、定义和执行范围")
