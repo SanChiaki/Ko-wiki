@@ -96,6 +96,12 @@ async function main() {
   assert.match(await page.locator('#talk-log').innerText(), /两处结果跟着变/);
   assert.equal(await page.locator('#talk-log b').filter({hasText:/^待核$/}).count(), 1);
   assert.equal((await draft()).items, before.items);
+  // Beside the panel the workbench is narrower. Its tabs must neither overlap nor be cut off.
+  assert.equal(await page.locator('.desk-tabs button').evaluateAll(tabs => tabs.some((tab, i) => {
+    const next = tabs[i + 1];
+    return next && [...tab.children, tab].some(v => v.getBoundingClientRect().right > next.getBoundingClientRect().left + 1)
+      || tab.getBoundingClientRect().right > tab.parentElement.getBoundingClientRect().right;
+  })), false);
   await shot('3-proposal');
 
   // The person reads both wordings, the basis and the replay, then merges with their own login.
