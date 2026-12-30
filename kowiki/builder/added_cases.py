@@ -118,9 +118,10 @@ def advance(store, s, b, actor):
     require(can_add(s), "请先完成学习")
     case = find(s, b.get("key"))
     again = b.get("again") is True
-    require(not case["compared"] or again, "这个案例已经对照完，如需按新定义重跑请选择重新对照")
     definition = runs.definition(s)
     fresh = again or case.get("definition") != definition
+    require(not case["compared"] or again or (b.get("retry") and not fresh),
+            "这个案例已经对照完，如需按新定义重跑请选择重新对照")
     results = {} if fresh else case["results"]
     bundle = _bundle(store, s)
     ready, skipped = added_case.comparable(bundle)
@@ -180,6 +181,15 @@ def _findings(s, case):
     return rows
 
 
+def _refresh(s, case, earlier, outcomes):
+    """Build the rows again. An identical difference keeps its account when the outcome still holds."""
+    known = {r["id"]: r for r in earlier if r["status"] in outcomes}
+    case["rows"] = _findings(s, case)
+    for row in case["rows"]:
+        if old := known.get(row["id"]):
+            row.update({k: old[k] for k in ("status", "why", "by", "time", "changes") if k in old})
+
+
 def commit(s, b, actor, prepared):
     """The workflow calls this in the revision transaction."""
     op = b["op"]
@@ -204,14 +214,13 @@ def commit(s, b, actor, prepared):
             record["measurement"] = stamp(s, record, "history")
             s.setdefault("decisionReports", []).append(record)
         case["results"][prepared["decision"]] = prepared["result"]
+        if case["compared"]:
+            _refresh(s, case, case["rows"], ("keep", "revised"))
+            return "已重新对照这项判断"
         return f"对照追加案例 · {len(case['results'])}/{prepared['total']}"
     case.update(coverage={**prepared["coverage"], "time": now()}, compared=now(), by_compare=actor.name)
-    case["rows"] = _findings(s, case)
-    # An identical difference keeps its earlier account when the comparison is repeated.
-    earlier = {r["id"]: r for r in case.pop("previous", [])}
-    for row in case["rows"]:
-        if old := earlier.get(row["id"]):
-            row.update({k: old[k] for k in ("status", "why", "by", "time", "changes") if k in old})
+    # A revision that left the same difference did not settle it, so that row opens again.
+    _refresh(s, case, case.pop("previous", []), ("keep",))
     return f"追加案例对照完成 · {len(dispositions.outstanding(case['rows']))} 处待处理"
 
 

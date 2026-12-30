@@ -203,6 +203,34 @@ class AddedCases(Finished):
         with self.assertRaisesRegex(ValueError, "对照完"):
             f.post("compareCase", key=case["id"], authorized=True)
 
+    def test_a_revision_that_left_the_same_difference_does_not_settle_it(self):
+        f = self.f
+        case = self.compare(self.add())
+        first, gap = ({r["kind"]: r["id"] for r in case["rows"]}[k] for k in ("difference", "uncovered"))
+        logic = next(i for i in f.state()["items"].values() if definitions.is_logic(i))
+        f.post("change", key=logic["id"], editAs="wording", title=logic["title"],
+               body=logic["body"] + "第二批按盘点数核对。", why="第二个项目按盘点数")
+        change = list(f.state()["changes"])[-1]
+        f.post("review", key=change, outcome="merge", why="已复核")
+        f.post("settleCase", key=case["id"], rows=[first], outcome="revised", changes=[change], confirmed=True)
+        f.post("settleCase", key=case["id"], rows=[gap], outcome="keep", why="只适用于第二批", confirmed=True)
+        again = self.compare(case, again=True)
+        self.assertEqual({r["id"]: r["status"] for r in again["rows"]}, {first: "open", gap: "keep"})
+
+    def test_one_failed_judgment_can_be_retried_without_losing_the_other_accounts(self):
+        f = self.f
+        with patch("kowiki.quality.decision_cases.run", side_effect=ValueError("模型回复无法解析")):
+            case = self.compare(self.add())
+        self.assertEqual({r["kind"] for r in case["rows"]}, {"unchecked", "uncovered"})
+        gap = next(r["id"] for r in case["rows"] if r["kind"] == "uncovered")
+        f.post("settleCase", key=case["id"], rows=[gap], outcome="keep", why="只适用于第二批", confirmed=True)
+        with self.assertRaisesRegex(ValueError, "没有跑完"):
+            f.post("compareCase", key=case["id"], retry="business.other", authorized=True)
+        f.post("compareCase", key=case["id"], retry=case["failed"][0], authorized=True)
+        case = f.get()["addedCases"][0]
+        self.assertEqual({r["kind"]: r["status"] for r in case["rows"]}, {"difference": "open", "uncovered": "keep"})
+        self.assertFalse(case["failed"])
+
     def test_an_open_proposal_still_merges_after_a_project_was_added(self):
         f = self.f
         key = f.assessed()

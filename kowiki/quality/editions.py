@@ -3,29 +3,55 @@
 from __future__ import annotations
 
 from collections import Counter
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
-from ..agent.authoring import library
+from ..agent.authoring import figures, library
 from ..ontology import require
+from ..registry import digest
 from ..source_catalog import Attachment
+from ..sources import read_document
 from ..wiki import revision
 
 
+def _pictures(item):
+    """What the text comparison cannot see. A page or graphic without its own bytes stands for the file."""
+    ext = Path(item.name).suffix.lower()
+    if ext not in figures.SUPPORTED:
+        return Counter()
+    raw = item.read()
+    rows = figures.inventory(raw, ext, read_document(item, ext))
+    if not any("part" in row for row in rows):
+        return Counter({item.sha: 1} if rows else {})
+    with ZipFile(BytesIO(raw)) as z:
+        return Counter((digest(z.read(row["part"])), *row["clip"]) if "part" in row else item.sha for row in rows)
+
+
+def pictures_differ(before, after):
+    """True when a figure changed, or when two files with figures cannot be compared by their bytes."""
+    return before.sha != after.sha and _pictures(before) != _pictures(after)
+
+
 def _read(paths, edition):
-    docs = {}
+    docs, files = {}, {}
     for path in map(Path, paths):
         require(path.is_file() and not path.is_symlink(), f"未找到规范原件 {path.name}")
-        doc = library.source(Attachment.from_path(path.name, path), edition=edition, scope="未注明")
-        docs[doc["id"]] = doc
-    return list(docs.values())
+        item = Attachment.from_path(path.name, path)
+        doc = library.source(item, edition=edition, scope="未注明")
+        docs[doc["id"]], files[doc["id"]] = doc, item
+    return list(docs.values()), files
 
 
 def compare(before, after):
     """Every sentence of both editions is either equal, renumbered or listed as a change."""
-    result = revision.compare(_read(before, "旧版"), _read(after, "新版"))
+    (old, before), (new, after) = _read(before, "旧版"), _read(after, "新版")
+    result = revision.compare(old, new)
+    pictures = [after[b].name for a, b in result.pairs.items() if pictures_differ(before[a], after[b])]
     changes = [{k: row[k] for k in ("key", "kind", "before", "after")} for row in result.changes]
     return {"engine": "ko-edition-diff/1", "documents": result.documents(), "changes": changes,
-            "renumbered": result.renumbered, "businessAccepted": False,
+            "renumbered": result.renumbered, "figures": pictures, "businessAccepted": False,
             "summary": {**{k: 0 for k in ("changed", "removed", "added", "moved")},
-                        **Counter(row["kind"] for row in changes), "renumbered": len(result.renumbered)},
-            "scope": "只对照文字。没有判断变化是否影响业务，也没有修改任何 Agent。"}
+                        **Counter(row["kind"] for row in changes), "renumbered": len(result.renumbered),
+                        "figures": len(pictures)},
+            "scope": "只逐句对照文字。图片有变化或无法比对的文件列在 figures，要打开原件核对。没有判断变化是否影响业务，也没有修改任何 Agent。"}

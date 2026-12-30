@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import json
 import unittest
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from kowiki.builder import bridge, runs, service, wiki, wiki_update
-from kowiki.quality import cli
+from kowiki.builder import bridge, dispositions, runs, service, wiki, wiki_update
+from kowiki.quality import cli, editions
 from kowiki.sources import fingerprint
 from kowiki.tests import wiki_fixture as demo
+from kowiki.tests.test_multimodal_study import bitmap
 
 FIRST = "第4条 使用不超过 36 个月、技术合格且得到客户许可后方可利旧。"
 SPARE = "第5条 每站备用电源线按现场走线长度预留。"
@@ -22,6 +24,18 @@ OTHER = "business.spare"
 
 def text(*lines):
     return "\n".join(lines) + "\n"
+
+
+def word(color, *lines):
+    """A manual whose drawing carries a requirement of its own."""
+    from docx import Document
+
+    page, out = Document(), BytesIO()
+    for line in lines:
+        page.add_paragraph(line)
+    page.add_picture(BytesIO(bitmap(color=color)))
+    page.save(out)
+    return out.getvalue()
 
 
 class Rebased(unittest.TestCase):
@@ -76,6 +90,15 @@ class Command(unittest.TestCase):
                              {"changed": 1, "removed": 1, "added": 0, "renumbered": 2})
             report = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(report["changes"][0]["after"]["text"], FIRST.replace("36", "24"))
+
+    def test_a_changed_drawing_is_reported_although_the_text_is_equal(self):
+        with TemporaryDirectory() as tmp:
+            for color in ("blue", "red"):
+                (Path(tmp)/f"{color}.docx").write_bytes(word(color, FIRST, SPARE))
+            (Path(tmp)/"again.docx").write_bytes(word("blue", "手册", FIRST, SPARE))
+            self.assertEqual(editions.compare([f"{tmp}/blue.docx"], [f"{tmp}/red.docx"])["figures"], ["red.docx"])
+            report = editions.compare([f"{tmp}/blue.docx"], [f"{tmp}/again.docx"])
+            self.assertEqual((report["figures"], report["summary"]["added"]), ([], 1))
 
 
 class Relations(Rebased):
@@ -211,6 +234,48 @@ class Journey(Rebased):
         self.assertEqual(package["wiki"]["version"], 2)
         self.assertIn("24 个月", str(package["graph"]["decisions"][demo.DECISION]))
         self.assertTrue(x.project())
+
+    def test_a_changed_drawing_reopens_the_judgments_that_cite_the_manual(self):
+        x = self.x
+        lines = (FIRST, SPARE, RADIO, LABEL)
+        x.edition, ids = self.publish(("手册.docx", word("blue", *lines)), ("附录.txt", demo.APPENDIX))
+        x.manual = ids["手册.docx"]
+        x.build()
+        edition, ids = self.publish(("手册.docx", word("red", *lines)), ("附录.txt", demo.APPENDIX), base=x.edition["digest"])
+        x.edit("rebaseWiki", digest=edition["digest"], sources=[ids["手册.docx"]], authorized=True)
+        row, = self.view()["wikiRebase"]["rows"]
+        self.assertEqual((row["kind"], [v["key"] for v in row["subjects"]]), ("figure", [demo.DECISION]))
+        self.settle([row], why="新图只换了颜色")
+        self.assertEqual(self.view()["wikiRebase"]["open"], 0)
+
+    def test_the_whole_wording_behind_a_grouped_row_can_be_read(self):
+        x = self.x
+        self.first()
+        x.build()
+        long = "第20条 " + "新增要求须单独核对" * 40 + "。"
+        state = self.rebase(FIRST.replace("36", "24"), SPARE, RADIO, LABEL, long, *[f"第{n}条 要求{n}单独核对。" for n in range(21, 30)])
+
+        def read(row):
+            return service.get(x.store, {"op": "wikiChange", "id": x.meta["id"], "key": row["id"]}, x.expert, False)["changes"]
+
+        changed, added = state["rows"]
+        self.assertEqual(added["count"], 10)
+        self.assertNotIn(long, str(added["parts"]))
+        self.assertEqual([len(read(added)), read(added)[0]["after"]["text"]], [10, long])
+        self.assertEqual([c["before"]["text"] for c in read(changed)], [FIRST])
+        with self.assertRaisesRegex(ValueError, "没有找到"):
+            read({"id": "unknown"})
+
+    def test_a_row_whose_judgment_was_merged_away_accepts_the_change_that_did_it(self):
+        def change(key):
+            return {"status": "merge", "why": "合并", "after": {"kind": "decision", "key": key, "title": key},
+                    "review": {"time": "2026-01-01"}}
+
+        draft = {"items": {"d": {"kind": "decision", "key": "business.new"}}, "changes": {"c1": change("business.new")}}
+        row = {"id": "r", "status": "open", "subjects": [{"key": "business.old", "title": "旧判断"}]}
+        self.assertEqual([c["id"] for c in dispositions.candidates(draft, row, [])], ["c1"])
+        draft["items"]["o"] = {"kind": "decision", "key": "business.old"}
+        self.assertEqual(dispositions.candidates(draft, row, []), [])
 
     def test_a_published_agent_stays_on_its_edition_and_the_next_draft_moves(self):
         x = self.x

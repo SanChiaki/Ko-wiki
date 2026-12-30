@@ -379,6 +379,18 @@ def browsers():
             timeout=120,
         ),
         Case(
+            "学完的草稿换知识版本、逐条处理和撤回",
+            ["node", "kowiki/tests/draft_updates_browser.cjs"],
+            marker="OK knowledge edition switched",
+            timeout=120,
+        ),
+        Case(
+            "学完的草稿追加历史项目、对照差异和撤下",
+            ["node", "kowiki/tests/draft_updates_browser.cjs", "--projects"],
+            marker="OK added project compared",
+            timeout=120,
+        ),
+        Case(
             "共享目录提取、授权、锁版和依据回查",
             ["node", "kowiki/tests/catalog_browser.cjs"],
             marker="项目选版、取值、回查与撤权通过",

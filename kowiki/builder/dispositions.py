@@ -21,9 +21,15 @@ def merged(s, prior=()):
     return {k: c for k, c in s["changes"].items() if c["status"] == "merge" and k not in known}
 
 
+def present(s, row):
+    """The row's decisions and objects that the draft still has. An evolution may merge or drop one."""
+    known = {card["key"] for card in s["items"].values()}
+    return [v for v in row.get("subjects", ()) if v["key"] in known]
+
+
 def candidates(s, row, prior):
-    """Offer only later merged changes of the same decision or object."""
-    keys = {v["key"] for v in row.get("subjects", ())}
+    """Offer only later merged changes of the same decision or object, or any when none of them is left."""
+    keys = {v["key"] for v in present(s, row)}
     return [{"id": k, "title": c["after"]["title"], "why": c["why"], "time": c["review"]["time"]}
             for k, c in merged(s, prior).items()
             if not keys or subject(c["after"]) in keys or c["after"]["key"] in keys]
@@ -60,7 +66,7 @@ def settle(s, rows, b, actor, prior):
             allowed = {c["id"] for c in candidates(s, row, prior)}
             require(set(changes) <= allowed, "只能选择此后合入、且涉及同一项判断或对象的修改")
             covered = {subject(known[k]["after"]) for k in changes}
-            left = [v["title"] for v in row.get("subjects", ()) if v["key"] not in covered]
+            left = [v["title"] for v in present(s, row) if v["key"] not in covered]
             require(why or not left, "这处变化还涉及“" + "、".join(left[:3]) + "”，请写明为何不用修改")
     else:
         require(why, "请写明为什么不用修改定义")

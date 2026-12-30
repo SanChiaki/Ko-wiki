@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 
 from ..agent.authoring import library
 from ..ontology import require
+from ..quality import editions
 from ..sources import fingerprint
 from ..wiki import revision
 from ..workspace import knowledge
@@ -19,7 +20,8 @@ from . import added_cases, dispositions, materials, runs, study, wiki
 
 ACTIONS = ("rebaseWiki", "settleWiki", "undoWiki")
 HOW = {"cited": "直接引用", "adjacent": "同一条款", "heading": "所属章节或条款", "scope": "资料适用范围",
-       "term": "必查词", "number": "写有原数值", "wording": "沿用原用语", "number-ref": "写有原条号"}
+       "term": "必查词", "number": "写有原数值", "wording": "沿用原用语", "number-ref": "写有原条号",
+       "document": "引用了这份资料"}
 TEXT, PARTS = 600, 40
 UNKNOWN = ("未注明", "本次学习")  # Placeholders of an import, not a statement about applicability.
 # A quantity needs a unit. Single-digit counts such as "2 根" occur everywhere and prove nothing.
@@ -100,7 +102,7 @@ def _parsed(store, s, doc):
 
 
 def _before(store, s, actor, after):
-    """Where the comparison starts: the last edition whose changes were all settled."""
+    """Where the comparison starts, and who keeps its files: the last edition whose changes were all settled."""
     state = s.get("wikiRebase") or {}
     if state and dispositions.outstanding(rows(s)):
         origin = state["origin"]
@@ -112,7 +114,7 @@ def _before(store, s, actor, after):
         with store.connection() as db:
             data = knowledge._load(db, s["team"], s["lab"], lock["digest"])
             rights = knowledge._rights(db, lock["digest"])
-        return origin, [d for d in data["sources"] if rights[d["id"]] == "team" or d["id"] in lock["sources"]]
+        return origin, lock["book"], [d for d in data["sources"] if rights[d["id"]] == "team" or d["id"] in lock["sources"]]
     # First binding. Only manuals with a counterpart in the edition can have a changed clause.
     own, ids = [], {}
     for doc in s["docs"].values():
@@ -124,7 +126,8 @@ def _before(store, s, actor, after):
     for doc in own:
         if doc["scope"] in UNKNOWN and doc["id"] in pairs:
             doc["scope"] = scopes[pairs[doc["id"]]]
-    return {**origin, "docs": {k: v for k, v in ids.items() if k in pairs}}, [d for d in own if d["id"] in pairs]
+    return ({**origin, "docs": {k: v for k, v in ids.items() if k in pairs}}, s["id"],
+            [d for d in own if d["id"] in pairs])
 
 
 def _quantities(text):
@@ -164,11 +167,15 @@ class Plan:
         self.s = s
         self.after = [d for d in data["sources"] if rights[d["id"]] == "team"]
         self.selected = {d["id"] for d in selected}
-        self.origin, before = _before(store, s, actor, self.after)
+        self.origin, owner, before = _before(store, s, actor, self.after)
         self.comparison = revision.compare(before, self.after)
+        old, new = self.comparison.before, self.comparison.after
+        self.figures = [(a, b) for a, b in self.comparison.pairs.items() if editions.pictures_differ(
+            store.attachment(owner, old[a]), store.attachment(data["book"], new[b]))]
+        self.citing = defaultdict(set)
         self.subjects = _subjects(s)
         self.related = defaultdict(lambda: defaultdict(set))
-        self.positions = {}
+        self.positions, self.members = {}, {}
         self._cite(store)
         self._terms()
         self.links = self._links()
@@ -185,6 +192,7 @@ class Plan:
                 points = [{"page": page, "location": row["location"], "quote": row["quote"]}] if page else []
             placed = []
             for point in points:
+                self.citing[point["page"]].add(row["subject"])
                 comparison = self.comparison
                 if point["page"] not in comparison.old:
                     # Cited while an earlier switch was still open. Read it from that edition's own copy.
@@ -205,6 +213,7 @@ class Plan:
         result = {}
         for key, points in self.origin["links"].items():
             for point in points:
+                self.citing[point["page"]].add(key)
                 for n, how in self.comparison.touched(point["page"], point["location"], point["quote"]).items():
                     if key in self.subjects:
                         self.related[n][key].add(how)
@@ -249,6 +258,12 @@ class Plan:
                              "kind": "renumbered", "before": _short(change["before"]),
                              "after": _short(change["after"]), "subjects": self._about(keys)})
         rows.extend(self._loose(loose))
+        for a, b in self.figures:
+            old, new = self.comparison.before[a], self.comparison.after[b]
+            keys = {k: {"document"} for k in sorted(self.citing[a] & self.subjects.keys())}
+            rows.append({"id": fingerprint(["figure", old["sha"], new["sha"]])[:20], "kind": "figure",
+                         **{k: {"page": d["id"], **{f: d[f] for f in ("name", "edition", "scope")}}
+                            for k, d in (("before", old), ("after", new))}, "subjects": self._about(keys)})
         texts = [p["text"].casefold() for d in self.after for p in d["passages"]]
         for key, terms in self.needs.items():
             rows.extend({"id": fingerprint(["term", key, t])[:20], "kind": "term", "term": t, "before": None,
@@ -295,11 +310,13 @@ class Plan:
                            selected=tag[0] in self.selected,
                            parts=[{k: (c[k] or {}).get("text", "")[:240] for k in ("before", "after")}
                                   for c in items[:PARTS]])
+                self.members[row["id"]] = {c["key"] for c in items}
             yield row
 
     def report(self):
         """The full comparison, kept once outside the draft revision."""
         return {"documents": self.comparison.documents(), "renumbered": self.comparison.renumbered,
+                "members": {k: sorted(v) for k, v in self.members.items()},
                 "changes": [{k: c[k] for k in ("key", "kind", "before", "after")} for c in self.comparison.changes]}
 
 
@@ -466,6 +483,17 @@ def commit(db, s, b, actor, prepared):
 def misses(s):
     if left := len(dispositions.outstanding(rows(s))):
         yield f"换用 K{s['wikiRebase']['to']['version']} 后还有 {left} 处变化待处理"
+
+
+def detail(store, s, key):
+    """Everything behind one row, for a reader who wants the complete wording."""
+    row = next((r for r in rows(s) if r["id"] == key), None)
+    require(row, "没有找到这处变化，请刷新")
+    report = runs.get_json(store, s, s["wikiRebase"]["asset"])
+    members = set(report["members"].get(key, [key]))
+    if row["kind"] in ("renumbered", "figure"):
+        return {"changes": [{k: row[k] for k in ("kind", "before", "after")}]}
+    return {"changes": [{k: c[k] for k in ("kind", "before", "after")} for c in report["changes"] if c["key"] in members]}
 
 
 def public(s):

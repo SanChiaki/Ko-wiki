@@ -24,7 +24,7 @@ MARKERS = (
     (re.compile(rf"第\s*{NUMBER}\s*节\s*"), 2),
     (re.compile(rf"第\s*{NUMBER}\s*条\s*"), 4),
     (re.compile(rf"第\s*{NUMBER}\s*[款项]\s*"), 8),
-    (re.compile(rf"附录\s*[A-Z一二三四五六七八九十\d]*\s+"), 1),
+    (re.compile(r"附录\s*[A-Z一二三四五六七八九十\d]*\s+"), 1),
     (re.compile(r"[一二三四五六七八九十]+、\s*"), 3),
     (re.compile(r"[（(]\s*[一二三四五六七八九十\d]+\s*[）)]\s*"), 9),
     (re.compile(r"\d+\s*[）)、]\s*(?!\d)"), 10),

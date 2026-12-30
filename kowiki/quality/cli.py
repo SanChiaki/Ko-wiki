@@ -314,9 +314,9 @@ def execute(args):
                 "passed": report["passed"], "state": report["state"],
                 "axes": {k: v["state"] for k, v in report["axes"].items()}}
     if args.action == "revision":
-        from .editions import compare
+        from . import editions
 
-        report = compare(args.before, args.after)
+        report = editions.compare(args.before, args.after)
         write_once(args.out, json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
         return {"written": True, "report": str(args.out), "businessAccepted": False, **report["summary"]}
     if args.action == "corrections":

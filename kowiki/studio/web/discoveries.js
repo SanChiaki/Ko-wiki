@@ -2,6 +2,7 @@
 import { B, e, ic, btn, date, pill, handlers, forms, fetchData, modal, update, progress, check,
   form, hidden, space, cut, area } from './build-base.js';
 import { wikiPanel } from './knowledge-center.js';
+import { casesPanel, rebasePanel } from './draft-updates.js';
 import { documentRow, source } from './build-study.js';
 import { addKnowledge, documentTags, studyResult } from './knowledge-intake.js';
 import { evolutionPanel } from './ontology-evolution.js';
@@ -98,7 +99,7 @@ function libraryDocuments(s) {
         return `<details><summary>${e(target?.title||'历史依据')} · ${refs.length} 处</summary>
         ${target?btn('exploreGraph','查看定义','graph','slim',target.id):''}
         ${refs.map(r=>`<p>${jumpToQuote(d.id,r.location,r.location)}　${e(r.excerpt)}</p>`).join('')}</details>`;
-      }).join('')}</details>`:'<small>暂无已合入定义的引用</small>'}</article>`;
+      }).join('')}</details>`:`<small>${d.added?.wiki ? '定义里的引用仍指向学习时的原版' : '暂无已合入定义的引用'}</small>`}</article>`;
   }).join('')||'<p>还没有可查看的资料。</p>';
 }
 
@@ -150,6 +151,8 @@ export function knowledgeLibrary(s) {
     <div class="disc-title"><h1>知识</h1><div class="actions">${btn('workPane','管理学习资料','book','slim','learn')}
       ${addKnowledge(s,'slim primary')}</div></div>
     ${wikiPanel(s)}
+    ${rebasePanel(s)}
+    ${casesPanel(s)}
     ${s.canConverse?discoveryBanner(s):''}
     ${evolutionPanel(s)}
     <div class="ws-sources"><section class="card pad"><div class="disc-title"><h2>资料与引用</h2>

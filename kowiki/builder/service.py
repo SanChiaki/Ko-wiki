@@ -395,6 +395,10 @@ def get(store, b, actor, lab, *, render_local=False):
                 preview = defs.assemble(store, s, s["id"], s["name"])
                 result["plannedOntology"] = preview["selection"]["ontology"]
             return result
+        if op == "wikiChange":
+            from . import wiki_update
+
+            return wiki_update.detail(store, s, b.get("key"))
         if op in ("evolution", "evolutionCases"):
             from . import evolution
 
