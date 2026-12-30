@@ -105,6 +105,8 @@ def view(store, s, blocked):
         "changes": report["changes"],
         "conflicts": [{**c, "previous": prior.get(c["id"], "")} for c in report["conflicts"]],
         "elements": report["elements"], "scope": report["scope"],
+        # Confirming something else afterwards is a decision too. The file stays available.
+        "waiting": not done and not (final and final["time"] >= record["time"]),
         "done": done, "disabled": "这份传回稿已定稿" if done else blocked,
     }
 

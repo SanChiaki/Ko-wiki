@@ -62,7 +62,7 @@ export function conflictAnswers(data) {
 
 export function returnScope(s) {
   const r = s.projectDelivery?.returned;
-  if (!r || r.done) return '';
+  if (!r?.waiting) return '';
   return `<p class="alert">已传回 ${e(r.name)}，${r.counts.content + r.counts.layout} 处改动待核对。</p>`;
 }
 

@@ -190,6 +190,7 @@ const send = async file => {
   await submit('confirmProject');
   await p.locator('dialog[open] .proof-receipt').filter({hasNotText:'客户改稿'}).waitFor();
   assert.equal((await result()).final.office, undefined);
+  assert.doesNotMatch(await scope.textContent(), /待核对/);
   assert.deepEqual(errors, []);
   console.log('OK returned PPT listed, contradictions settled, exact file finalized');
 })().catch(async error => {

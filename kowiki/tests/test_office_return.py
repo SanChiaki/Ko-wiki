@@ -374,6 +374,7 @@ class ReturnToProject(unittest.TestCase):
         self.assertEqual(done["disabled"], "")
         plain = self.modify("finalize", checked=True)["projectDelivery"]
         self.assertIsNone(plain["final"]["office"])
+        self.assertEqual([state["waiting"], done["returned"]["waiting"], plain["returned"]["waiting"]], [True, False, False])
         self.assertNotEqual(self.download("finalPptx"), raw)
 
     def test_contradicting_figure_needs_a_correction_or_a_reason(self):
