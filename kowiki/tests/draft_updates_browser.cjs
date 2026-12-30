@@ -12,6 +12,12 @@ fixture = cases.AddedCases()
 fixture.setUp()
 store, meta, team = fixture.store, fixture.f.meta, cases.decision.TEAM
 files = {"input": cases.encoded(cases.TABLE.replace("R1", "K7").encode()), "output": cases.encoded(cases.delivery())}
+def answers(condition):
+    return {"C1": {"O1": {"value": 5, "status": "conditional", "condition": condition}, "O2": cases.decision.fact(3)}}
+fixture.f.fake.values = answers("签收凭证齐全时")
+def merge():
+    fixture.f.meta["rev"] = fixture.f.state()["rev"]
+    fixture.revise(answers("签收凭证不齐全时"))
 ` : `
 from kowiki.tests import test_wiki_rebase as wiki
 fixture = wiki.Journey()
@@ -20,6 +26,9 @@ fixture.first()
 fixture.x.build()
 fixture.second(wiki.FIRST.replace("36", "24"), wiki.SPARE, wiki.RADIO.replace("第6条", "第7条"), "第8条 海上平台禁止利旧。", "第9条 完工照片留存一年。")
 store, meta, team, files = fixture.x.store, fixture.x.meta, wiki.demo.TEAM, {}
+def merge():
+    fixture.x.meta = {**meta, "rev": fixture.x.load()["rev"]}
+    fixture.reword("核实环境", "核实使用不超过 24 个月、环境")
 `;
 const server = spawn(process.env.PYTHON || 'python3', ['-u', '-c', `
 import json, sys, threading
@@ -32,11 +41,10 @@ try:
     threading.Thread(target=http.serve_forever, daemon=True).start()
     print("READY " + json.dumps([http.server_port, user, meta["id"], files]))
     for line in sys.stdin:
-        if line.strip() != "reword":
+        if line.strip() != "merge":
             break
         # Another developer merges a revision while the page is open.
-        fixture.x.meta = {**meta, "rev": fixture.x.load()["rev"]}
-        fixture.reword("核实环境", "核实使用不超过 24 个月、环境")
+        merge()
         print("MERGED", flush=True)
     http.shutdown()
     http.server_close()
@@ -59,6 +67,12 @@ const said = prefix => new Promise((resolve, reject) => {
 const dialog = () => page.locator('dialog[open]');
 const idle = () => page.locator('body:not([aria-busy=true])').waitFor();
 const fits = async box => assert.equal(await box.evaluate(el => el.scrollWidth <= el.clientWidth + 2), true);
+async function revised() {
+  const merged = said('MERGED');
+  server.stdin.write('merge\n');
+  await merged;
+  await page.reload();
+}
 async function submit(fill) {
   await fill?.(dialog().locator('form'));
   await dialog().locator('button.primary[type=submit]').click();
@@ -124,10 +138,7 @@ async function editions() {
   await idle();
   await row('24 个月').getByText('处理', {exact:true}).waitFor();
 
-  const merged = said('MERGED');
-  server.stdin.write('reword\n');
-  await merged;
-  await page.reload();
+  await revised();
   await row('24 个月').getByText('处理', {exact:true}).click();
   assert.equal(await dialog().locator('.du-changes').isVisible(), false);
   await dialog().locator('[name=outcome]').selectOption('revised');
@@ -168,6 +179,24 @@ async function history(files) {
     await form.locator('[name=confirmed]').check();
   });
   await box.getByText('1 处待处理').waitFor();
+  assert.match(await diff.innerText(), /签收凭证齐全时/);
+  await diff.getByText('处理', {exact:true}).click();
+  await submit(async form => {
+    await form.locator('[name=why]').fill('凭证齐全时可以接受');
+    await form.locator('[name=confirmed]').check();
+  });
+  await box.getByText('已全部处理').waitFor();
+
+  // Same numbers under the opposite condition. The earlier reason is shown, but it settles nothing.
+  await revised();
+  await box.getByText('按新定义重新对照').click();
+  await submit(form => form.locator('[name=authorized]').check());
+  await box.getByText('1 处待处理').waitFor();
+  assert.match(await diff.innerText(), /签收凭证不齐全时[^]*上次处理：不用修改定义 · 凭证齐全时可以接受[^]*结果已经变化/);
+  assert.equal(await diff.getAttribute('data-state'), 'open');
+  assert.equal(await gap.getAttribute('data-state'), 'keep');
+  await fits(panel);
+  if (process.env.SHOT) await panel.screenshot({path:process.env.SHOT});
   await box.locator('[data-act=duDrop]').click();
   await submit(form => form.locator('[name=why]').fill('资料版本登记有误'));
   await box.waitFor({state:'detached'});

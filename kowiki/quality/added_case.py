@@ -32,6 +32,24 @@ def comparable(bundle):
     return ready, [k for k in rows if k not in ready]
 
 
+def outcome(report):
+    """Identity of the whole result, whatever part of it a page shows.
+
+    An account given for one result only holds while every value, condition, open question and constraint
+    is the same. The free explanation next to an answer is not part of its result.
+    """
+    return fingerprint([report["outputs"], report["cases"], {k: v["values"] for k, v in report["answers"].items()}])
+
+
+def _given(report, case, item):
+    """What the actual result depends on, or why it is still open."""
+    if isinstance(item["actual"], dict):
+        return item["actual"].get("condition", "")
+    values = report["answers"][case["scope"]]["values"] if item.get("terms") else {}
+    return "；".join(f'{report["outputs"][k]["label"]}：{values[k]["condition"]}' for k in item.get("terms", ())
+                    if values.get(k, {}).get("condition"))
+
+
 def differences(report):
     """Rows a person must account for. Matching results stay in the full report."""
     rows = []
@@ -46,6 +64,7 @@ def differences(report):
                     "status": item["status"], "note": STATES[item["status"]], "condition": case["condition"],
                     "label": field.get("label") or item.get("why", ""), "unit": field.get("unit", ""),
                     "expected": item["value"], "actual": actual.get("value") if isinstance(actual, dict) else actual,
+                    "given": _given(report, case, item),
                     "source": item.get("source", case["source"]), "quote": item["quote"],
                     "kind": "result" if group == "expected" else "constraint",
                 })
@@ -137,7 +156,8 @@ def run(bundle, source, case, folder):
             continue
         rows = differences(report)
         state = "empty" if not report["cases"] else "different" if rows else "same"
-        results.append({"decision": key, "name": names[key], "state": state, "differences": rows, "report": report})
+        results.append({"decision": key, "name": names[key], "state": state, "differences": rows,
+                        "digest": outcome(report), "report": report})
     return {"engine": "ko-added-case/1", "agent": bundle["digest"], "case": case, "decisions": results,
             "uncomparable": [{"decision": k, "name": names[k]} for k in skipped],
             "coverage": coverage(bundle, source, case, folder / "coverage"),

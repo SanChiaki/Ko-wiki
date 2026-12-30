@@ -5,7 +5,7 @@ import { B, e, ic, btn, primary, small, link, pill, date, notice, form, input, a
 import { inputRows } from './input-upload.js';
 import { address } from './decision-review.js';
 
-const changeName = {changed:'改动', removed:'删除', added:'新增', moved:'换了位置', scope:'适用范围改变',
+const changeName = {changed:'改动', number:'行首数字改变', removed:'删除', added:'新增', moved:'换了位置', scope:'适用范围改变',
   renumbered:'条号改变', figure:'图片', term:'必查词查不到', document:'整份资料'};
 const outcome = {keep:'不用修改定义', revised:'已改定义'};
 const gapName = {decision:'判断', object:'对象', rule:'规则', output:'交付内容'};
@@ -27,6 +27,10 @@ function result(row, open) {
     row.time && date(row.time)].filter(Boolean).join(' · '))}</span>${canEdit() ? open : ''}</div>`;
 }
 
+/** An earlier account is a reminder only. The new result still needs its own. */
+const lastTime = ({last}) => last ? `<p class="du-about">上次处理：${e([outcome[last.status], last.why, last.by, date(last.time)]
+  .filter(Boolean).join(' · '))}。${last.changed ? '结果已经变化，请重新核对。' : '改过定义后结果仍然一样，请重新核对。'}</p>` : '';
+
 function rowFrame(row, scope, title, body, extra = '', several = false) {
   const act = JSON.stringify([scope, [row.id]]);
   const settle = !canEdit() || row.kind === 'term' ? '' : row.status === 'open'
@@ -37,7 +41,7 @@ function rowFrame(row, scope, title, body, extra = '', several = false) {
     <div class="headrow"><div class="du-title">${pick}${title}</div>
       <div class="actions">${extra}${row.status === 'open' ? settle : ''}</div></div>
     ${body}${row.subjects?.length ? `<p class="du-about">涉及 ${row.subjects.map(subject).join('')}</p>` : ''}
-    ${row.status === 'open' ? '' : result(row, settle)}</article>`;
+    ${row.status === 'open' ? lastTime(row) : result(row, settle)}</article>`;
 }
 
 function editionRow(row, _scope, several) {
@@ -76,11 +80,11 @@ function caseRow(row, scope, several) {
   if (row.kind === 'uncovered') return rowFrame(row, scope, title,
     `<p>${e(gapName[row.type] || '')}　${e(row.reason)}</p>${quote(row.document, row.location, row.quote)}`, '', several);
   const value = (v, unit) => v == null ? '没有给出' : e(v) + e(unit || '');
+  const live = space().decisionReports?.some(r => r.id === row.report && r.current);
   const table = `<table class="du-table"><thead><tr><th>核对项</th><th>历史交付</th><th>按现有定义</th></tr></thead><tbody>
     ${row.differences.map(d => `<tr><td>${e(d.label)}<small>${e(d.note)}</small></td>
-      <td>${value(d.expected, d.unit)}<small>${e(d.quote)}</small></td><td>${value(d.actual, d.unit)}</td></tr>`).join('')}</tbody></table>
-    ${row.count > row.differences.length ? `<small>另有 ${row.count - row.differences.length} 项，见完整对照。</small>` : ''}`;
-  const live = space().decisionReports?.some(r => r.id === row.report && r.current);
+      <td>${value(d.expected, d.unit)}<small>${e(d.quote)}</small></td><td>${value(d.actual, d.unit)}${d.given ? `<small>${e(d.given)}</small>` : ''}</td></tr>`).join('')}</tbody></table>
+    ${row.count > row.differences.length ? `<small>另有 ${row.count - row.differences.length} 项没有列出，${live ? '处理前请看完整对照' : '按新定义重新对照后可以看完整对照'}。</small>` : ''}`;
   return rowFrame(row, scope, title, table, live ? small('benchmarkReport', '看完整对照', row.report, 'eye') : '');
 }
 

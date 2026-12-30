@@ -144,7 +144,7 @@ def advance(store, s, b, actor):
     record = decision_loop.record(store, s, bundle, source, report, actor, review=bool(rows))
     state = "empty" if not report["cases"] else "different" if rows else "same"
     return {**base, "decision": key, "record": record,
-            "result": {"state": state, "report": record["id"], "rows": rows[:24], "count": len(rows),
+            "result": {"state": state, "report": record["id"], "digest": added_case.outcome(report), "rows": rows[:24], "count": len(rows),
                        "matched": sum(report["summary"][g].get(k, 0) for g in ("history", "constraints")
                                       for k in added_case.SAME)}}
 
@@ -163,28 +163,38 @@ def _findings(s, case):
     for key, result in case["results"].items():
         title = names.get(key, key)
         if result["state"] == "different":
-            rows.append(_row(case, "difference", [key, result["rows"]], title, about(key), decision=key,
+            rows.append(_row(case, "difference", [key, result["digest"]], title, about(key), decision=key,
                              report=result["report"], differences=result["rows"], count=result["count"]))
         elif result["state"] in ("empty", "failed"):
-            rows.append(_row(case, "unchecked", [key, result["state"]], title, [], decision=key,
-                             reason=result.get("error") or "历史交付件里没有找到这项判断的结果"))
+            reason = result.get("error") or "历史交付件里没有找到这项判断的结果"
+            rows.append(_row(case, "unchecked", [key, result["state"], reason], title, [], decision=key, reason=reason))
     rows.extend(_row(case, "unchecked", [key, "none"], names.get(key, key), [], decision=key,
                      reason="这项判断没有可逐项核对的结果属性") for key in case["skipped"])
     docs = materials.references(s)
     for item in case["coverage"]["missing"]:
         ref, _, location = item["source"].partition("/")
-        rows.append(_row(case, "uncovered", [item["title"], item["quote"]], item["title"], [], type=item["kind"],
+        rows.append(_row(case, "uncovered", item, item["title"], [], type=item["kind"],
                          quote=item["quote"], reason=item["why"], document=docs.get(ref, ""), location=location))
     return rows
 
 
 def _refresh(s, case, earlier, outcomes):
-    """Build the rows again. An identical difference keeps its account when the outcome still holds."""
+    """Build the rows again. Only an identical result keeps its account, and only while the outcome holds.
+
+    An account of another result is shown next to the open row for reference. It settles nothing.
+    """
+    def about(row):
+        return row["kind"], row.get("decision") or row["title"]
+
     known = {r["id"]: r for r in earlier if r["status"] in outcomes}
+    last = {about(r): r for r in earlier if r["status"] != "open"}
     case["rows"] = _findings(s, case)
     for row in case["rows"]:
         if old := known.get(row["id"]):
             row.update({k: old[k] for k in ("status", "why", "by", "time", "changes") if k in old})
+        elif old := last.get(about(row)):
+            row["last"] = {k: old[k] for k in ("status", "why", "by", "time") if k in old} | {
+                "changed": old["id"] != row["id"]}
 
 
 def commit(s, b, actor, prepared):

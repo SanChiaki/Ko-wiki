@@ -1,40 +1,68 @@
 """Clause-level comparison of two sets of text sources. No model, storage or business definition.
 
-Every sentence of the old sources ends up in exactly one state: same, changed, moved or removed.
-Every sentence of the new sources is same, changed, moved or added. Nothing is dropped silently.
+Every sentence of the old sources ends up in exactly one state: same, number, changed, moved or removed.
+Every sentence of the new sources is same, number, changed, moved or added. Nothing is dropped silently.
+"number" is equal wording behind another leading number that is not provably just a clause number.
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
 
 from ..registry import digest
 
 SENTENCE = re.compile(r"[^\n。！？；]*[。！？；]+|[^\n。！？；]+")
-PAGE_NUMBER = re.compile(r"[-—\s]*(第\s*)?\d+(\s*/\s*\d+)?(\s*页)?([\s,，]*共\s*\d+\s*页)?[-—\s]*")
-NUMBER = r"[一二三四五六七八九十百零〇两\d]+"
-# "3.5 毫米" or "30 工作日内" is content. A bare number needs more evidence than its place in the line.
-UNITS = ("年月日天时分秒小米毫厘千公里吨克斤升度摄安伏瓦赫欧牛帕兆个根台套组件处种项条张页块只支片面层级次人倍元"
-         "折成平立方株头颗路端口芯对串并节段座间栋户")
+PAGE_NUMBER = re.compile(r"[-—\s]*(?:第\s*)?(\d+)(?:\s*/\s*\d+)?(\s*页)?(?:[\s,，]*共\s*\d+\s*页)?[-—\s]*")
+CHINESE = "一二三四五六七八九十百零〇两"
+NUMBER = rf"([{CHINESE}\d]+)"
 MARKERS = (
     # "第3条件", "第3节点" and "第3项目" name a thing. They do not number a clause.
-    (re.compile(rf"第\s*{NUMBER}\s*[章篇编](?![程节幅号组制码])\s*"), 1),
-    (re.compile(rf"第\s*{NUMBER}\s*节(?![点能约目日奏流制])\s*"), 2),
-    (re.compile(rf"第\s*{NUMBER}\s*条(?![件形目例款码纹])\s*"), 4),
-    (re.compile(rf"第\s*{NUMBER}\s*[款项](?![目项式额])\s*"), 8),
-    (re.compile(r"附录\s*[A-Z一二三四五六七八九十\d]*\s+"), 1),
-    (re.compile(r"[一二三四五六七八九十]+、\s*(?![一二三四五六七八九十])"), 3),
-    (re.compile(r"[（(]\s*[一二三四五六七八九十\d]+\s*[）)]\s*"), 9),
-    (re.compile(r"\d+\s*[）)、]\s*(?!\d)"), 10),
-    (re.compile(r"\d+[.．]\s*(?!\d)(?=\S)"), 10),
+    ("章", re.compile(rf"第\s*{NUMBER}\s*[章篇编](?![程节幅号组制码])\s*"), 1),
+    ("节", re.compile(rf"第\s*{NUMBER}\s*节(?![点能约目日奏流制])\s*"), 2),
+    ("条", re.compile(rf"第\s*{NUMBER}\s*条(?![件形目例款码纹])\s*"), 4),
+    ("款", re.compile(rf"第\s*{NUMBER}\s*款(?![目项式额])\s*"), 8),
+    ("项", re.compile(rf"第\s*{NUMBER}\s*项(?![目项式额])\s*"), 8),
+    ("附录", re.compile(rf"附录\s*([A-Z{CHINESE}\d]*)\s+"), 1),
+    ("、", re.compile(rf"([{CHINESE}]+)、\s*(?![{CHINESE}])"), 3),
+    ("（", re.compile(rf"[（(]\s*{NUMBER}\s*[）)]\s*"), 9),
+    ("）", re.compile(r"(\d+)\s*[）)、]\s*(?!\d)"), 10),
+    (".", re.compile(r"(\d+)[.．]\s*(?!\d)(?=\S)"), 10),
 )
 MARKDOWN = re.compile(r"(#{1,6})\s+")
-BARE = re.compile(rf"(\d+(?:\.\d+){{0,5}})[^\S\n]+(?=[\u4e00-\u9fff])(?![{UNITS}周季]|工作日|自然日|日历日|星期|以[上下内])")
-LINE = re.compile(r"^[^\S\n]*((?:#{1,6}[^\S\n]+)?)", re.M)
+BARE = re.compile(r"(\d{1,2}(?:\.\d{1,2}){0,5})[^\S\n]+(?=[^\W\d_])")
 CLAUSE = 4
+# Wording that turns the number before it into an amount, a limit or the name of a thing.
+AMOUNT = re.compile(
+    "[年月日天时分秒小米毫厘千公里吨克斤升度摄安伏瓦赫欧牛帕兆个根台套组件处种项条张页块只支片面层级次人倍元折成平立方株头颗路端口芯对串并"
+    "节段座间栋户周季万亿百十类号档期批相轮回副把辆箱包桶瓶份门扇孔道排列行格位名家所站]|工作日|自然日|日历日|星期"
+    "|[A-Za-zμΩ°℃]{1,4}(?![A-Za-z])|[\u4e00-\u9fff]{1,4}?(?:以[上下内外前后]|之[内前后间]|[内前后起])")
+# Things counted with the same words as clauses, such as "第2条线路" or "第3项工程".
+THINGS = {family: re.compile(rf"[\u4e00-\u9fff]{{0,3}}?(?:{words})") for family, words in {
+    "条": "[线缆管路链道街河沟槽渠隧]|光纤|流水|记录|信息|规则|意见|建议|消息|命令|数据|指令|告警",
+    "节": "[车杆塔缆]|电池|管段|课",
+    "款": "[机车]|型号|产品|终端|软件|设备|手册",
+    "项": "工程|工作|任务|指标|参数|服务|业务|费用|技术|检查|检测|检验|试验|设备|作业|目标|措施|内容"}.items()}
+
+
+@dataclass
+class Marker:
+    """A number in front of a sentence, before it is known whether it only numbers the clause."""
+    family: str
+    numbers: tuple
+    shown: str
+    level: int
+    cut: int
+    lead: str
+    amount: bool
+    head: tuple = (0, 0)
+    loose: bool = False
+    doubt: bool = False
+    # True: only a clause number. False: probably, so a person checks a change. None: part of the wording.
+    sure: bool | None = None
 
 
 def normal(text):
@@ -43,56 +71,131 @@ def normal(text):
                   lambda m: "" if m[1] else " ", text)
 
 
-def _numbered(passages):
-    """Where a bare leading number really numbers a clause: 2 follows 1, or 3.1 follows 3.
-
-    A number without such neighbours stays in the text, so a changed period or quantity is a change.
-    """
-    found = []
-    for n, row in enumerate(passages):
-        for line in LINE.finditer(row["text"]):
-            if match := BARE.match(row["text"], line.end()):
-                found.append(((n, line.start(1)), tuple(map(int, match[1].split(".")))))
-    groups, places = defaultdict(list), defaultdict(list)
-    for order, (at, number) in enumerate(found):
-        groups[number[:-1]].append((order, at, number[-1]))
-        places[number].append(order)
-    proven = set()
-    for prefix, rows in groups.items():
-        back, ahead = {}, {}
-        for reach, sequence, step in ((back, rows, -1), (ahead, rows[::-1], 1)):
-            longest = {}
-            for order, _, last in sequence:
-                reach[order] = 1 + longest.get(last + step, 0)
-                longest[last] = max(longest.get(last, 0), reach[order])
-        best = defaultdict(list)
-        for order, at, last in rows:
-            size = back[order] + ahead[order] - 1
-            nested = (last == 1 and any(p < order for p in places.get(prefix, ()))) or any(
-                p > order for p in places.get((*prefix, last, 1), ()))
-            best[last].append((size + nested, at))
-        for options in best.values():
-            size, at = max(options)
-            # Two equally good places for one number prove neither of them.
-            if size > 1 and sum(s == size for s, _ in options) == 1:
-                proven.add(at)
-    return proven
+def _value(text):
+    """25, 二十五 and 一百零五 as integers."""
+    total = digit = 0
+    for char in text:
+        if char in "十百":
+            total += (digit or 1) * (10 if char == "十" else 100)
+            digit = 0
+        else:
+            digit = digit * 10 + int(char) if char.isdigit() else "零一二三四五六七八九".find({"〇": "零", "两": "二"}.get(char, char))
+    return total + digit
 
 
-def _marker(text, bare=False):
-    """Split the clause number from its wording, so inserting a clause does not change the rest."""
+def _read(text, line):
+    """The number a sentence starts with. A bare one is only considered at the start of a line."""
     head = MARKDOWN.match(text)
     level = len(head[1]) - 6 if head else 0
     start = head.end() if head else 0
-    for pattern, rank in MARKERS:
+    for family, pattern, rank in MARKERS:
         if match := pattern.match(text, start):
-            return normal(match[0]), level or rank, match.end()
-    if bare and (match := BARE.match(text, start)):
-        return match[1], level or CLAUSE + match[1].count("."), match.end()
-    return "", level, start
+            rest = text[match.end():]
+            numbers = () if family == "附录" else (_value(match[1]),)
+            things = THINGS.get(family) if family in "章节条款项" else AMOUNT
+            return Marker(family, numbers, normal(match[0]), level or rank, match.end(), normal(rest)[:2],
+                          bool(things and family != "附录" and things.match(rest)), (level, start),
+                          bool(rest and family in THINGS and not match[0][-1].isspace() and not re.match(r"[：:．.（(【\[《“]", rest)))
+    if line and (match := BARE.match(text, start)):
+        rest = text[match.end():]
+        return Marker("", tuple(map(int, match[1].split("."))), match[1], level or CLAUSE + match[1].count("."),
+                      match.end(), normal(rest)[:2], bool(AMOUNT.match(rest)), (level, start))
+    return Marker("", (), "", level, start, "", False, sure=True) if head else None
 
 
-def _split(row, bare):
+def _runs(rows):
+    """Consecutive numbers of one kind. A list may start again, and two claims to one number are doubtful."""
+    runs, ends, holder = [], defaultdict(list), {}
+    for row in rows:
+        value = row.numbers[-1]
+        if value > 1 and ends[value - 1]:
+            run = ends[value - 1].pop()
+        else:
+            run = []
+            if (other := holder.get(value)) and (value > 1 or other is runs[-1] and len(other) == 1):
+                next(o for o in other if o.numbers[-1] == value).doubt = True
+                row.doubt = other[-1].numbers[-1] == value
+            runs.append(run)
+        run.append(row)
+        ends[value].append(run)
+        holder[value] = run
+    return runs
+
+
+def _judge(markers):
+    """Trust a number only where its neighbours leave no other reading.
+
+    A changed amount must never pass as renumbering. In doubt the number stays under review.
+    """
+    groups = defaultdict(list)
+    for row in markers:
+        if row.numbers:
+            groups[row.family, row.numbers[:-1]].append(row)
+    bare = [row for row in markers if row.numbers and not row.family]
+    parents = {id(a) for a, b in zip(bare, bare[1:]) if b.numbers == (*a.numbers, 1)}
+    known = {row.numbers for row in bare}
+    for (family, prefix), rows in groups.items():
+        for run in _runs(rows):
+            first = run[0].numbers[-1] <= 1
+            size = len(run) + bool(prefix and prefix in known)
+            for i, row in enumerate(run):
+                repeated = any(row.lead == o.lead for o in (*run[max(0, i-1):i], *run[i+1:i+2]))
+                clear = not row.doubt and not repeated
+                if family == "章":
+                    row.sure = True
+                elif family in THINGS and row.loose:
+                    row.sure = False if len(run) >= 2 and (not row.amount or clear and len(run) >= 3) else None
+                elif family:
+                    ordered = clear and len(run) >= 3 and (first or family in THINGS)
+                    row.sure = True if not row.amount or ordered else False if len(run) >= 2 else None
+                elif len(row.numbers) >= 3:
+                    row.sure = None if size < 2 else first and not row.doubt
+                elif clear and not row.amount and (first and size >= 3 or id(row) in parents):
+                    row.sure = True
+                elif first and size >= 2 or id(row) in parents or clear and not row.amount and size >= 3:
+                    row.sure = False
+    for row in markers:
+        if row.family == "附录":
+            row.sure = True
+
+
+def _markers(passages):
+    """Every sentence start with a clause number or a heading mark, judged over the whole document."""
+    found = {}
+    for n, row in enumerate(passages):
+        text = row["text"]
+        for match in SENTENCE.finditer(text):
+            start = match.start() + len(match[0]) - len(match[0].lstrip())
+            line = not text[text.rfind("\n", 0, start)+1:start].strip()
+            if marker := _read(match[0].strip(), line):
+                found[n, start] = marker
+    _judge(list(found.values()))
+    for key, row in list(found.items()):
+        if row.sure is None:
+            # The number belongs to the wording. A heading mark in front of it still counts.
+            del found[key]
+            if row.head[0]:
+                found[key] = Marker("", (), "", *row.head, "", False, sure=True)
+    return found
+
+
+def _folios(passages):
+    """Lines that only hold a page number. Any other lone number may be a value from a table."""
+    pages, offsets = {}, Counter()
+    for n, row in enumerate(passages):
+        place, _, page = row["location"].partition(":")
+        lines = [m for m in re.finditer(r"[^\n]+", row["text"]) if m[0].strip()]
+        if place != "page" or not page.isdigit() or not lines:
+            continue
+        pages[n] = [(m.start() + len(m[0]) - len(m[0].lstrip()), int(found[1]) - int(page), bool(found[2]))
+                    for m in lines if (found := PAGE_NUMBER.fullmatch(m[0].strip()))
+                    and (found[2] or m in (lines[0], lines[-1]))]
+        offsets.update({offset for _, offset, _ in pages[n]})
+    running = {k for k, count in offsets.items() if not k or count >= max(3, len(pages) / 2)}
+    return {(n, start) for n, rows in pages.items() for start, offset, named in rows if named or offset in running}
+
+
+def _split(row, marked, folios):
     """Sentences in one passage. Wrapped PDF lines are joined unless a new clause starts."""
     pending = None
     for match in SENTENCE.finditer(row["text"]):
@@ -102,11 +205,9 @@ def _split(row, bare):
         if not text:
             continue
         start = match.start() + lead
-        page = row["location"].startswith("page:")
-        if page and PAGE_NUMBER.fullmatch(text):
+        if start in folios:
             continue
-        number, level, _ = _marker(text, start in bare)
-        joins = (page and pending and not number and not level and pending[1] - pending[0] >= 16
+        joins = (row["location"].startswith("page:") and pending and start not in marked and pending[1] - pending[0] >= 16
                  and row["text"][pending[1]-1] not in "。！？；：:"
                  and row["text"][pending[1]:start].count("\n") == 1)
         if joins:
@@ -122,18 +223,22 @@ def _split(row, bare):
 def units(doc):
     """Addressable sentences and the clause or heading each belongs to."""
     rows, open_ = [], []
-    numbered = _numbered(doc["passages"])
+    markers = _markers(doc["passages"])
+    places, folios = defaultdict(set), defaultdict(set)
+    for spots, found in ((places, markers), (folios, _folios(doc["passages"]))):
+        for n, start in found:
+            spots[n].add(start)
     for n, row in enumerate(doc["passages"]):
-        bare = {start for at, start in numbered if at == n}
-        for start, end in _split(row, bare):
+        for start, end in _split(row, places[n], folios[n]):
             text = row["text"][start:end]
-            number, level, cut = _marker(text, start in bare)
-            body = normal(text[cut:])
+            marker = markers.get((n, start))
+            level = marker.level if marker else 0
+            body = normal(text[marker.cut:] if marker else text)
             if level:
                 open_ = [p for p in open_ if rows[p]["level"] < level]
             rows.append({
                 "page": doc["id"], "location": row["location"], "start": start, "end": end, "text": text,
-                "number": number, "level": level, "key": body or normal(text), "parents": tuple(open_),
+                "number": marker.shown if marker else "", "sure": not marker or marker.sure, "level": level, "key": body or normal(text), "parents": tuple(open_),
                 "heading": bool(level and len(body) <= 40 and text[-1] not in "。！？；：:，,"),
             })
             if level:
@@ -303,8 +408,13 @@ class Comparison:
                     if (self.pairs.get(key) == ref[0]
                             and self._context(self.old[key], i) == self._context(self.new[ref[0]], ref[1])):
                         state = "same"
+                if state in ("same", "changed") and normal(unit["text"]) == normal(after["text"]):
+                    continue  # Equal, even if its number was read differently in the two documents.
                 if state == "same":
-                    if unit["number"] != after["number"]:
+                    if unit["number"] != after["number"] and not (unit["sure"] and after["sure"]):
+                        # It may be a limit, or the name of a thing. Only a person can tell.
+                        rows.append({"kind": "number", "old": (key, i), "new": ref})
+                    elif unit["number"] != after["number"]:
                         self.renumbered.append({"before": _point(doc, unit) | {"number": unit["number"]},
                                                 "after": _point(self.after[ref[0]], after) | {"number": after["number"]}})
                     continue

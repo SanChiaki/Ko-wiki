@@ -44,14 +44,14 @@ def _read(paths, edition):
 
 
 def compare(before, after):
-    """Every sentence of both editions is either equal, renumbered or listed as a change."""
+    """Every sentence of both editions is either equal, provably renumbered or listed as a change."""
     (old, before), (new, after) = _read(before, "旧版"), _read(after, "新版")
     result = revision.compare(old, new)
     pictures = [after[b].name for a, b in result.pairs.items() if pictures_differ(before[a], after[b])]
     changes = [{k: row[k] for k in ("key", "kind", "before", "after")} for row in result.changes]
     return {"engine": "ko-edition-diff/1", "documents": result.documents(), "changes": changes,
             "renumbered": result.renumbered, "figures": pictures, "businessAccepted": False,
-            "summary": {**{k: 0 for k in ("changed", "removed", "added", "moved")},
+            "summary": {**{k: 0 for k in ("changed", "number", "removed", "added", "moved")},
                         **Counter(row["kind"] for row in changes), "renumbered": len(result.renumbered),
                         "figures": len(pictures)},
             "scope": "只逐句对照文字。图片有变化或无法比对的文件列在 figures，要打开原件核对。没有判断变化是否影响业务，也没有修改任何 Agent。"}

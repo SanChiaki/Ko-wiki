@@ -25,6 +25,7 @@ from kowiki.workspace import agent_host
 
 LATER = "存量共6件，归还4件，待核2件"
 EXTRA = "逾期超过三十天的另发催收函"
+AREAS = "甲乙丙丁戊己庚辛壬"
 
 
 def encoded(raw):
@@ -42,11 +43,18 @@ class Reader(Learner):
 
     uncovered = True
     results = (5, 3)
+    values = None  # Complete answers by scope, for results that carry a condition.
 
     def answer(self, p):
         if "你只负责从历史成品" in p:
             shown = json.loads(self.prompts[-1].split("\n材料\n")[1])["history"]
             source, text = next((k, v) for k, v in shown.items() if "存量共" in v)
+            if AREAS[0] + "区盘点" in text:
+                return {"cases": [{"source": source, "title": f"{a}区盘点", "block": f"{a}存量共6件，{a}归还4件，{a}待核2件",
+                                   "expected": {"O1": {"value": 4, "quote": f"{a}归还4件"},
+                                                "O2": {"value": 2, "quote": f"{a}待核2件"}},
+                                   "constraints": [{**decision.CASE["constraints"][0], "value": 6,
+                                                    "quote": f"{a}存量共6件"}]} for a in AREAS], "gaps": []}
             total, back, left = (6, 4, 2) if LATER in text else (8, 5, 3)
             block = LATER if LATER in text else decision.BLOCK
             return {"cases": [{**decision.CASE, "source": source, "block": block,
@@ -63,7 +71,9 @@ class Reader(Learner):
         if "本次评测后的主动复盘人" in p and (later := re.search(r"out[3-9]@1", self.prompts[-1])):
             reply["queries"][1]["ref"] = later[0]
         if "逐个范围给出可复核" in p:
-            reply["answers"]["C1"]["values"] = {f"O{i}": decision.fact(n) for i, n in enumerate(self.results, 1)}
+            answer = reply["answers"]["C1"]
+            plain = {"C1": {f"O{i}": decision.fact(n) for i, n in enumerate(self.results, 1)}}
+            reply["answers"] = {scope: {**answer, "values": v} for scope, v in (self.values or plain).items()}
         return reply
 
 
@@ -264,6 +274,56 @@ class AddedCases(Finished):
         f.post("settleCase", key=case["id"], rows=[gap], outcome="keep", why="只适用于第二批", confirmed=True)
         again = self.compare(case, again=True)
         self.assertEqual({r["id"]: r["status"] for r in again["rows"]}, {first: "open", gap: "keep"})
+        self.assertFalse(next(r for r in again["rows"] if r["id"] == first)["last"]["changed"])
+
+    def revise(self, values):
+        """The definition is revised for another reason, and the next replay may answer differently."""
+        f = self.f
+        logic = next(i for i in f.state()["items"].values() if definitions.is_logic(i))
+        f.post("change", key=logic["id"], editAs="wording", title=logic["title"],
+               body=logic["body"] + "先核对签收凭证。", why="补充取证顺序")
+        f.post("review", key=list(f.state()["changes"])[-1], outcome="merge", why="已复核")
+        f.fake.values = values
+
+    def again(self, case, values):
+        self.revise(values)
+        case = self.compare(case, again=True)
+        return next(r for r in case["rows"] if r["kind"] == "difference")
+
+    def test_an_account_only_holds_while_the_complete_result_is_the_same(self):
+        f = self.f
+        f.fake.uncovered = False
+        areas = {f"C{n}": {"O1": decision.fact(5), "O2": decision.fact(3)} for n in range(1, len(AREAS)+1)}
+        last = {**areas, "C9": {**areas["C9"], "O1": decision.fact(9)}}
+        given = {"value": 5, "status": "conditional", "condition": "签收凭证齐全时"}
+        plain = {"C1": {"O1": given, "O2": decision.fact(3)}}
+        block = "\n".join(f"{a}区盘点\n{a}存量共6件，{a}归还4件，{a}待核2件" for a in AREAS)
+        for number, (name, block, first, later) in enumerate((
+            ("beyond the listed rows", block, areas, last),
+            ("the condition is reversed", LATER, plain, {"C1": {**plain["C1"], "O1": {**given, "condition": "签收凭证不齐全时"}}}),
+            ("the open question is another one", LATER,
+             {"C1": {**plain["C1"], "O2": {"value": None, "status": "unknown", "condition": "缺盘点表"}}},
+             {"C1": {**plain["C1"], "O2": {"value": None, "status": "unknown", "condition": "缺签收日期"}}}),
+        )):
+            with self.subTest(name):
+                f.fake.values = first
+                case = self.compare(self.add(f"B{number}", outputs=[{"name": "盘点B.pptx", "data": encoded(delivery(block, name))}]))
+                row, = case["rows"]
+                f.post("settleCase", key=case["id"], rows=[row["id"]], outcome="keep", why="凭证齐全时可以接受", confirmed=True)
+                same = self.again(case, first)
+                self.assertEqual((same["status"], same["why"], same["count"]), ("keep", "凭证齐全时可以接受", row["count"]))
+                changed = self.again(case, later)
+                self.assertEqual((changed["status"], changed["count"]), ("open", row["count"]))
+                self.assertNotIn("why", changed)
+                self.assertEqual((changed["last"]["why"], changed["last"]["changed"]), ("凭证齐全时可以接受", True))
+                if block == LATER:
+                    self.assertLessEqual({v["condition"] for v in later["C1"].values() if v["condition"]},
+                                         {part for d in changed["differences"] for part in (d["given"], *d["given"].split("："))})
+                else:
+                    self.assertEqual((changed["count"], changed["differences"]), (27, row["differences"]))
+                with self.assertRaisesRegex(ValueError, "1 处差异"):
+                    f.post("confirm", checked=True, why="直接确认")
+                f.post("dropCase", key=case["id"], why="换下一组")
 
     def test_one_failed_judgment_can_be_retried_without_losing_the_other_accounts(self):
         f = self.f

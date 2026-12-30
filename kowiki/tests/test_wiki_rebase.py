@@ -160,13 +160,15 @@ class Relations(Rebased):
         rows, _ = self.rows(FIRST, moved, SPARE.replace("第5条", "第6条"), RADIO, LABEL)
         self.assertEqual([[v["key"] for v in r["subjects"]] for r in rows if r["kind"] == "renumbered"], [[OTHER]])
 
-    def test_a_leading_quantity_is_content_and_not_a_clause_number(self):
-        def compare(old, new):
-            docs = [{"id": f"d{i}", "name": "规范.txt", "edition": "v", "scope": "全体", "passages": [
-                {"location": f"line:{n}", "text": line} for n, line in enumerate(lines, 1)]}
-                for i, lines in enumerate((old, new))]
-            return revision.Comparison(docs[:1], docs[1:])
+    @staticmethod
+    def compare(old, new, place="line"):
+        docs = [{"id": f"d{i}", "name": "规范.txt", "edition": "v", "scope": "全体", "passages": [
+            {"location": f"{place}:{n}", "text": line} for n, line in enumerate(lines, 1)]}
+            for i, lines in enumerate((old, new))]
+        return revision.Comparison(docs[:1], docs[1:])
 
+    def test_a_leading_quantity_is_content_and_not_a_clause_number(self):
+        compare = self.compare
         clauses = [f"{n} 条款{chr(0x4e00 + n)}的要求。" for n in range(1, 33)]
         for old, new in (
             (["30 工作日内须完成整改。"], ["15 工作日内须完成整改。"]),
@@ -177,9 +179,31 @@ class Relations(Rebased):
             (["第3条件下须停机。"], ["第4条件下须停机。"]),
             (["第3节点须停机。"], ["第4节点须停机。"]),
             (["一、三级负荷须双路供电。"], ["二、三级负荷须双路供电。"]),
+            # A run of amounts or of numbered things looks like a list as well.
+            (["10 万元以上须报审。", "11 万元以上须复核。"], ["20 万元以上须报审。", "21 万元以上须复核。"]),
+            (["10 班次内须答复。", "11 班次内须关闭。"], ["20 班次内须答复。", "21 班次内须关闭。"]),
+            (["1 类站点双路供电。", "2 类站点单路供电。"], ["2 类站点双路供电。", "3 类站点单路供电。"]),
+            (["第2条线路禁止利旧。"], ["第3条线路禁止利旧。"]),
+            (["第2条 线路禁止利旧。"], ["第3条 线路禁止利旧。"]),
+            (["第2项工程须报审。"], ["第3项工程须报审。"]),
+            (["（30）日内须完成整改。"], ["（15）日内须完成整改。"]),
+            (["2025.6.1 前完成整改。"], ["2025.9.1 前完成整改。"]),
+            (["# 10 万元以上"], ["# 20 万元以上"]),
         ):
             with self.subTest(new=new[-1]):
-                self.assertEqual([c["kind"] for c in compare(old, new).changes], ["changed"])
+                result = compare(old, new)
+                self.assertEqual([c["kind"] for c in result.changes], ["changed"] * len(old if len(old) < 9 else old[:1]))
+                self.assertFalse(result.renumbered)
+        # Neighbours make these likely clause numbers, but nothing proves it. A person checks them.
+        for old, new, count in (
+            (["1 班次内答复。", "2 班次内关闭。", "3 班次内归档。"],
+             ["1 班次内通知。", "2 班次内答复。", "3 班次内关闭。", "4 班次内归档。"], 3),
+            (["第1条甲方须留档。", "第2条乙方须留档。"], ["第1条监理须留档。", "第2条甲方须留档。", "第3条乙方须留档。"], 2),
+        ):
+            with self.subTest(doubtful=new[-1]):
+                result = compare(old, new)
+                self.assertEqual(sorted(c["kind"] for c in result.changes), ["added"] + ["number"] * count)
+                self.assertFalse(result.renumbered)
         # Two lines compete for one number, so neither is trusted. Noise is fine, a lost deadline is not.
         result = compare(["1 总则", "2 班次内答复。", "2 范围"], ["1 总则", "3 班次内答复。", "2 范围"])
         self.assertIn("3 班次内答复。", [c["after"]["text"] for c in result.changes])
@@ -188,11 +212,61 @@ class Relations(Rebased):
             (["3 验收", "3.1 外观完好。", "3.2 接线牢固。"], ["4 验收", "4.1 外观完好。", "4.2 接线牢固。"]),
             (["第5条 外观完好。", "（1）接线牢固。"], ["第6条 外观完好。", "（2）接线牢固。"]),
             (["1. 外观完好。", "2. 接线牢固。"], ["2. 外观完好。", "3. 接线牢固。"]),
+            # Clauses that start with a word that could be a unit, in a complete list.
+            (["1. 天线安装。", "2. 接地。", "3. 分类。"], ["1. 总则。", "2. 天线安装。", "3. 接地。", "4. 分类。"]),
+            (["第一章 总则", "第一条 目的。", "第二条 范围。"], ["第一章 总则", "第一条 依据。", "第二条 目的。", "第三条 范围。"]),
+            (["3.1.1 接口要求。", "3.1.2 路由要求。"], ["3.2.1 接口要求。", "3.2.2 路由要求。"]),
         ):
             with self.subTest(renumbered=new[-1]):
                 result = compare(old, new)
                 self.assertLessEqual({c["kind"] for c in result.changes}, {"added"})
                 self.assertGreaterEqual(len(result.renumbered), 2)
+
+    def test_a_lone_number_on_a_page_is_a_value_unless_the_pages_count_on(self):
+        for old, new, kinds in (
+            (["质保月数\n36"], ["质保月数\n24"], ["changed"]),
+            (["质保月数\n36\n以合同为准。\n1"], ["质保月数\n24\n以合同为准。\n1"], ["changed"]),
+            (["甲类。\n10", "乙类。\n11"], ["甲类。\n20", "乙类。\n21"], ["changed", "changed"]),
+            (["甲类。\n1", "乙类。\n2"], ["总则。\n1", "甲类。\n2", "乙类。\n3"], ["added"]),
+            (["甲类。\n第 11 页 共 20 页"], ["甲类。\n第 12 页 共 21 页"], []),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual([c["kind"] for c in self.compare(old, new, "page").changes], kinds)
+
+    def test_changed_amounts_and_line_numbers_cannot_be_released_with_the_old_ones(self):
+        x, old = self.x, ("10 万元以上须报审。", "11 万元以上须复核。", "第2条线路禁止利旧。")
+        new = ("20 万元以上须报审。", "21 万元以上须复核。", "第3条线路禁止利旧。")
+        x.edit("rebaseWiki", **self.second(FIRST, SPARE, RADIO, LABEL, *old))
+        method = next(v for v in x.load()["items"].values() if v["kind"] == "method")
+        x.edit("change", key=method["id"], title=method["title"], editAs="wording", why="补充审批要求",
+               body=method["body"] + "。10 万元以上须报审，11 万元以上须复核，第2条线路不得利旧")
+        x.edit("review", key=list(x.load()["changes"])[-1], outcome="merge", why="已复核")
+        rows = self.view()["wikiRebase"]["rows"]
+        for row in rows:
+            x.edit("settleWiki", rows=[row["id"]], outcome="keep", why="已写入判断", confirmed=True)
+        state = self.rebase(FIRST, SPARE, RADIO, LABEL, *new)
+        self.assertEqual((state["renumbered"], state["open"]), (0, 3))
+        for row, before, after in zip(state["rows"], old, new, strict=True):
+            self.assertEqual((row["before"]["text"], row["after"]["text"]), (before, after))
+            self.assertEqual({v["key"]: v["how"] for v in row["subjects"]}[demo.DECISION], ["写有原数值"])
+        with self.assertRaisesRegex(ValueError, "3 处变化"):
+            x.approve_definition()
+
+    def test_doubtful_numbers_form_one_row_and_name_the_judgment_that_uses_them(self):
+        lines = ("第1条甲线须停用。", "第2条乙线须停用。", "第3条丁线须停用。")
+        self.x.edit("rebaseWiki", **self.second(FIRST, SPARE, RADIO, LABEL, *lines))
+        for row in self.view()["wikiRebase"]["rows"]:
+            self.x.edit("settleWiki", rows=[row["id"]], outcome="keep", why="由另一流程跟踪", confirmed=True)
+        self.s = self.x.load()
+        next(v for v in self.s["items"].values() if v["kind"] == "method")["body"] += "。第2条乙线停用后重新核定"
+        moved = ("第1条丙线须停用。", "第2条甲线须停用。", "第3条乙线须停用。", "第4条丁线须停用。")
+        rows, prepared = self.rows(FIRST, SPARE, RADIO, LABEL, *moved)
+        self.assertEqual(prepared["renumbered"], 0)
+        named = next(r for r in rows if r["kind"] == "number" and r["subjects"])
+        self.assertEqual((named["before"]["text"], [v["key"] for v in named["subjects"]]), (lines[1], [demo.DECISION]))
+        grouped = next(r for r in rows if r["kind"] == "number" and not r["subjects"])
+        self.assertEqual((grouped["count"], [p["before"] for p in grouped["parts"]]), (2, [lines[0], lines[2]]))
+        self.assertEqual(sorted(r["kind"] for r in rows), ["added", "number", "number"])
 
     def test_a_shortened_deadline_is_listed_for_the_draft(self):
         deadline = "30 工作日内须完成整改。"

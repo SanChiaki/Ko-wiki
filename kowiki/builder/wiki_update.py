@@ -26,6 +26,8 @@ TEXT, PARTS = 600, 40
 UNKNOWN = ("未注明", "本次学习")  # Placeholders of an import, not a statement about applicability.
 # A quantity needs a unit. Single-digit counts such as "2 根" occur everywhere and prove nothing.
 QUANTITY = re.compile(r"(?<![\d.第])(\d+(?:\.\d+)?)(%|％|‰|℃|°|[A-Za-zμΩ]+[²³]?|[\u4e00-\u9fff])")
+# A numbered thing such as "第2条线路" or "第3类站点", with enough of its name to tell it from a clause.
+ORDINAL = re.compile(r"第[一二三四五六七八九十百零〇两\d]+[\u4e00-\u9fff]{2}")
 WORD = re.compile(r"[\u4e00-\u9fffA-Za-z]+")
 
 
@@ -149,6 +151,7 @@ def _quantities(text):
     for number, unit in QUANTITY.findall(text):
         if len(number) > 1 or not "\u4e00" <= unit <= "\u9fff":
             yield number + unit
+    yield from ORDINAL.findall(text)
 
 
 def _wording(change, subjects, old, new):
@@ -241,9 +244,23 @@ class Plan:
             for key, terms in self.needs.items():
                 if any(t.casefold() in text for t in terms for text in texts):
                     self.related[n][key].add("term")
-            if change["kind"] in ("changed", "removed") and "text" in change["before"]:
+            if change["kind"] in ("changed", "removed", "number") and "text" in change["before"]:
                 for key, how in _wording(change, self.subjects, old, new):
                     self.related[n][key].add(how)
+            if change["kind"] == "number":
+                unit = self.comparison.old[change["old"][0]][change["old"][1]]
+                for key in self._naming(unit["number"], unit["key"][:2]):
+                    self.related[n][key].add("number-ref")
+
+    def _naming(self, number, lead=""):
+        """Definitions that name a clause, or a thing, by the number it had before."""
+        old = revision.normal(number)
+        if not re.search(r"第|\.", old):
+            if not lead:
+                return []
+            old += lead
+        return [k for k, v in self.subjects.items()
+                if re.search(r"(?<![\d.])" + re.escape(old) + r"(?![\d.])", v["text"])]
 
     def _about(self, relations):
         order = list(HOW)
@@ -260,10 +277,7 @@ class Plan:
             else:
                 loose.append(change)
         for change in self.comparison.renumbered:
-            old = revision.normal(change["before"]["number"])
-            keys = {k: {"number-ref"} for k, v in self.subjects.items() if re.search(
-                r"(?<![\d.])" + re.escape(old) + r"(?![\d.])", v["text"])} if re.search(r"第|\.", old) else {}
-            if keys:
+            if keys := {k: {"number-ref"} for k in self._naming(change["before"]["number"])}:
                 rows.append({"id": fingerprint([change["before"]["text"], change["after"]["text"]])[:20],
                              "kind": "renumbered", "before": _short(change["before"]),
                              "after": _short(change["after"]), "subjects": self._about(keys)})
@@ -289,7 +303,10 @@ class Plan:
         return list(unique.values())
 
     def _loose(self, changes):
-        """Neighbouring additions or deletions form one row. An unselected manual forms one row in total."""
+        """Neighbouring additions or deletions form one row, and so do unproven numbers of one manual.
+
+        An unselected manual forms one row in total.
+        """
         groups, last = [], None
         for change in changes:
             ref = change["new"] or change["old"]
@@ -303,7 +320,7 @@ class Plan:
             if joins:
                 groups[-1][1].append(change)
             else:
-                found = tag[1] == "document" and next((g for g in groups if g[0] == tag), None)
+                found = tag[1] in ("document", "number") and next((g for g in groups if g[0] == tag), None)
                 if found:
                     found[1].append(change)
                 else:
