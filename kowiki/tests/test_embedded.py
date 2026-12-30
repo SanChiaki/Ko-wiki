@@ -9,12 +9,15 @@ import signal
 import threading
 import time
 import unittest
+import warnings
+from pathlib import Path
 from unittest.mock import patch
 
 from kowiki.agent import dsh_session
 from kowiki.builder import embedded, service
 from kowiki.tests import test_change_replay as replay
 from kowiki.tests import test_decision_cases as cases
+from kowiki.tests.scripted_provider import Provider
 from kowiki.tests.wiki_fixture import TEAM
 from kowiki.workspace.store import Actor, Forbidden
 
@@ -70,12 +73,15 @@ class Talks(replay.ChangeHosts):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(os.environ, {"KOWIKI_EMBEDDED_DSH_TEAMS": TEAM}))
-        self.enterContext(patch.object(dsh_session, "installed", return_value=True))
-        self.enterContext(patch.object(dsh_session, "Turn", Script))
-        Script.log = []
+        self.stand_in()
         self.account(self.person)
         self.report = self.get()["decisionReports"][-1]["id"]
         self.addCleanup(self.halt)
+
+    def stand_in(self):
+        self.enterContext(patch.object(dsh_session, "installed", return_value=True))
+        self.enterContext(patch.object(dsh_session, "Turn", Script))
+        Script.log = []
 
     def account(self, person):
         self.store.set_password(person.name, PASSWORD, person.role, list(person.projects))
@@ -287,6 +293,180 @@ class Conversation(Talks):
         self.assertRegex(self.until(mine, "stopped", seconds=20)["reason"], "账号")
         self.assertEqual(self.talk(theirs, person=colleague)["state"], "running")
         self.send("talkStop", talk=theirs, person=colleague)
+
+
+class FromScratch(Talks):
+    """Learning runs behind the conversation for as long as it needs, and only a click records an answer."""
+
+    def setUp(self):
+        self.early = True
+        super().setUp()
+
+    def post(self, op, **kw):
+        if op not in ("grow", "decisionBenchmark") or not self.early:
+            super().post(op, **kw)
+
+    def get(self, op="detail", **kw):
+        view = super().get(op, **kw)
+        return {"decisionReports": [{"id": None}], **view} if self.early else view
+
+    def test_learning_continues_in_the_background_and_the_expert_confirms_each_answer(self):
+        self.early = False
+
+        def play(turn, words):
+            status = turn.tool("learning_status")
+            if status["interviews"]:
+                question, = status["interviews"]
+                if "签收凭证" not in words:
+                    return turn.say(question["questions"][0]["question"])
+                return turn.say(turn.tool("draft_answer", decision=question["id"], quotes=["签收凭证必须留存"], answers=[
+                    {"field": q["field"], "text": "签收凭证必须留存"} for q in question["questions"]])["state"])
+            if status["finished"]:
+                return turn.say("学完了")
+            turn.tool("continue_learning")
+            turn.say("开始学习，需要你时再问")
+
+        Script.play = play
+        with self.assertRaisesRegex(ValueError, "先完成学习"):
+            self.start(kind="ontology", report=None)
+        key = self.start("帮我从这个项目学一个", kind="learning", report=None)
+        self.until(key, "working")
+        view = self.until(key, "idle")
+        self.assertTrue(self.state()["growth"]["waiting"])
+        with self.assertRaisesRegex(ValueError, "还没有整理"):
+            self.send("talkConfirm", talk=key, decision="chase", fields={})
+        self.send("talkSend", talk=key, text="签收凭证必须留存，没有就写待核")
+        view = self.until(key, "idle")
+        draft = next(e for e in view["events"] if e["kind"] == "draft")
+        self.assertTrue(self.state()["growth"]["waiting"])
+        self.send("talkConfirm", talk=key, decision=draft["decision"], fields=draft["fields"])
+        self.assertEqual(self.state()["growth"]["waiting"], [])
+        with self.assertRaises(ValueError):
+            self.send("talkConfirm", talk=key, decision=draft["decision"], fields=draft["fields"])
+        self.send("talkSend", talk=key, text="继续")
+        view = self.until(key, "idle")
+        self.assertEqual(view["events"][-1]["text"], "学完了")
+        self.assertIsNone(self.state()["growth"]["next"])
+        self.assertEqual(self.kinds(view).count("confirmed"), 1)
+
+
+@unittest.skipUnless(dsh_session.installed(), "需要 kowiki/requirements-dsh.txt")
+class RealProcess(Talks):
+    """The same conversations through the real SDK and runtime. Only the provider is scripted."""
+
+    def stand_in(self):
+        warnings.filterwarnings("ignore", category=ResourceWarning, module="deepseek_harness")
+        self.provider = Provider(lambda words, results, body: self.play(words, results, body))
+        self.addCleanup(self.provider.close)
+        self.enterContext(patch.object(dsh_session, "BASE_URL", self.provider.url))
+        account = self.root / "account"
+        account.mkdir()
+        self.enterContext(patch.dict(os.environ, {
+            "DSH_HOME": str(account), "DEEPSEEK_API_KEY": "sk-synthetic", "UNRELATED_SECRET": "must-not-travel"}))
+
+    def play(self, words, results, body):
+        return "text", "在"
+
+    def processes(self):
+        """Runtime processes this test started, found by the private folder on their command line."""
+        rows = []
+        for folder in Path("/proc").glob("[0-9]*"):
+            try:
+                line = (folder / "cmdline").read_bytes().decode(errors="replace")
+            except OSError:
+                continue
+            if str(self.store.root) in line and "--dump-config" not in line:
+                rows.append(int(folder.name))
+        return rows
+
+    def test_asks_proposes_replays_and_reports_with_only_the_listed_tools(self):
+        def play(words, results, body):
+            if words.startswith("后台工作"):
+                if not results:
+                    return "tool", "mcp__ko__replay_status", {}
+                return "text", "重跑完成，变化 " + str(json.loads(results[0])["changed"]) + " 处"
+            steps = [
+                ("mcp__ko__read_definition", {}), ("ask_user_question", {"questions": ASK}),
+                ("mcp__ko__propose_change", {"item": replay.METHOD, "body": replay.STRICT, "why": "口头清点不算数",
+                                             "basis": [{"from": "expert", "quote": OPTION}]}),
+                ("mcp__ko__review", {"outcome": "merge"}), ("bash", {"command": "id", "description": "x"}),
+                ("mcp__ko__start_replay", {})]
+            return ("tool", *steps[len(results)]) if len(results) < len(steps) else ("text", "正在重跑")
+
+        self.play = play
+        before = self.state()["items"]
+        key = self.start("/clear 为什么这里算成了利旧")
+        view = self.until(key, "asking")
+        self.send("talkAnswer", talk=key, request=view["question"]["request"],
+                  answers=[{"id": "permit", "selected": [OPTION]}])
+        view = self.until(key, "idle")
+        self.assertEqual(view["events"][-1]["text"], "重跑完成，变化 2 处")
+        self.assertEqual(self.state()["items"], before)
+        self.assertEqual([c["status"] for c in self.state()["changes"].values()], ["pending"])
+        offered = {t["name"] for body in self.provider.bodies for t in body.get("tools", [])}
+        self.assertEqual(offered, {"ask_user_question", *("mcp__ko__" + n for n in embedded.session_tools.KINDS_OF_TALK["report"])})
+        sent = json.dumps(self.provider.bodies, ensure_ascii=False)
+        self.assertIn(embedded.COMMON.splitlines()[0], sent)
+        self.assertNotIn("must-not-travel", sent)
+        kept = b"".join(p.read_bytes() for p in (self.store.root / "talks").rglob("*") if p.is_file())
+        self.assertNotIn(b"Bearer ey", kept)
+        self.assertNotIn(b"sk-synthetic", kept)
+        self.assertEqual(self.processes(), [])
+        self.play = lambda words, results, body: ("text", "记得：" + str(sum(
+            "为什么这里算成了利旧" in json.dumps(m, ensure_ascii=False) for m in body["messages"])))
+        self.send("talkSend", talk=key, text="接着谈")
+        self.assertEqual(self.until(key, "idle")["events"][-1]["text"], "记得：1")
+
+    def test_a_killed_process_a_silent_provider_and_a_stop_all_leave_a_readable_record(self):
+        waiting = threading.Event()
+
+        def silent(words, results, body):
+            if not results:
+                return "tool", "mcp__ko__read_definition", {}
+            waiting.set()
+            time.sleep(20)
+
+        self.play = silent
+        key = self.start()
+        self.assertTrue(waiting.wait(30))
+        pid, = self.processes()
+        os.kill(pid, signal.SIGKILL)
+        self.assertRegex(self.until(key, "failed")["reason"], "中途退出")
+        waiting.clear()
+        with patch.object(embedded, "IDLE", 3):
+            self.send("talkSend", talk=key, text="还在吗")
+            self.assertRegex(self.until(key, "failed")["reason"], "长时间没有响应")
+        waiting.clear()
+        self.send("talkSend", talk=key, text="再来")
+        self.assertTrue(waiting.wait(30))
+        self.send("talkStop", talk=key)
+        self.assertEqual(self.talk(key)["state"], "stopped")
+        self.assertEqual(self.processes(), [])
+        self.play = lambda *a: ("text", "接上了")
+        self.send("talkSend", talk=key, text="接着谈")
+        view = self.until(key, "idle")
+        self.assertEqual(view["events"][-1]["text"], "接上了")
+        self.assertEqual([e["text"] for e in view["events"] if e["kind"] == "user"][1:], ["还在吗", "再来", "接着谈"])
+
+    def test_two_people_at_once_keep_their_own_words_and_unreviewed_components_send_nothing(self):
+        colleague = Actor("乙", "developer", (TEAM,))
+        self.account(colleague)
+        both = threading.Barrier(2, timeout=40)
+
+        def play(words, results, body):
+            both.wait()
+            return "text", "收到：" + words
+
+        self.play = play
+        mine, theirs = self.start("甲的话"), self.start("乙的话", person=colleague)
+        self.assertEqual(self.until(mine, "idle")["events"][-1]["text"], "收到：甲的话")
+        self.assertEqual(self.until(theirs, "idle", person=colleague)["events"][-1]["text"], "收到：乙的话")
+        self.provider.bodies.clear()
+        reviewed = dsh_session.plan()
+        reviewed["keep"].remove("web-search-deepseek")
+        with patch.object(dsh_session, "plan", return_value=reviewed):
+            self.assertRegex(self.until(self.start(), "failed")["reason"], "未核对的组件 web-search-deepseek")
+        self.assertEqual(self.provider.bodies, [])
 
 
 if __name__ == "__main__":

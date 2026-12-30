@@ -3,34 +3,31 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-def spoken(messages):
-    """The latest words of the person, after DSH's own context blocks."""
-    for message in reversed(messages):
-        content = message["content"]
-        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
-        for block in reversed(blocks):
-            if message["role"] == "user" and block.get("type") == "text" and "专家说：" in block["text"]:
-                return block["text"].split("专家说：", 1)[1]
-    return ""
+SPEAKER = re.compile(r"^(?:专家|Studio )说：")
 
 
-def results(messages):
-    """Tool results since the person last spoke, oldest first."""
-    rows = []
+def _blocks(message):
+    content = message["content"]
+    return [{"type": "text", "text": content}] if isinstance(content, str) else content
+
+
+def heard(messages):
+    """The latest words said to DSH, and the tool results since then, without DSH's own context blocks."""
+    words, results = "", []
     for message in messages:
-        content = message["content"]
-        for block in [{"type": "text", "text": content}] if isinstance(content, str) else content:
-            if message["role"] == "user" and block.get("type") == "text" and "专家说：" in block["text"]:
-                rows = []
+        for block in _blocks(message):
+            if message["role"] == "user" and block.get("type") == "text" and SPEAKER.match(block["text"]):
+                words, results = SPEAKER.sub("", block["text"]), []
             elif block.get("type") == "tool_result":
                 value = block["content"]
-                rows.append(value if isinstance(value, str) else "".join(p.get("text", "") for p in value))
-    return rows
+                results.append(value if isinstance(value, str) else "".join(p.get("text", "") for p in value))
+    return words, results
 
 
 class Provider:
@@ -49,7 +46,7 @@ class Provider:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 outer.bodies.append(body)
-                act = script(spoken(body["messages"]), results(body["messages"]), body)
+                act = script(*heard(body["messages"]), body)
                 if act is None:  # A provider that drops the connection.
                     self.close_connection = True
                     return
