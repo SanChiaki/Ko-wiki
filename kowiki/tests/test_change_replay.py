@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 from kowiki.builder import change_replay, runs
@@ -21,6 +22,7 @@ class Wording(cases.Reader):
 
     strict = STRICT
     wrong = False
+    before = after = None  # Whole answers, where a test needs its own.
 
     def __call__(self, p, **kw):
         self.hit = self.strict in p
@@ -28,7 +30,9 @@ class Wording(cases.Reader):
 
     def answer(self, p):
         result = super().answer(p)
-        if "逐个范围给出可复核" in p and self.hit:
+        if "逐个范围给出可复核" in p and (chosen := self.after if self.hit else self.before):
+            result["answers"]["C1"]["values"] = deepcopy(chosen)
+        elif "逐个范围给出可复核" in p and self.hit:
             values = result["answers"]["C1"]["values"]
             if self.wrong:
                 values["O2"] = {"value": None, "status": "unknown", "condition": "缺盘点记录"}
@@ -168,6 +172,60 @@ class ChangeReplay(ChangeHosts):
             with self.assertRaisesRegex(ValueError, "模型不可用"):
                 self.post("replayChange", key=key, authorized=True)
         self.assertEqual(self.state(), before)
+
+
+class Conditions(ChangeHosts):
+    """Answers that hold only under a condition, or admit a gap, are compared as carefully as plain values."""
+
+    WHEN = {**cases.fact(5), "status": "conditional", "condition": "签收凭证齐全时"}
+    GAP = {"value": None, "status": "unknown", "condition": "缺盘点记录"}
+
+    def setUp(self):
+        cases.DecisionHosts.setUp(self)
+        self.fake.__class__ = Wording
+
+    def compared(self, before, after):
+        self.fake.before, self.fake.after = before, after
+        self.post("decisionBenchmark", decision=KEY, case="A", element="跟进", authorized=True)
+        return self.shown(self.propose())
+
+    def shown(self, key):
+        self.replay(key)
+        shown = self.get("changeReplay", key=key)["replay"]
+        return shown, shown["rows"][0], {"key": key, "outcome": "merge", "why": "已核对", "replay": shown["id"]}
+
+    def test_a_reversed_condition_or_another_gap_is_listed_for_a_person_to_read(self):
+        before = {"O1": self.WHEN, "O2": self.GAP}
+        shown, row, merge = self.compared(before, {
+            "O1": {**self.WHEN, "condition": "签收凭证不齐全时"}, "O2": {**self.GAP, "condition": "缺签收凭证"}})
+        self.assertEqual((shown["changed"], shown["conditions"], shown["regressions"]), (2, 2, 0))
+        self.assertEqual([(d["before"], d["after"], d["conditionOnly"]) for d in row["changed"]], [
+            ("5 件（签收凭证齐全时）", "5 件（签收凭证不齐全时）", True), ("待核（缺盘点记录）", "待核（缺签收凭证）", True)])
+        self.fake.after = {**before, "O1": {**self.WHEN, "condition": " 签收凭证齐全时\n"}}
+        shown, row, merge = self.shown(merge["key"])
+        self.assertEqual((shown["changed"], shown["conditions"], row["changed"]), (0, 0, []))
+        self.post("review", **merge)
+
+    def test_losing_a_conditional_match_needs_the_same_confirmation_as_any_regression(self):
+        three = cases.fact(3)
+        shown, row, merge = self.compared({"O1": self.WHEN, "O2": three}, {"O1": {**self.WHEN, "value": 6}, "O2": three})
+        self.assertEqual((shown["changed"], shown["conditions"], shown["regressions"]), (1, 0, 2))
+        self.assertEqual([(r["name"], r["before"], r["after"]) for r in row["regressions"]], [
+            ("归还", "conditionalMatch", "conditionalMismatch"), ("归还、待核 合计 8", "conditionalMatch", "conditionalMismatch")])
+        before = self.state()
+        for extra in ({}, {"regressionWhy": "口径已改"}, {"acceptRegressions": True},
+                      {"acceptRegressions": True, "regressionWhy": "  "}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.post("review", **merge, **extra)
+        self.assertEqual(self.state(), before)
+        self.post("review", **merge, acceptRegressions=True, regressionWhy="口径已改")
+        self.assertEqual(self.state()["changes"][merge["key"]]["review"]["regressions"], 2)
+
+    def test_a_wrong_number_in_place_of_an_admitted_gap_is_worse(self):
+        five = cases.fact(5)
+        _, row, _ = self.compared({"O1": five, "O2": self.GAP}, {"O1": five, "O2": cases.fact(4)})
+        self.assertEqual([(r["name"], r["before"], r["after"]) for r in row["regressions"]],
+                         [("待核", "unknown", "mismatch"), ("归还、待核 合计 8", "unknown", "mismatch")])
 
 
 if __name__ == "__main__":

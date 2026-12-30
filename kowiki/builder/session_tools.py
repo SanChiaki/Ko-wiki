@@ -15,6 +15,7 @@ from ..agent.authoring import evolution, interview
 from ..agent.authoring.evolution.operations import KINDS, OPS, TYPES
 from ..agent.authoring.session import while_permitted
 from ..ontology import require
+from ..sources import fingerprint
 from ..workspace.store import Conflict, Forbidden
 from . import change_replay, citations, service
 
@@ -107,6 +108,20 @@ KINDS_OF_TALK = {
 }
 
 
+def interviews(growth):
+    """What still waits for the expert, with a mark of the learning run and the exact questions asked."""
+    waiting = {k for k, _ in growth.get("waiting", [])}
+    plan = growth.get("followUp") if growth.get("next") == "improve" else growth.get("interview")
+    rows = {}
+    for row in (plan or {}).get("sessions", []):
+        if row["decision"] in waiting:
+            focus = row.get("focus")
+            asked = [{"field": k, "question": focus if focus else row["questions"][k]} for k in interview.fields(row)]
+            rows[row["decision"]] = {"id": row["decision"], "case": row["case"], "impact": row["impact"], "questions": asked,
+                                     "plan": fingerprint([growth.get("source"), growth["next"], row["case"], asked])}
+    return rows
+
+
 class Grant:
     """In-memory authority for one conversation. Revoking it also blocks work already in flight."""
 
@@ -120,6 +135,7 @@ class Grant:
         self.revoked = threading.Event()
         self.lock = threading.RLock()
         self.rev = None
+        self.asked = {}  # The interview questions this process has read.
         self.job = None
         # Tools run on the endpoint's threads. They must see the same installed extensions as the browser request.
         self.context = copy_context()
@@ -199,11 +215,7 @@ class Grant:
     # Reads
 
     def _record(self, detail):
-        """Follow the report through the merges it led to, so a later question reads the current result."""
-        records = detail.get("decisionReports", [])
-        record = next((r for r in records if r["id"] == self.report), None)
-        while record and (later := next((r for r in records if r.get("replayOf") == record["id"]), None)):
-            record = later
+        record = change_replay.latest(detail.get("decisionReports", []), self.report)
         require(record, "找不到这次对话对应的评测")
         return record
 
@@ -299,7 +311,7 @@ class Grant:
         for row in basis:
             require(isinstance(row, dict) and isinstance(row.get("quote"), str), "依据需要逐字摘录")
             if row.get("from") == "expert":
-                citations.within(row["quote"], "\n".join(self.quotes()))
+                citations.within(row["quote"], self.quotes())
             rows.append({**row, "report": self._record(self._get("detail"))["id"]} if row.get("from") == "report" else row)
         return {"host": "dsh", "conversation": self.conversation}, rows
 
@@ -314,17 +326,11 @@ class Grant:
         return detail["rev"]
 
     def _submit(self, op, detail, kind, **kw):
-        prior, key = self._pending(detail)
-        rev = self.rev
-        stale = "定义刚被改过，或已有别人提交的待复核修改。请重新读取后告诉专家"
-        if prior and prior != kind:
-            if detail["rev"] != rev:
-                raise Conflict(stale)
-            rev, prior = self.withdraw(change_replay.SUPERSEDED), None
+        _, key = self._pending(detail)
         try:
-            reply = self._write(op, rev, **kw, **({"replaces": key} if prior else {}))
+            reply = self._write(op, self.rev, **kw, **({"replaces": key} if key else {}))
         except Conflict:
-            raise Conflict(stale) from None
+            raise Conflict("定义刚被改过，或已有别人提交的待复核修改。请重新读取后告诉专家") from None
         detail = self._get("detail")
         self.rev, self.job = detail["rev"], None
         self.note("proposal", self._pending(detail)[1], label=kind)
@@ -378,7 +384,9 @@ class Grant:
                               "changes": [{k: c[k] for k in ("case", "key", "before", "after", "old", "new")} for c in r["changes"]]}
                              for r in replay["runs"]], "next": end}
         view = self._get("changeReplay", key=job["target"])["replay"]
-        return {"state": "done", **{k: view[k] for k in ("number", "changed", "regressions", "uncovered", "current")},
+        if view["conditions"]:
+            end = "有些结果只改了成立条件或待核原因，程序看不出意思是否相反。把前后两句原样念给专家比对。" + end
+        return {"state": "done", **{k: view[k] for k in ("number", "changed", "conditions", "regressions", "uncovered", "current")},
                 "rows": [{k: row[k] for k in ("name", "case", "changed", "regressions")} for row in view["rows"]], "next": end}
 
     # Learning
@@ -399,25 +407,16 @@ class Grant:
             "projects": [{**r, "complete": bool(r["inputs"] and r["deliveries"])} for r in projects.values()],
             "materials": general, "running": running,
             "done": [growth["steps"][k] for k in growth.get("done", [])], "next": growth.get("nextLabel") or "",
-            "finished": bool(growth and not growth.get("next")), "interviews": self._interviews(growth),
+            "finished": bool(growth and not growth.get("next")),
         }
+        self.asked = interviews(growth)
+        result["interviews"] = [{k: v for k, v in row.items() if k != "plan"} for row in self.asked.values()]
         if self.job and self.job["error"]:
             result["error"] = self.job["error"]
         if running:
             activity = self._get("studyProgress")
             result["progress"] = {k: activity[k] for k in ("phase", "completed", "files") if k in activity}
         return result
-
-    def _interviews(self, growth):
-        waiting = {k for k, _ in growth.get("waiting", [])}
-        plan = growth.get("followUp") if growth.get("next") == "improve" else growth.get("interview")
-        rows = []
-        for row in (plan or {}).get("sessions", []):
-            if row["decision"] in waiting:
-                focus = row.get("focus")
-                rows.append({"id": row["decision"], "case": row["case"], "impact": row["impact"], "questions": [
-                    {"field": k, "question": focus if focus else row["questions"][k]} for k in interview.fields(row)]})
-        return rows
 
     def _continue_learning(self):
         with self.lock:
@@ -437,16 +436,16 @@ class Grant:
             self._write("grow", detail["rev"], authorized=True)
 
     def _draft_answer(self, decision, answers, quotes):
-        growth = self._get("detail").get("growth") or {}
-        row = next((r for r in self._interviews(growth) if r["id"] == decision), None)
-        require(row, "这项访谈已答复或不在本轮，请重新查看状态")
+        row = interviews(self._get("detail").get("growth") or {}).get(decision)
+        require(row and row == self.asked.get(decision), "这项访谈已答复，或问题已更新，请重新查看状态")
         require(isinstance(quotes, list) and quotes and all(isinstance(q, str) and len(q.strip()) >= 2 for q in quotes),
                 "请附上专家原话")
         for quote in quotes:
-            citations.within(quote, "\n".join(self.quotes()))
+            citations.within(quote, self.quotes())
         fields = {a.get("field"): a.get("text") for a in answers if isinstance(a, dict)}
         wanted = [q["field"] for q in row["questions"]]
         require(list(fields) == wanted and all(isinstance(v, str) and 0 < len(v.strip()) <= 4000 for v in fields.values()),
                 "请按顺序答完这项访谈的每一问：" + "、".join(wanted))
-        self.note("answer", decision, fields=fields, quotes=quotes)
+        self.note("answer", decision, fields=fields, quotes=quotes, plan=row["plan"],
+                  questions={q["field"]: q["question"] for q in row["questions"]})
         return {"state": "等专家核对确认，尚未记录"}

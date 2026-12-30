@@ -45,6 +45,7 @@
 .cr-basis p { margin:2px 0 }
 .cr-case { border:1px solid var(--line); border-radius:12px; padding:12px 14px }
 .cr-case small { display:inline; margin-left:8px }
+.cr-case td small { display:block; margin:3px 0 0; color:var(--warn) }
 .cr-case table { width:100%; border-collapse:collapse; margin:10px 0 }
 .cr-case :is(th,td) { text-align:left; vertical-align:top; padding:7px 10px 7px 0; border-top:1px solid var(--line); font-weight:400; overflow-wrap:anywhere }
 .cr-case th { background:none }

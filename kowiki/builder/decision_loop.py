@@ -276,7 +276,7 @@ def commit(s, key, prepared, actor):
         s["correctionChecks"] = prepared["correctionChecks"]
     count = sum(child.get("regressions", 0) for child in prepared["reports"])
     if count:
-        title = f"历史回放有 {count} 项原本正确的判断或约束退化，请核实基准和修改影响"
+        title = f"历史回放有 {count} 项判断或约束退化，请核实基准和修改影响"
         s.setdefault("impacts", {})[parent] = {"doc": rec["name"], "message": title, "assessment": True}
     s["decisionReports"].extend(prepared["reports"])
     edit.update(status="applied", reviewedBy=actor.name, reviewedAt=now(), results=[r["id"] for r in prepared["reports"]])

@@ -19,8 +19,14 @@ def plain(text):
     return re.sub(r"\s+", "", text)
 
 
-def within(quote, text):
-    require(plain(quote) in plain(text), "依据“" + quote[:40] + "”与来源不符，请逐字摘录后重提")
+def spaced(text):
+    return " ".join(text.split())
+
+
+def within(quote, sources, *, form=spaced):
+    """One continuous passage of one source. Separate messages, or lines of one, never join into a new sentence."""
+    require(form(quote) and any(form(quote) in form(text) for text in sources),
+            "依据“" + quote[:40] + "”与来源不符，请从同一处逐字摘录后重提")
 
 
 def texts(value):
@@ -41,7 +47,8 @@ def _source(store, s, row, quote):
     location = row.get("location")
     require(isinstance(location, str) and location, "引用原文时请注明文档和位置")
     found = materials.inspect(store, s, doc, location=location)
-    within(quote, "".join(str(v["value"]) for v in found["rows"]))
+    # Extracted originals break lines inside a sentence, as everywhere else in learning.
+    within(quote, [str(v["value"]) for v in found["rows"]], form=plain)
     return {"document": doc["id"], "name": doc["name"], "location": location, "sha": doc["sha"], "use": doc["use"]}
 
 
@@ -58,7 +65,7 @@ def verify(store, s, basis, actor):
         elif row["from"] == "report":
             record = next((v for v in s.get("decisionReports", []) if v["id"] == row.get("report")), None)
             require(record, "找不到依据所指的评测")
-            within(quote, "\n".join(texts(runs.get_json(store, s, record["report"]))))
+            within(quote, texts(runs.get_json(store, s, record["report"])))
             entry["report"] = record["id"]
         else:
             entry["by"] = actor.name

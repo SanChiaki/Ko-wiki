@@ -155,12 +155,7 @@ def draft(store, s, b, actor):
     packet = evolution.propose(s["items"], b.get("operations"), points)
     require(packet["id"] not in {p["id"] for p, _ in _packets(s)}, "这组修改已经提过，请查看原提案")
     evolution.plan(s["items"], packet, **_context(s))
-    old = b.get("replaces")
-    state = s.get("evolutionState", {})
-    talk = state.get("talks", {}).get(old)
-    require(not old or talk and talk["conversation"] == via["conversation"] and talk["by"] == actor.name
-            and old not in state.get("reviews", {}), "只能替换本次对话里待复核的提案")
-    return {"packet": packet, "via": {**via, "by": actor.name, "time": now()}, "replaces": old}
+    return {"packet": packet, "via": {**via, "by": actor.name, "time": now()}, "replaces": b.get("replaces")}
 
 
 def _stage(s, packet):
@@ -269,8 +264,7 @@ def apply(s, b, actor, prepared):
     if op == "draftEvolution":
         packet = prepared["packet"]
         if old := prepared["replaces"]:
-            state.setdefault("reviews", {})[old] = {"by": actor.name, "time": now(), "outcome": "dismiss",
-                                                    "why": change_replay.SUPERSEDED}
+            change_replay.supersede(s, old, prepared["via"], actor)
         state.setdefault("proposals", {})[packet["id"]] = packet
         state.setdefault("talks", {})[packet["id"]] = prepared["via"]
         return f"在对话中提出本体修改 · {len(packet['operations'])} 项，等待复核"

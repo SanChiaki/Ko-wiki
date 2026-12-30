@@ -9,7 +9,7 @@ const { checkResponses, signIn } = require('./browser_accounts.cjs');
 const learning = process.argv.includes('--learning');
 const server = spawn(process.env.PYTHON || 'python3', ['-u', '-c', `
 import json,sys,threading,time
-from kowiki.tests.test_embedded import FromScratch, Script, Talks, learn, propose, replay
+from kowiki.tests.test_embedded import FromScratch, Script, Talks, cases, learn, propose, replay
 from kowiki.tests.studio_accounts import account
 from kowiki.tests.wiki_fixture import TEAM
 from kowiki.studio.server import Server
@@ -34,6 +34,11 @@ def report(turn, words):
     turn.tool('start_replay')
     turn.say('修改已经提出，正在重跑历史案例。')
 Script.play = learn if learning else report
+if not learning:
+    # One number is corrected. The other stays, under the opposite condition.
+    under = lambda text: {**cases.fact(5), 'status':'conditional', 'condition':text}
+    replay.Wording.before = {'O1':under('签收凭证齐全时'), 'O2':cases.fact(4)}
+    replay.Wording.after = {'O1':under('签收凭证不齐全时'), 'O2':cases.fact(3)}
 try:
     x.setUp()
     x.early = False
@@ -44,6 +49,9 @@ try:
     for line in sys.stdin:
         if not line.strip():
             break
+        if line.strip() == 'elsewhere':
+            x.meta['rev'] = x.state()['rev']
+            x.post('review', key=x.propose('另一种写法。', via=None), outcome='merge', why='换一种写法')
         print(json.dumps({'items': x.state()['items'][replay.METHOD]['body'],
                           'changes': [[c['status'], c['by'], c.get('review', {}).get('replay')] for c in x.state()['changes'].values()]}))
     http.shutdown()
@@ -58,9 +66,9 @@ const shots = process.env.SHOTS;
 const shot = async name => shots && page.screenshot({path:`${shots}/${name}.png`});
 async function main() {
   const [port,user,id,report,,strict] = JSON.parse((await once(lines, 'line'))[0]);
-  const draft = async () => {
+  const draft = async (ask = 'state') => {
     const reply = once(lines, 'line');
-    server.stdin.write('state\n');
+    server.stdin.write(ask + '\n');
     return JSON.parse((await reply)[0]);
   };
   browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_PATH || undefined});
@@ -112,6 +120,8 @@ async function main() {
   assert.match(text, /经 DSH 提出/);
   assert.match(text, /没有盘点记录都写待核/);
   assert.match(text, /第 1 次重跑：2 处变化，没有变差/);
+  assert.match(text, /1 处只有条件或待核原因变了/);
+  assert.match(text, /签收凭证齐全时[\s\S]*签收凭证不齐全时[\s\S]*数值没变/);
   assert.ok(text.includes(strict));
   await shot('4-review');
   await dialog.locator('form[data-form=review] textarea[name=why]').fill('与成品一致');
@@ -135,10 +145,16 @@ async function main() {
   await state('failed');
   assert.match(await talk.innerText(), /请检查账号、额度和网络/);
   await shot('5-failed');
+  // Another change made this result obsolete. The record stays readable and says why it cannot go on.
+  assert.equal((await draft('elsewhere')).items, '另一种写法。');
+  await page.reload();
+  await page.locator('#talk-foot').filter({hasText:'这份评测已经失效，请重新回放'}).waitFor();
+  assert.equal(await page.locator('#talk-say').isVisible(), false);
+  assert.match(await talk.innerText(), /两处结果跟着变/);
   await click('#talk-foot [data-act=talkDrop]');
   await click('form[data-form=talkDrop] button[type=submit]');
   await state('dropped');
-  assert.equal((await draft()).items, strict);
+  assert.equal((await draft()).items, '另一种写法。');
   await click('[data-act=talkHide]');
   assert.equal(await talk.count(), 0);
   assert.deepEqual(errors, []);
@@ -160,11 +176,25 @@ async function fromScratch({root, user, click, state, say, talk}) {
   await state('idle');
   await page.locator('.job-activity').filter({hasText:'项判断待澄清'}).waitFor();
   await shot('6-interview');
+  assert.match(await card.innerText(), /决定？[\s\S]*依据？/);
+  // A new study asks again. Notes drafted for the old one can no longer be recorded.
+  await page.locator('summary').filter({hasText:'历史资料与参考样式'}).click();
+  await click('[data-act=restartGrowth]');
+  await page.locator('form[data-form=resetGrowth] input[name=why]').fill('资料要重看');
+  await click('form[data-form=resetGrowth] button[type=submit]');
+  await page.locator('[data-draft]').filter({hasText:'这份纪要没有记录'}).waitFor();
+  assert.equal(await card.count(), 0);
+  await say('重新开始');
+  await page.locator('.tk-dsh').filter({hasText:'需要你时再问'}).nth(1).waitFor();
+  await state('idle');
+  await say('签收凭证必须留存，没有就写待核');
+  await card.waitFor();
+  await state('idle');
   await card.locator('textarea').first().fill('签收凭证必须留存，缺失时写待核');
   await card.locator('button[type=submit]').click();
   await page.locator('.tk-dsh').filter({hasText:'学完了'}).waitFor();
   await state('idle');
-  assert.match(await page.locator('[data-draft]').innerText(), /已按你确认的内容记录/);
+  assert.match(await page.locator('[data-draft]').last().innerText(), /已按你确认的内容记录/);
   assert.match(await talk.innerText(), /纪要已确认，请继续/);
 
   // The finished study opens the ontology conversation. Its proposal goes through the existing group review.

@@ -261,6 +261,43 @@ class Conversation(Talks):
         self.assertIn("等专家复核", view["events"][-1]["text"])
         self.assertIn("只有口头清点算不算数？", Script.log[-1][1])
 
+    def test_a_report_lost_to_a_new_study_closes_the_talk_but_keeps_its_record(self):
+        Script.play = lambda turn, words: turn.say("在")
+        key = self.start()
+        view = self.until(key, "idle")
+        self.assertEqual((view["available"], view["closed"]), (True, ""))
+        self.meta["rev"] = self.state()["rev"]
+        self.post("resetGrowth", why="资料要换")
+        closed = self.talk(key)
+        self.assertFalse(closed["available"])
+        self.assertRegex(closed["closed"], "先完成学习")
+        self.assertEqual(closed["events"], view["events"])
+        with self.assertRaisesRegex(ValueError, "先完成学习"):
+            self.send("talkSend", talk=key, text="还在吗")
+        for _ in range(7):
+            self.post("grow", authorized=True)
+        self.assertRegex(self.talk(key)["closed"], "评测已经失效")
+        for attempt in (lambda: self.send("talkSend", talk=key, text="还在吗"), self.start):
+            with self.assertRaisesRegex(ValueError, "评测"):
+                attempt()
+        self.assertEqual(self.talk(key)["events"], view["events"])
+        self.send("talkDrop", talk=key)
+
+    def test_a_definition_changed_elsewhere_closes_a_talk_about_the_old_result(self):
+        def play(turn, words):
+            turn.ask()
+
+        Script.play = play
+        key = self.start()
+        view = self.until(key, "asking")
+        self.meta["rev"] = self.state()["rev"]
+        change = super().propose(via=None)
+        self.post("review", key=change, outcome="merge", why="已核对")
+        with self.assertRaisesRegex(ValueError, "评测已经失效"):
+            self.send("talkAnswer", talk=key, request=view["question"]["request"], answers=[{"id": "permit", "selected": [OPTION]}])
+        self.send("talkStop", talk=key)
+        self.assertRegex(self.talk(key)["closed"], "评测已经失效")
+
     def test_only_the_owner_with_a_standing_account_and_an_open_switch(self):
         colleague, outsider = Actor("乙", "developer", (TEAM,)), Actor("丙", "developer", ("team-other",))
         reader = Actor("丁", "user", (TEAM,))
@@ -365,6 +402,47 @@ class FromScratch(Talks):
         self.assertEqual(view["events"][-1]["text"], "学完了")
         self.assertIsNone(self.state()["growth"]["next"])
         self.assertEqual(self.kinds(view).count("confirmed"), 1)
+
+    def test_notes_drafted_before_a_new_study_never_answer_its_questions(self):
+        self.early = False
+        Script.play = learn
+        key = self.start("帮我从这个项目学一个", kind="learning", report=None)
+        self.until(key, "idle")
+        self.send("talkSend", talk=key, text="签收凭证必须留存，没有就写待核")
+        view = self.until(key, "idle")
+        draft = next(e for e in view["events"] if e["kind"] == "draft")
+        self.assertEqual(draft["questions"]["D"], "决定？")
+        self.assertEqual(view["interviews"], {"chase": draft["plan"]})
+        confirm = {"talk": key, "decision": "chase", "fields": draft["fields"]}
+        original = self.fake.answer
+
+        def asks_something_else(p):
+            result = original(p)
+            if "你负责向专家请教" in p:
+                result["sessions"][0]["questions"]["D"] = "缺口数量采用哪个阈值？"
+            return result
+
+        # Even the same question belongs to a new study once the old one was reset.
+        for answer in (original, asks_something_else):
+            with patch.object(self.fake, "answer", answer):
+                self.meta["rev"] = self.state()["rev"]
+                self.post("resetGrowth", why="重新学习")
+                with self.assertRaisesRegex(ValueError, "问题已更新"):
+                    self.send("talkConfirm", **confirm)
+                self.send("talkSend", talk=key, text="继续")
+                self.until(key, "idle")
+            before = self.state()
+            self.assertTrue(before["growth"]["waiting"])
+            with self.assertRaisesRegex(ValueError, "问题已更新"):
+                self.send("talkConfirm", **confirm)
+            self.assertEqual(self.state(), before)
+            self.assertNotEqual(self.talk(key)["interviews"], {"chase": draft["plan"]})
+        self.send("talkSend", talk=key, text="签收凭证必须留存，阈值是 1 件")
+        view = self.until(key, "idle")
+        draft = [e for e in view["events"] if e["kind"] == "draft"][-1]
+        self.assertEqual(draft["questions"]["D"], "缺口数量采用哪个阈值？")
+        self.send("talkConfirm", talk=key, decision="chase", fields=draft["fields"])
+        self.assertEqual(self.state()["growth"]["waiting"], [])
 
 
 @unittest.skipUnless(dsh_session.installed(), "需要 kowiki/requirements-dsh.txt")

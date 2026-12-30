@@ -220,6 +220,45 @@ class Ontology(Hosts):
         self.assertEqual({p["source"] for p in rows.values()}, {"网页对话"})
         self.assertRegex(self.propose(*good["split"])[0], "已经提过")
 
+    def test_words_from_two_messages_never_join_into_one_quote(self):
+        rename = edit("modify", "object", ["business.loan"], {"id": "business.loan", "label": "盘点单"})
+        self.tool("read_ontology")
+        for said in (["不能采用口头清点", "可以采用盘点单"], ["不能采用口头清点\n可以采用盘点单"]):
+            self.said[:] = said
+            self.refused("同一处", rename, quote="口头清点可以采用")
+            self.refused("同一处", rename, quote="不能采用口头清点可以采用盘点单")
+        self.said[:] = ["不能采用口头清点", "可以采用\n  盘点单"]
+        self.assertEqual(self.propose(rename, quote="可以采用 盘点单")["state"], "等专家复核，草稿未变")
+
+    def test_a_refused_replacement_leaves_the_earlier_proposal_and_its_replay(self):
+        self.post("decisionBenchmark", decision=cases.KEY, case="A", element="跟进", authorized=True)
+        self.grant, self.url, self.token = self.admit("talk-2", kind="report")
+        self.said[:] = ["没有盘点记录都写待核", "租约叫借用合同"]
+        self.tool("read_definition")
+        wording = {"item": replay.METHOD, "body": STRICT, "why": "口头不算", "basis": EXPERT}
+        self.tool("propose_change", **wording)
+        self.tool("start_replay")
+        self.assertEqual(self.finish()["state"], "done")
+        rename = edit("modify", "object", ["business.loan"], {"id": "business.loan", "label": "借用合同"})
+        self.tool("read_ontology")
+        self.refused("标识|不存在|未知", edit("modify", "object", ["business.nope"], {"id": "business.nope", "label": "x"}),
+                     quote="租约叫借用合同")
+        change, = self.get()["changes"].values()
+        self.assertEqual((change["status"], change["replay"]["current"]), ("pending", True))
+        # A valid one takes its place in one revision, and the same holds the other way round.
+        rev = self.state()["rev"]
+        self.propose(rename, quote="租约叫借用合同")
+        self.assertEqual(self.state()["rev"], rev + 1)
+        self.assertEqual([c["status"] for c in self.state()["changes"].values()], ["cancel"])
+        packet, = self.packets().values()
+        self.assertEqual(packet["status"], "pending")
+        self.fails("与来源不符", "propose_change", **{**wording, "basis": [{"from": "expert", "quote": "没有说过"}]})
+        self.assertEqual([p["status"] for p in self.packets().values()], ["pending"])
+        self.tool("propose_change", **wording)
+        self.assertEqual(self.state()["rev"], rev + 2)
+        self.assertEqual([p["status"] for p in self.packets().values()], ["dismiss"])
+        self.assertEqual([c["status"] for c in self.state()["changes"].values()], ["cancel", "pending"])
+
     def test_replay_then_a_person_merges_the_group(self):
         self.tool("read_ontology")
         self.propose(edit("split", "object", ["business.loan"], entity("+1", "合同"), entity("+2", "借据"),
@@ -269,6 +308,9 @@ class Learning(Hosts):
         fields = [{"field": q["field"], "text": "签收凭证必须留存"} for q in question["questions"]]
         self.fails("与来源不符", "draft_answer", decision="chase", answers=fields, quotes=["专家没有说过"])
         self.fails("每一问", "draft_answer", decision="chase", answers=fields[:-1], quotes=["签收凭证必须留存"])
+        kept, self.said[:] = list(self.said), ["不能采用口头清点", "可以采用盘点单"]
+        self.fails("同一处", "draft_answer", decision="chase", answers=fields, quotes=["口头清点可以采用"])
+        self.said[:] = kept
         self.tool("draft_answer", decision="chase", answers=fields, quotes=["签收凭证必须留存"])
         self.assertTrue(self.state()["growth"]["waiting"])
         draft = next(n[-1] for n in self.notes if n[0] == "answer")

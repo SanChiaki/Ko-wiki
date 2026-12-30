@@ -2,6 +2,7 @@
 import { B, area, check, date, e, fetchData, form, forms, hidden, notice, pill, progress, update } from './build-base.js';
 
 const origins = { expert:'专家原话', source:'原文', report:'评测原句' };
+const outcome = { match:'相符', mismatch:'不符', conditionalMatch:'有条件相符', conditionalMismatch:'有条件不符', unknown:'待核', conflict:'历史冲突' };
 
 export function origin(change) {
   if (!change.via) return '';
@@ -14,8 +15,8 @@ function rows(replay) {
   return replay.rows.map(row => `<section class="cr-case"><b>${e(row.name)}</b><small>${e(row.case)}</small>
     ${row.changed.length ? `<table><thead><tr><th scope="col">结果</th><th scope="col">修改前</th><th scope="col">修改后</th></tr></thead>
       <tbody>${row.changed.map(v => `<tr><th scope="row">${e(v.name)}${v.where ? `<small>${e(v.where)}</small>` : ''}</th>
-        <td>${e(v.before)}</td><td>${e(v.after)}</td></tr>`).join('')}</tbody></table>` : '<p>结果没有变化。</p>'}
-    ${row.regressions.map(v => notice('变差 · ' + v.name + (v.where ? '（' + v.where + '）' : ''), 'amber', 'alert')).join('')}
+        <td>${e(v.before)}</td><td>${e(v.after)}${v.conditionOnly ? '<small>数值没变，条件或待核原因变了</small>' : ''}</td></tr>`).join('')}</tbody></table>` : '<p>结果没有变化。</p>'}
+    ${row.regressions.map(v => notice(`变差 · ${v.name}${v.where ? '（' + v.where + '）' : ''} · ${outcome[v.before]} → ${outcome[v.after]}`, 'amber', 'alert')).join('')}
   </section>`).join('');
 }
 
@@ -27,7 +28,8 @@ export async function replayPanel(change) {
   const verdict = !replay ? notice('还没有重跑过。重跑之后才能合入。', 'amber')
     : open && !replay.current ? notice('重跑之后草稿、案例或修改有变化，请重新重跑。', 'amber')
     : notice(`第 ${replay.number} 次重跑：${replay.changed} 处变化，${replay.regressions ? replay.regressions + ' 处变差' : '没有变差'}。草稿未变。`,
-        replay.regressions ? 'amber' : 'green', replay.regressions ? 'alert' : 'check');
+        replay.regressions ? 'amber' : 'green', replay.regressions ? 'alert' : 'check') + (replay.conditions ?
+      notice(`${replay.conditions} 处只有条件或待核原因变了。程序看不出意思是否相反，请逐条核对。`, 'amber') : '');
   const again = open ? form('replayChange', hidden('key', change.id) +
     check('authorized', '允许 dsh Flash 用修改后的说明重跑历史案例，另计模型调用。'), replay ? '重新重跑' : '按修改重跑历史案例') : '';
   return {

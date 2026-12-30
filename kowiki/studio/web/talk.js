@@ -26,7 +26,9 @@ function words(text) {
 
 // Records arrive in order and are never edited, so the log only grows.
 
-function settle(proposals) {
+function settle({ proposals, interviews }) {
+  for (const card of $$('[data-draft]', panel())) if ($('form', card) && interviews[card.dataset.draft] !== card.dataset.plan)
+    retire(card.dataset.draft, '这份纪要没有记录。访谈已答复，或问题已更新');
   for (const card of $$('[data-proposal]', panel())) {
     const status = proposals[card.dataset.proposal];
     card.dataset.status = status || '';
@@ -50,9 +52,10 @@ function entry(row) {
   if (row.kind === 'proposal') return `<section class="tk-card" data-proposal="${e(row.key)}">
     <b>${row.about === 'ontology' ? '一组本体修改' : '一处说明修改'}</b><small class="tk-status"></small>
     ${btn('talkReview', '查看', 'eye', 'slim', JSON.stringify([row.about, row.key]))}</section>`;
-  if (row.kind === 'draft') return `<section class="tk-card" data-draft="${e(row.decision)}">${form('talkConfirm',
+  if (row.kind === 'draft') return `<section class="tk-card" data-draft="${e(row.decision)}" data-plan="${e(row.plan)}">${form('talkConfirm',
     `<b>请核对这份访谈纪要</b><small>可以直接改。确认之后才会记录。</small>` + hidden('decision', row.decision) +
-    Object.entries(row.fields).map(([key, text]) => area('field-' + key, dimensions[key] || key, text, '', 3, 'required maxlength="4000"')).join('') +
+    Object.entries(row.fields).map(([key, text]) =>
+      area('field-' + key, (dimensions[key] || key) + '　' + row.questions[key], text, '', 3, 'required maxlength="4000"')).join('') +
     `<details><summary>你的原话</summary>${row.quotes.map(q => `<blockquote>${e(q)}</blockquote>`).join('')}</details>`,
     '确认记录并继续')}</section>`;
   return '';
@@ -98,14 +101,16 @@ function render(view) {
   $('#talk-head').innerHTML = `<div><b>${kinds[view.kind]}</b>${pill(view.work ? '正在' + works[view.work] : label, tone)}</div>
     <div class="tk-tools">${ico('talkList', 'history', '我的对话')}${ico('talkHide', 'close', '收起')}</div>`;
   question(view);
-  settle(view.proposals);
+  // A later page of the record may already say what became of a card.
+  if (!view.more) settle(view);
   const closed = view.state === 'dropped' || !view.available && !speaking;
+  $('#talk-ask').hidden = closed;
   $('#talk-say').hidden = closed || !!view.question;
   $('#talk-say [type=submit]').disabled = speaking && view.state !== 'working';
   $('#talk-foot').innerHTML = [
     speaking ? btn('talkStop', '停止', 'close', 'slim') : '',
     !['dropped'].includes(view.state) && !speaking ? btn('talkDrop', '放弃这次对话', 'trash', 'slim plain') : '',
-    closed ? `<small>${view.state === 'dropped' ? '这次对话已放弃，记录保留。' : '当前团队没有开放和 DSH 对话。'}</small>` : '',
+    closed ? `<small>${view.state === 'dropped' ? '这次对话已放弃，记录保留。' : e(view.closed) + '。'}</small>` : '',
   ].join('');
   panel().dataset.state = view.state;
 }

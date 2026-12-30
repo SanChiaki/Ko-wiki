@@ -36,12 +36,33 @@ def cite(store, s, b, actor):
 def origin(s, b, actor, via):
     """Mark a change drafted with a Harness. Its own earlier version is withdrawn, never another person's."""
     require(b.get("editAs") == "wording", "对话中只能提出文字修改")
-    if old := b.get("replaces"):
-        prior = s["changes"].get(old)
-        require(prior and prior["status"] == "pending" and prior["by"] == actor.name
-                and prior.get("via", {}).get("conversation") == via["conversation"], "只能替换本次对话里待复核的修改")
-        prior.update(status="cancel", review={"by": actor.name, "time": now(), "why": SUPERSEDED})
+    if b.get("replaces"):
+        supersede(s, b["replaces"], via, actor)
     return via
+
+
+def supersede(s, key, via, actor):
+    """Withdraw the earlier version in the same revision that records the next one, whichever kind either is."""
+    review = {"by": actor.name, "time": now(), "why": SUPERSEDED}
+    change, state = s["changes"].get(key), s.get("evolutionState", {})
+    if change:
+        prior, still = {**change.get("via", {}), "by": change["by"]}, change["status"] == "pending"
+    else:
+        prior, still = state.get("talks", {}).get(key, {}), key not in state.get("reviews", {})
+    require(still and prior.get("conversation") == via["conversation"] and prior["by"] == actor.name,
+            "只能替换本次对话里待复核的修改")
+    if change:
+        change.update(status="cancel", review=review)
+    else:
+        state.setdefault("reviews", {})[key] = {**review, "outcome": "dismiss"}
+
+
+def latest(records, key):
+    """Follow a report through the merges it led to, so a later question reads the current result."""
+    record = next((r for r in records if r["id"] == key), None)
+    while record and (later := next((r for r in records if r.get("replayOf") == record["id"]), None)):
+        record = later
+    return record
 
 
 def unhooked(s, before, after):
@@ -130,13 +151,14 @@ def prepare(store, s, b, actor):
             **{k: result[k] for k in ("decision", "case", "name", "element", "summary", "baseline")},
             "scopeMetrics": result.get("scopeMetrics"),
             "changed": len(delta["changed"]), "regressions": len(delta["regressions"]),
+            "conditions": sum(bool(d.get("conditionOnly")) for d in delta["changed"]),
         })
     covered = {record["decision"] for record, _ in references}
     return {
         "id": uid("replay"), "number": number, "basis": _basis(s, change, affected), "affected": affected,
         "items": fingerprint(candidate["items"]), "agent": after["digest"], "reports": rows,
         "asset": runs.put_json(store, s, deltas), "changed": sum(r["changed"] for r in rows),
-        "regressions": sum(r["regressions"] for r in rows),
+        "regressions": sum(r["regressions"] for r in rows), "conditions": sum(r["conditions"] for r in rows),
         "uncovered": [after["graph"]["decisions"][k]["label"] for k in affected if k not in covered],
         "time": now(), "by": actor.name,
     }
@@ -194,7 +216,7 @@ def listed(s, change):
 
 def _summary(s, change):
     replay = change["replay"]
-    return {**{k: replay[k] for k in ("id", "number", "changed", "regressions", "uncovered", "time", "by")},
+    return {**{k: replay[k] for k in ("id", "number", "changed", "conditions", "regressions", "uncovered", "time", "by")},
             "reports": len(replay["reports"]), "current": current(s, change)}
 
 
@@ -235,12 +257,13 @@ def detail(store, s, key):
             else:
                 terms, kind, value = item["subject"]
                 name = "、".join(fields[k]["label"] for k in terms) + f" {LIMITS[kind]} {value}"
-            regressions.append({"where": scopes[item["scope"]], "name": name, "after": item["after"]})
+            regressions.append({"where": scopes[item["scope"]], "name": name, "before": item["before"], "after": item["after"]})
         rows.append({
             "name": row["element"] or row["name"], "case": row["case"], "reference": row["reference"],
             "before": delta["before"], "after": delta["after"], "regressions": regressions,
             "changed": [{"where": scopes.get(d["scope"], ""), "name": d["label"],
-                         "before": _value(fields[d["key"]], d["before"]), "after": _value(fields[d["key"]], d["after"])}
+                         "before": _value(fields[d["key"]], d["before"]), "after": _value(fields[d["key"]], d["after"]),
+                         "conditionOnly": bool(d.get("conditionOnly"))}
                         for d in delta["changed"]],
         })
     result["replay"] = {**_summary(s, change), "rows": rows}
