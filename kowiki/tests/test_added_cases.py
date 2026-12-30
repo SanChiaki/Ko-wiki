@@ -24,6 +24,7 @@ from kowiki.tests.test_native_inputs import binary, page
 from kowiki.workspace import agent_host
 
 LATER = "存量共6件，归还4件，待核2件"
+SHORT = "存量共6件，归还4件"  # Says nothing about the open ones.
 EXTRA = "逾期超过三十天的另发催收函"
 AREAS = "甲乙丙丁戊己庚辛壬"
 
@@ -45,6 +46,7 @@ class Reader(Learner):
     results = (5, 3)
     values = None  # Complete answers by scope, for results that carry a condition.
     partial = False  # The delivery only states the first result.
+    silent = False  # The delivery states none of them.
     repeated = 1
     queries = used = reason = None  # What a replay reads, which of it an answer cites, and how it is explained.
 
@@ -58,10 +60,13 @@ class Reader(Learner):
                                                 "O2": {"value": 2, "quote": f"{a}待核2件"}},
                                    "constraints": [{**decision.CASE["constraints"][0], "value": 6,
                                                     "quote": f"{a}存量共6件"}]} for a in AREAS], "gaps": []}
-            total, back, left = (6, 4, 2) if LATER in text else (8, 5, 3)
+            total, back, left = (6, 4, 2) if SHORT in text else (8, 5, 3)
             block = LATER if LATER in text else decision.BLOCK
+            if self.silent:
+                return {"cases": [], "gaps": ["没有写到这项判断的结果"]}
             if self.partial:
-                return {"cases": [{**decision.CASE, "source": source, "block": block, "constraints": [],
+                return {"cases": [{**decision.CASE, "source": source, "constraints": [],
+                                   "block": f"存量共{total}件，归还{back}件",
                                    "expected": {"O1": {"value": back, "quote": f"归还{back}件"}}}], "gaps": []}
             return {"cases": [{**decision.CASE, "source": source, "block": block,
                                "expected": {"O1": {"value": back, "quote": f"归还{back}件"},
@@ -295,10 +300,10 @@ class AddedCases(Finished):
         f.post("review", key=list(f.state()["changes"])[-1], outcome="merge", why="已复核")
         f.fake.values = values
 
-    def again(self, case, values):
+    def again(self, case, values, kind="difference"):
         self.revise(values)
         case = self.compare(case, again=True)
-        return next(r for r in case["rows"] if r["kind"] == "difference")
+        return next(r for r in case["rows"] if r["kind"] == kind)
 
     def test_an_account_only_holds_while_the_complete_result_is_the_same(self):
         f = self.f
@@ -389,6 +394,56 @@ class AddedCases(Finished):
                 answer(["received"])
                 back = self.again(case, None)
                 f.post("settleCase", key=case["id"], rows=[back["id"]], outcome="keep", why=why, confirmed=True)
+
+    def test_a_result_without_a_delivered_value_is_checked_again_when_it_changes(self):
+        f = self.f
+        f.fake.uncovered, f.fake.partial = False, True
+        table = "租约,借出,签收件数,发出件数\nK7,6,4,4\n"
+
+        def result(left, column="C", reason="按凭证核对。", key="received"):
+            f.fake.queries = [{"id": key, "purpose": "核对归还", "sql": f"SELECT [A],[{column}] FROM T1"}]
+            f.fake.used, f.fake.reason = [key], reason
+            return {"C1": {"O1": decision.fact(4), "O2": decision.fact(left)}}
+
+        f.fake.values = result(2)
+        case = self.compare(self.add(inputs=[{"name": "清单B.csv", "data": encoded(table.encode())}],
+                                     outputs=[{"name": "盘点B.pptx", "data": encoded(delivery(SHORT))}]))
+        row, = case["rows"]
+        self.assertEqual((row["kind"], case["same"]), ("unchecked", 1))
+        self.assertIn("待核", row["reason"])
+        self.assertEqual([(d["label"], d["actual"]) for d in row["differences"]], [("待核", 2)])
+        self.assertEqual(row["grounds"][0]["places"], ["清单B.csv · data · A、C"])
+        why = "手工核实待核 2 件，取自签收件数"
+
+        def keep(row):
+            f.post("settleCase", key=case["id"], rows=[row["id"]], outcome="keep", why=why, confirmed=True)
+
+        keep(row)
+        f.post("confirm", checked=True, why="已核对")
+        same = self.again(case, result(2, reason="换一种说法。", key="q2"), "unchecked")
+        self.assertEqual((same["id"], same["status"], same["why"]), (row["id"], "keep", why))
+        for name, values in (("another open count", (9,)), ("another column", (2, "D"))):
+            with self.subTest(name):
+                changed = self.again(case, result(*values), "unchecked")
+                self.assertEqual((changed["status"], changed["reason"]), ("open", row["reason"]))
+                self.assertEqual([d["actual"] for d in changed["differences"]], [values[0]])
+                self.assertEqual((changed["last"]["why"], changed["last"]["changed"]), (why, True))
+                with self.assertRaisesRegex(ValueError, "1 处差异"):
+                    f.post("confirm", checked=True, why="直接确认")
+                keep(changed)
+                f.post("confirm", checked=True, why="已核对")
+                keep(self.again(case, result(2), "unchecked"))
+
+    def test_a_decision_without_any_delivered_result_is_checked_again_when_it_is_redefined(self):
+        f = self.f
+        f.fake.uncovered, f.fake.silent = False, True
+        case = self.compare(self.add())
+        row, = case["rows"]
+        f.post("settleCase", key=case["id"], rows=[row["id"]], outcome="keep", why="这批没有写", confirmed=True)
+        same, = self.compare(case, again=True)["rows"]
+        self.assertEqual((same["status"], same["why"]), ("keep", "这批没有写"))
+        changed = self.again(case, None, "unchecked")
+        self.assertEqual((changed["status"], changed["last"]["why"]), ("open", "这批没有写"))
 
     def test_one_failed_judgment_can_be_retried_without_losing_the_other_accounts(self):
         f = self.f

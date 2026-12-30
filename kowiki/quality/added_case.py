@@ -44,10 +44,28 @@ def outcome(report):
         for scope, row in report["answers"].items()}])
 
 
+def basis(bundle, key):
+    """Identity of one decision's own definition, for an account that no computed result stands behind."""
+    row, functions = bundle["graph"]["decisions"][key], bundle["graph"].get("functions", {})
+    return fingerprint([row, [functions.get(f) for f in row.get("functions", []) if isinstance(f, str)]])
+
+
+def _unmatched(report):
+    covered = {item["key"] for case in report["cases"] for item in case["expected"]}
+    return [k for k in report["outputs"] if k not in covered]
+
+
+def unproven(report):
+    """Results without a value in the delivery. A person can only check them by hand, so they are shown."""
+    titles = {case["scope"]: case["condition"] for case in reversed(report["cases"])}
+    return [{"label": report["outputs"][k]["label"], "unit": report["outputs"][k].get("unit", ""),
+             "condition": titles[scope], "actual": row["values"][k]["value"], "given": row["values"][k]["condition"]}
+            for scope, row in report["answers"].items() for k in _unmatched(report)]
+
+
 def unseen(report):
     """What this comparison did not reach. A matching rest must not make it look complete."""
-    covered = {item["key"] for case in report["cases"] for item in case["expected"]}
-    left = [v["label"] for k, v in report["outputs"].items() if k not in covered]
+    left = [report["outputs"][k]["label"] for k in _unmatched(report)]
     if left and report["cases"]:
         yield "历史交付件里没有找到可以直接对照的" + "、".join(left)
     if decision_cases.SAMPLED in report["gaps"]:
@@ -196,7 +214,8 @@ def run(bundle, source, case, folder):
         rows = differences(report)
         state = "empty" if not report["cases"] else "different" if rows else "same"
         results.append({"decision": key, "name": names[key], "state": state, "differences": rows,
-                        "digest": outcome(report), "grounds": grounds(report), "unseen": list(unseen(report)), "report": report})
+                        "digest": outcome(report), "grounds": grounds(report), "unseen": list(unseen(report)),
+                        "unproven": unproven(report), "report": report})
     return {"engine": "ko-added-case/1", "agent": bundle["digest"], "case": case, "decisions": results,
             "uncomparable": [{"decision": k, "name": names[k]} for k in skipped],
             "coverage": coverage(bundle, source, case, folder / "coverage"),

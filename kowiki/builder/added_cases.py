@@ -127,7 +127,8 @@ def advance(store, s, b, actor):
     key = retry or next((k for k in ready if k not in results), None)
     source = bridge.replay_session(store, s)
     base = {"case": case["id"], "fresh": fresh, "definition": definition, "agent": bundle["digest"],
-            "total": len(ready) + 1, "skipped": skipped}
+            "total": len(ready) + 1, "skipped": skipped,
+            "basis": {k: added_case.basis(bundle, k) for k in bundle["graph"]["decisions"]}}
     if key is None:
         folder = source.path / "added-cases" / fingerprint([case["id"], bundle["digest"], "coverage"])
         with exclusive(("added-case", str(folder))):
@@ -146,6 +147,7 @@ def advance(store, s, b, actor):
     return {**base, "decision": key, "record": record,
             "result": {"state": state, "report": record["id"], "digest": added_case.outcome(report), "rows": rows[:24], "count": len(rows),
                        "grounds": added_case.grounds(report)[:8], "unseen": list(added_case.unseen(report)),
+                       "unproven": (open_ := added_case.unproven(report))[:24], "unprovenCount": len(open_),
                        "conditional": sum(report["summary"][g].get("conditionalMatch", 0) for g in ("history", "constraints")),
                        "matched": sum(report["summary"][g].get(k, 0) for g in ("history", "constraints")
                                       for k in added_case.SAME)}}
@@ -170,10 +172,14 @@ def _findings(s, case):
                              grounds=result["grounds"]))
         elif result["state"] in ("empty", "failed"):
             reason = result.get("error") or "历史交付件里没有找到这项判断的结果"
-            rows.append(_row(case, "unchecked", [key, result["state"], reason], title, [], decision=key, reason=reason))
+            rows.append(_row(case, "unchecked", [key, result["state"], reason, case["basis"][key]], title, [],
+                             decision=key, reason=reason))
         if left := "；".join(result.get("unseen", ())):
-            rows.append(_row(case, "unchecked", [key, "partial", left], title, [], decision=key, reason=left))
-    rows.extend(_row(case, "unchecked", [key, "none"], names.get(key, key), [], decision=key,
+            # Checked by hand, so the account rests on these very results and on what they were read from.
+            rows.append(_row(case, "unchecked", [key, "partial", left, result["digest"]], title, [], decision=key,
+                             reason=left, report=result["report"], differences=result["unproven"],
+                             count=result["unprovenCount"], grounds=result["grounds"]))
+    rows.extend(_row(case, "unchecked", [key, "none", case["basis"][key]], names.get(key, key), [], decision=key,
                      reason="这项判断没有可逐项核对的结果属性") for key in case["skipped"])
     if full := case["coverage"]["full"]:
         rows.append(_row(case, "unchecked", ["coverage", full], "通读新交付件", [], reason=f"有 {full} 段原文列满了 "
@@ -221,7 +227,7 @@ def commit(s, b, actor, prepared):
     if prepared["fresh"]:
         case.update(results={}, compared=None, coverage=None, prior=list(dispositions.merged(s)), definition=prepared["definition"],
                     previous=[r for r in case["rows"] if r["status"] != "open"] or case.get("previous", []), rows=[])
-    case.update(skipped=prepared["skipped"], total=prepared["total"])
+    case.update({k: prepared[k] for k in ("skipped", "total", "basis")})
     if "decision" in prepared:
         if record := prepared.get("record"):
             from .overview import stamp
@@ -284,7 +290,7 @@ def misses(s):
 def public(s):
     result = []
     for case in s.get("addedCases", []):
-        row = {k: v for k, v in case.items() if k not in ("definition", "previous", "coverage", "results", "prior")}
+        row = {k: v for k, v in case.items() if k not in ("definition", "previous", "coverage", "results", "prior", "basis")}
         row["done"] = len(case["results"]) + bool(case["compared"])
         row["conditional"] = sum(r["state"] == "same" and bool(r["conditional"]) for r in case["results"].values())
         row["same"] = sum(r["state"] == "same" for r in case["results"].values())

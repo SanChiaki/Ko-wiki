@@ -26,6 +26,7 @@ TEXT, PARTS = 600, 40
 UNKNOWN = ("未注明", "本次学习")  # Placeholders of an import, not a statement about applicability.
 # A quantity needs a unit. Single-digit counts such as "2 根" occur everywhere and prove nothing.
 QUANTITY = re.compile(r"(?<![\d.第])(\d+(?:\.\d+)?)(%|％|‰|℃|°|[A-Za-zμΩ]+[²³]?|[\u4e00-\u9fff])")
+FRACTION = re.compile(r"(?<![\d./])\d+/\d+(?![\d/])")
 # A numbered thing such as "第2条线路" or "第3类站点", with enough of its name to tell it from a clause.
 ORDINAL = re.compile(r"第[一二三四五六七八九十百零〇两\d]+[\u4e00-\u9fff]{2}")
 WORD = re.compile(r"[\u4e00-\u9fffA-Za-z]+")
@@ -151,6 +152,7 @@ def _quantities(text):
     for number, unit in QUANTITY.findall(text):
         if len(number) > 1 or not "\u4e00" <= unit <= "\u9fff":
             yield number + unit
+    yield from FRACTION.findall(text)
     yield from ORDINAL.findall(text)
 
 
@@ -178,6 +180,10 @@ def _short(point, size=TEXT):
     return row
 
 
+def _parts(items):
+    return [{k: v[:240] for k, v in part.items()} for part in items[:PARTS]]
+
+
 class Plan:
     """Relate one comparison to one draft. No writes and no model."""
 
@@ -188,12 +194,14 @@ class Plan:
         self.origin, owner, before = _before(store, s, actor, self.after)
         self.comparison = revision.compare(before, self.after)
         old, new = self.comparison.before, self.comparison.after
-        self.figures = [(a, b) for a, b in self.comparison.pairs.items() if editions.pictures_differ(
-            store.attachment(owner, old[a]), store.attachment(data["book"], new[b]))]
+        self.renumbered = [{**c, "kind": "renumbered", "key": fingerprint([c["before"]["text"], c["after"]["text"]])[:20]}
+                           for c in self.comparison.renumbered]
+        self.figures = [(a, b, parts) for a, b in self.comparison.pairs.items() if (parts := editions.beside_changes(
+            store.attachment(owner, old[a]), store.attachment(data["book"], new[b])))]
         self.citing = defaultdict(set)
         self.subjects = _subjects(s)
         self.related = defaultdict(lambda: defaultdict(set))
-        self.positions, self.members = {}, {}
+        self.positions, self.members, self.beside = {}, {}, {}
         self.cited = set()
         self._cite()
         self._terms()
@@ -276,18 +284,25 @@ class Plan:
                              "after": _short(change["after"]), "subjects": self._about(relations)})
             else:
                 loose.append(change)
-        for change in self.comparison.renumbered:
+        plain = defaultdict(list)
+        for change in self.renumbered:
             if keys := {k: {"number-ref"} for k in self._naming(change["before"]["number"])}:
-                rows.append({"id": fingerprint([change["before"]["text"], change["after"]["text"]])[:20],
-                             "kind": "renumbered", "before": _short(change["before"]),
+                rows.append({"id": change["key"], "kind": "renumbered", "before": _short(change["before"]),
                              "after": _short(change["after"]), "subjects": self._about(keys)})
+            else:
+                plain[change["after"]["page"]].append(change)
         rows.extend(self._loose(loose))
-        for a, b in self.figures:
+        # A list number can still be an amount that was written like one. One look per manual settles them all.
+        rows.extend(self._group(page, "renumbered", items) for page, items in plain.items())
+        for a, b, parts in self.figures:
             old, new = self.comparison.before[a], self.comparison.after[b]
             keys = {k: {"document"} for k in sorted(self.citing[a] & self.subjects.keys())}
-            rows.append({"id": fingerprint(["figure", old["sha"], new["sha"]])[:20], "kind": "figure",
+            key = fingerprint(["figure", old["sha"], new["sha"]])[:20]
+            self.beside[key] = parts
+            rows.append({"id": key, "kind": "figure",
                          **{k: {"page": d["id"], **{f: d[f] for f in ("name", "edition", "scope")}}
-                            for k, d in (("before", old), ("after", new))}, "subjects": self._about(keys)})
+                            for k, d in (("before", old), ("after", new))}, "subjects": self._about(keys),
+                         "count": len(parts), "parts": _parts(parts)})
         texts = [p["text"].casefold() for d in self.after for p in d["passages"]]
         for key, terms in self.needs.items():
             rows.extend({"id": fingerprint(["term", key, t])[:20], "kind": "term", "term": t, "before": None,
@@ -303,10 +318,15 @@ class Plan:
         return list(unique.values())
 
     def _loose(self, changes):
-        """Neighbouring additions or deletions form one row, and so do unproven numbers of one manual.
+        """Neighbouring additions or deletions form one row, and so do unproven numbers of one manual,
+        in front of its sentences or alone at the edge of its pages.
 
         An unselected manual forms one row in total.
         """
+        def alone(change):
+            return all(rows[ref[0]][ref[1]]["folio"] for rows, ref in (
+                (self.comparison.old, change["old"]), (self.comparison.new, change["new"])) if ref and ref[1] is not None)
+
         groups, last = [], None
         for change in changes:
             ref = change["new"] or change["old"]
@@ -314,35 +334,37 @@ class Plan:
             chosen = page in self.selected or (change["old"] and self.comparison.pairs.get(change["old"][0]) in self.selected)
             whole = change["kind"] in ("added", "removed") and (
                 page not in self.comparison.pairs and page not in self.comparison.pairs.values())
-            tag = ((page, "document") if whole or not chosen else (page, change["kind"]))
+            tag = (page, "document" if whole or not chosen else
+                   "folio" if change["kind"] != "scope" and alone(change) else change["kind"])
             joins = groups and last and last[0] == tag and (
                 tag[1] == "document" or (tag[1] in ("added", "removed", "moved") and index == last[1] + 1))
             if joins:
                 groups[-1][1].append(change)
             else:
-                found = tag[1] in ("document", "number") and next((g for g in groups if g[0] == tag), None)
+                found = tag[1] in ("document", "number", "folio") and next((g for g in groups if g[0] == tag), None)
                 if found:
                     found[1].append(change)
                 else:
                     groups.append((tag, [change]))
             last = (tag, index)
         for tag, items in groups:
-            first = items[0]
-            kinds = Counter(c["kind"] for c in items)
-            kind = "document" if tag[1] == "document" and len(items) > 1 else first["kind"]
-            row = {"id": first["key"] if len(items) == 1 else fingerprint([c["key"] for c in items])[:20],
-                   "kind": kind, "before": _short(first["before"]), "after": _short(first["after"]), "subjects": []}
-            if len(items) > 1:
-                row.update(count=len(items), kinds=dict(kinds), name=(first["after"] or first["before"])["name"],
-                           selected=tag[0] in self.selected,
-                           parts=[{k: (c[k] or {}).get("text", "")[:240] for k in ("before", "after")}
-                                  for c in items[:PARTS]])
-                self.members[row["id"]] = {c["key"] for c in items}
-            yield row
+            yield self._group(tag[0], tag[1] if tag[1] in ("document", "folio") else items[0]["kind"], items)
+
+    def _group(self, page, kind, items):
+        first = items[0]
+        row = {"id": first["key"] if len(items) == 1 else fingerprint([c["key"] for c in items])[:20],
+               "kind": kind if len(items) > 1 else first["kind"], "before": _short(first["before"]),
+               "after": _short(first["after"]), "subjects": []}
+        if len(items) > 1:
+            row.update(count=len(items), kinds=dict(Counter(c["kind"] for c in items)),
+                       name=(first["after"] or first["before"])["name"], selected=page in self.selected,
+                       parts=_parts([{k: (c[k] or {}).get("text", "") for k in ("before", "after")} for c in items]))
+            self.members[row["id"]] = {c["key"] for c in items}
+        return row
 
     def report(self):
         """The full comparison, kept once outside the draft revision."""
-        return {"documents": self.comparison.documents(), "renumbered": self.comparison.renumbered,
+        return {"documents": self.comparison.documents(), "renumbered": self.renumbered, "beside": self.beside,
                 "members": {k: sorted(v) for k, v in self.members.items()},
                 "changes": [{k: c[k] for k in ("key", "kind", "before", "after")} for c in self.comparison.changes]}
 
@@ -519,9 +541,11 @@ def detail(store, s, key):
     require(row, "没有找到这处变化，请刷新")
     report = runs.get_json(store, s, s["wikiRebase"]["asset"])
     members = set(report["members"].get(key, [key]))
-    if row["kind"] in ("renumbered", "figure"):
-        return {"changes": [{k: row[k] for k in ("kind", "before", "after")}]}
-    return {"changes": [{k: c[k] for k in ("kind", "before", "after")} for c in report["changes"] if c["key"] in members]}
+    if row["kind"] == "figure":
+        return {"changes": [{"kind": "figure", **{k: {**row[k], "text": part[k]} if part[k] else None for k in part}}
+                            for part in report["beside"][key]]}
+    changes = report["renumbered" if row["kind"] == "renumbered" else "changes"]
+    return {"changes": [{k: c[k] for k in ("kind", "before", "after")} for c in changes if c["key"] in members]}
 
 
 def public(s):

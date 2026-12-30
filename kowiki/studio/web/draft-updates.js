@@ -6,7 +6,7 @@ import { inputRows } from './input-upload.js';
 import { address } from './decision-review.js';
 
 const changeName = {changed:'改动', number:'行首数字改变', removed:'删除', added:'新增', moved:'换了位置', scope:'适用范围改变',
-  renumbered:'条号改变', figure:'图片或附注', term:'必查词查不到', document:'整份资料'};
+  folio:'页首页尾的数字', renumbered:'条号改变', figure:'图片或附注', term:'必查词查不到', document:'整份资料'};
 const outcome = {keep:'不用修改定义', revised:'已改定义'};
 const gapName = {decision:'判断', object:'对象', rule:'规则', output:'交付内容'};
 const plain = {difference:'结果不同', unchecked:'没有对照', uncovered:'定义没有覆盖'};
@@ -44,6 +44,10 @@ function rowFrame(row, scope, title, body, extra = '', several = false) {
     ${row.status === 'open' ? lastTime(row) : result(row, settle)}</article>`;
 }
 
+const partList = row => `<details><summary>${row.kind === 'figure' ? '查看不同处' : '查看条款'}</summary><ol>${row.parts.map(part =>
+  `<li>${part.after ? e(part.after) : '新版没有'}${part.before ? `<small>原文　${e(part.before)}</small>` : ''}</li>`).join('')}</ol></details>`;
+const cut = row => row.count > row.parts.length || row.parts.some(p => Math.max(p.before.length, p.after.length) >= 240);
+
 function editionRow(row, _scope, several) {
   if (row.kind === 'term') return rowFrame(row, 'wiki', `${pill(changeName.term, row.status === 'open' ? 'amber' : 'green')}
     <b>“${e(row.term)}”</b>`, `<p>${row.status === 'open' ? '新版原文里没有这个词。请在判断里换成新版原词，或移除这项要求。' :
@@ -51,19 +55,17 @@ function editionRow(row, _scope, several) {
   if (row.kind === 'figure') {
     const original = point => Object.values(space().docs).filter(d => d.wikiSource === point.page).map(d => d.id);
     return rowFrame(row, 'wiki', `${pill(changeName.figure, 'amber')}<b>${e(row.after.name)}</b>`,
-      '<p>两版的图片、脚注、页眉页脚或备注不同，或无法自动比对。这些不在文字对照范围内，请打开原件核对。</p>', [[row.before, '看原版'], [row.after, '看新版']]
-        .flatMap(([point, label]) => original(point).map(id => small('source', label, id, 'eye'))).join(''), several);
+      `<p>两版的图片、脚注、页眉页脚或备注不同，或无法自动比对。这些不在文字对照范围内，请打开原件核对。</p>${partList(row)}`, [[row.before, '看原版'], [row.after, '看新版']]
+        .flatMap(([point, label]) => original(point).map(id => small('source', label, id, 'eye'))).join('') + (cut(row) ? small('duFull', '看完整内容', row.id, 'eye') : ''), several);
   }
   const point = row.after || row.before;
   const grouped = row.parts?.length;
   const title = `${pill(changeName[row.kind], row.kind === 'removed' ? 'amber' : 'blue')}
     <b>${e(grouped ? row.name + ' · ' + row.count + ' 处' : point.name)}</b>
     ${grouped && !row.selected && row.kind === 'document' ? '<small>没有选为构建依据，运行时可以查到</small>' : ''}`;
-  const body = grouped ? `<details><summary>查看条款</summary><ol>${row.parts.map(part =>
-      `<li>${e(part.after || part.before)}${part.after && part.before ? `<small>原文　${e(part.before)}</small>` : ''}</li>`).join('')}</ol></details>`
-    : `<div class="du-compare">${side(row.before, '原版')}${side(row.after, '新版')}</div>`;
-  const partial = grouped ? row.count > row.parts.length || row.parts.some(p => (p.after || p.before).length >= 240)
-    : row.before?.partial || row.after?.partial;
+  const note = row.kind === 'renumbered' ? '<p>行首数字变了，其余文字相同。请确认变的是条号，不是数量。</p>' : '';
+  const body = note + (grouped ? partList(row) : `<div class="du-compare">${side(row.before, '原版')}${side(row.after, '新版')}</div>`);
+  const partial = grouped ? cut(row) : row.before?.partial || row.after?.partial;
   return rowFrame(row, 'wiki', title, body, partial ? small('duFull', '看完整原文', row.id, 'eye') : '', several);
 }
 
@@ -75,19 +77,27 @@ function caseRow(row, scope, several) {
     const owner = space().addedCases.find(c => c.id === scope);
     const again = canEdit() && !owner.stale && space().canStudyWithDsh && owner.failed.includes(row.decision)
       ? btn('duCompare', '重试', 'refresh', 'slim', scope + '|retry|' + row.decision) : '';
-    return rowFrame(row, scope, title, `<p>${e(row.reason)}</p>`, again, several);
+    const {body, full} = results(row, false);
+    return rowFrame(row, scope, title, `<p>${e(row.reason)}</p>${body}`, again + full, several);
   }
   if (row.kind === 'uncovered') return rowFrame(row, scope, title,
     `<p>${e(gapName[row.type] || '')}　${e(row.reason)}</p>${quote(row.document, row.location, row.quote)}`, '', several);
+  const {body, full} = results(row, true);
+  return rowFrame(row, scope, title, body, full);
+}
+
+/** What the definition answers, next to the delivered value where there is one, and what it was read from. */
+function results(row, delivered) {
+  if (!row.differences?.length) return {body:'', full:''};
   const value = (v, unit) => v == null ? '没有给出' : e(v) + e(unit || '');
   const live = space().decisionReports?.some(r => r.id === row.report && r.current);
-  const table = `<table class="du-table"><thead><tr><th>核对项</th><th>历史交付</th><th>按现有定义</th></tr></thead><tbody>
-    ${row.differences.map(d => `<tr><td>${e(d.label)}<small>${e(d.note)}</small></td>
-      <td>${value(d.expected, d.unit)}<small>${e(d.quote)}</small></td><td>${value(d.actual, d.unit)}${d.given ? `<small>${e(d.given)}</small>` : ''}</td></tr>`).join('')}</tbody></table>
+  const table = `<table class="du-table"><thead><tr><th>核对项</th>${delivered ? '<th>历史交付</th>' : ''}<th>按现有定义</th></tr></thead><tbody>
+    ${row.differences.map(d => `<tr><td>${e(d.label)}<small>${e(delivered ? d.note : d.condition)}</small></td>
+      ${delivered ? `<td>${value(d.expected, d.unit)}<small>${e(d.quote)}</small></td>` : ''}<td>${value(d.actual, d.unit)}${d.given ? `<small>${e(d.given)}</small>` : ''}</td></tr>`).join('')}</tbody></table>
     ${row.count > row.differences.length ? `<small>另有 ${row.count - row.differences.length} 项没有列出，${live ? '处理前请看完整对照' : '按新定义重新对照后可以看完整对照'}。</small>` : ''}`;
   const grounds = row.grounds?.length ? `<p class="du-about">依据 ${row.grounds.map(g =>
     e([g.purpose, ...g.places].join('，'))).join('；')}</p>` : '';
-  return rowFrame(row, scope, title, table + grounds, live ? small('benchmarkReport', '看完整对照', row.report, 'eye') : '');
+  return {body:table + grounds, full:live ? small('benchmarkReport', '看完整对照', row.report, 'eye') : ''};
 }
 
 function list(rows, scope, draw) {
@@ -106,7 +116,7 @@ export function rebasePanel(s) {
   return `<section class="card pad du-panel" data-du="wiki"><div class="disc-title">
       <h2>${r.from ? `K${r.from.version} 换到 K${r.to.version}` : `绑定 K${r.to.version}`} · ${r.open ? r.open + ' 处待处理' : '已全部处理'}</h2>
       ${canEdit() && r.canUndo ? link('duUndo', '撤回这次更换', '', 'left') : ''}</div>
-    <p>定义和学习记录没有改动。${r.open ? '下面是两版规范的差异，处理完才能确认定义。' : ''}${r.renumbered ? `另有 ${r.renumbered} 条只改了条号，内容没变。${link('duFull', '查看', 'renumbered')}` : ''}</p>
+    <p>定义和学习记录没有改动。${r.open ? '下面是两版规范的差异，处理完才能确认定义。' : ''}${r.renumbered ? `其中 ${r.renumbered} 条只改了条号。${link('duFull', '查看', 'renumbered')}` : ''}</p>
     ${r.rows.length ? list(r.rows, 'wiki', editionRow) : notice('选用的规范内容没有变化。', 'green', 'check')}
     <small>${e(r.name)} · ${e(r.by)} · ${date(r.time)}</small></section>`;
 }

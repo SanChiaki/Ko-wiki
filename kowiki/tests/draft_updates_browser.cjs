@@ -100,10 +100,11 @@ async function editions() {
   await dialog().locator('[data-act=duEdition]').click();
   await submit(form => form.locator('[name=authorized]').check());
 
-  await panel.getByText('K1 换到 K2 · 3 处待处理').waitFor();
+  await panel.getByText('K1 换到 K2 · 4 处待处理').waitFor();
   assert.match(await row('24 个月').innerText(), /36 个月[^]*24 个月[^]*涉及/);
   assert.match(await row('完工后张贴标签').innerText(), /删除/);
   assert.equal(await row('海上平台').locator('.du-about').count(), 0);
+  assert.match(await row('行首数字变了').innerText(), /条号改变[^]*第6条 射频线缆[^]*第7条 射频线缆/);
   await fits(panel);
 
   await row('海上平台').locator('summary').click();
@@ -125,7 +126,7 @@ async function editions() {
     await form.locator('[name=why]').fill('本 Agent 不处理');
     await form.locator('[name=confirmed]').check();
   });
-  await panel.getByText(new RegExp('· ' + (3 - count) + ' 处待处理')).waitFor();
+  await panel.getByText(new RegExp('· ' + (4 - count) + ' 处待处理')).waitFor();
   await row('24 个月').getByText('处理', {exact:true}).click();
   assert.match(await dialog().innerText(), /先到图谱里提出修改并合入/);
   assert.equal(await dialog().locator('[name=outcome] option').count(), 1);

@@ -29,22 +29,50 @@ def text(*lines):
     return "\n".join(lines) + "\n"
 
 
-def word(color, *lines, note=""):
-    """A manual whose drawing carries a requirement of its own, and so can a footnote."""
-    names = {k: "http://schemas.openxmlformats.org/" + v for k, v in {
-        "w": "wordprocessingml/2006/main", "a": "drawingml/2006/main", "r": "officeDocument/2006/relationships"}.items()}
-    paragraphs = "".join(f"<w:p><w:r><w:t>{line}</w:t></w:r></w:p>" for line in lines)
+NAMES = " ".join(f'xmlns:{k}="http://schemas.openxmlformats.org/{v}"' for k, v in {
+    "w": "wordprocessingml/2006/main", "a": "drawingml/2006/main", "r": "officeDocument/2006/relationships",
+    "m": "officeDocument/2006/math"}.items())
+
+
+def package(body, parts=(), media=()):
+    """A minimal Word file. `parts` are (relationship id, type, name, xml) and `media` are pictures by their id."""
     out = BytesIO()
     with ZipFile(out, "w") as z:
-        z.writestr("word/document.xml", "<w:document " + " ".join(f'xmlns:{k}="{v}"' for k, v in names.items())
-                   + f'><w:body>{paragraphs}<w:p><w:r><a:blip r:embed="a"/></w:r></w:p></w:body></w:document>')
-        z.writestr("word/_rels/document.xml.rels",
-                   '<Relationships><Relationship Id="a" Type="r/image" Target="media/a.png"/></Relationships>')
-        z.writestr("word/media/a.png", bitmap(color=color))
-        if note:
-            z.writestr("word/footnotes.xml", f'<w:footnotes xmlns:w="{names["w"]}"><w:footnote><w:p><w:r><w:t>{note}'
-                       '</w:t></w:r></w:p></w:footnote></w:footnotes>')
+        z.writestr("word/document.xml", f"<w:document {NAMES}><w:body>{body}</w:body></w:document>")
+        rows = [(i, kind, name) for i, kind, name, _ in parts] + [(i, "image", f"media/{i}.png") for i, _ in media]
+        z.writestr("word/_rels/document.xml.rels", "<Relationships>" + "".join(
+            f'<Relationship Id="{i}" Type="r/{kind}" Target="{name}"/>' for i, kind, name in rows) + "</Relationships>")
+        for _, _, name, xml in parts:
+            z.writestr("word/" + name, xml)
+        for i, color in media:
+            z.writestr(f"word/media/{i}.png", bitmap(color=color))
     return out.getvalue()
+
+
+def line(value="", extra=""):
+    return f"<w:p>{extra}<w:r><w:t>{value}</w:t></w:r></w:p>"
+
+
+def word(color, *lines, note=""):
+    """A manual whose drawing carries a requirement of its own, and so can a footnote."""
+    body = "".join(line(v) for v in lines) + '<w:p><w:r><a:blip r:embed="a"/></w:r></w:p>'
+    if not note:
+        return package(body, media=[("a", color)])
+    return package(body + line("见注", '<w:r><w:footnoteReference w:id="1"/></w:r>'), media=[("a", color)], parts=[
+        ("n", "footnotes", "footnotes.xml", f'<w:footnotes {NAMES}><w:footnote w:id="1">{line(note)}</w:footnote></w:footnotes>')])
+
+
+def sections(*rows, tail=""):
+    """One Word section for each (header, lines). An empty header continues the one before it."""
+    body, parts = "", []
+    for n, (header, lines) in enumerate(rows, 1):
+        ref = ""
+        if header:
+            ref = f'<w:headerReference w:type="default" r:id="h{n}"/>'
+            parts.append((f"h{n}", "header", f"header{n}.xml", f"<w:hdr {NAMES}>{line(header)}{tail}</w:hdr>"))
+        end = f"<w:sectPr>{ref}</w:sectPr>"
+        body += "".join(map(line, lines)) + (f"<w:p><w:pPr>{end}</w:pPr></w:p>" if n < len(rows) else end)
+    return package(body, parts)
 
 
 class Rebased(unittest.TestCase):
@@ -112,6 +140,49 @@ class Command(unittest.TestCase):
             report = editions.compare([f"{tmp}/blue.docx"], [f"{tmp}/again.docx"])
             self.assertEqual((report["figures"], report["summary"]["added"]), ([], 1))
 
+    def test_equal_headers_notes_and_drawings_in_another_place_are_reported(self):
+        """The whole file still holds the same words and pictures, only for other clauses."""
+        eight, two = "每站最多利旧 8 根。", "每站最多利旧 2 根。"
+        first, second = (eight, ["甲类总则", "甲类明细"]), (two, ["乙类总则", "乙类明细"])
+
+        def notes(*order):
+            ref = '<w:r><w:footnoteReference w:id="{}"/></w:r>'
+            return package("".join(line(v, ref.format(i)) for v, i in zip(("甲类站点", "乙类站点"), order, strict=True)), [
+                ("n", "footnotes", "footnotes.xml", f'<w:footnotes {NAMES}><w:footnote w:id="1">{line(eight)}</w:footnote>'
+                 f'<w:footnote w:id="2">{line(two)}</w:footnote></w:footnotes>')])
+
+        def drawings(*order):
+            return package("".join(line(v) + f'<w:p><w:r><a:blip r:embed="{i}"/></w:r></w:p>' for v, i in
+                                   zip(("甲类站点", "乙类站点"), order, strict=True)), media=[("a", "red"), ("b", "blue")])
+
+        def page(number):
+            field = '<w:fldChar w:fldCharType="{}"/>'
+            return ("<w:p>" + "".join(f"<w:r>{v}</w:r>" for v in (field.format("begin"), "<w:instrText> PAGE </w:instrText>",
+                    field.format("separate"), f"<w:t>{number}</w:t>", field.format("end"))) + "</w:p>")
+
+        old = sections(first, second)
+        cases = {
+            "the limits of two sections are swapped": (old, sections((two, first[1]), (eight, second[1])), 2),
+            "a section starts later": (old, sections((first[0], [*first[1], second[1][0]]), (second[0], second[1][1:])), 1),
+            "the second header is gone": (old, sections(first, ("", second[1])), 1),
+            "the notes are swapped": (notes(1, 2), notes(2, 1), 2),
+            "the drawings are swapped": (drawings("a", "b"), drawings("b", "a"), 2),
+            "a formula changed": (package(line("比例") + "<w:p><m:oMath><m:t>2/5</m:t></m:oMath></w:p>"),
+                                  package(line("比例") + "<w:p><m:oMath><m:t>2/6</m:t></m:oMath></w:p>"), 1),
+            "only a clause was added": (old, sections((first[0], ["甲类总则", "甲类补充", "甲类明细"]), second), 0),
+            "Word counted the pages again": (sections(first, second, tail=page(1)), sections(first, second, tail=page(12)), 0),
+        }
+        with TemporaryDirectory() as tmp:
+            for name, (before, after, count) in cases.items():
+                with self.subTest(name):
+                    paths = [Path(tmp)/v for v in ("旧.docx", "新.docx")]
+                    for path, raw in zip(paths, (before, after), strict=True):
+                        path.write_bytes(raw)
+                    report = editions.compare(paths[:1], paths[1:])
+                    self.assertEqual(len(report["beside"].get("新.docx", ())), count)
+                    self.assertEqual(report["figures"], ["新.docx"] if count else [])
+                    self.assertEqual(len(report["changes"]), 1 if name.startswith("only") else 0)
+
 
 class Relations(Rebased):
     """Spike S1. Which judgments a new edition puts back on the table."""
@@ -158,7 +229,8 @@ class Relations(Rebased):
         moved = "第5条 新增要求另行通知。"
         rows, prepared = self.rows(FIRST, moved, SPARE.replace("第5条", "第6条"), RADIO.replace("第6条", "第7条"),
                                    LABEL.replace("第7条", "第8条"))
-        self.assertEqual([(r["kind"], r["subjects"]) for r in rows], [("added", [])])
+        # The numbers alone take one look for the whole manual, because one of them could be an amount.
+        self.assertEqual([(r["kind"], r["subjects"], r.get("count")) for r in rows], [("added", [], None), ("renumbered", [], 3)])
         self.assertEqual(prepared["renumbered"], 3)
         self.assertIn([{"page": prepared["wiki"]["sources"][0], "location": "line:3",
                         "quote": SPARE.replace("第5条", "第6条")}], list(prepared["positions"].values()))
@@ -259,6 +331,13 @@ class Relations(Rebased):
             (["投标文件篇幅上限\n30 页"], ["投标文件篇幅上限\n20 页"], ["changed"]),
             (["温度下限\n-5"], ["温度下限\n-15"], ["changed"]),
             (["甲类。\n1/2", "乙类。\n2/2"], ["总则。\n1/3", "甲类。\n2/3", "乙类。\n3/3"], ["added"]),
+            # Three limits that happen to count on. Nothing tells them from page numbers, so they stay visible.
+            (["甲类。\n2/5", "乙类。\n3/5", "丙类。\n4/5"], ["甲类。\n2/6", "乙类。\n3/6", "丙类。\n4/6"], ["changed"] * 3),
+            (["甲类。\n2", "乙类。\n3", "丙类。\n4"], ["甲类。\n3", "乙类。\n4", "丙类。\n5"], ["changed"] * 3),
+            (["甲类。\n1", "乙类。\n2", "丙类。\n3"], ["甲类。\n2", "乙类。\n3", "丙类。\n4"], ["changed"] * 3),
+            # Pages that are counted alike, or that got a cover in front of the same numbers.
+            (["甲类。\n2", "乙类。\n3", "丙类。\n4"], ["甲类。\n2", "补充。乙类。\n3", "丙类。\n4", "丁类。\n5"], ["added", "added"]),
+            (["甲类。\n1/3", "乙类。\n2/3", "丙类。\n3/3"], ["封面。", "甲类。\n1/3", "乙类。\n2/3", "丙类。\n3/3"], ["added"]),
             (["甲类。\n- 1 -", "乙类。\n- 2 -"], ["总则。\n- 1 -", "甲类。\n- 2 -", "乙类。\n- 3 -"], ["added"]),
         ):
             with self.subTest(new=new):
@@ -421,7 +500,8 @@ class Journey(Rebased):
         def read(row):
             return service.get(x.store, {"op": "wikiChange", "id": x.meta["id"], "key": row["id"]}, x.expert, False)["changes"]
 
-        changed, added = state["rows"]
+        changed, added, numbers = state["rows"]
+        self.assertEqual((numbers["kind"], [c["before"]["text"] for c in read(numbers)]), ("renumbered", [LABEL]))
         self.assertEqual(added["count"], 10)
         self.assertNotIn(long, str(added["parts"]))
         self.assertEqual([len(read(added)), read(added)[0]["after"]["text"]], [10, long])
@@ -570,6 +650,57 @@ class Journey(Rebased):
         self.assertEqual([v["key"] for v in row["subjects"]], [demo.DECISION])
         with self.assertRaisesRegex(ValueError, "处变化"):
             x.approve_definition()
+
+    def test_limits_on_pages_and_in_section_headers_are_settled_before_a_release(self):
+        title = "通过检测后可利旧线缆占原配置的比例上限"
+        kinds, clauses = ("甲类站点", "乙类站点", "丙类站点"), (FIRST, SPARE, RADIO, LABEL)
+
+        def pages(total):
+            return pdf(*(f"{kind}\n{title}\n{n}/{total}" for n, kind in enumerate(kinds, 2)))
+
+        def headers(first, second):
+            """Each header limits the sites its section names. The words of the whole file stay the same."""
+            return sections((f"每站最多利旧 {first} 根。", ["甲类站点按本节执行"]),
+                            (f"每站最多利旧 {second} 根。", ["乙类站点按本节执行"]))
+
+        for name, before, after, shown in (
+            ("比例.pdf", pages(5), pages(6), [(f"{title}\n{n}/5", f"{title}\n{n}/6") for n in (2, 3, 4)]),
+            ("根数.docx", headers(8, 2), headers(2, 8), [
+                ("页眉页脚，从“甲类站点按本节执行”起：每站最多利旧 8 根。",
+                 "页眉页脚，从“甲类站点按本节执行”起：每站最多利旧 2 根。"),
+                ("页眉页脚，从“乙类站点按本节执行”起：每站最多利旧 2 根。",
+                 "页眉页脚，从“乙类站点按本节执行”起：每站最多利旧 8 根。")]),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                x, names = self.x, ("手册.txt", name)
+                self.first()
+                x.build()
+                x.edit("rebaseWiki", **self.second(*clauses, names=names, extra=((name, before),)))
+                change = self.reword("核实环境", "核实甲类站点不超过原配置的 2/5、每站不超过 8 根、环境")
+                for row in self.view()["wikiRebase"]["rows"]:
+                    self.settle([row], "revised", changes=[change])
+                x.approve_definition()
+                kept, files = x.load(), self.files()
+                state = self.rebase(*clauses, names=names, extra=((name, after),))
+                rows = state["rows"]
+                if name.endswith("pdf"):
+                    self.assertEqual([(r["before"]["text"], r["after"]["text"]) for r in rows], shown)
+                    self.assertEqual({v["key"]: v["how"] for v in rows[0]["subjects"]}[demo.DECISION][-1], "写有原数值")
+                else:
+                    self.assertEqual([[(p["before"], p["after"]) for p in r["parts"]] for r in rows], [shown])
+                    originals = {d.get("wikiSource") for d in x.load()["docs"].values()}
+                    self.assertLessEqual({rows[0][k]["page"] for k in ("before", "after")}, originals)
+                for left in range(len(rows), 0, -1):
+                    for blocked in (x.approve_definition, x.release):
+                        with self.assertRaisesRegex(ValueError, f"{left} 处变化"):
+                            blocked()
+                    self.settle([rows[-left]], why="已打开两版原件核对，限值另行维护")
+                for key in ("items", "growth", "changes"):
+                    self.assertEqual(kept[key], x.load()[key], key)
+                self.assertEqual(files, self.files())
+                x.release()
+                self.assertEqual(json.loads(x.download_agent("agentJson"))["wiki"]["version"], 3)
 
     def test_a_draft_learned_from_its_own_manual_can_bind_later(self):
         x = self.x

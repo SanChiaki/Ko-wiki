@@ -182,10 +182,10 @@ def _markers(passages):
 
 
 def _folios(passages):
-    """Lines at the edge of a page that provably hold only its number.
+    """Lines at the edge of a page that hold only its number, and those that could also be a value.
 
     A lone "36", "1/2" or "-5" can be a limit from a table. It counts as a page number only if other pages
-    continue the sequence at the same edge, and a total after a slash is the real one. Otherwise it stays.
+    continue the sequence at the same edge, and a total after a slash is the number of the last page.
     """
     pages, found = {}, []
     for n, row in enumerate(passages):
@@ -198,15 +198,38 @@ def _folios(passages):
             if match := PAGE_NUMBER.fullmatch(line[0].strip()):
                 start = line.start() + len(line[0]) - len(line[0].lstrip())
                 found.append(((n, start), int(match["page"]) - int(page), match["of"], (edge, match["of"]),
-                              bool(match["named"] and match["unit"] and match["total"])))
-    runs = Counter((offset, *form) for _, offset, _, form, _ in found)
+                              bool(match["named"] and match["unit"] and match["total"]), len(lines) == 1))
+    runs = Counter((offset, *form) for _, offset, _, form, *_ in found)
     last = max(pages, default=0)
 
     def proven(offset, total, form):
         several = runs[offset, *form] >= max(2 if not offset else 3, len(pages) / 2)
-        return several and (total is None or offset or int(total) == last)
+        return several and (total is None or int(total) == last + offset)
 
-    return {at for at, offset, total, form, explicit in found if explicit or proven(offset, total, form)}
+    named, counted, lone = set(), {}, set()
+    for at, offset, total, form, explicit, alone in found:
+        if explicit:
+            named.add(at)
+        elif not alone and proven(offset, total, form):  # A page with nothing else on it can be a value by itself.
+            counted[at] = (int(passages[at[0]]["location"].partition(":")[2]), form[0], offset, total is not None)
+        else:
+            lone.add(at)
+    return Folios(named, counted, lone, last)
+
+
+@dataclass
+class Folios:
+    """Page numbers by their own wording, those counted on from page to page, and numbers that prove nothing."""
+    named: set
+    counted: dict
+    lone: set
+    last: int
+
+    def agrees(self, other):
+        """Whether both editions number their common pages alike, so that no counted number can hide a change."""
+        both = min(self.last, other.last)
+        ours, theirs = ({row for row in side.counted.values() if row[0] <= both} for side in (self, other))
+        return ours == theirs
 
 
 def _split(row, marked, folios):
@@ -234,16 +257,17 @@ def _split(row, marked, folios):
         yield pending
 
 
-def units(doc):
+def units(doc, folios=None, *, counted=True):
     """Addressable sentences and the clause or heading each belongs to."""
     rows, open_ = [], []
-    markers = _markers(doc["passages"])
-    places, folios = defaultdict(set), defaultdict(set)
-    for spots, found in ((places, markers), (folios, _folios(doc["passages"]))):
+    markers, folios = _markers(doc["passages"]), folios or _folios(doc["passages"])
+    lone = folios.lone if counted else folios.lone | folios.counted.keys()
+    places, skipped = defaultdict(set), defaultdict(set)
+    for spots, found in ((places, markers), (skipped, folios.named | (folios.counted.keys() if counted else set()))):
         for n, start in found:
             spots[n].add(start)
     for n, row in enumerate(doc["passages"]):
-        for start, end in _split(row, places[n], folios[n]):
+        for start, end in _split(row, places[n], skipped[n]):
             text = row["text"][start:end]
             marker = markers.get((n, start))
             level = marker.level if marker else 0
@@ -253,7 +277,7 @@ def units(doc):
             rows.append({
                 "page": doc["id"], "location": row["location"], "start": start, "end": end, "text": text,
                 "number": marker.shown if marker else "", "sure": not marker or marker.sure, "level": level, "key": body or normal(text), "parents": tuple(open_),
-                "heading": bool(level and len(body) <= 40 and text[-1] not in "。！？；：:，,"),
+                "folio": (n, start) in lone, "heading": bool(level and len(body) <= 40 and text[-1] not in "。！？；：:，,"),
             })
             if level:
                 open_.append(len(rows) - 1)
@@ -346,9 +370,15 @@ class Comparison:
     def __init__(self, before, after):
         self.before = {d["id"]: d for d in before}
         self.after = {d["id"]: d for d in after}
-        self.old = {k: units(d) for k, d in self.before.items()}
-        self.new = {k: units(d) for k, d in self.after.items()}
+        old, new = ({k: _folios(d["passages"]) for k, d in docs.items()} for docs in (self.before, self.after))
+        self.old = {k: units(d, old[k]) for k, d in self.before.items()}
+        self.new = {k: units(d, new[k]) for k, d in self.after.items()}
         self.pairs = _pair(self.before, self.after, {**self.new, **self.old})
+        for a, b in self.pairs.items():
+            if not old[a].agrees(new[b]):
+                # "2", "3", "4" became "3", "4", "5". That is a new cover page, or three new limits.
+                self.old[a] = units(self.before[a], old[a], counted=False)
+                self.new[b] = units(self.after[b], new[b], counted=False)
         # Sentence address in the old set -> address in the new set. Equal wording or an edited pair.
         self.links = {}
         self._wrapped = set()
