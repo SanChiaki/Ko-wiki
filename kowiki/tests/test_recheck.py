@@ -8,13 +8,16 @@ from kowiki.tests.test_stability import element, judgment, scripted
 
 
 class Recheck(fixture.Workshop):
-    def signed_draft(self):
-        """Everything a person signs before release, on synthetic material."""
+    def signed_trial(self):
         self.wiki()
         self.build()
         self.approve_definition()
         self.edit("trial", scope="合成试做", consent=True)
         self.edit("proof", why="检查演示稿的判断与来源")
+
+    def signed_draft(self):
+        """Everything a person signs before release, on synthetic material."""
+        self.signed_trial()
         self.assessment_inputs()
         self.audit("validate", scope="V", independent=True, consent=True)
         self.sign()

@@ -9,7 +9,7 @@ from ..registry import version
 from ..sources import fingerprint
 from ..workspace import center
 from ..workspace.store import Forbidden, now, short, uid
-from . import applicability, criteria, delivery, gates, graph, recheck, runs, study
+from . import acceptance, applicability, criteria, delivery, gates, graph, recheck, runs, study
 from . import definitions as defs
 from . import materials as docs
 from . import repository as repo
@@ -163,6 +163,8 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
         return evolution.prepare(store, s, b, actor)
     if op in recheck.ACTIONS:
         return recheck.prepare(store, s, b, actor, render_local=render_local)
+    if op in acceptance.ACTIONS:
+        return acceptance.prepare(store, s, b, actor)
     if op == "change" and b.get("editAs") == "wikiTerms":
         from . import wiki
 
@@ -650,6 +652,8 @@ def apply(db, s, b, actor, prepared, *, store=None):
         return evolution.apply(s, b, actor, prepared)
     if op in recheck.ACTIONS:
         return recheck.apply(store, db, s, b, actor, prepared)
+    if op in acceptance.ACTIONS:
+        return acceptance.apply(store, db, s, actor, prepared)
     if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge", "tagKnowledge"):
         from . import knowledge
 

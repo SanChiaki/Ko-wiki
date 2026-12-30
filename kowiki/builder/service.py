@@ -14,6 +14,7 @@ from ..sources import fingerprint
 from ..workspace import catalogs, knowledge as libraries, providers as assistant
 from ..workspace.store import Forbidden
 from . import (
+    acceptance,
     applicability,
     criteria,
     delivery,
@@ -507,6 +508,8 @@ def get(store, b, actor, lab, *, render_local=False):
         return view
     if op == "criteria":
         return criteria.schema(store, s, b["use"])
+    if op == "exam":
+        return acceptance.outline(store, s)
     if op == "recheck":
         return recheck.report(store, s, b.get("part"))
     if op in ("report", "reportReview"):

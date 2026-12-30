@@ -1,4 +1,5 @@
-/* Edit, rerun once, look at the differences, sign on one page. Synthetic material and a scripted model. */
+/* One page for the independent project, one page to sign it, then an edit and one rerun.
+   Synthetic material and a scripted model. */
 const { chromium } = require('playwright');
 const { signIn, checkResponses } = require('./browser_accounts.cjs');
 const { spawn } = require('node:child_process');
@@ -19,11 +20,11 @@ active=None
 try:
     with redirect_stdout(sys.stderr):
         x.setUp()
-        x.signed_draft()
+        x.signed_trial()
         dev=account(x.store,x.expert.name,"developer",[fixture.TEAM])
         http=server.Server(x.store)
         threading.Thread(target=http.serve_forever, daemon=True).start()
-    print(json.dumps([http.server_port,dev,x.meta["id"]]))
+    print(json.dumps([http.server_port,dev,x.meta["id"],fixture.encoded(fixture.reference())]))
     for line in sys.stdin:
         command=json.loads(line)
         try:
@@ -48,7 +49,7 @@ finally:
 
 (async () => {
   const lines = createInterface({ input: server.stdout });
-  const [port, developer, id] = JSON.parse((await once(lines, 'line'))[0]);
+  const [port, developer, id, reference] = JSON.parse((await once(lines, 'line'))[0]);
   const ask = async command => {
     server.stdin.write(JSON.stringify(command) + '\n');
     const reply = JSON.parse((await once(lines, 'line'))[0]);
@@ -77,6 +78,47 @@ finally:
     await p.goto(`http://127.0.0.1:${port}/builder.html`);
     await signIn(p, developer);
     await open();
+    // The whole independent project goes in once. Nothing is filled in or ticked beforehand.
+    await p.locator('#recheck[data-next=exam]').waitFor();
+    await act('exam').click();
+    const exam = p.locator('form[data-form=exam]');
+    await exam.waitFor();
+    assert.equal(await exam.locator('.ex-picks input:checked, [name=independent]:checked').count(), 0);
+    assert.deepEqual(await exam.locator('.ex-row select:not([name$=-result])').evaluateAll(els => [...new Set(els.map(el => el.value))]), ['']);
+    const set = (name, value) => exam.locator(`[name="${name}"]`).fill(value);
+    const choose = (name, label) => exam.locator(`[name="${name}"]`).selectOption({ label });
+    await set('case', 'V');
+    await exam.locator('[name=inputs]').setInputFiles({ name: '独立输入.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('站点,需求根数,现有根数,环境\nV站,9,5,沿海\n') });
+    await exam.locator('[name=reference]').setInputFiles({ name: '独立预期.pptx', mimeType: 'application/octet-stream',
+      buffer: Buffer.from(reference, 'base64') });
+    await choose('part0', '第 1 页 · 工程量');
+    await choose('op0', '待核');
+    await choose('part1', '第 1 页（整页）');
+    await choose('op1', '包含');
+    await exam.locator('[name=independent]').check();
+    await send('exam');
+    await p.locator('#toast').filter({ hasText: '第 1 页 整页：请填写应有的结果' }).waitFor();
+    await set('want1', '需求 9 根');
+    await exam.locator('.ex-picks', { hasText: '站点' }).first().getByText('站点', { exact: true }).click();
+    await choose('q0', '哪些电源线可以利旧');
+    await exam.locator('.ex-decision .ex-picks').getByText('站点', { exact: true }).click();
+    await set('c0-0:business.site.qty', '9');
+    await choose('c0-0-want', '有条件');
+    await set('c0-1:business.site.qty', '空值');
+    await choose('c0-1-want', '待补证');
+    await shot('00-exam');
+    await send('exam');
+    const first = p.locator('form[data-form=votes]');
+    await first.waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /和上次签认的验收稿对照/);
+    await shot('00-first-sheet');
+    for (const box of await first.locator('details.proof-page input[type=checkbox]').all()) await box.check();
+    await first.locator('[name=why]').fill('逐页核对了来源，仍缺检测证明和客户许可。');
+    await first.locator('[name=checked]').check();
+    await send('votes');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal((await ask({ rev: await rev() })).witness, true);
     assert.equal(await p.locator('#recheck').count(), 0, '没有改动时不提示重跑');
     let state = await ask({ rev: await rev(), text: '核定可以利旧的数量' });
     const signed = state.proof;

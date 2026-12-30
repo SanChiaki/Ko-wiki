@@ -46,6 +46,7 @@ import {
   progress,
 } from './build-base.js';
 import './build-criteria.js';
+import './build-acceptance.js';
 import { comparison, pageMark, changesOn } from './build-recheck.js';
 import { onTrace, runViewer } from './run-lineage.js';
 import { docList } from './build-study.js';
@@ -563,7 +564,7 @@ function validationConsent() {
     ? check('consent', '允许交给模型处理本次独立项目输入和规则回放的输入。参考稿、评分规则和期望结果将隔离。')
     : '';
 }
-function validationInputs(s, r) {
+export function validationInputs(s, r) {
   if (!s.pptEvaluation) return '';
   const p = s.scoringPolicy, task = r?.policy?.visualTask;
   return select('deliveryMode', 'PPT 交付约定', p.deliveryModes, r?.delivery.deliveryMode || p.mode) +
@@ -653,7 +654,8 @@ export function acceptance() {
     ['probes', '本体验收用例', '填写对象、关系与单变量行为对照。访谈修订后，还需独立核对计算、约束、决策与成品。'],
   ];
   return `<section class="card pad">
- ${title('用未参与构建的项目验收', '先按本版定义独立生成，再分别检查稿件和本体。')}
+ ${title('用未参与构建的项目验收', '先按本版定义独立生成，再分别检查稿件和本体。',
+   edit ? (rows.every(([k]) => documents(k).length) ? '' : primary('exam', '一页交齐并验收', '', 'form')) : '')}
  <details ${live ? '' : 'open'}><summary>验收资料与对照 · ${s.sealedCount} 份</summary>
  ${rows
    .map(([k, name, caption], i) => {
