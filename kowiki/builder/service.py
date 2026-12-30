@@ -15,6 +15,7 @@ from ..workspace import catalogs, knowledge as libraries, providers as assistant
 from ..workspace.store import Forbidden
 from . import (
     applicability,
+    change_replay,
     criteria,
     delivery,
     feedback,
@@ -141,6 +142,8 @@ def detail(db, s, actor, *, validation=False):
                 "additionalChecks", "evolutionState", "ontologySources", "evolutionDocuments", "proposalDocuments",
                 "wikiGuards")
     }
+    if any(c.get("replay") for c in s["changes"].values()):
+        public["changes"] = {k: change_replay.listed(s, c) for k, c in s["changes"].items()}
     # A developer can also validate. Only the explicit validation view needs
     # the held-out file metadata, never the learning or trial views.
     from . import discovery
@@ -418,6 +421,8 @@ def get(store, b, actor, lab, *, render_local=False):
         record = next((v for v in s.get("decisionReports", []) if v["id"] == b.get("key")), None)
         require(record and _current_benchmark(s, record), "该决策或资料版本已变更，请重新回放")
         return _scoped(runs.get_json(store, s, record["report"]))
+    if op == "changeReplay":
+        return change_replay.detail(store, s, b.get("key"))
     if op == "decisionInvestigation":
         from .decision_loop import investigation, select
 
