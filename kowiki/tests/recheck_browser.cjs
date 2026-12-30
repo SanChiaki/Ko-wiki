@@ -15,7 +15,7 @@ from kowiki.studio import server
 from kowiki.quality import visual
 from kowiki.tests.studio_accounts import account
 from PIL import Image
-from kowiki.tests.test_recheck import Recheck, element, judgment, scripted, three_pages, fixture
+from kowiki.tests.test_recheck import Recheck, element, judgment, picture, scripted, three_pages, fixture
 from kowiki.tests.test_stability import both
 x=Recheck()
 variants={"same":three_pages,"words":both(element("reason",text="请补充检测证明和客户许可"),three_pages),"result":both(judgment(value="不宜利旧"),three_pages)}
@@ -33,7 +33,7 @@ try:
         visual._renderers=lambda: iter([("合成渲染",draw)])
         http=server.Server(x.store,render_local=True)
         threading.Thread(target=http.serve_forever, daemon=True).start()
-    print(json.dumps([http.server_port,dev,x.meta["id"],fixture.encoded(fixture.reference(parts=fixture.PARTS))]))
+    print(json.dumps([http.server_port,dev,x.meta["id"],fixture.encoded(fixture.reference(parts=fixture.PARTS)),fixture.encoded(picture())]))
     for line in sys.stdin:
         command=json.loads(line)
         try:
@@ -44,7 +44,7 @@ try:
                     active=scripted(variants[command["model"]]); active.start()
                 if command.get("text"): x.reword(command["text"])
                 s=x.load()
-                result={"rev":s["rev"],"proof":s.get("proof"),"witness":bool(s.get("witness")),"mode":(s.get("validation") or {}).get("delivery",{}).get("deliveryMode")}
+                result={"rev":s["rev"],"proof":s.get("proof"),"witness":bool(s.get("witness")),"images":(s.get("validation") or {}).get("allowImages"),"mode":(s.get("validation") or {}).get("delivery",{}).get("deliveryMode")}
         except Exception:
             traceback.print_exc()
             result={"failed":True}
@@ -57,7 +57,7 @@ finally:
 
 (async () => {
   const lines = createInterface({ input: server.stdout });
-  const [port, developer, id, reference] = JSON.parse((await once(lines, 'line'))[0]);
+  const [port, developer, id, reference, picture] = JSON.parse((await once(lines, 'line'))[0]);
   const ask = async command => {
     server.stdin.write(JSON.stringify(command) + '\n');
     const reply = JSON.parse((await once(lines, 'line'))[0]);
@@ -82,6 +82,7 @@ finally:
   const act = (name, root = p) => root.locator(`[data-act="${name}"]`).first();
   const send = name => p.locator(`form[data-form="${name}"] button.primary[type=submit]`).click();
   const rev = async () => Number((await p.locator('.ws-context small, .crumb-scope small').first().innerText()).match(/r(\d+)/)[1]);
+  let state;
   try {
     await p.goto(`http://127.0.0.1:${port}/builder.html`);
     await signIn(p, developer);
@@ -107,8 +108,9 @@ finally:
     const set = (name, value) => exam.locator(`[name="${name}"]`).fill(value);
     const choose = (name, label) => exam.locator(`[name="${name}"]`).selectOption({ label });
     await set('case', 'V');
-    await exam.locator('[name=inputs]').setInputFiles({ name: '独立输入.csv', mimeType: 'text/csv',
-      buffer: Buffer.from('站点,需求根数,现有根数,环境\nV站,9,5,沿海\n') });
+    await exam.locator('[name=inputs]').setInputFiles([{ name: '独立输入.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('站点,需求根数,现有根数,环境\nV站,9,5,沿海\n') },
+      { name: '现场.png', mimeType: 'image/png', buffer: Buffer.from(picture, 'base64') }]);
     await exam.locator('[name=reference]').setInputFiles({ name: '独立预期.pptx', mimeType: 'application/octet-stream',
       buffer: Buffer.from(reference, 'base64') });
     await choose('part0', '第 1 页 · 工程量');
@@ -126,6 +128,7 @@ finally:
     await choose('c0-0-want', '有条件');
     await set('c0-1:business.site.qty', '空值');
     await choose('c0-1-want', '待补证');
+    await exam.locator('[name=allowImages]').check();
     await shot('00-exam');
     await send('exam');
     // The material is kept when the run itself fails, and the page says that only the run is left.
@@ -136,6 +139,7 @@ finally:
     await exam.waitFor();
     assert.equal(await exam.locator('[type=file], [name=case]:not([readonly])').count(), 0);
     await exam.locator('[name=independent]').check();
+    await exam.locator('[name=allowImages]').check();
     await send('exam');
     const first = p.locator('form[data-form=votes]');
     await first.waitFor();
@@ -164,9 +168,10 @@ finally:
     await first.locator('[name=checked]').check();
     await send('votes');
     await dialog.waitFor({ state: 'hidden' });
-    assert.equal((await ask({ rev: await rev() })).witness, true);
+    state = await ask({ rev: await rev() });
+    assert.deepEqual([state.witness, state.images], [true, true], '分两次签认后仍保留首次验收时的读图授权');
     assert.equal(await p.locator('#recheck').count(), 0, '没有改动时不提示重跑');
-    let state = await ask({ rev: await rev(), text: '核定可以利旧的数量' });
+    state = await ask({ rev: state.rev, text: '核定可以利旧的数量' });
     const signed = state.proof;
 
     // One tick on the list, then everything runs up to the sheet a person must sign.
@@ -177,6 +182,8 @@ finally:
     assert.equal(await card.count(), 1);
     assert.match(await card.innerText(), /核实[\s\S]*核定利旧量[\s\S]*核定可以利旧的数量/);
     assert.equal(await dialog.locator('[name=checked]').isChecked(), false);
+    const pictures = p.locator('form [name=images]');
+    assert.equal(await pictures.inputValue(), 'yes', '带出首次验收时的选择');
     await shot('01-changes');
     await dialog.locator('[name=checked]').check();
     await send('recheck');
@@ -200,30 +207,51 @@ finally:
     await p.locator('.status-trigger', { hasText: /发布检查|可送审/ }).waitFor();
     assert.equal(await p.locator('#recheck').count(), 0);
     state = await ask({ rev: await rev() });
-    assert.equal(state.witness, true);
+    assert.deepEqual([state.witness, state.images], [true, true]);
     assert.equal(state.proof.kept.trial, signed.id, '一致的试做沿用原签认');
     assert.deepEqual([state.proof.by, state.proof.time, state.proof.why], [signed.by, signed.time, signed.why]);
 
     // Another wording of the same draft goes back to the person before the holdout is touched.
     state = await ask({ rev: state.rev, text: '核定现场能利旧的数量', model: 'result' });
+    // A report from before the choice was recorded asks for it. Nothing runs until the person answers.
+    const older = async route => {
+      const response = await route.fetch(), data = await response.json();
+      if (data.recheck?.sight) data.recheck.sight.allowed = null;
+      await route.fulfill({ response, json: data });
+    };
+    await p.route('**/api/studio/builder?*', older);
     await open();
     await act('recheck').click();
     await dialog.locator('[name=checked]').check();
     await send('recheck');
+    assert.match(await dialog.innerText(), /上次的验收报告没有记录是否允许识别图片，请重新选择/);
+    assert.equal(await pictures.evaluate(el => el.validity.valueMissing), true);
+    await shot('04-choose-pictures');
+    await p.unroute('**/api/studio/builder?*', older);
+    assert.equal((await ask({ rev: await rev() })).rev, state.rev);
+    await open();
+    await act('recheck').click();
+    await pictures.selectOption('no');
+    await dialog.locator('[name=checked]').check();
+    await send('recheck');
     const verdict = p.locator('form[data-form=recheckSign]');
     await verdict.waitFor();
+    assert.equal(await pictures.inputValue(), 'no', '同一轮里改过的选择带到签认这一步');
     assert.match(await dialog.innerText(), /有变化[\s\S]*不宜利旧/);
     await shot('04-changed-trial');
     await p.keyboard.press('Escape');
     await todo('重跑结果有变化，等你核对');
     await p.locator('#recheck[data-next=sign]').waitFor();
     await verdict.locator('[name=why]').fill('新的判断符合这次改动。');
+    assert.equal(await pictures.inputValue(), 'yes', '关掉重开后回到上次验收时的选择');
+    await pictures.selectOption('no');
     await ask({ rev: await rev(), model: 'result' });
     await send('recheckSign');
     await sheet.waitFor();
     assert.match(await dialog.innerText(), /有变化/);
     await shot('05-changed-sheet');
-    assert.equal((await ask({ rev: await rev() })).witness, false);
+    state = await ask({ rev: await rev() });
+    assert.deepEqual([state.witness, state.images], [false, false]);
     await p.goto(`http://127.0.0.1:${port}/builder.html`);
     const left = p.locator('.todo-card > [data-todo]');
     await left.first().waitFor();

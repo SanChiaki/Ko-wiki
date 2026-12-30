@@ -81,8 +81,8 @@ async function open() {
       ${x.have.blind.length ? '' : file('inputs', '项目输入', '没有参加过学习和试做的项目。', 'multiple required')}
       ${x.have.gold.length ? '' : file('reference', '参考稿', '由验收方提供，与成品同格式，不能用生成件。', 'required accept=".pptx,.docx,.xlsx"')}</div></section>` +
     (x.have.rubric.length ? '' : delivery()) + (x.have.probes.length ? '' : judgment()) +
-    `<details><summary>验收方式</summary>${validationInputs(s, s.validation)}
-      ${s.runtime ? check('allowImages', '允许按需识别独立输入中的图片和扫描页。', false) : ''}</details>` +
+    `<details><summary>验收方式</summary>${validationInputs(s, s.validation)}</details>` +
+    (s.runtime ? check('allowImages', '允许按需识别独立输入中的图片和扫描页。不勾选则只读取文字和表格。每版定义只生成一次独立稿，生成后不能再改这项。', false) : '') +
     check('independent', '已核实资料来源。该项目未参与学习、试做和规则修订，参考稿独立于生成件。') +
     notice('项目输入和用例里的输入会交给模型处理。参考稿、核对要求和预期结果不发给模型。', 'blue', 'lock'),
   '允许模型处理并开始验收', btn('close', '取消')), 'wide-dialog');

@@ -38,7 +38,7 @@ export function evolutionPanel(s) {
   const {proposals,ready,scan,counts} = s.evolution;
   const pending = proposals.filter(v=>v.status==='pending');
   const other = proposals.filter(v=>v.status!=='pending');
-  return `<section class="card pad ev-home"><div class="disc-title"><h2>本体演进 · ${pending.length} 组待复核</h2>
+  return `<section class="card pad ev-home" data-place="evolution"><div class="disc-title"><h2>本体演进 · ${pending.length} 组待复核</h2>
     ${ready && s.canStudyWithDsh ? btn('evolutionScan','复查已有知识','refresh','slim') : ''}</div>
     <p>学习时可提出新增、修改、删除、合并和拆分。复核前保留当前定义。${ready ? '' : '完成学习并处理待复核修改后，可在草稿回放。'}</p>
     ${scan ? `<small>上次复查　${date(scan.time)} · ${scan.passages} 处原文 · ${scan.count} 组提案</small>` : ''}

@@ -50,6 +50,7 @@ import {
   fetchData,
   send,
   progress,
+  toast,
 } from './build-base.js';
 import { checklistLink, deskPanel, draftChecks, job, openBrief, swapCanvas } from './authoring-work.js';
 import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
@@ -200,6 +201,16 @@ async function openTodo(key) {
   if (!B.s || act === 'step') return;
   if (act === 'validate') $('details.xr-archive')?.setAttribute('open', '');
   await B.handlers[act]?.(arg);
+}
+// A panel names its place. Go to the first row that is still open there, or to the panel itself.
+function landOn(place) {
+  const panel = [...document.querySelectorAll('[data-place]')].find(el => el.dataset.place === place);
+  if (!panel) return toast('这一项已经处理完，或已由其他人更新');
+  const target = panel.querySelector('[data-state=open]') || panel;
+  target.tabIndex = -1;
+  target.classList.add('landed');
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'center' });
 }
 async function open(id, n) {
   resetDesk();
@@ -624,7 +635,10 @@ handlers({
   brief: openBrief,
   workContext: () => switchContext({projects:B.projects,index:B.index,agent:B.s.id,
     extra:btn('directoryTrace', '打开作业目录', 'ppt')}),
-  library: () => go('knowledge'),
+  library: async place => {
+    await go('knowledge');
+    if (place) landOn(place);
+  },
   overview: () => go('overview'),
   workPane: (pane) => B.showDesk(pane),
   draftEvidence: () => {

@@ -681,7 +681,7 @@ export function acceptance() {
          input('scope', scope, documents('blind')[0]?.case || r?.scope || '', '范围须与独立输入相同') +
            validationInputs(s, r) +
            check('independent', '已核实资料来源。该项目未参与学习、试做和规则修订，参考稿独立于生成件。') +
-           (space().runtime ? check('allowImages', '允许首次生成时按需识别独立输入中的图片和扫描页。复评沿用冻结稿。', false) : '') +
+           (space().runtime ? check('allowImages', '允许首次生成时按需识别独立输入中的图片和扫描页。复评沿用冻结稿，不能再改这项。', false) : '') +
            validationConsent(),
          r ? '重新独立验收' : '开始独立验收'
        )

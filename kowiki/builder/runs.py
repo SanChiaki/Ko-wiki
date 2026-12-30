@@ -344,12 +344,10 @@ def trial(store, s, b, actor):
         instructions={"request": request, "format": extra_formats, "allowImages": b.get("allowImages") is True},
         on_scene=store_scene,
     )
-    return _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen,
-                         allow_images=b.get("allowImages") is True)
+    return _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen)
 
 
-def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen, *, reused_files=None,
-                  allow_images=False):
+def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, frozen, *, reused_files=None):
     """Record the actual output. An existing first draft must never cause another model call."""
     data = model.resolve(p)
     if receipt := p.get("deliveryPlan", {}).get("instanceData"):
@@ -468,7 +466,6 @@ def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, fro
                 "mappingReview": p.get("mappingReview"),
                 "request": request,
                 "requestedFormats": extra_formats,
-                **({"allowImages": True} if allow_images else {}),
                 "deliveryPlan": p.get("deliveryPlan", {}),
                 "deliveryCoverage": p.get("deliveryCoverage", {}),
                 "additionalFiles": companions,
@@ -561,6 +558,16 @@ def incident(store, s, b, actor):
     return issue
 
 
+def images_allowed(run):
+    """Whether this run could look at pictures, from its own receipt. None when the receipt does not say."""
+    return run.get("inputCoverage", {}).get("imagesAllowed")
+
+
+def pictured(s):
+    """Whether the sealed input holds pictures or scanned pages that need a separate permission."""
+    return any(d.get("visualCount") for d in docs.pick(s, {"blind"}))
+
+
 def _exam_items(store, s):
     require({v["use"] for v in docs.pick(s, docs.SEALED)} == set(docs.SEALED), "独立验收的四类资料尚未备齐")
     rows = [r for d in docs.pick(s, {"rubric"}) for r in rubric.parse_rows(docs.read(store, s, d))]
@@ -644,6 +651,9 @@ def validate(store, s, b, actor, *, render_local=False):
     if learned:
         require(b.get("consent") is True, "请允许本次独立输入和回放用例的输入项交由模型处理")
     p = _sealed_inputs(store, s, scope, actor, allow_images=b.get("allowImages") is True)
+    # One submission per version, so a permission given afterwards must not look as if it had been used.
+    require(b.get("allowImages") is not True or not pictured(s) or images_allowed(p.get("agentRun") or {}) is not False,
+            "这一版的独立稿已经封存，生成时没有允许识别图片。请改为不识别图片，沿用这份稿子。要识别图片，请修改定义后重新验收")
     generated = deck.powerpoint(p)
     review = comparison = view = None
     exports = {}
@@ -766,7 +776,8 @@ def validate(store, s, b, actor, *, render_local=False):
         # Lets a later rerun tell the person which pages differ from the ones they signed.
         **({"rendered": put_json(store, s, view)} if view else {}),
         "materials": [d["id"] for d in docs.pick(s, docs.SEALED)],
-        **({"allowImages": True} if b.get("allowImages") is True else {}),
+        # The frozen submission keeps the choice it was written under. A later reading or signature cannot alter it.
+        **({"allowImages": images_allowed(p["agentRun"])} if p.get("agentRun") else {}),
         "delivery": {
             "score": delivery["score"],
             "variants": [

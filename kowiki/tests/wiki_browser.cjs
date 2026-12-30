@@ -330,6 +330,13 @@ const post = op => p.waitForResponse(r => r.ok() && r.request().method()==='POST
   await field('checked').check();
   await submit('wikiPublish');
   await p.locator('.wiki-layout a[aria-current=true]').filter({hasText:'K2'}).waitFor();
+  // The notice about the new edition opens the part of the library page where it is settled.
+  await p.goto(base+'/builder.html');
+  await p.locator('[data-todo]').filter({hasText:'知识 K2 已发布'}).first().locator('[data-act=todoGo]').click();
+  const landed = p.locator('.wiki-bound.landed');
+  await landed.waitFor();
+  assert.equal(await landed.evaluate(el => el === document.activeElement), true);
+  await shot('06-todo-landed');
 
   p=customer;
   await p.locator('.mast a[href="/builder.html#projects"]').click();

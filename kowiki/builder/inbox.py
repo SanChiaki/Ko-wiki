@@ -43,9 +43,9 @@ def _knowledge(db, s, actor):
         return
     change = libraries.changes(db, s["wiki"])
     if change["mustReview"]:
-        yield todo(f"知识 K{change['latest']} 已发布，旧规范须复核后才能继续使用", "library")
+        yield todo(f"知识 K{change['latest']} 已发布，旧规范须复核后才能继续使用", "library", "wiki")
     elif change["latest"]:
-        yield todo(f"知识 K{change['latest']} 已发布，请决定是否换用", "library")
+        yield todo(f"知识 K{change['latest']} 已发布，请决定是否换用", "library", "wiki")
 
 
 def _interviews(db, s, actor):
@@ -79,7 +79,7 @@ def _evolution(db, s, actor):
 
     rows = [p for p in evolution.public(s)["proposals"] if p["status"] == "pending"]
     if rows:
-        yield todo(f"{len(rows)} 组本体演进提案待复核", "library", count=len(rows))
+        yield todo(f"{len(rows)} 组本体演进提案待复核", "library", "evolution", count=len(rows))
 
 
 def _assigned(db, s, actor):

@@ -110,6 +110,11 @@ def _exam(s):
     return row if row and row.get("materials") == [d["id"] for d in docs.pick(s, docs.SEALED)] else None
 
 
+def _sight(s, exam):
+    """Whether the sealed input holds pictures, and whether the signed round was allowed to read them."""
+    return {"pictures": runs.pictured(s), "allowed": exam.get("allowImages")}
+
+
 def _next(s, progress):
     trial = runs.trial_now(s)
     if not gates.prepared(s) or not trial:
@@ -136,6 +141,7 @@ def view(db, s, actor, *, validation=False):
     step = _next(s, progress)
     record = s.get("recheck") or {}
     current = runs.trial_now(s)
+    exam = _exam(s)
     result = {
         "next": step,
         "changes": rows,
@@ -143,7 +149,8 @@ def view(db, s, actor, *, validation=False):
         "blocked": [] if step != "trial" or progress["confirmable"] else [
             m for part in progress["steps"][:3] for m in part["missing"] if m != "请检查业务问题和本体，确认当前定义"],
         "signed": {"by": proof["by"], "time": proof["time"], "scope": attempt["scope"], "rev": attempt["rev"]},
-        "exam": bool(_exam(s)),
+        "exam": bool(exam),
+        **({"sight": _sight(s, exam)} if exam else {}),
     }
     if current and record.get("trial", {}).get("id") == current["id"]:
         result["trial"] = record["trial"]
@@ -188,7 +195,7 @@ def _rerun(store, s, b, actor):
     new = runs.trial(store, draft, {
         "scope": attempt["scope"], "historicalCase": attempt.get("historicalCase"),
         "request": attempt.get("request", ""), "formats": attempt.get("requestedFormats", []),
-        "allowImages": attempt.get("allowImages") is True,
+        "allowImages": runs.images_allowed(attempt.get("agentRun") or {}) is True,
     }, actor)
     found = stability.compare(runs.get_json(store, s, attempt["rendered"]), runs.get_json(store, s, new["rendered"]),
                               notes=(_notes(attempt), _notes(new)),
@@ -205,6 +212,10 @@ def _regrade(store, s, b, actor, render_local):
     exam = _exam(s)
     require(exam, "独立验收资料不完整，请先补齐")
     require(b.get("consent") is True, "请允许模型处理本次重跑")
+    # The new round uses the earlier choice unless the person makes another. An old report may not hold one.
+    sight = _sight(s, exam)
+    images = b.get("allowImages", sight["allowed"])
+    require(type(images) is bool or not sight["pictures"], "请先选择是否识别独立输入中的图片和扫描页")
     old = runs.get_json(store, s, exam["report"])["delivery"]
     options = {}
     if not any(d["ext"] != ".pptx" for d in docs.pick(s, {"gold"})):
@@ -213,7 +224,7 @@ def _regrade(store, s, b, actor, render_local):
                    "visualProfile": task.get("profile", "general"),
                    "render": bool(render_local and (old.get("visualQuality") or {}).get("images"))}
     result = runs.validate(store, s, {
-        "scope": exam["scope"], "independent": True, "consent": True, "allowImages": exam.get("allowImages") is True,
+        "scope": exam["scope"], "independent": True, "consent": True, "allowImages": images is True,
         **options}, actor, render_local=render_local)
     summary = None
     if exam.get("rendered") and result.get("rendered"):

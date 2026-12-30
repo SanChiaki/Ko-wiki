@@ -1,9 +1,19 @@
 """Edit, rerun once, look only at what changed. Independent acceptance always needs a person."""
 
+import json
 import unittest
+from contextlib import contextmanager
+from copy import deepcopy
+from io import BytesIO
+from unittest.mock import patch
 
-from kowiki.builder import gates, recheck, service, workflow
+from PIL import Image
+
+from kowiki import registry
+from kowiki.agent import dsh
+from kowiki.builder import gates, recheck, repository, service, workflow
 from kowiki.tests import wiki_fixture as fixture
+from kowiki.tests.test_page_vision import flash
 from kowiki.tests.test_stability import element, judgment, scripted, unshown_gap
 
 
@@ -23,6 +33,39 @@ def three_pages(action):
                 {**note, "id": f"n{n}{i}", "box": [60, 120 + 90 * i, 1120, 82], "text": text}
                 for i, text in enumerate(texts)]})
     return action
+
+
+@contextmanager
+def looking(host, scope="V"):
+    """The scripted model asks for the picture of the sealed project once, then writes the same draft."""
+    asked, original = [], fixture.task
+
+    def task(data, **kwargs):
+        if data["job"]["scope"] == scope and "inputs" in data["job"] and not data["events"]:
+            ref, = [d["ref"] for d in data["job"]["inputs"]["catalog"]["items"] if d["ext"] == ".png"]
+            return {"tool": "explore", "action": "visual", "ref": ref, "index": 1}
+        if data["events"] and data["events"][-1]["tool"] == "explore":
+            last = data["events"][-1]
+            asked.append("读到" if last["ok"] else last["result"]["error"])
+        rest = deepcopy(data)
+        rest["events"] = [e for e in rest["events"] if e["tool"] != "explore"]
+        return original(rest, **kwargs)
+
+    def run(prompt, *, timeout, images=()):
+        if not images:
+            return host(prompt, timeout=timeout)
+        _, receipt = flash(prompt, images=images, timeout=timeout)
+        text = json.dumps({"observation": "合成现场照片", "uncertain": "", "zoom": []}, ensure_ascii=False)
+        return text, {**receipt, "output_sha256": registry.digest(text.encode())}
+
+    with patch.object(fixture, "task", task), patch.object(dsh, "run", run):
+        yield asked
+
+
+def picture():
+    stream = BytesIO()
+    Image.new("RGB", (320, 240), "white").save(stream, format="PNG")
+    return stream.getvalue()
 
 
 class Recheck(fixture.Workshop):
@@ -89,6 +132,69 @@ class Recheck(fixture.Workshop):
         found = recheck.report(self.store, self.load(), "trial")
         self.assertEqual([(d["label"], d["before"], d["after"], d["kinds"]) for d in found["decisions"]],
                          [("交付文件", "PPTX", "PPTX、XLSX", ["files"])])
+
+    def pictured_draft(self, asked, **choice):
+        """Signed in two visits. Neither the reading nor the signature mentions pictures again."""
+        self.signed_trial()
+        self.audit("upload", name="现场.png", use="blind", case="V", scope="V", edition="合成验收",
+                   data=fixture.encoded(picture()))
+        self.assessment_inputs()
+        self.audit("validate", scope="V", independent=True, consent=True, **choice)
+        report = self.latest()
+        self.audit("validate", scope="V", independent=True, consent=True, validation=report["id"], support={
+            k: {"hash": v["hash"], "checked": True, "reason": "已核对"} for k, v in report["sourceReview"].items()})
+        self.assertNotIn("witness", self.load())
+        self.sign()
+        self.assertEqual(len(asked), 1, "判读和签认沿用封存稿，不再调用模型")
+
+    def test_pictures_stay_readable_through_reading_signing_and_the_next_round(self):
+        with looking(self.runner) as asked:
+            self.pictured_draft(asked, allowImages=True)
+            self.assertIs(self.load()["validation"]["allowImages"], True)
+            self.reword()
+            self.edit("recheck", stage="trial", basis=self.state()["recheck"]["basis"], checked=True, consent=True)
+            self.assertEqual(self.state()["recheck"]["sight"], {"pictures": True, "allowed": True})
+            self.edit("recheck", stage="validate", consent=True)
+            self.assertEqual(asked, ["读到", "读到"])
+            self.assertIs(self.load()["validation"]["allowImages"], True)
+
+    def test_a_refusal_is_kept_and_can_be_changed_for_the_next_round(self):
+        with looking(self.runner) as asked:
+            self.pictured_draft(asked)
+            self.assertIn("未获读图授权", asked[0])
+            self.reword()
+            self.edit("recheck", stage="trial", basis=self.state()["recheck"]["basis"], checked=True, consent=True)
+            self.assertEqual(self.state()["recheck"]["sight"], {"pictures": True, "allowed": False})
+            self.edit("recheck", stage="validate", consent=True, allowImages=True)
+            self.assertEqual(asked[1], "读到")
+
+    def test_a_permission_given_after_the_draft_was_frozen_is_not_taken_silently(self):
+        with looking(self.runner) as asked:
+            self.pictured_draft(asked)
+            with self.assertRaisesRegex(ValueError, "生成时没有允许识别图片"):
+                self.audit("validate", scope="V", independent=True, consent=True, allowImages=True)
+            self.assertIs(self.load()["validation"]["allowImages"], False)
+            self.assertEqual(len(asked), 1)
+
+    def test_an_old_report_without_the_choice_asks_before_the_model_runs(self):
+        with looking(self.runner) as asked:
+            self.pictured_draft(asked, allowImages=True)
+            self.reword()
+            self.edit("recheck", stage="trial", basis=self.state()["recheck"]["basis"], checked=True, consent=True)
+            load = repository.load
+
+            def older(*args, **kwargs):
+                s = load(*args, **kwargs)
+                for row in s.get("sealedRuns", []):
+                    row.pop("allowImages", None)
+                return s
+
+            with patch.object(repository, "load", older):
+                self.assertEqual(self.state()["recheck"]["sight"], {"pictures": True, "allowed": None})
+                self.refused("请先选择是否识别", "recheck", stage="validate", consent=True)
+                self.assertEqual(len(asked), 1)
+                self.edit("recheck", stage="validate", consent=True, allowImages=True)
+            self.assertEqual(asked, ["读到", "读到"])
 
     def test_one_unread_page_blocks_the_signature_the_review_and_the_release(self):
         with scripted(three_pages):
