@@ -53,6 +53,10 @@ _ON_BY = re.compile(r"\s*[^\W\d_]{0,6}?\s*(?:[×xX✕✖*·⋅∙/÷]|乘以?|�
 _ON_WORD = re.compile(r"\s*[^\W\d_]{0,3}?\s*(?:以[上下内外]|不等|开外|每[^\W\d_]{1,2}(?![^\W\d_])|/\s*[^\W\d_]{1,3}(?![^\W\d_]|\s*\d))")
 _LEAD = re.compile(r"(?:(?:[^\W\d_]{1,8}[:)\]]|大?约|近|共计?|合计|总计|暂定|已核|[(\[])\s*){0,3}")
 _CLOSED = re.compile(r"\s*(?:[A-Za-z]{1,4}[23]?|[^\W\d_A-Za-z]{0,6})(?:$|\s|[^\w\s])")
+# 九 and 二十三, unless the word only sounds like a number: 每一根, 同一根, 第三根.
+_DIGIT = {c: n for n, c in enumerate("零一二三四五六七八九")} | {"〇": 0, "两": 2}
+_CN = "〇零一二两三四五六七八九十百千万亿"
+_NUMERAL = re.compile(f"(?<![每任某这那哪同逐第统唯单几数{_CN}])(?:[几数]?[{_CN}]+[几余多]?|几)")
 _NEAR = 60  # Enough for any figure. Longer runs of digits and operators are not one.
 
 
@@ -189,6 +193,38 @@ def counts(text, units=()):
     text = DATED.sub(lambda m: " " * len(m[0]), plain(text))
     text = _CODE.sub(lambda m: m[0] if unit_of(text[m.end():]) in units else " " * len(m[0]), text)
     return _ORDINAL.sub(lambda m: m[0] if m[1] in units else " " * len(m[0]), text)
+
+
+def _chinese(text):
+    """九 is 9 and 二十三 is 23. 十几 is written 10+ and 两三 2~3, which no record equals."""
+    n, digit, exact = 0, None, text.strip("几数余多")
+    if len(exact) == 2 and all(c in _DIGIT for c in exact) and _DIGIT[exact[0]] and _DIGIT[exact[1]] == _DIGIT[exact[0]] + 1:
+        return f"{_DIGIT[exact[0]]}~{_DIGIT[exact[1]]}"
+    if len(exact) > 1 and all(c in _DIGIT for c in exact):
+        return "".join(str(_DIGIT[c]) for c in exact)
+    for c in exact:
+        if c in _DIGIT:
+            digit = _DIGIT[c]
+        elif c in "万亿":
+            n, digit = (n + (digit or 0) or 1) * _SCALE[c], None
+        else:
+            n, digit = n + (1 if digit is None else digit) * _SCALE[c], None
+    return str(n + (digit or 0) or 1) + "+" if exact != text else str(n + (digit or 0))
+
+
+def arabic(text, units, keep=""):
+    """Chinese numerals in front of one of these units become digits: 新增九根 reads 新增9根.
+
+    Wording that `keep` already contains stays as it is.
+    """
+    def read(m):
+        behind, front = text[m.end():], text[:m.start()].rstrip()
+        if unit_of(behind) not in units or front[-1:].isdigit() or m[0] + behind.lstrip()[:1] in keep:
+            return m[0]
+        return _chinese(m[0])
+    written, units, text, keep = text, {u for u in units if u}, plain(text), compact(plain(keep))
+    result = _NUMERAL.sub(read, text)
+    return written if result == text else result
 
 
 def spot(text, units=(), *, led=True):

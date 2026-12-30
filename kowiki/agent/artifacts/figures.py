@@ -77,9 +77,12 @@ def spoken(view, sources):
     A record may be called 哪些电源线可以利旧 while the pages say 利旧 4 根 or put the 4 under 利旧. A typed
     利旧 9 根 contradicts it just the same.
     """
-    facts, said, other = view["facts"], {}, _sites(view, sources)
+    facts, said, counted, other = view["facts"], {}, {}, _sites(view, sources)
     for trace in sources.values():
         parts = [] if trace.get("typed") else slots(trace, facts)
+        for (_, key), (text, _) in zip(parts, parts[1:]):
+            if key and (unit := amounts.unit_of(amounts.word(text))):
+                counted.setdefault(key, set()).add(unit)
         for (text, _), (_, key) in zip(parts, parts[1:]):
             if key and (m := re.search(r"([^\W\d_]{2,8})\s*:?\s*$", plain(text))):
                 said.setdefault(key, []).append(m[1])
@@ -91,8 +94,9 @@ def spoken(view, sources):
             if len(keys) == 1 and (name := next((n for h in order if not headings.common(n := headings.subject(wording[rows[h]]))
                                                  and not other(n)), "")):
                 said.setdefault(keys[0], []).append(name)
-    return {k: {**f, "spoken": sorted({n for n in said.get(k, ()) if len(n) >= 2 and not headings.common(n) and not other(n)})}
-            if is_numeric(f) else f for k, f in facts.items()}
+    def words(key):
+        return sorted({n for n in said.get(key, ()) if len(n) >= 2 and not headings.common(n) and not other(n)})
+    return {k: {**f, "counted": sorted(counted.get(k, ())), "spoken": words(k)} if is_numeric(f) else f for k, f in facts.items()}
 
 
 def _mentions(atoms, names):
@@ -122,9 +126,65 @@ def _mentions(atoms, names):
             if number not in best or rank > best[number][0]:
                 best[number] = rank, {
                     "name": name, "number": number, "atoms": range(first, last), "after": after,
+                    "beyond": [i for i in range(last, len(atoms)) if NUMBER.fullmatch(atoms[i])][:len(NUMBER.findall(more))],
                     "value": "".join(atoms[first:last]) + more, "text": "".join(atoms[owner[m.start()]:last]) + more,
                 }
     return [row for _, (_, row) in sorted(best.items())]
+
+
+# Words that add nothing to a number in a clause of its own, and words that make it a part of another one.
+_ASIDE = re.compile(r"(?:本期|本次|本站|经|已|复核|核实|核定|核对|校核|盘点|统计|实际|实测|实|应|现|后|共|约|计|即|仅|数量|总数|改|更正|调整|变更|修正|为|是|成|到|达|有|[\s:()\[\]])*")
+_SHARE = re.compile("(?<!不)含|其中|包括|备用|预留|占|[每另]")
+_SUM = re.compile("合计|总计|共计")
+
+
+def _units(facts, key=None):
+    """The units a record is counted in, by its own entry and by what the issued pages print behind it."""
+    picked = facts.values() if key is None else [facts[key]]
+    return {u for f in picked if is_numeric(f) for u in (amounts.unit_of(amounts.unit(f)[1]), *f.get("counted", ())) if u}
+
+
+def _clauses(text):
+    """The parts of a text between commas and full stops. A comma in brackets or in 1,002 separates nothing."""
+    flat, start = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", lambda m: "x" * len(m[0]), text), 0
+    for m in re.finditer(r"[。;!?\n、·|]|,(?!\d{3}(?!\d))|$", flat):
+        yield start, m.start()
+        start = m.end()
+
+
+def _strays(facts, names, atoms, used, settled):
+    """Numbers that count what a record counts and stand in the same clause, without saying whose they are.
+
+    A站 9 根新增, 2 根（复核后为 9 根）and 新增电源线，经复核共 9 根 all end up here. Nothing decides what they
+    mean. Unless the number repeats a record named next to it, somebody has to give a reason.
+    `used` maps the atoms of bound figures to their records, `settled` holds the atoms already read.
+    """
+    text, owner = "".join(atoms), [i for i, a in enumerate(atoms) for _ in a]
+    view, result, before, open_ = amounts.counts(text, _units(facts)), [], [], False
+    for start, stop in _clauses(text):
+        spans = [(m.start(), n) for n in names for m in re.finditer(re.escape(n), text[start:stop])]
+        near = [(at + start, names[n]) for at, n in spans if not any(n != o and n in o and b <= at < b + len(o) for b, o in spans)]
+        near += [(at, [used[i]]) for at, i in enumerate(owner[start:stop], start) if i in used and is_numeric(facts[used[i]])]
+        figures = list(re.finditer(amounts.WHOLE, view[start:stop]))
+        if not near and (open_ or _ASIDE.fullmatch(re.sub(amounts.WHOLE + r"\s*[^\W\d_]?", "", view[start:stop]))):
+            near = before  # 新增 2 根，复核后为 9 根. A name still without a number, as in 新增电源线，由现场确认 9 根, takes any.
+        else:
+            open_ = len(figures) < 2
+        behind = start
+        for m in figures:
+            a, b = m.start() + start, m.end() + start
+            # A remark in brackets between name and number says nothing about the number itself.
+            front, behind, unit = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", "", view[behind:a]), b, amounts.unit_of(view[b:])
+            atoms_here = set(owner[a:b])
+            if atoms_here & (settled | used.keys()) or _SHARE.search(front) or not open_ and _SUM.search(front) or m[0][-1] in "%‰":
+                continue
+            keys = [k for at, found in sorted(near, key=lambda row: abs(row[0] - a)) for k in found
+                    if unit in _units(facts, k) or not unit and at < a and not view[b:b + 1].isalnum()]
+            if keys:
+                result.append({"fact": keys[0], "facts": list(dict.fromkeys(keys)), "value": m[0], "after": unit,
+                               "text": " ".join(text[start:stop].split()), "unsure": True})
+        before, open_ = (near, open_ and bool(near) and not figures) if text[stop:stop + 1] == "," else ([], False)
+    return result
 
 
 def _bare(amount, worn):
@@ -147,6 +207,7 @@ def _rival(atoms, j, unit):
 
 
 def _trace(trace, facts, after):
+    after = amounts.arabic(after, _units(facts), trace["value"])
     found, old, new, used, kept = follow(slots(trace, facts), after)
     text, names = compact(plain(after)), _names(facts)
     result = []
@@ -172,7 +233,9 @@ def _trace(trace, facts, after):
                           and _rival(new, j, unit)), None)
             if more and NUMBER.sub("#", compact(more)) != NUMBER.sub("#", compact(prior)) and used.get(follower, key) == key:
                 value += more
+                used.setdefault(follower, key)
             elif crowd is not None:
+                used[crowd] = key
                 value = "".join(new[crowd:b]) + re.match(r"\s*(?:[A-Za-z]+|[^\W\d_]?)[)\]]?", behind[1])[0]
             if not amounts.clear(value):
                 row.update(value=None, now=value, why=f"写成了“{value}”")
@@ -198,21 +261,24 @@ def claims(facts, after, trace=None):
     if not fresh and after == trace["value"]:
         return []
     names = _names(facts)
-    new, used, issued, bound = _atoms(after), {}, set(), set()
-    if trace:
-        _, old, new, used, _ = _trace(trace, facts, after)
+    new, used, issued, bound, kept = [], {}, set(), set(), set()
+    if not trace:
+        new = _atoms(amounts.arabic(after, _units(facts)))
+    else:
+        _, old, new, used, kept = _trace(trace, facts, after)
         if not fresh:
             for m in _mentions([a for a, _ in old], names):
                 issued.add(compact(m["text"]))
                 bound.add((m["name"], old[m["number"]][1]))
-    result = []
+    result, settled = [], set(() if fresh else kept)
     for m in _mentions(new, names):
+        settled |= {m["number"], *m["beyond"]}
         keys, key = names[m["name"]], used.get(m["number"])
         if m["after"][:1] in ("月", "号") and amounts.unit_of(facts[keys[0]].get("unit") or m["after"]) != m["after"][0]:
             continue  # 新增（9 月） and 新增 3 号柜 count no 根.
         if key not in keys and compact(m["text"]) not in issued and (key is None or (m["name"], key) not in bound):
             result.append({"fact": keys[0], "facts": keys, **{k: m[k] for k in ("value", "text", "after")}})
-    return result
+    return result + _strays(facts, names, new, used, settled)
 
 
 def bindings(view, before=None):
@@ -302,11 +368,11 @@ def heard(sources, facts, token, text, place, moved=None, *, cell=False):
     source = sources.get(token)
     if moved:
         place = {**place, "label": moved["label"] or place["label"]}
-    claimed = [{**row, "place": place} for row in claims(facts, text, source)]
+    owner = sources.get(moved["owner"]) if moved and moved.get("owner") else source
+    claimed = [{**row, "place": place} for row in claims(facts, text, source or owner)]
     if source and not cell and (name := compact(plain(source["value"])).rstrip(":")) != compact(plain(text)).rstrip(":"):
         if name in (names := _names(facts)):
             claimed.append({"renamed": names[name], "why": f"“{source['value'].strip()}”改成了“{text.strip()}”", "place": place})
-    owner = sources.get(moved["owner"]) if moved and moved.get("owner") else source
     if not owner:
         return [], claimed
     rows = [{**row, "place": place, "alone": not cell and compact(plain(facts[row["fact"]]["label"])) not in compact(plain(text))}
@@ -325,6 +391,7 @@ def typed_cells(sources, facts, listed, texts, fresh, place, known=None, moved=N
     `catalog`. Returns readings and claims like `heard`.
     """
     known, moved, (known_names, units, other) = known or {}, moved or {}, listed
+    texts = {at: amounts.arabic(text, units) if at in fresh else text for at, text in texts.items()}
     rows, cols, serial = {r for r, _ in known}, {c for _, c in known}, headings.counters(texts) - known.keys()
     plan = {at: "" if at in serial else text for at, text in texts.items()}
     names, topics = _names(facts), {n for found in known_names.values() for n in found}
@@ -600,9 +667,13 @@ def conflicts(sightings, facts, loose=()):
         known = [(v, k) for k in row["facts"] for v in shown.get(k) or [display(facts[k]["value"])]]
         if not any(amounts.agrees(v, row, facts[k]) for v, k in known):
             told = "、".join(dict.fromkeys(v for v, _ in known))
-            where = "系统记录是" if all(same(display(facts[k]["value"]), v, facts[k]) for v, k in known) else "稿件其他位置是"
+            source = "系统记录是" if all(same(display(facts[k]["value"]), v, facts[k]) for v, k in known) else "稿件其他位置是"
             unit = next((facts[k]["unit"] for k in row["facts"] if not amounts.follows(row["after"], facts[k])), "")
+            if row.get("unsure"):
+                add("unclear", row["fact"], f"稿件写了“{row['text']}”，无法确认其中的 {row['value']}{row['after'] and ' ' + row['after']} 是不是"
+                    f"“{facts[row['fact']]['label']}”的数量，{source} {told}", [row], record=display(facts[row["fact"]]["value"]))
+                continue
             text = " ".join([*row["text"].split(), *([row["after"][:6]] if unit else [])])
-            add("unbacked", row["fact"], f"稿件写了“{text}”，{where} {told}{unit and ' ' + unit}",
+            add("unbacked", row["fact"], f"稿件写了“{text}”，{source} {told}{unit and ' ' + unit}",
                 [{**row, "value": text if unit else row["text"]}], record=display(facts[row["fact"]]["value"]))
     return result
