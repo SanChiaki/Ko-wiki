@@ -12,7 +12,7 @@ import { agentLabel, exportsFor, runtimeButton } from './build-runtime.js';
 import { inputRows, selectedFiles } from './input-upload.js';
 import { catalogChoice, mountCatalogs } from './build-catalog.js';
 import { projectFields, projectOptions } from './adaptive.js';
-import { accountActions, accountForms, accountInfo, connectionError, destination, setupAccount } from './account.js';
+import { accountActions, accountForms, connectionError, destination } from './account.js';
 import { versionStrip } from './version-summary.js';
 import {
   B,
@@ -261,9 +261,7 @@ async function centerRoute() {
   else await libraryRoute(logoHead('知识中心'));
   return true;
 }
-async function boot() {
-  const info = await accountInfo();
-  if (!info) return;
+async function boot(info) {
   B.projects = info.projects || [];
   B.hasProjects = !!B.projects.length;
   if (info.demoUser) {
@@ -572,7 +570,7 @@ function newProject(key, sameRelease = false, trial = null) {
     )
   );
 }
-function clearWorkspace() {
+export function clearWorkspace() {
   clearLibrary();
   B.projects = [];
   resetDesk();
@@ -692,9 +690,9 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) presence();
 });
 mountCatalogs(home);
-setupAccount(' Agent 中心', clearWorkspace);
-destination('agent');
-run(() => boot().catch(connectionError));
+export function start(info) {
+  return run(() => boot(info).catch(connectionError));
+}
 
 function followLocation() {
   if (B.busy) {

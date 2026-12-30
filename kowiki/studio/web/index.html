@@ -7,33 +7,35 @@
     <title>Ko-wiki Studio</title>
     <link rel="icon" href="/mark.svg" />
     <link rel="stylesheet" href="/base.css" />
-    <link rel="stylesheet" href="/editor.css" />
-    <link rel="stylesheet" href="/graph.css" />
-    <link rel="stylesheet" href="/atlas.css" />
-    <link rel="stylesheet" href="/decision-review.css" />
-    <link rel="stylesheet" href="/layers.css" />
-    <link rel="stylesheet" href="/decision-directory.css" />
-    <link rel="stylesheet" href="/agent.css" />
-    <link rel="stylesheet" href="/version-summary.css" />
-    <link rel="stylesheet" href="/report.css" />
-    <link rel="stylesheet" href="/knowledge.css" />
-    <link rel="stylesheet" href="/work-orders.css" />
     <link rel="stylesheet" href="/account.css" />
-    <link rel="stylesheet" href="/execution.css" />
   </head>
-  <body>
+  <body data-entry="index">
     <div id="root">
-      <div class="splash"><img src="/mark.svg" alt="" />正在打开工作台…</div>
+      <div class="splash"><img src="/mark.svg" alt="" />正在打开工作台…<small id="startup-help">若页面无法打开，请刷新重试。</small></div>
     </div>
     <dialog id="modal" aria-labelledby="modal-title"></dialog>
     <div class="notice" id="toast" role="status"></div>
     <div id="progress" hidden></div>
-    <link rel="stylesheet" href="/delivery.css" />
-    <link rel="stylesheet" href="/agent-run.css" />
-    <link rel="stylesheet" href="/layer-review.css" />
-    <link rel="stylesheet" href="/harness.css" />
-    <link rel="stylesheet" href="/workspace-shell.css" />
-    <link rel="stylesheet" href="/project-delivery.css" />
-    <script type="module" src="/app.js"></script>
+    <template id="workspace-styles">
+      <link rel="stylesheet" href="/editor.css" />
+      <link rel="stylesheet" href="/graph.css" />
+      <link rel="stylesheet" href="/atlas.css" />
+      <link rel="stylesheet" href="/decision-review.css" />
+      <link rel="stylesheet" href="/layers.css" />
+      <link rel="stylesheet" href="/decision-directory.css" />
+      <link rel="stylesheet" href="/agent.css" />
+      <link rel="stylesheet" href="/version-summary.css" />
+      <link rel="stylesheet" href="/report.css" />
+      <link rel="stylesheet" href="/knowledge.css" />
+      <link rel="stylesheet" href="/work-orders.css" />
+      <link rel="stylesheet" href="/execution.css" />
+      <link rel="stylesheet" href="/delivery.css" />
+      <link rel="stylesheet" href="/agent-run.css" />
+      <link rel="stylesheet" href="/layer-review.css" />
+      <link rel="stylesheet" href="/harness.css" />
+      <link rel="stylesheet" href="/workspace-shell.css" />
+      <link rel="stylesheet" href="/project-delivery.css" />
+    </template>
+    <script type="module" src="/start.js"></script>
   </body>
 </html>

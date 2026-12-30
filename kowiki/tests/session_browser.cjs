@@ -34,11 +34,23 @@ async function main() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const other = await browser.newContext();
   const errors = [];
-  const open = async (ctx, path) => {
+  const open = async (ctx, path, unavailable) => {
     const p = await ctx.newPage();
     p.setDefaultTimeout(7500);
     p.on('pageerror', (e) => errors.push(e.message));
+    const requests = [];
+    if (unavailable) {
+      p.on('request', r => requests.push(new URL(r.url()).pathname));
+      await p.route('**/' + unavailable, route => route.abort('failed'), { times: 1 });
+    }
     await p.goto(base + path);
+    if (unavailable) {
+      await form(p).waitFor();
+      assert.ok(!requests.includes('/' + unavailable));
+      assert.deepEqual(requests.filter(path => path.endsWith('.js')).sort(),
+        ['/account.js', '/session.js', '/start.js', '/ui.js']);
+      assert.equal(requests.filter(path => path === '/api/info').length, 1);
+    }
     return p;
   };
   const action = (p, name) => p.locator('[data-act="' + name + '"]:visible').first().click();
@@ -53,9 +65,26 @@ async function main() {
     assert.equal(await p.locator('button.ws-context').count(), 0);
   };
 
-  const work = await open(context, '/?project=beta#work');
+  // Anonymous login must not depend on the editor or the Agent catalog.
+  const interrupted = await other.newPage();
+  interrupted.setDefaultTimeout(7500);
+  await interrupted.route('**/start.js', route => route.abort('failed'), { times: 1 });
+  await interrupted.goto(base + '/');
+  await assert.rejects(signIn(interrupted, user), /Studio 启动失败/);
+  await interrupted.route('**/account.js', route => route.abort('failed'), { times: 1 });
+  await interrupted.goto(base + '/');
+  await action(interrupted, 'retryStudio');
+  await form(interrupted).waitFor();
+  await interrupted.close();
+  const guest = await open(other, '/builder.html', 'build-catalog.js');
+  await guest.close();
+  const work = await open(context, '/?project=beta#work', 'editor.js');
   await reject(work, { ...user, password: developer.password });
   await signIn(work, user);
+  // The first authenticated download fails. Reload must preserve the selected project.
+  await work.locator('#root [data-act=retryStudio]').waitFor();
+  assert.equal(await form(work).count(), 0);
+  await action(work, 'retryStudio');
   await work.locator('button.ws-context').filter({ hasText: '业务工作稿' }).waitFor();
   await action(work, 'account');
   await action(work, 'switchAccount');

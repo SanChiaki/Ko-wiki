@@ -30,7 +30,7 @@ import {
   byId,
   empty,
 } from './ui.js';
-import { accountActions, accountForms, accountInfo, connectionError, destination, setupAccount } from './account.js';
+import { accountActions, accountForms, accountInfo, connectionError, destination } from './account.js';
 import { editor, afterEditor, editorKey, initialChatMode } from './editor.js';
 import { agent, afterAgent } from './agent.js';
 import { graph, afterGraph, graphKey } from './graph.js';
@@ -104,7 +104,7 @@ function render() {
   if (v[3]) v[3]();
 }
 U.render = render;
-function clearWorkspace() {
+export function clearWorkspace() {
   if (U.s && new URLSearchParams(location.search).has('project'))
     window.history.replaceState(null, '', location.pathname + location.hash);
   unload();
@@ -172,9 +172,9 @@ function resetView() {
     chatLen: 0,
   });
 }
-async function boot(reset = false) {
+async function boot(reset = false, initialInfo) {
   try {
-    U.info = await accountInfo();
+    U.info = initialInfo || await accountInfo();
     if (!U.info) return;
     const project = destination('project');
     if (U.info.study && !U.s && !project && !location.hash && location.pathname === '/') {
@@ -403,7 +403,7 @@ window.addEventListener('hashchange', () => {
   close();
   render();
 });
-setupAccount('工作台', clearWorkspace);
-destination('project');
-U.view = location.hash.slice(1) || 'work';
-run(() => boot(true).catch(connectionError));
+export function start(info) {
+  U.view = location.hash.slice(1) || 'work';
+  return run(() => boot(true, info).catch(connectionError));
+}

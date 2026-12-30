@@ -47,6 +47,8 @@ class Server(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server_version = "Ko-wiki"
     sys_version = ""
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
     timeout = 80
 
     def log_message(self, fmt, *args):
@@ -54,6 +56,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status, mime, raw, filename=None, *, session=None):
         self.send_response(status)
+        # Reuse connections only for successful, bodyless static GETs. In particular,
+        # a rejected request may still have unread bytes on the connection.
+        if (
+            self.close_connection or self.command != "GET" or status != 200
+            or "Content-Length" in self.headers or "Transfer-Encoding" in self.headers
+            or urlsplit(self.path).path.startswith("/api/")
+        ):
+            self.send_header("Connection", "close")
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
@@ -217,8 +227,11 @@ class Handler(BaseHTTPRequestHandler):
             if not write:
                 return self._json({"users": builder.LAB_USERS if self.server.lab_actors else {}})
             return self._account(url.path, body)
-        listing = store.projects()
+        # Anonymous visitors don't need to scan any project before the login form appears.
+        listing = store.projects() if self.server.demo else None
         actor = self._actor(listing)
+        if listing is None:
+            listing = store.projects()
         study = self.server.study
         if url.path == "/api/studio/open-study":
             if not study or not study.permitted(actor):

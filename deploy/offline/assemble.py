@@ -77,7 +77,8 @@ def stage(runtime):
     # The source copy includes the review contract, never developer caches,
     # downloaded browsers, or Node modules. Serving a release needs none of these.
     for name in (
-        "ci/boundaries.py", "ci/check.py", "ci/test_boundaries.py", "ci/web-boundaries.cjs",
+        "ci/boundaries.py", "ci/check.py", "ci/quick.py", "ci/web-boundaries.cjs",
+        "ci/test_boundaries.py", "ci/test_validation.py",
         "ci/package.json", "ci/package-lock.json",
         ".github/CODEOWNERS", ".github/PULL_REQUEST_TEMPLATE.md",
     ):

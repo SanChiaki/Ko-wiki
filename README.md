@@ -1,6 +1,6 @@
 # Ko-wiki
 
-开发前请阅读 [Agent、工作区与 Studio 的边界](docs/architecture.md)。在本地和 CI 中用 `python3 -IB ci/check.py` 验证独立运行、双入口一致性和桌面操作。
+开发前请阅读 [Agent、工作区与 Studio 的边界](docs/architecture.md)。本地用 `python3 -IB ci/quick.py` 跑相关回归，完整验证由 GitHub CI 在 PR 和主干上执行。
 
 从一份历史交付件开始，找出下个项目仍然需要回答的业务问题。模型负责探索材料、形成解释、查找反例，Ko-wiki 负责核对依据、试用候选、回放结果和锁定已审核版本。每个业务可以从空目录、一个目标和授权资料起步。
 

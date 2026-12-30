@@ -3,6 +3,7 @@
 import json
 from http.client import HTTPConnection
 from http.cookies import SimpleCookie
+from unittest.mock import patch
 from urllib.parse import quote
 
 from kowiki.tests.studio_accounts import account
@@ -10,6 +11,30 @@ from kowiki.tests.test_studio import Workspace
 
 
 class SessionHTTP(Workspace):
+    def test_login_assets_reuse_a_connection_and_guest_never_scans_projects(self):
+        self.http = self.serve()
+        conn = HTTPConnection("127.0.0.1", self.http.server_port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.connect()
+        socket = conn.sock
+        for path in ("/", "/start.js", "/account.js", "/builder.html"):
+            conn.request("GET", path)
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            self.assertTrue(response.read())
+            self.assertIs(conn.sock, socket)
+        with patch.object(self.db, "projects", side_effect=AssertionError("unexpected directory scan")):
+            conn.request("GET", "/api/info", headers={"X-Ko-Studio": "1"})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 401)
+            response.read()
+            self.assertTrue(response.will_close)
+        conn.request("GET", "/start.js", headers={"Connection": "close"})
+        response = conn.getresponse()
+        self.assertTrue(response.will_close)
+        response.read()
+
     def send(self, endpoint, data=None, **headers):
         c = HTTPConnection("127.0.0.1", self.http.server_port, timeout=10)
         try:
