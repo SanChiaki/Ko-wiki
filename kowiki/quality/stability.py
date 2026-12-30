@@ -378,12 +378,3 @@ def _said(row):
     if not row:
         return ""
     return row["conclusion"] + (" · " + row["why"] if row["why"] else "")
-
-
-def looks_alike(before, after):
-    """Whether every page draws the same picture, for a vote on appearance."""
-    def drawn(run):
-        return [[p.get("bg"), [{k: v for k, v in i.items() if k not in ("id", "token", "deps", "label", "text", "status", "origin",
-                                                                       "start", "end")} for i in p["items"]]]
-                for p in run["pages"]]
-    return drawn(before) == drawn(after)

@@ -4,8 +4,9 @@
 
 | 入口 | 从哪里开始 | 保存后影响谁 |
 | --- | --- | --- |
+| [待办](../kowiki/studio/web/todo-inbox.js) · `/builder.html` | 登录后的首页，列出等自己处理的事，点开到能处理的位置 | 只汇总，不保存 |
 | [知识中心](../kowiki/studio/web/knowledge-center.js) · `/builder.html#knowledge` | 导入规范，核对原文、适用范围和授权，查看版本 | 团队按权限查阅和引用。保存新版不会覆盖旧版 |
-| Agent 中心 · `/builder.html` | 打开草稿或发布版，提供历史案例、核对本体和试做差异、完成原有审批 | 调整草稿只影响该草稿。通过验收和审批后才能发布 |
+| Agent 中心 · `/builder.html#agents` | 打开草稿或发布版，提供历史案例、核对本体和试做差异、完成原有审批 | 调整草稿只影响该草稿。通过验收和审批后才能发布 |
 | [我的项目](../kowiki/studio/web/centers.js) · `/builder.html#projects` | 从获准的发布版新建项目，或直接打开已保存的工作稿 | 出稿、补证和定稿留在本项目。只有另行选中并提交的反馈会送给专家 |
 
 ## 一次完整交付
