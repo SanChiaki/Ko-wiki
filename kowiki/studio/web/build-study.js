@@ -73,7 +73,7 @@ export function documentRow(d, edit) {
       ? ''
       : (!options().sealed.includes(d.use) ? small('source', '查阅', d.id, 'eye') : '') +
         ico('file', 'download', '下载资料', 'source|' + d.id)) +
-      (edit ? ico('retire', 'trash', '撤下这个版本', d.id) : ''),
+      (edit && !d.wikiSource ? ico('retire', 'trash', '撤下这个版本', d.id) : ''),
     typeIcon(d) === 'form' ? 'green' : typeIcon(d) === 'ppt' ? 'amber' : 'blue'
   );
 }

@@ -204,8 +204,11 @@ function sharedEntries() {
 }
 
 export function knowledge() {
+  const t = U.s.wikiTrace;
+  const title = t ? '本项目的知识依据' : '知识总览';
+  const queries = t ? btn('projectProof', '查询与依据 · K' + t.version, 'book', 'slim') : '';
   if (!lib())
-    return `${titlebar('知识总览', '当前身份可查看项目采用的规则和获准共享的规格。', btn('nav', '去本体图谱', 'graph', '', 'graph'))}
+    return `${titlebar(title, '当前身份可查看项目采用的规则和获准共享的规格。', queries + btn('nav', '去本体图谱', 'graph', '', 'graph'))}
  <div class="scroll vstack" style="padding:0 var(--pad) var(--pad)"><div>${tip('历史原件与学习记录仅开发者可查看。')}</div>${sharedEntries()}${
    Object.entries(U.s.graph.functions)
      .map(
@@ -225,14 +228,14 @@ export function knowledge() {
     )
   );
   return `${titlebar(
-    '知识总览',
+    title,
     n +
       ' 份原始文档 · ' +
       entries().length +
       ' 条去重记录 · ' +
       entries().filter((e) => ['open', 'hypothesis', 'pending'].includes(e.basis)).length +
       ' 条待核或假设',
-    (U.s.issues?.length ? btn('studyIssues', U.s.issues.length + ' 项学习问题', 'alert') : '') +
+    queries + (U.s.issues?.length ? btn('studyIssues', U.s.issues.length + ' 项学习问题', 'alert') : '') +
       btn('file', '离线阅读版', 'download', '', 'knowledgeHtml')
   )}
  <div class="library-toolbar"><div class="inline">${search('lib-search', '搜索知识、对象、文档和位置', U.librarySearch)}

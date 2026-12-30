@@ -197,7 +197,7 @@ const shot = async name => {
   await p.locator('.rail-link[href="#report"]').click();
   await p.locator('#ar-target').selectOption('p1/note');
   await click('elementProof');
-  await p.waitForURL('**/#trace');
+  await p.waitForURL('**/?project=' + snapshot.id + '#trace');
   const shared = p.getByText(pdf ? /共享实例 · product-/ : /共享实例 · a/).first();
   await shared.waitFor();
   await shared.scrollIntoViewIfNeeded();

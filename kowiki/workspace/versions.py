@@ -8,7 +8,7 @@ from ..builder import repository as repo
 from ..ontology import require
 from ..registry import digest
 from ..sources import fingerprint
-from . import applications, center, model
+from . import applications, center, knowledge, model
 from .store import Conflict, Forbidden, encode
 
 
@@ -199,6 +199,10 @@ def upgrade(store, pid, b, actor, reauthorize):
     )
     with store.connection() as db:
         target = repo.edition(db, actor, original["demo"], sel["agent"], ver)
+        require((target.get("wiki") or {}).get("digest") == (sel.get("wiki") or {}).get("digest"),
+                "升级必须沿用原知识版本。请核对新版知识后另建项目，保留原稿")
+        if sel.get("wiki"):
+            knowledge.usable(db, sel["wiki"])
     require(
         target["team"] == sel["team"] and target.get("ontologyLock"),
         "该版本不能用于本项目",
@@ -240,6 +244,12 @@ def upgrade(store, pid, b, actor, reauthorize):
             instructions={"catalogDigest": sel["catalog"]["digest"]} if sel.get("catalog") else None,
         )
         created["selection"]["releaseHash"] = fingerprint(target)
+        if original.get("supplements"):
+            # These facts were received in the source project, not at r1 of the upgrade.
+            created["supplements"] = [
+                {**record, "inherited": True}
+                for record in original["supplements"]
+            ]
     summary = _compare(original, created)
     parts = [actor.name, pid, fingerprint(original), target_hash, summary]
     if target.get("runtime"):
@@ -251,6 +261,9 @@ def upgrade(store, pid, b, actor, reauthorize):
             raise Forbidden("授权已变化，请刷新后重新比较")
         if store._load_for_write(db, pid, actor)["rev"] != original["rev"]:
             raise Conflict("项目已更新，请重新比较")
+        if sel.get("wiki"):
+            require(created["selection"].get("wiki") == target["wiki"], "升级稿与目标知识版本不一致")
+            knowledge.check_run(store, db, actor, sel["team"], original["demo"], created["agentRun"])
         if sel.get("catalog"):
             require(created["selection"].get("catalog", {}).get("digest") == sel["catalog"]["digest"],
                     "升级稿必须沿用原目录")

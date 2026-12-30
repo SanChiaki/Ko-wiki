@@ -112,6 +112,12 @@ def bind(store, session, body):
                     if isinstance(rows := body.get(key), list):
                         for i in range(len(rows)):
                             resolve(rows, i, f"page-{i + 1}")
+            if body.get("op") == "wikiPreview" or body.get("kind") == "chat":
+                entries = body.get("sources" if body.get("op") == "wikiPreview" else "supplements", [])
+                if isinstance(entries, list):
+                    for row in entries:
+                        if isinstance(row, dict):
+                            resolve(row, "data", row.get("name"))
             if body.get("op") in ("conversation", "use", "useTrial"):
                 for row in body.get("inputs", []) or []:
                     if isinstance(row, dict):

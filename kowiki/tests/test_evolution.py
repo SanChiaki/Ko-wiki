@@ -99,6 +99,23 @@ class Migration(unittest.TestCase):
         self.assertNotIn(QTY, str(graph))
         self.assertEqual(plan["affected"], {"before": [D, D2], "after": [D, D2]})
 
+    def test_mandatory_lookup_follows_a_moved_input_but_cannot_guess_a_split(self):
+        path = A + ".transport"
+        self.items["object-" + A]["properties"].append(
+            dict(key="transport", label="运输方式", type="string", unit="", description=""))
+        review = self.items["decision-" + D]["review"]
+        review["reads"].append(path)
+        review["wikiNeeds"] = {"terms": ["原始凭证"], "fields": [path]}
+        move = split()
+        move["routes"][path] = "+1"
+        plan, graph = self.run_plan(move)
+        self.assertEqual(graph["decisions"][D]["review"]["wikiNeeds"],
+                         {"terms": ["原始凭证"], "fields": plan["migrations"][path]})
+        with self.assertRaisesRegex(ValueError, "必查条件"):
+            self.run_plan(edit("split", "property", [path],
+                               new_field("+1", A, "干线", type="string", unit=""),
+                               new_field("+2", A, "末段", type="string", unit=""), routes={D: "+1"}))
+
     def test_add_modify_merge_delete_and_export_without_baseline_resurrection(self):
         plan, graph = self.run_plan(
             edit("add", "object", [], entity("+1", "签收凭证")),

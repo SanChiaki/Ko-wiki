@@ -127,7 +127,7 @@ def study_findings(store, s, key, start):
     return reading.findings(folder_for(store,s), pin, ref, start)
 
 
-def _session(store, s, *, study_pilot=None):
+def _session(store, s, *, study_pilot=None, actor=None):
     validate_sources(s)
     folder = folder_for(store,s)
     mapping = {}
@@ -168,6 +168,10 @@ def _session(store, s, *, study_pilot=None):
                 },
             )
     session = Session(folder)
+    if actor and s.get("wiki"):
+        from . import wiki
+
+        session.wiki_terms = wiki.term_checker(store, s, actor)
     if study_pilot is not None:
         require(study_pilot == pilots.active(session, "reading"), "已登记的学习方式不能切换，请按原设置继续")
     if "harnessPilot" in s:
@@ -392,7 +396,7 @@ def build(store, s, actor, *, allow_images=False, study_pilot=False):
     require(not previous or previous["source"] == source_key(s), "资料已改变，请重新学习")
     with exclusive((store.root, s["id"])):
         stage = list(pipeline.STAGES)[len(done)]
-        session = _session(store, s, study_pilot=study_pilot if stage == "discover" else None)
+        session = _session(store, s, actor=actor, study_pilot=study_pilot if stage == "discover" else None)
         if stage == "discover":
             require(allow_images is True or not any(d.get("visualOnly") for d in docs.pick(s, docs.TRAIN)),
                     "纯图像资料需另行授权 dsh Flash 读图")
@@ -590,7 +594,7 @@ def finish_feedback(store, s, actor):
     status = s["growth"]
     require(not status["waiting"], "请先完成补访")
     with exclusive((store.root, s["id"])):
-        session = _session(store, s)
+        session = _session(store, s, actor=actor)
         rect = review.workspace(session)
         plan = status["followUp"]
         require(plan == rect.get("turns/interview"), "该次复盘内容已改变")

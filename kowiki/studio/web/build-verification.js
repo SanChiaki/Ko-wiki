@@ -1,5 +1,6 @@
 import { sectionLink } from './layer-review.js';
 import { trialRun } from './run-details.js';
+import { scopePanel, scopeAnswers } from './wiki-scope.js';
 import { businessView } from './business-view.js';
 import { scorecard } from './capability.js';
 import { reviewOptions, selectedPercent } from './ui.js';
@@ -442,14 +443,20 @@ handlers({
       notice(space().issues[key].why, 'green'),
       '说明复核了哪些异常和受影响的结果。'
     ),
-  proof: () =>
-    reason(
-      'proof',
-      '确认试做结果',
-      '确认并移交验收',
-      {},
-      notice('请核实页面、数据来源、规则逻辑和异常情况。验收需使用留出的独立资料。')
-    ),
+  proof: async () => {
+    const note = notice('请核实页面、数据来源、规则逻辑和异常情况。验收需使用留出的独立资料。');
+    const trial = latest();
+    if (!trial?.agentRun?.wikiReview?.length)
+      return reason('proof', '确认试做结果', '确认并移交验收', {}, note);
+    const {wikiTrace} = await fetchData('attempt', {key:trial.id});
+    if (!wikiTrace?.reviews?.length || wikiTrace.gap || wikiTrace.mustReview)
+      throw Error('请先核对知识授权、原文和当前版本，再确认试做。');
+    const reviews = wikiTrace.reviews.map(({confirmed, ...q}) =>
+      confirmed && space().proof?.by === mine() ? {...q, previous:confirmed} : q);
+    modal('确认试做结果', form('wikiProof', hidden('trial', trial.id) + note +
+      scopePanel({...wikiTrace, reviews}, true) + area('why', '试做复核说明', '', '请写下判断依据或适用范围', 3, 'required maxlength="800"'),
+      '确认并移交验收', btn('close', '取消')), 'project-proof-dialog');
+  },
 });
 watch({
   attempt: (el) => {
@@ -731,7 +738,7 @@ function compareDocument(pair, edit) {
 }
 
 async function report() {
-  const { report: r, signable, canReview, current } = await fetchData('reportReview', { key: space().validation.id });
+  const { report: r, signable, canReview, current, wikiTrace } = await fetchData('reportReview', { key: space().validation.id });
   const d = r.delivery,
     o = r.ontology;
   const sources = Object.entries(r.sourceReview || {}).sort((a, b) => a[1].page - b[1].page);
@@ -758,7 +765,7 @@ async function report() {
       )
       .join('');
   const votes =
-    canReview && (pending.length || sources.length || d.documentComparison || visualVote)
+    canReview && (pending.length || sources.length || d.documentComparison || visualVote || wikiTrace)
       ? form(
           'votes',
           visualVote + pending
@@ -771,10 +778,11 @@ async function report() {
             .join('') +
             compareDocument(d.documentComparison, true) +
             proofPanel(sources, signable, true) +
+            scopePanel(wikiTrace, true) +
             validationConsent(),
           '保存判读并重算'
         )
-      : compareDocument(d.documentComparison, false) + proofPanel(sources, signable, false);
+      : compareDocument(d.documentComparison, false) + proofPanel(sources, signable, false) + scopePanel(wikiTrace);
   B.reportPending = pending.map((v) => v.row);
   modal(
     canReview ? '独立验收报告' : '验收报告 · 只读',
@@ -956,6 +964,10 @@ handlers({
 forms({
   'case-evidence': async ({ key, entity }, f) =>
     caseResult(await send({ op: 'caseEvidence', id: space().id, key, entity }), f),
+  wikiProof: d => {
+    if (d.trial !== latest()?.id) throw Error('请重新打开当前试做稿');
+    return update('proof', {why:d.why, wikiDecisions:scopeAnswers(d)});
+  },
   validate: (v) => {
     progress('正在生成独立稿，核对成品并执行本体用例…');
     return update('validate', {...v, allowDsh: v.visualQuality && space().vision?.remote});
@@ -973,8 +985,10 @@ forms({
       support[pg] = { hash: v.hash, checked: true, reason };
     });
     progress('正在按同一份独立稿重算…');
+    const wikiDecisions = scopeAnswers(d);
     return update('validate', {
       support,
+      ...(wikiDecisions.length ? {wikiDecisions} : {}),
       ...(d.visualVote ? {visualReview: {
         hash:B.visualHash, percent:selectedPercent(d.visualVote), reason:d.visualReason,
       }} : {}),

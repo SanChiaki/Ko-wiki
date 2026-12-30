@@ -239,7 +239,8 @@ export async function mountExecution(initial={}) {
       ${data.layerReview?'<h2>试做评测</h2>':`<div class="xr-tabs">${tabs.map(v=>button(v.key,v.label,v.icon,false)).join('')}</div>`}
       ${trials.length?`<select aria-label="选择试做记录" data-trial>${opts(trials.map(x=>[x.id,'r'+x.rev+' · '+x.scope+' · '+x.pages+' 页']),key)}</select>`:'<small>尚无本版试做记录</small>'}
       ${data.archived?'<span class="xr-tag xr-pending">历史版本</span>':''}
-      ${selected?.agentRun?.incomplete?'<span class="xr-tag xr-pending">未完稿</span>':''}
+      ${selected?.agentRun?.incomplete ? `<span class="xr-tag xr-pending">${selected.agentRun.wikiReview?.length
+        ? s.proof?.id === selected.id ? '适用范围已确认' : '适用范围待确认' : '未完稿'}</span>` : ''}
       ${btn('localLayerReview','查看本机报告','score','slim')}
     </div>${layerReview(data.layerReview,{tabs:views})}${originals}${data.trial?discoveryBanner(s,data.trial):""}${pair}<div data-panel></div>`;
     const before=root.querySelector('[data-before]');

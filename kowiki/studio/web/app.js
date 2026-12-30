@@ -55,6 +55,13 @@ const routes = {
 const logo = `<img src="/mark.svg" class="logo" alt=""><b>Ko-wiki</b>`;
 const hasView = (key) => (key === 'dora' && U.s.agentRun) ? !!topicRoute() :
   (key === 'report' && U.s.agentRun) || U.s.role === 'developer' || !['report', 'dora'].includes(key);
+function projectVersion(s) {
+  if (!s.selection.ontology) return 'r' + s.rev;
+  const v = 'v' + s.selection.version, t = s.wikiTrace;
+  if (!t) return v + ' · 已锁定';
+  const status = t.mustReview ? '须复核' : t.latest ? '已有 K' + t.latest : '已锁定';
+  return v + ' · K' + t.version + ' · ' + status;
+}
 function shell() {
   const s = U.s;
   const link = ([k, [n, i]]) => k === 'dora' && topicRoute()
@@ -64,9 +71,10 @@ function shell() {
   const tools = (s.agentRun ? ['agent'] : ['agent', 'trace', 'dora']).filter(hasView).map(k =>
     link([k, [{agent:'版本',trace:'血缘',dora:'访谈'}[k],routes[k][1]]])).join('');
   return `<header class="mast"><a class="brand" href="${U.info.builder?'/builder.html':'#work'}">${logo}<span>Studio</span></a>
- <i class="slash"></i>${scopeButton('projects', s.name, s.selection.ontology ? 'v'+s.selection.version+' · 已锁定' : 'r'+s.rev, s.selection.agentName || '当前项目')}
+ <i class="slash"></i>${scopeButton('projects', s.name, projectVersion(s), s.selection.agentName || '当前项目')}
  ${s.selection.trialRev ? pill('试做 r' + s.selection.trialRev + ' · 未发布', 'warm') : s.demo ? pill('合成示例', 'warm') : ''}
  <div class="push"></div>
+ ${!U.info.demoUser ? `<a href="/builder.html#projects" class="revision" title="返回我的项目">${ic('project',16)}我的项目</a>` : ''}
  ${U.info.builder ? `<a href="/builder.html" class="revision" title="进入 Agent 中心">${ic('cube', 16)}Agent 中心</a>` : ''}
  <button class="revision" data-act="history" title="查看修订历史">${ic('time', 16)}<span>修订 </span>r${s.rev}</button>
  <div class="mast-actions">${ico('journey', 'guide', '使用指南')}${btn('docs', '资料', 'project', 'plain')}${btn('exports', '导出', 'download', 'primary')}</div>
@@ -97,6 +105,8 @@ function render() {
 }
 U.render = render;
 function clearWorkspace() {
+  if (U.s && new URLSearchParams(location.search).has('project'))
+    window.history.replaceState(null, '', location.pathname + location.hash);
   unload();
   U.s = null;
   U.info = null;
@@ -177,7 +187,7 @@ async function boot(reset = false) {
       location.replace('/?agent=' + encodeURIComponent(U.info.learningAgent) + '#work');
       return;
     }
-    if (project) {
+    if (project && (!reset || !U.s)) {
       if (!U.info.projects.some((item) => item.project === project)) {
         close();
         $('#root').innerHTML = `<section class="entrance"><article class="card">
@@ -188,7 +198,6 @@ async function boot(reset = false) {
         return;
       }
       U.pid = project;
-      window.history.replaceState(null, '', location.pathname + location.hash);
     }
     if (!U.info.projects.length) {
       if (U.info.builder) {
@@ -207,6 +216,8 @@ async function boot(reset = false) {
       U.pid = U.info.projects[0].project;
     }
     localStorage.koProject = U.pid;
+    if (reset && project && project !== U.pid)
+      window.history.replaceState(null, '', '/?project=' + encodeURIComponent(U.pid) + location.hash);
     const old = U.s;
     U.s = await call('state');
     if (reset || old?.id !== U.pid || old?.user !== U.s.user || old?.role !== U.s.role) resetView();

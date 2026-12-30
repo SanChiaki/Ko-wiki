@@ -11,9 +11,10 @@ from ..quality import capability, layers, policy, reports, rubric, vision_model,
 from ..quality import validation as evidence_review
 from ..tasks import catalog as capabilities
 from ..sources import fingerprint
-from ..workspace import catalogs, providers as assistant
+from ..workspace import catalogs, knowledge as libraries, providers as assistant
 from ..workspace.store import Forbidden
 from . import (
+    applicability,
     criteria,
     delivery,
     feedback,
@@ -101,11 +102,22 @@ def _public_cards(record):
         return defs.public_card(row)
 
     public = {**record, "items": {k: expose(v) for k, v in record["items"].items()}}
+    if record.get("wiki"):
+        from . import wiki
+
+        for key, card in record["items"].items():
+            if affected := wiki.impact(record, card):
+                public["items"][key]["wikiImpact"] = affected
     if isinstance(record.get("changes"), dict):
         public["changes"] = {
             k: {**v, "before": expose(v["before"]), "after": expose(v["after"])}
             for k, v in record["changes"].items()
         }
+        if record.get("wiki"):
+            for change in public["changes"].values():
+                if change["status"] == "pending" and change.get("after") and "wikiImpact" not in change:
+                    if affected := wiki.impact(record, change["after"]):
+                        change["wikiImpact"] = affected
     return public
 
 
@@ -117,7 +129,7 @@ def _public_study(study):
 
 def detail(db, s, actor, *, validation=False):
     from ..agent.provenance import tag
-    from . import bridge, evolution, knowledge, overview
+    from . import bridge, evolution, knowledge, overview, wiki
 
     actor.check("developer")
     can_study_with_model = study.enabled(s)
@@ -126,7 +138,8 @@ def detail(db, s, actor, *, validation=False):
         for k, v in s.items()
         if k
         not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned",
-                "additionalChecks", "evolutionState", "ontologySources", "evolutionDocuments", "proposalDocuments")
+                "additionalChecks", "evolutionState", "ontologySources", "evolutionDocuments", "proposalDocuments",
+                "wikiGuards")
     }
     # A developer can also validate. Only the explicit validation view needs
     # the held-out file metadata, never the learning or trial views.
@@ -166,6 +179,9 @@ def detail(db, s, actor, *, validation=False):
         public["manuals"] = manuals.listing(s)
     public["supplements"] = knowledge.public(s)
     public["canLearnMore"] = bool(s["status"] == "draft" and s["contract"] and bridge.enabled(s))
+    public["canBindWiki"] = wiki.can_bind(s)
+    if s.get("wiki"):
+        public["wikiUpdate"] = libraries.changes(db, s["wiki"])
     public["sizes"] = overview.counts(s)
     if s.get("mode") == "grow" and s.get("items") and not s.get("growth", {}).get("next"):
         public["capabilityOffers"] = capabilities.offers(s["team"])
@@ -212,7 +228,7 @@ def detail(db, s, actor, *, validation=False):
         public["validation"] = {
             k: v
             for k, v in s["validation"].items()
-            if k not in ("scope", "deck", "report", "exports") or validation
+            if k != "scopeReceipt" and (k not in ("scope", "deck", "report", "exports") or validation)
         }
         if not validation and public["validation"].get("policy"):
             public["validation"]["policy"] = {k: v for k, v in public["validation"]["policy"].items()
@@ -278,6 +294,18 @@ def get(store, b, actor, lab, *, render_local=False):
     repo.initialize(store)
     op = b.get("op", "list")
     with store.connection() as db:
+        if op == "wikiReferences":
+            from . import wiki
+
+            if b.get("version"):
+                source = repo.edition(db, actor, lab, b["id"], b["version"])
+            else:
+                actor.check("developer")
+                source = repo.load(db, b["id"], actor, lab, int(b["rev"]))
+            require(source.get("wiki"), "该版本没有知识引用")
+            return wiki.references(db, source, actor)
+        if op in libraries.READS:
+            return libraries.read(db, b, actor, lab)
         if op in ("conversation", "conversationPreview", "conversationProgress", "conversationContext"):
             return harness.read(store, db, b, actor, lab)
         if op == "list":
@@ -292,6 +320,8 @@ def get(store, b, actor, lab, *, render_local=False):
                 draft.pop("connector", None)
             for release in listing["releases"]:
                 release["canConverse"] = not lab and harness.available(release, released=True)
+                if release.get("wiki"):
+                    release["wikiUpdate"] = libraries.changes(db, release["wiki"])
                 if release.get("runtime") and release.get("ontology"):
                     release["catalogs"] = catalogs.choices(db, actor, release["team"], lab, release["hash"])
             if actor.role == "user":
@@ -460,6 +490,10 @@ def get(store, b, actor, lab, *, render_local=False):
         if trial.get("agentRun"):
             current = not b.get("variant") or b["variant"] == trial.get("variant")
             view["layerReview"] = layers.trial(trial, view, current=current)
+            if current:
+                proof = s.get("proof", {})
+                decisions = proof.get("wikiDecisions") if proof.get("id") == trial["id"] else None
+                view.update(applicability.view(store, s, trial, actor, decisions))
         if trial.get("caseReview") or trial.get("mappingReview"):
             from ..adaptive import planning
 
@@ -481,6 +515,8 @@ def get(store, b, actor, lab, *, render_local=False):
         editable = progress["canReviewReport"]
         return {
             "report": report,
+            **applicability.view(store, s, s["validation"], actor,
+                                 report.get("wikiDecisions") if not editable or report.get("actor") == actor.name else None),
             "canReview": editable,
             "current": progress["validation"] == report["id"],
             "signable": [
@@ -572,6 +608,8 @@ def download(store, b, actor, lab):
 def write(store, b, actor, lab, reauthorize, *, render_local=False):
     repo.initialize(store)
     op = b["op"]
+    if op in libraries.WRITES:
+        return libraries.write(store, b, actor, lab, reauthorize)
     if op in proposals.ACTIONS:
         return proposals.dispatch(store, b, actor, lab, reauthorize)
     if op in ("receiveStudy", "replyStudy"):
@@ -691,6 +729,8 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
             require(lab and type(b.get("rev")) is int, "只能在演练工作区试用指定修订")
         with store.connection() as db:
             payload = _trial(db, b, actor, lab) if trial else repo.edition(db, actor, lab, b["id"], b["version"])
+            if payload.get("wiki"):
+                libraries.usable(db, payload["wiki"])
         create_project = runs.trial_project if trial else runs.release_project
         p = create_project(store, payload, b, actor)
         private = None
@@ -709,6 +749,7 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
                         "试用授权或草稿已变化，请重新核对")
             if p["selection"].get("catalog"):
                 catalogs.resume(db, current, p)
+            libraries.check_run(store, db, current, payload["team"], lab, p.get("agentRun", {}))
             repo.attach_project(db, p, current)
             if private is not None:
                 conversation.save(db, p, current, private)
@@ -751,6 +792,10 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         return result
     with store.connection() as db:
         prior = repo.load(db, b["id"], actor, lab, b["rev"])
+        if prior.get("wiki") and op in ("grow", "trial", "submit", "approve", "publish", "validate"):
+            from . import wiki
+
+            wiki.check(db, prior, actor)
         ref = None
         if op == "reuse":
             ref = next(
@@ -769,7 +814,7 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         ):
             repo.changed()
         workflow.check_revision(prior, live, b)
-        note = workflow.apply(db, live, b, actor, prepared)
+        note = workflow.apply(db, live, b, actor, prepared, store=store)
         repo.save(db, live, actor, note)
         return {
             "id": live["id"],

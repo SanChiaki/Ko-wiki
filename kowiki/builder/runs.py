@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 
+from ..agent import wiki_review
 from ..ontology import require
 from ..quality import assessment, composition, policy, vision_model, visual, visual_quality, visual_reading
 from ..quality.policy import review_percent
@@ -15,7 +16,7 @@ from ..workspace import applications, bindings, deck, files, model, providers, p
 from ..workspace.store import encode, now, short, uid
 from . import definitions as defs
 from . import materials as docs
-from . import study
+from . import applicability, study
 
 CAUSES = {
     "data": "取数与单位",
@@ -31,6 +32,8 @@ CAUSES = {
 def definition(s):
     keys = ("id", "version", "contract", "connector", "items", "componentHash")
     values = [s.get(k) for k in keys]
+    if s.get("wiki"):
+        values.append({"wiki": s["wiki"]})
     if s.get("evolutionHead"):
         values.append({"evolutionHead": s["evolutionHead"]})
     if s.get("runtime"):
@@ -118,7 +121,7 @@ def input_guards(s):
         if c.get("learning") and c["status"] == "merge"
     }
     accepted.update(s.get("evolutionDocuments", []))
-    return [
+    return [{**row, "purpose": "study"} for row in s.get("wikiGuards", [])] + [
         {
             **{k: v for k, v in d.items() if k in ("sha", "content", "equivalents")},
             "purpose": "sealed" if d["use"] in docs.SEALED else "study",
@@ -149,6 +152,11 @@ def snapshot(s):
             "intake",
         )
     }
+    if s.get("wiki"):
+        from . import wiki
+
+        payload["wiki"] = deepcopy(s["wiki"])
+        payload["wikiNeeds"] = wiki.needs(s)
     if s.get("evolutionHead"):
         payload["evolutionHead"] = s["evolutionHead"]
     if s.get("runtime"):
@@ -478,7 +486,7 @@ def trial_blocker(s, t):
     p = t.get("project")
     if not p or t["version"] or t.get("recorded") or t.get("merged"):
         return "此稿已固定，请用当前草稿重新试做。"
-    if p["agentRun"].get("incomplete"):
+    if not wiki_review.can_grade(p["agentRun"]):
         return "这份工作稿尚未完成。"
     if t["request"].get("history") or len(t["messages"]) != 2 or p["agentRun"].get("mode") != "create":
         return "验证需使用直接生成的首稿，不能带入额外对话或改稿。"
@@ -713,12 +721,15 @@ def validate(store, s, b, actor, *, render_local=False):
             report["delivery"]["blockers"].append(variant["name"] + "未满足交付定义")
     report.update(id=uid("report"), rev=s["rev"], actor=actor.name, time=now())
     report["provenance"] = {d["use"] + "-" + d["id"]: d["sha"] for d in docs.pick(s, docs.SEALED)}
+    frozen = {"scopeReceipt": p["scopeReceipt"]} if p.get("scopeReceipt") else {}
+    pending_scope = applicability.assess(store, s, actor, b, verified(s), frozen, report)
     delivery, onto = report["delivery"], report["ontology"]
     quality = delivery.get("visualQuality")
     needs_visual = delivery["deliveryMode"] == "autonomous" and quality["score"] is None
     return {
         "id": report["id"],
         "basis": validation_key(s),
+        **frozen,
         **({"business": {
             "state": report["business"]["state"],
             "axes": {key: {k: v for k, v in axis.items() if k != "rows"}
@@ -747,7 +758,7 @@ def validate(store, s, b, actor, *, render_local=False):
             "needsVisual": needs_visual,
             "visualState": quality and quality["state"],
             "awaiting": delivery["elements"]["awaiting"] + (comparison["awaiting"] if comparison else 0)
-                        + int(needs_visual and bool(quality["images"])),
+                        + int(needs_visual and bool(quality["images"])) + pending_scope,
             **({"referenceFormat": comparison["format"]} if comparison else {}),
             **({"unreviewed": sum("review" not in v for v in sources.values())} if learned else {}),
         },
@@ -766,7 +777,7 @@ def validate(store, s, b, actor, *, render_local=False):
 def passed_attempt(t):
     return bool(
         t
-        and not t.get("agentRun", {}).get("incomplete")
+        and wiki_review.can_grade(t.get("agentRun", {}))
         and all(c["passed"] for c in t["checks"])
         and all(c["passed"] for c in t["replays"].values())
         and all(v["ok"] for v in t.get("presentations", []))

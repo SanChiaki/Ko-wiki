@@ -361,6 +361,9 @@ def reserved(s, scope):
 
 def validate(s, doc):
     private = doc["use"] in SEALED
+    if private or doc["use"] in (*HISTORY, "trial", "template"):
+        require(not any(equivalent(doc, guard) for guard in s.get("wikiGuards", [])),
+                "知识库中的资料不能用作项目、试做或独立验收材料")
     active = list(s["docs"].values())
     for index, old in enumerate(active + s["retired"]):
         if equivalent(old, doc):

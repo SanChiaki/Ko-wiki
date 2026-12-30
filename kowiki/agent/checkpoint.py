@@ -171,6 +171,11 @@ def _restore(run, root, key, *, keep_budget):
     run._after_open()
     require(run.instance_required == body["required"], "实例要求与中断前不一致")
     run.ledger.facts = body["facts"]
+    if run.wiki:
+        run.wiki.log = [step["wiki"] for step in steps if "wiki" in step]
+        run.wiki.verify()
+        if body["project"]:
+            require(body["project"]["deliveryPlan"].get("wiki") == run.wiki.lock, "知识版本已变化")
     if run.catalog:
         run.catalog.verify_records(run.ledger)
         for gap in body["catalogGaps"]:

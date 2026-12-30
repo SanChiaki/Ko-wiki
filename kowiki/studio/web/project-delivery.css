@@ -1,0 +1,45 @@
+.project-scope {margin:12px 0;font-size:13px;border:1px solid #d6e7e3;background:#f3faf7;
+  color:#235b53;border-radius:10px;padding:12px 14px;line-height:1.65}
+.project-scope p {margin:5px 0;color:#3b665f}
+.project-scope p.alert {color:#945011}
+.project-scope .actions {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.project-scope .actions:empty {display:none}
+.editor-top .proof-open {color:#126552;background:#f0f9f5;border-color:#cfdfdf}
+.project-proof-dialog {width:min(760px,96vw)}
+.project-proof {line-height:1.7;overflow-wrap:anywhere}
+.project-proof h3 {margin:20px 0 12px}
+.project-proof h3:first-child {margin-top:0}
+.proof-header {font-size:14px;color:#41526c;border-bottom:1px solid #e5eaf1;padding-bottom:12px}
+.proof-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px;padding:0;list-style:none}
+.proof-facts li {background:#f6f8fc;border:1px solid #e5ebf3;border-radius:9px;padding:12px}
+.proof-facts li.proof-quote {grid-column:1/-1}
+.proof-facts li>div {display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+.proof-facts li strong {color:#1b5550;white-space:pre-wrap}
+.proof-facts li p,.proof-query p {margin:4px 0;color:#465875;font-size:14px}
+.proof-facts li code,.project-proof small {color:#596d87;font-size:13px;display:block}
+.proof-query {padding:18px;border:1px solid #d9e4ef;border-radius:10px;margin:0 0 12px}
+.proof-query h4 {display:flex;align-items:center;gap:6px;margin:0;font-size:16px}
+.proof-query>div {margin-top:12px}
+.proof-query blockquote {padding:12px 16px;background:#f3faf7;border-left:3px solid #45938b;
+  border-radius:0 6px 6px 0;margin:10px 0;white-space:pre-wrap;color:#205453}
+.proof-query b {font-size:14px}
+.proof-receipt {padding:14px;background:#f1f6ff;border-radius:10px;margin:12px 0;color:#264370}
+.proof-receipt .actions {margin-top:10px}
+.proof-consent {display:flex;align-items:baseline;gap:8px;line-height:1.65}
+.proof-consent input {width:auto}
+.scope-question {background:#f7faff;min-width:0}
+.scope-question summary {cursor:pointer;font-size:14px;color:#405779;margin:8px 0}
+.scope-question .control {margin-top:12px;display:grid;gap:6px}
+.scope-question select,.scope-question textarea {min-width:0;width:100%}
+.scope-group fieldset {border:0;margin:8px 0;padding:0;min-width:0}
+.scope-group fieldset[hidden] {display:none}
+.project-proof .scope-question select {text-overflow:ellipsis}
+@media(max-width:1200px) {
+  .editor-top:has(.proof-open) .autosave {display:none}
+}
+@media(max-width:820px) {
+  .editor-top:has(.proof-open) {gap:5px}
+  .editor-top:has(.proof-open) .btn {font-size:12px;padding-inline:6px}
+  .editor-top:has(.proof-open) .btn svg {display:none}
+  .editor-top .proof-open {white-space:nowrap}
+}

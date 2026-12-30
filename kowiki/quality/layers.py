@@ -516,7 +516,10 @@ def trial(saved, view, *, current=True):
     refs = {"pptx": saved.get("deck"), **saved.get("additionalFiles", {})}
     if saved.get("agentReview"):
         submitted = {fmt: refs.get(fmt) for fmt in saved["agentReview"].get("artifacts", {})}
-        return project(saved, facts=view["facts"], current=current, submitted=submitted)
+        report = project(saved, facts=view["facts"], current=current, submitted=submitted)
+        if saved.get("agentRun", {}).get("wikiReview"):
+            report["stage"] = "trial"
+        return report
     audit = saved.get("outputReview") or {}
     artifacts = {fmt: {"sha256": refs.get(fmt)} for fmt in audit.get("formats", [])}
     run = {"kind": "trial", "scope": saved.get("scope", "")}

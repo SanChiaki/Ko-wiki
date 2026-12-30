@@ -1,3 +1,4 @@
+import { finalButton } from './project-delivery.js';
 import { feedbackEntry } from './harness-project.js';
 import { withChatWait } from './harness-review.js';
 import { summary as agentSummary, proposalCard } from './agent-run.js';
@@ -134,7 +135,9 @@ function replaceInputs() {
       );
     return location.assign(url);
   }
-  const explanation = releaseHash
+  const explanation = U.s.wikiTrace?.mustReview
+    ? '维护者已要求复核当前知识。原稿保留，请联系专家确认新版本后另建项目。'
+    : releaseHash
     ? '已锁定 Agent v' + esc(version) + '。当前账号可使用本项目，另建工作稿还需相应团队的发布版授权。'
     : '这份工作稿来自候选试做' + (candidate ? '（' + esc(candidate) + '）' : '') +
       '。请由开发者在原构建任务中更换试做输入，或从原候选另行回放。';
@@ -233,6 +236,8 @@ export function editor() {
   return `<div class="editor ${U.fold ? 'folded' : ''}">${chat()}<section class="workpane"><div class="editor-top">
  ${ico('openChat', 'panel', '展开对话', '', 'chat-open')}
  ${tabbar('viewEdit', tabs, U.sub)}
+ ${U.s.wikiTrace ? btn('projectProof', U.item ? '查依据' : '依据 · K' + U.s.wikiTrace.version, 'book', 'slim proof-open',
+   U.item ? active().id + '/' + U.item : '') : ''}${finalButton(U.s)}
  <div class="actions end no-mobile">${workButton()}${U.s.publication && canWrite() ? btn('dv-open', '交付设置', 'layout', 'slim') : `<span class="autosave">${ic('check', 14)} 已保存</span>`}${generationButton()}</div></div>
  ${U.sub === 'form' ? formEditor() : U.sub === 'extension' ? extensionPanel() : slides()}</section></div>`;
 }

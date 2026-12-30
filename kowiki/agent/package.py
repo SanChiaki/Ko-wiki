@@ -14,7 +14,7 @@ from .runtime import PROTOCOL
 
 _FILES = {
     "": "__init__ _files common ontology registry sources source_catalog source_text source_grids source_documents source_pdf",
-    "agent": "__init__ __main__ cli host definition decision_review catalog runtime checkpoint diagnostics impact prompt_view briefing separation tools recording evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices adoption selection_views historical",
+    "agent": "__init__ __main__ cli host definition decision_review catalog wiki wiki_review runtime checkpoint diagnostics impact prompt_view briefing separation tools recording evidence exploration instances attributes citations canvas review dsh reading algebra row_plan tabulate results bindings delivery choices adoption selection_views historical",
     "agent/authoring": "__init__ discovery session trial references dialogue refinement figures layout_view parallel vision",
     "agent/artifacts": "__init__ companion design fidelity formats layout native output_review render_check scene unit_review units visual word worksheet bound readback visibility",
 }
@@ -158,6 +158,19 @@ delivery.*、evaluation.json、run.json 和 scene.json 是受控的项目材料�
 如另行授权多方案试做显示历史参考，运行和核对都须提供 --reference-pin。reference 帧仅交宿主，逐轮复核授权及 request 与 reference、nonce。
 宿主只返回 request 和 packet，撤权时 packet 为 null。仅 prompt 交给本次授权的模型。历史正文、私有记录和展示许可均由宿主另存。
 如有 instance-values.json，它包含按标识登记的项目原始行和属性来源。请与输入同等保管，续问时保留原文件。
+"""
+    if wiki := bundle.get("wiki"):
+        guide += f"""
+本版需要查询知识 K{wiki["version"]}。运行包只带版本锁，不含知识库原文或读取权限。
+Python 宿主须按当前身份和版本提供 Run 的 wiki_reader(lock, query)。改稿复核可提供
+wiki_reader.reopen(lock, anchors)，按页面、原文位置和偏移返回仍获授权的原文片段。
+未提供位置复核时须重新查证。离线运行或没有授权时，wiki 查询返回 unavailable。
+只有严格查询核实的原文能供新判断引用。候选只供拆查，必查条件见 job.wiki.needs。
+只有查遍获准范围且没有受限资料时，读取接口才可返回 restricted=false。缺少该标记的空结果视为不可查证。
+若回执有 wikiReview，稿件仍是 incomplete，不能自动放行。由宿主在当前授权下用
+kowiki.agent.wiki_review.questions 和 confirm 核对适用范围，分开保存人的确认与原始运行回执。
+若交付要求本身是列出待核项，确认适用范围后仍须按原判据核对待核项。确认范围不会补足事实。
+缺少依据的结论请保留待核，无法完整交付时使用 incomplete。
 """
     if trial and "adoption" in bundle["delivery"].get("binding", {}).get("source", {}).get(
             "operation", {}).get("decision", {}):

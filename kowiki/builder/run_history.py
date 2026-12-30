@@ -286,6 +286,7 @@ def project_view(t, *, shared=False):
         report["issues"] = [i for i in report["issues"] if i.get("token") in view["trace"]]
     view.update(
         editReasons=scene.edit_reasons(view),
+        scopePending=bool(p["agentRun"].get("wikiReview")),
         revision=t["fileRev"], review=report,
         run=_observation(p["agentRun"], linked) if shared else p["agentRun"],
         sourceTags={ref: tag(p["docs"][ref]) for ref in refs},

@@ -1,5 +1,6 @@
 import { btn, esc as e, cut, ic, pill } from './ui.js';
 import { layerReview } from './layer-review.js';
+import { scopePanel } from './wiki-scope.js';
 import { addrArg } from './sources.js';
 
 export function runText(value) {
@@ -121,12 +122,16 @@ export function trialRun(t, view, confirmed = false) {
     if (!target) return '';
     return `<button type="button" data-act="trialProof" data-arg="${e(token)}" class="btn slim link">第 ${target.page} 页 · 核对依据</button>`;
   }
-  return `<section class="ar-trial"><div class="pushrow"><b>Agent 交付检查</b><div class="actions">${pill(r.counts.error ? r.counts.error + ' 项错误' : run.incomplete ? '交付未完成' : confirmed ? '结果已确认' : '待人工复核', r.counts.error || run.incomplete ? 'red' : confirmed ? 'green' : 'amber')}
+  const partial = run.incomplete && !run.wikiReview?.length;
+  const status = r.counts.error ? r.counts.error + ' 项错误' : partial ? '交付未完成' : confirmed ? '结果已确认'
+    : run.wikiReview?.length ? '适用范围待确认' : '待人工复核';
+  return `<section class="ar-trial"><div class="pushrow"><b>Agent 交付检查</b><div class="actions">${pill(status, r.counts.error || partial ? 'red' : confirmed ? 'green' : 'amber')}
   ${btn('file', '下载原始回执', 'download', 'slim', 'trialReview|' + t.id)}
   ${t.hasOriginalScene ? btn('file', '离线复核包', 'download', 'slim', 'trialResult|' + t.id) : ''}</div></div>
   ${t.hasOriginalScene ? '<small>复核包包含本次交付、工作稿、事实、血缘与评测，请按项目资料管理。</small>' : ''}
   <p>${runText(cut(run.message, 200))}</p><small>${traceText(tr)} · ${r.decisions.filter((d) => d.records.length).length}/${r.decisions.length} 个决策有直接或间接引用，其中 ${r.decisions.filter((d) => d.status === 'pending').length} 个待核</small>
   ${layerReview(view?.layerReview)}${coverage(r, locate)}${rendered(r)}
+  ${confirmed && view?.wikiTrace ? `<details><summary>查看试做的适用范围确认</summary>${scopePanel(view.wikiTrace)}</details>` : ''}
   ${r.decisions.some((d) => d.wordingReview) ? `<p>另有 ${r.decisions.filter((d) => d.wordingReview).length} 项判断的文字含有限制条件，请对照待核状态。</p>` : ''}
   ${r.issues.length ? `<details class="ar-findings"><summary>${r.counts.error} 项错误 · ${r.counts.review} 项需核对 · ${r.counts.notice} 项提示</summary>${r.issues.map((i) => `<p>${e(i.reason)} ${locate(i.token)}</p>`).join('')}${r.omitted ? `<p>另有 ${r.omitted} 项未展开，优先处理错误。</p>` : ''}</details>` : ''}
   ${steps(run, facts)}</section>`;

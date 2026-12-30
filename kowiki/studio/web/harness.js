@@ -316,7 +316,7 @@ function evidence(p) {
   }
   const r = p.review;
   return `<div class="h-evidence">
-    <div class="hr-toolbar"><b>成品检查</b>${pill(p.run.incomplete ? '工作稿未完成' : '待业务复核', 'amber')}</div>
+    <div class="hr-toolbar"><b>成品检查</b>${pill(p.scopePending ? '适用范围待确认' : p.run.incomplete ? '工作稿未完成' : '待业务复核', 'amber')}</div>
     <p>${r.pages} 页 · ${r.linked} / ${r.elements} 个要素有依据 · ${r.counts.error} 项错误</p>
     <small>${e(r.note)}</small>
     ${r.issues.map((it) => `<div class="h-fact">${it.page ? '第 ' + it.page + ' 页 · ' : ''}${e(it.reason)}</div>`).join('')}
@@ -362,7 +362,9 @@ function deck(t) {
     <div class="h-deckbar"><b>${preview ? '候选改稿' : '当前稿'} · ${e(current.title)}</b><span class="push"></span>
       ${preview ? btn('hCancelPreview', '返回当前稿', 'back', 'slim') : p.review.formats.map((fmt) => btn('hDownload', fmt.toUpperCase(), 'download', 'slim', fmt)).join('') + btn('hDownload','导出血缘','flow','slim','lineage')}
     </div>
-    ${!preview && p.run.incomplete ? notice('这份工作稿尚未完成。请核对左侧说明，在对话中补充缺失内容。', 'amber') : ''}
+    ${!preview && p.run.incomplete ? notice(p.scopePending
+      ? '条款适用范围待确认。' + (t.runAccess ? '纳入版本验证后，请在确认试做结果时填写理由。' : '')
+      : '这份工作稿尚未完成。请核对左侧说明，在对话中补充缺失内容。', 'amber') : ''}
     ${
       proposal
         ? `<form data-form="hAccept" class="h-accept">

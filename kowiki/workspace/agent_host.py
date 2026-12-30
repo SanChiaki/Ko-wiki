@@ -5,14 +5,15 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 
-from ..agent import briefing, definition, delivery, dsh, review
+from ..agent import briefing, definition, delivery, dsh, review, wiki_review
 from ..agent.runtime import Run
 from ..builder import bridge, materials
 from ..ontology import require
 from ..registry import identifier, write_once
+from ..source_catalog import attachments
 from ..sources import fingerprint
 from ..workspace import providers
-from . import catalogs, center, files, model
+from . import catalogs, center, files, knowledge, model
 from .store import encode, now, short, uid
 
 
@@ -36,6 +37,7 @@ def bundle(s, p):
         ontology=p["selection"]["ontology"],
         delivery=prefs,
         guards=s.get("inputGuards", []),
+        wiki_lock=s.get("wiki"),
         released=bool(
             s.get("ontologyLock") and not s.get("lab") and not s.get("simulationOnly")
         ),
@@ -126,17 +128,19 @@ def _run(store, s, p, runtime, *, sealed, on_step=None):
             require(
                 record["key"] == key
                 and record["run"]["agent"]["digest"] == runtime.bundle["digest"]
-                and record["run"].get("catalog") == (runtime.catalog.lock if runtime.catalog else None),
+                and record["run"].get("catalog") == (runtime.catalog.lock if runtime.catalog else None)
+                and record["run"].get("wiki") == (runtime.wiki.lock if runtime.wiki else None),
                 "独立验收稿与当前版本不一致",
             )
-            require(not record["run"]["incomplete"], "独立交付未完成，不能将部分工作稿用于验收")
-            return record
+            require(wiki_review.can_grade(record["run"]), "独立交付未完成，不能将部分工作稿用于验收")
+            return {**record, "sealedReceipt": sha}
         result = runtime.drive_flash()
-        require(not result["run"]["incomplete"], "独立交付未完成，不能将部分工作稿用于验收")
+        require(wiki_review.can_grade(result["run"]), "独立交付未完成，不能将部分工作稿用于验收")
         _keep_instances(store, p["id"], result)
         entry = {"key": key, **{k: result[k] for k in ("run", "project", "review")}}
-        write_once(target, store.put(s["id"], encode(entry).encode()))
-        return entry
+        sha = store.put(s["id"], encode(entry).encode())
+        write_once(target, sha)
+        return {**entry, "sealedReceipt": sha}
 
 
 def set_review(p, report):
@@ -146,7 +150,7 @@ def set_review(p, report):
         for row in report["issues"]
         if row["severity"] == "error"
     ]
-    if p["agentRun"]["incomplete"]:
+    if p["agentRun"]["incomplete"] and not p["agentRun"].get("wikiReview"):
         gaps.append({"title": "交付未完成", "reason": p["agentRun"]["message"][:600]})
     p["deliveryCoverage"] = {"coverage": [], "gaps": gaps}
 
@@ -154,6 +158,8 @@ def set_review(p, report):
 def install(p, result):
     project = result["project"]
     require(project and project["id"] == p["id"], "Agent 未返回本项目工作稿")
+    require(p["selection"].get("wiki") == project["deliveryPlan"].get("wiki") == result["run"].get("wiki"),
+            "候选稿与项目锁定的知识版本不一致")
     require(p["selection"].get("catalog") == project["deliveryPlan"].get("catalog") == result["run"].get("catalog"),
             "候选稿与项目锁定的共享目录不一致")
     for k in ("pages", "records", "deliveryPlan"):
@@ -207,11 +213,15 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
              standard_context=False, stop_at_selection=False):
     require(not sealed or not stop_at_selection, "独立交付不能提前停止")
     shared = {}
+    if spec.get("wiki"):
+        with store.connection() as db:
+            knowledge.usable(db, spec["wiki"])
+        shared["wiki_reader"] = knowledge.reader(store, actor, s["team"], s["lab"], spec["wiki"])
     requested = (instructions or {}).get("catalogDigest")
     if requested:
         require(s.get("ontologyLock") and actor, "请使用已授权的发布版读取共享目录")
         with store.connection() as db:
-            shared = catalogs.authorized(db, actor, s["team"], s["lab"], fingerprint(s), spec["digest"], requested)
+            shared.update(catalogs.authorized(db, actor, s["team"], s["lab"], fingerprint(s), spec["digest"], requested))
     reserved = (instructions or {}).get("reservedInputs", [])
     runtime = Run(
         spec,
@@ -233,10 +243,17 @@ def _execute(store, s, p, attachments, scope, instructions, spec, sealed, on_sce
         **_options(instructions or {}),
     )
     result = _run(store, s, p, runtime, sealed=sealed, on_step=on_step)
+    if sealed and result["run"].get("wikiReview"):
+        p["scopeReceipt"] = result["sealedReceipt"]
+    if runtime.wiki:
+        with store.connection() as db:
+            knowledge.check_run(store, db, actor, s["team"], s["lab"], result["run"])
     if stop_at_selection:
         return result
     if runtime.catalog:
         p["selection"]["catalog"] = runtime.catalog.lock
+    if runtime.wiki:
+        p["selection"]["wiki"] = runtime.wiki.lock
     if keep_files or (not sealed and runtime.bound):
         _keep_files(store, result)
     if on_scene is not None:
@@ -289,6 +306,10 @@ def status(s):
         display = "内容已修改，请重新检查"
     elif counts["error"]:
         display = f"{counts['error']} 项错误待修正"
+    elif s["agentRun"].get("wikiReview"):
+        final = s.get("finalization") or {}
+        display = "适用范围已确认" if (final.get("basis") == s["agentReview"]["basis"]
+                                  and final.get("wikiDecisions")) else "适用范围待确认"
     elif s["agentRun"]["incomplete"]:
         display = "仍有交付缺口"
     elif counts["review"]:
@@ -321,7 +342,7 @@ def frozen_outputs(store, s, *, graph=None):
     return files
 
 
-def check(store, s):
+def check(store, s, *, pptx=None):
     """Re-read the actual bytes from the same exporters used by the download endpoints."""
     from ..adaptive import companion
     from . import deck
@@ -336,7 +357,7 @@ def check(store, s):
         require(checked["status"] != "blocked", "原件复核未通过，请重新生成")
         return s["agentReview"]
     exports = {
-        fmt: deck.powerpoint(s, view)
+        fmt: (pptx if pptx is not None else deck.powerpoint(s, view))
         if fmt == "pptx"
         else companion.export(s, fmt, rendered=view)
         for fmt in s["deliveryPlan"]["formats"]
@@ -387,10 +408,26 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_s
     docs = [s["docs"][ref] for ref in s["bindingProfile"]["inputs"].values()]
     require(all(d["role"] == "input" for d in docs), "只能读取本次已绑定的输入")
     inputs = [store.attachment(s["id"], d) for d in docs]
+    extra, received = [], now()
+    if "supplements" in body:
+        from . import project_delivery
+
+        require(not keep_files and project_delivery.formal(s) and body.get("authorizedFacts") is True,
+                "请确认仅向当前正式项目追加已获授权的证据")
+        extra = list(attachments(materials.project_inputs(body["supplements"])))
+        require(1 <= len(extra) <= 8 and sum(item.size for item in extra) <= 32 * 1024**2,
+                "请一次补交 1 至 8 份资料，合计不超过 32 MB")
+        seen = {d["sha"] for d in s["docs"].values()}
+        for item in extra:
+            require(item.sha not in seen, "补证内容已存在，请核对原件")
+            seen.add(item.sha)
+    added = [f"in{n + 1}@1" for n in range(len(inputs), len(inputs) + len(extra))]
     current = {
         k: s[k]
         for k in ("id", "rev", "name", "kind", "records", "pages", "deliveryPlan")
     }
+    if spec.get("wiki"):
+        current["agentRun"] = s["agentRun"]
     if status(s)["reviewCurrent"]:
         current["review"] = review.summary(s["agentReview"])
     history = [
@@ -400,10 +437,15 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_s
     ]
     with store.connection() as db:
         shared = catalogs.resume(db, actor, s)
+        if spec.get("wiki"):
+            knowledge.usable(db, spec["wiki"])
+    if spec.get("wiki"):
+        shared["wiki_reader"] = knowledge.reader(store, actor, s["selection"]["team"], s["demo"], spec["wiki"])
     engine = Run(
         spec,
-        inputs,
+        [*inputs, *extra],
         s["bindingProfile"]["scope"],
+        supplements=added,
         pin=spec["digest"],
         allow_trial=allow_trial,
         instruction=s["deliveryPlan"].get("instruction", ""),
@@ -420,21 +462,36 @@ def converse(store, s, body, actor, spec, *, allow_trial, keep_files=False, on_s
         **shared,
     )
     require(
-        fingerprint(engine.files.docs) == s["agentRun"]["inputDigest"],
+        fingerprint({k: v for k, v in engine.files.docs.items() if k not in added}) == s["agentRun"]["inputDigest"],
         "原始输入已变化，请从对应版本另建工作稿",
     )
     result = engine.drive_flash(on_step=on_step)
     run = result["run"]
+    if run.get("wiki"):
+        with store.connection() as db:
+            knowledge.check_run(store, db, actor, s["selection"]["team"], s["demo"], run)
     proposal = None
+    if extra:
+        require(run["kind"] == "proposal", "Agent 未提出改稿，本次补证没有写入项目")
     if run["kind"] == "proposal":
         _keep_instances(store, s["id"], result)
         if keep_files:
             _keep_files(store, result)
         count, changes = _change_set(model.resolve(s), result["view"])
         snapshot = {k: result[k] for k in ("project", "review", "run")}
+        if added:
+            evidence = {ev.get("ref") for k in result["review"]["active"]
+                        for ev in result["project"]["records"][k].get("evidence", ())}
+            require(set(added) <= evidence, "改稿未引用全部补证，请核对资料后重试，原稿保持不变")
+            staged = {"id": s["id"], "docs": {}}
+            for ref in added:
+                files.register_input(store, staged, ref, engine.files.items[ref],
+                                     decoded=engine.ledger.inputs._data.get(ref))
+            snapshot["supplement"] = {"actor": actor.name, "time": received, "docs": staged["docs"]}
         sha = store.put(s["id"], encode(snapshot).encode())
         proposal = {
             "kind": "agentDraft",
+            **({"supplements": [item.name for item in extra]} if extra else {}),
             "by": actor.name,
             "asset": sha,
             "basis": review.revision(s),
@@ -497,6 +554,19 @@ def accept(store, s, body, actor):
         and record["project"]["rev"] == s["rev"],
         "修订或 Agent 版本不一致",
     )
+    if supplement := record.get("supplement"):
+        require(supplement["actor"] == actor.name, "请由提交补证的人确认")
+        for ref, doc in supplement["docs"].items():
+            require(ref not in s["docs"], "补证编号冲突，请重新核对")
+            store.attachment(s["id"], doc).verify()
+            s["docs"][ref] = doc
+            s["bindingProfile"]["inputs"][ref.split("@")[0]] = ref
+        s.setdefault("supplements", []).append({
+            "actor": actor.name, "time": supplement["time"], "rev": s["rev"], "refs": list(supplement["docs"]),
+        })
+    if record["run"].get("wiki"):
+        with store.connection() as db:
+            knowledge.check_run(store, db, actor, s["selection"]["team"], s["demo"], record["run"])
     install(s, record)
     row["accepted"] = s["rev"]
     return "确认采用 Agent 改稿"

@@ -846,7 +846,7 @@ async function main() {
   assert.ok((await p.locator('.ar-board').innerText()).includes(`另有 ${counts.excludedTemplates} 项按版式处理`));
   await p.locator('#ar-target').selectOption('p1/note');
   await click('elementProof');
-  await p.waitForURL('**/#trace');
+  await p.waitForURL('**/?project=' + snapshot.id + '#trace');
   await p.getByText('本次判断引用的规则', { exact: true }).first().waitFor();
   assert.equal(await p.getByText('适用的规则说明', { exact: true }).count(), 0);
   await p.locator('.rail-link[href="#report"]').click();

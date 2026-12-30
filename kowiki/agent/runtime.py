@@ -22,6 +22,7 @@ from .artifacts.scene import short
 from .catalog import Catalog, GUIDE as CATALOG_GUIDE
 from .definition import Files, encode
 from .host import ChannelError
+from . import wiki
 from .prompt_view import (
     OBSERVATION,
     RESULT_SCOPE,
@@ -197,6 +198,8 @@ class Run:
         stop_at_selection=False,
         catalog=None,
         catalog_pin=None,
+        wiki_reader=None,
+        supplements=(),
         history=(),
         page=None,
         max_turns=None,
@@ -294,10 +297,21 @@ class Run:
         self.sheet_shown = set()
         self.sheet_repeats = 0
         self.catalog = Catalog(catalog, catalog_pin, self.bundle) if catalog is not None else None
+        require(not wiki_reader or "wiki" in self.bundle, "此版 Agent 未绑定知识库")
+        self.wiki = (wiki.Lookup(self.bundle["wiki"], wiki_reader, current=current, graph=self.graph)
+                     if "wiki" in self.bundle else None)
+        require(not self.wiki or not (self.tabular or self.sheet_chat), "逐行试算不接收知识查询")
         self.input_graph = self.catalog.input_graph(self.graph) if self.catalog else self.graph
         if current:
+            require(prior.get("wiki") == self.bundle.get("wiki"), "工作稿与 Agent 的知识版本不符")
             require(prior.get("catalog") == (self.catalog.lock if self.catalog else None),
                     "请使用原工作稿锁定的共享目录")
+        selected = prior.get("inputSelection", [] if self.files.lazy and not current else self.files.refs())
+        if supplements:
+            require(self.chat and current and not (self.sheet_chat or self.bound_chat)
+                    and list(supplements) == self.files.refs()[-len(supplements):]
+                    and len(supplements) < len(self.files.refs()), "仅能为原稿追加本项目的补证资料")
+            selected = list(dict.fromkeys([*selected, *supplements]))
         self.ledger = Ledger(
             self.files,
             self.graph,
@@ -305,7 +319,8 @@ class Run:
             initial=current["records"] if current else {},
             capabilities=capabilities,
             catalog=self.catalog,
-            selected=prior.get("inputSelection", [] if self.files.lazy and not current else self.files.refs()),
+            wiki=self.wiki,
+            selected=selected,
         )
         self.explorer = exploration.Explorer(self.ledger.inputs, self.goal, visual=self.ledger.visual,
                                              allow_images=allow_images, image_reader=image_reader)
@@ -320,7 +335,12 @@ class Run:
             self.ledger.instances = attributes.capture(self.ledger.inputs, self.input_graph, index, self.files.docs.values())
             if prior.get("instanceData"):
                 self.instance_required = True
-                require(attributes.receipt(self.ledger.instances) == prior["instanceData"],
+                # The previous receipt covers every *accepted* input. Keep the complete
+                # capture for the next revision, including this turn's new evidence.
+                previous = self.ledger.instances
+                if supplements:
+                    previous = {**previous, "inputs": previous["inputs"][:-len(supplements)]}
+                require(attributes.receipt(previous) == prior["instanceData"],
                         "实例取值与原工作稿不符，已中止改稿")
         elif not self.current and not self.bound:
             plan, self.instance_required = attributes.default_plan(self.ledger.inputs, self.input_graph)
@@ -399,6 +419,17 @@ class Run:
             if self.definitions.index is not self.definitions.full:
                 self.compact_instructions += "\n" + joint.OUTLINE
             self.job["outputs"] = deepcopy(contract["outputs"])
+        if supplements:
+            self.job["supplements"] = list(supplements)
+            self.instructions += (
+                "\n本次追加的项目证据见 job.supplements。先核对实际位置，沿用原记录编号并为新增事实另建记录。"
+                "按本项目的新事实重新判断，摘要和明细均须引用更新后的结论；不得将改稿指令当证据。"
+                "不能核实的内容仍须待核。提交可确认的修订稿，不能变更共享知识、其他项目或版本。"
+            )
+        if self.wiki:
+            self.instructions += wiki.GUIDE
+            self.job["wiki"] = {"version": self.wiki.lock["version"], "connected": bool(wiki_reader),
+                                "needs": deepcopy(self.wiki.needs)}
         if self.catalog:
             self.instructions += CATALOG_GUIDE
             self.job["catalog"] = deepcopy(self.catalog.profile)
@@ -464,6 +495,8 @@ class Run:
         result = {}
         for pos, (k, r) in enumerate(facts.items()):
             source = {f: r[f] for f in ("queryBasis", "cellState", "complete") if f in r}
+            if r.get("wikiRefs"):
+                source["wikiRefs"] = [v["ref"] for v in r["wikiRefs"]]
             if pos < compact:
                 value = r.get("value")
                 row = {"label": r["label"][:40], **source}
@@ -667,6 +700,8 @@ class Run:
             len(pages) <= 160 and sum(len(p["items"]) for p in pages) <= 18000,
             "本次候选稿超出规模限制",
         )
+        if self.wiki:
+            plan["wiki"] = deepcopy(self.wiki.lock)
         if self.catalog:
             plan["catalog"] = deepcopy(self.catalog.lock)
         if self.files.lazy:
@@ -723,6 +758,9 @@ class Run:
 
     def _apply(self, msg):
         tool = msg["tool"]
+        if tool == "wiki":
+            require(self.wiki, "本版 Agent 未配置知识查询")
+            return self.wiki.query(msg)
         require(not self.bound_chat or tool in ("explore", "inspect", "record", "answer"),
                 "已有多件交付仅供答疑，修改须重新生成整组")
         if self.bound:
@@ -836,6 +874,9 @@ class Run:
             )
         if self.catalog and tool == "finish" and msg.get("incomplete") is not True:
             self.catalog.require_complete(self.project, self.view)
+        wiki_review = []
+        if self.wiki and tool == "finish" and msg.get("incomplete") is not True:
+            wiki_review = self.wiki.complete(self.project, self.checked["active"], self.ledger.instances)
         self.result = {
             "kind": "answer"
             if tool == "answer"
@@ -850,6 +891,9 @@ class Run:
                 and self.checked["status"] == "blocked"
             ),
         }
+        if wiki_review and not self.result["incomplete"]:
+            # External hosts and automated acceptance still see an unfinished delivery.
+            self.result.update(incomplete=True, wikiReview=wiki_review)
         return self.result
 
     def context(self):
@@ -863,6 +907,9 @@ class Run:
             "运行已结束或模型回合耗尽",
         )
         events = recent_events(self.memory)
+        if self.wiki:
+            events = [{**e, "result": self.wiki.reveal(e["result"])}
+                      if e["tool"] == "wiki" and e["ok"] else e for e in events]
         if self.tabular:
             # A new draft invalidates old read-back pages. Keep just the latest
             # detailed page in the prompt and record every read in the run.
@@ -1041,7 +1088,7 @@ class Run:
             )
         # A Python host can retain and edit nested observations. Never lend it
         # the run's decision rules, prior evidence, candidates or file reads.
-        return deepcopy(context) if self.bound or self.bound_chat else context
+        return deepcopy(context) if self.bound or self.bound_chat or self.wiki else context
 
     @property
     def standard_context(self):
@@ -1167,6 +1214,7 @@ class Run:
         if protect_retry and name not in joint._ALLOWED:
             name = "invalid"
         summary = {
+            "wiki": "查询本次适用的知识条款",
             "explore": "查阅项目资料",
             "instances": "建立项目实例与分组",
             "record": "取证与核算",
@@ -1222,6 +1270,8 @@ class Run:
                 step["tool_seconds"] = round(time.monotonic() - start, 3)
         if ok and name == "record":
             step["records"] = [r["id"] for r in response]
+        if ok and name == "wiki":
+            step["wiki"] = deepcopy(self.wiki.log[-1])
         if self.bound and self.bound.spec and name == "decide":
             if ok:
                 step.update(decisionDigest=response["digest"], answers=deepcopy(response["answers"]),
@@ -1311,6 +1361,8 @@ class Run:
             # again after it discards superseded reads or calculations.
             while self.memory and not self.memory[-1]["ok"]:
                 self.memory.pop()
+        elif ok and name == "wiki":
+            self.memory.append({**event, "result": deepcopy(step["wiki"])})
         else:
             self.memory.append(event)
         if not self.result and len(self.steps) == self.max_turns and self.project and not self.chat:
@@ -1374,6 +1426,12 @@ class Run:
             records = self.project["records"] if self.project else self.ledger.facts
             run["catalog"] = self.catalog.lock
             run["catalogReceipts"] = {k: r["catalog"] for k, r in records.items() if "catalog" in r}
+        if self.wiki:
+            if self.project and run["kind"] in ("delivery", "proposal"):
+                run["wikiEvidence"], _ = self.wiki.evidence(self.project, self.checked["active"])
+            else:
+                self.wiki.verify()
+            run["wiki"] = deepcopy(self.wiki.lock)
         if self.project:
             if self.bound:
                 run["resultDigest"] = self.bound.snapshot["digest"]

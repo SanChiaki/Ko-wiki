@@ -123,7 +123,7 @@ function renderSnapshot() {
     ${layerReview(p.layerReview)}
     <div id="rh-art">${snapshotViewer()}</div>
     <div class="rh-summary"><b>成品检查</b>
-      ${pill(p.run.incomplete ? '未完成' : p.review.counts.error ? '有错误' : '待业务复核','amber')}
+      ${pill(p.scopePending ? '适用范围待确认' : p.run.incomplete ? '未完成' : p.review.counts.error ? '有错误' : '待业务复核','amber')}
       <span>${p.review.linked} / ${p.review.elements} 个要素有依据</span>
     </div>
     ${p.review.issues.map(i => `<p class="rh-issue">${i.page ? '第 ' + i.page + ' 页 · ' : ''}${e(i.reason)}
