@@ -1,6 +1,6 @@
 /* Full synthetic review in isolated browser sessions. No real model or persistent accounts. */
 const { chromium } = require('playwright');
-const { signIn, checkResponses } = require('./browser_accounts.cjs');
+const { signIn, checkResponses, navigationWait } = require('./browser_accounts.cjs');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { createInterface } = require('node:readline');
@@ -336,7 +336,13 @@ async function main() {
   await page.getByRole('button', { name: '取消', exact: true }).click();
   assert.equal(await page.locator('#draft-msg').inputValue(), '尚未发送的复核意见');
   await page.locator('#draft-msg').fill('');
-  await click('replaceInputs');
+  // Returning to the Agent center loads a new document. Check session restoration
+  // separately so the form still has the ordinary interaction deadline.
+  const [restored] = await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/api/info') && r.ok(), navigationWait),
+    click('replaceInputs'),
+  ]);
+  assert.equal((await restored.json()).name, users.user.username);
   await project.waitFor();
   assert.match(await page.locator('dialog[open]').innerText(), /沿用同一版本另建工作稿/);
   assert.equal(await project.locator('[name=id]').inputValue(), key);
