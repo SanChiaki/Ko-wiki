@@ -198,7 +198,7 @@ def derived(store, b, actor, lab):
 
 def suggest(store, b, actor, lab, reauthorize):
     """File a request with the maintainer. The draft itself does not change."""
-    from ..workspace.store import Forbidden
+    from ..workspace.store import Conflict, Forbidden
 
     with store.connection(write=True) as db:
         if reauthorize() != actor:
@@ -206,6 +206,10 @@ def suggest(store, b, actor, lab, reauthorize):
         s = repo.load(db, b["id"], actor, lab)
         ref = s.get("ontologyRef")
         require(ref, "当前 Agent 没有引用共用本体")
+        require(isinstance(b.get("base"), str), "请提供核对时的本体版本摘要")
+        if b["base"] != ref["digest"]:
+            # What the person read is not what the Agent holds now. Filing it here would undo the difference.
+            raise Conflict(f"这个 Agent 引用的本体已换为 {ref['name']} {ref['version']}，请按新版核对后再提")
         require(lab or not s.get("simulationOnly"), "模拟答复形成的定义不能提给正式本体")
         base = content = ontologies.edition(db, ref, s["team"], s["lab"])["content"]
         kept = []

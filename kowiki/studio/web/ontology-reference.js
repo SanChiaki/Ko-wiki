@@ -1,9 +1,10 @@
 // A draft's reference to a team ontology. The server plans every move and names what it reaches.
 import { B, e, ic, btn, select, check, area, hidden, form, modal, notice, empty, close, toast, pill,
-  canEdit, handlers, forms, fetchData, send, space, update } from './build-base.js';
+  canEdit, handlers, refresh, forms, fetchData, send, space, update } from './build-base.js';
 import { changeRows, fieldChanges, ontologyPath, sizes } from './ontology-center.js';
 
-const notes = {adopt:'沿用本 Agent 已有的定义', keep:'共用本体已移除，仍被使用，改为本 Agent 自有', recheck:'取值口径有变，请复核'};
+const notes = {adopt:'与本 Agent 已有的定义相同，直接沿用', replace:'采用共用定义，替换本 Agent 原来的写法',
+  keep:'共用本体已移除，仍被使用，改为本 Agent 自有', recheck:'取值口径有变，请复核'};
 
 export function ontologyPanel(s) {
   const ref = s.ontologyRef;
@@ -87,21 +88,21 @@ async function plan(key, _, accept = []) {
     (r.from ? '换为 ' : '引用 ') + r.ref.version, back), 'on-dialog');
 }
 
-async function ask() {
+async function ask(_, __, kept = {items:[], why:''}) {
   const s = space(), r = await fetchData('ontologyExtensions');
   if (s !== space()) return;
   const {ref, extensions} = r;
   modal('提修改建议 · ' + ref.name, `<p>由维护人 ${e(r.owner)} 确认后出新版。这个 Agent 仍用 ${e(ref.version)}，直到你自己换版。</p>
-    ${extensions.length ? form('ontologyAsk', `<fieldset class="wiki-retain"><legend>把这个 Agent 补充的定义加进共用本体</legend>
-      ${extensions.map(v => `<label class="tick"><input type="checkbox" name="item" value="${e(v.id)}"><span>${e(v.title)}</span></label>`).join('')}
-      </fieldset>` + area('why','理由','','说明为什么其他 Agent 也需要',2,'required maxlength="1200"'), '提交建议') :
+    ${extensions.length ? form('ontologyAsk', hidden('base', ref.digest) + `<fieldset class="wiki-retain"><legend>把这个 Agent 补充的定义加进共用本体</legend>
+      ${extensions.map(v => `<label class="tick"><input type="checkbox" name="item" value="${e(v.id)}" ${kept.items.includes(v.id) ? 'checked' : ''}><span>${e(v.title)}</span></label>`).join('')}
+      </fieldset>` + area('why','理由',kept.why,'说明为什么其他 Agent 也需要',2,'required maxlength="1200"'), '提交建议') :
       '<p>这个 Agent 还没有自己补充的对象、属性或关系。</p>'}
     <div class="on-other"><b>要改共用定义本身</b><p>例如改名称、单位，或加一个全新的属性。</p>
       <a class="btn" href="${ontologyPath(ref.book, ref.version, s.id)}">${ic('edit',16)}打开定义并修改</a></div>`, 'on-dialog');
 }
 
 /** A learning proposal reached a shared definition. Pass it to the maintainer instead of merging it here. */
-export const sharedProposal = key => form('ontologyFromProposal', hidden('evolution', key) +
+export const sharedProposal = key => form('ontologyFromProposal', hidden('evolution', key) + hidden('base', space().ontologyRef.digest) +
   '<p>整组提交对象、属性和关系的改动。判断和规则留在这个 Agent。</p>' +
   area('why','提给本体维护人的理由','','说明哪里不够用',2,'required maxlength="1200"'), '提给本体维护人');
 
@@ -122,7 +123,13 @@ forms({
   ontologyAsk: (data, f) => {
     const items = new FormData(f).getAll('item');
     if (!items.length) throw Error('请勾选要提的定义');
-    return suggest({items, why:data.why});
+    return suggest({items, base:data.base, why:data.why}).catch(async error => {
+      if (error.status !== 409) throw error;
+      // The Agent moved to another version meanwhile. Show the choice again, with what was already filled in.
+      await refresh();
+      await ask('', null, {items, why:data.why});
+      toast(error.message, true);
+    });
   },
-  ontologyFromProposal: data => suggest({evolution:data.evolution, why:data.why}),
+  ontologyFromProposal: data => suggest({evolution:data.evolution, base:data.base, why:data.why}),
 });

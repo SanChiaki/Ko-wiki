@@ -36,7 +36,7 @@ relations 只写另外需要的关系，两端可以是共用对象。不需要�
 KEEP = "\n以下对象来自共用本体，名称、含义和已有属性不能改写，可以新增属性、对象和关系。"
 
 
-class Conflict(ValueError):
+class Measures(ValueError):
     """An Agent's own fields measure something else than the shared ones. A person has to decide on each."""
 
     def __init__(self, rows):
@@ -380,29 +380,42 @@ def private(before, after):
 
 
 def _stale(rows, base, current):
-    """Rows whose own definition, object or relation end has moved on since they were suggested."""
-    theirs = {r["id"]: r for r in diff(base, current)}
+    """Why a suggested row no longer fits. Comparing the same definition on both sides is not enough.
+
+    A property or relation takes its meaning from its objects. When one side redefines an object while
+    the other changes what hangs on it, neither author has seen the result, whichever came first.
+    """
+    others = diff(base, current)
+    theirs, ours = ({r["id"]: r for r in side} for side in (others, rows))
+
+    def apart(side, other):
+        return [r for r in side if r["id"] not in other or other[r["id"]]["after"] != r["after"]]
+
+    moved = {r["id"].partition(":")[2]: r for r in apart(others, ours) if r["kind"] == "object" and r["op"] == "modify"}
+    hung = set().union(*(_around(r) for r in apart(others, ours) if r["kind"] != "object"))
     reach = current["objects"].keys() | _created(rows)
-    for row in rows:
+    for row in apart(rows, theirs):
         kind, _, key = row["id"].partition(":")
-        other = theirs.get(row["id"])
-        if other and other["after"] != row["after"]:
-            yield row
+        if row["id"] in theirs:
+            yield row, "已删除" if theirs[row["id"]]["after"] is None else "已被另行修改"
+        elif kind == "object":
+            if row["op"] != "add" and key in hung:
+                yield row, "它的属性或关系已有变化"
+        elif changed := [moved[k] for k in sorted(_around(row) & moved.keys())]:
+            yield row, "、".join(f"“{r['before']['label']}”的{'、'.join(NAMES[n] for n in r['fields'])}已修改" for r in changed)
         elif row["after"] is None:
-            # Removing an object also removes what others have added to it since.
-            if kind == "object" and any(r["op"] == "add" and key in _around(r) for r in theirs.values()):
-                yield row
+            continue
         elif not _around(row) <= reach:
-            yield row
+            yield row, "所属对象或关系一端已删除"
         elif kind == "relation" and _found(current, kind, key, row["after"]) not in (None, row["after"], row["before"]):
-            yield row
+            yield row, "已有同名关系"
 
 
 def merge(base, proposed, current):
     """Replay a suggestion made on an older version. Refuse to choose between two edits of one item."""
     rows = diff(base, proposed)
-    clash = list(dict.fromkeys(r["title"] for r in _stale(rows, base, current)))
-    require(not clash, "建议提出后，这些定义或所属对象已被另行修改，请退回后按新版重提：" + "、".join(clash[:6]))
+    clash = [f"{row['title']}（{why}）" for row, why in _stale(rows, base, current)]
+    require(not clash, "建议提出后本体又有变化，请退回后按新版重提：" + "、".join(clash[:6]))
     try:
         return _replay(rows, current)
     except ValueError as exc:
@@ -505,8 +518,8 @@ class _Plan:
 
         A twin has another identity and only the same name. Merging it cannot convert a measure, renaming it can part them.
         """
-        self._note("adopt", title)
         fields = [n for n in shared if own[n] != shared[n]]
+        self._note("replace" if fields else "adopt", title)
         if fields:
             row = {"id": kind + ":" + key, "kind": kind, "title": title, "op": "modify",
                    "before": own, "after": shared, "fields": fields}
@@ -517,7 +530,7 @@ class _Plan:
 
     def settle(self):
         if self.conflicts:
-            raise Conflict(self.conflicts)
+            raise Measures(self.conflicts)
         known = {r["id"] for r in self.replaced if MEASURE & set(r["fields"])}
         require(self.accept <= known, "差异已变化，请重新核对类型和单位")
 
@@ -713,7 +726,7 @@ def preview(items, old, new, **context):
     try:
         plan = rebase(items, old, new, **context)
     except ValueError as exc:
-        return {"blocked": str(exc)[:500], "conflicts": exc.rows if isinstance(exc, Conflict) else []}
+        return {"blocked": str(exc)[:500], "conflicts": exc.rows if isinstance(exc, Measures) else []}
     return {k: plan[k] for k in ("digest", "changes", "migrations", "affected", "recheck", "notes", "replaced")}
 
 

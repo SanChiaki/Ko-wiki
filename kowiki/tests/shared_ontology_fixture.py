@@ -78,6 +78,10 @@ class Pair(base.Sandbox):
         current = self.get("ontologyOpen", team=TEAM, book=book)
         return self.publish_ontology(book=book, base=current["digest"], **body)[1]
 
+    def asking(self, meta, why):
+        """A suggestion names the version that its author has in front of them."""
+        return {"op": "suggestOntology", "id": meta["id"], "why": why, "base": self.draft(meta)["ontologyRef"]["digest"]}
+
     def draft(self, meta):
         with self.store.connection() as db:
             return repository.load(db, meta["id"], self.expert, False)

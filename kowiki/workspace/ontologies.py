@@ -183,6 +183,14 @@ def suggest(db, actor, team, lab, ref, content, why, agent):
     return {"id": ident, "owner": owner(db, ref["book"])}
 
 
+def _fresh(ok, message):
+    """The page shows an older state. The host answers so that a client can keep what was typed and reload."""
+    from .store import Conflict
+
+    if not ok:
+        raise Conflict(message)
+
+
 def _own(db, book, actor):
     if owner(db, book) != actor.name:
         raise Forbidden("只有本体维护人可以处理。你可以提交修改建议")
@@ -222,7 +230,7 @@ def _preview(store, body, actor, lab, recheck, derived):
             _own(db, book, actor)
             rows = _rows(db, book, team, lab)
             base = _verify(rows[-1])
-            require(body.get("base") == rows[-1]["digest"], "本体已有新版，请刷新后重新预览")
+            _fresh(body.get("base") == rows[-1]["digest"], "本体已有新版，请按新版核对后再发布")
             name, before = base["name"], base["content"]
             history = {d["version"]: d["content"] for d in map(_verify, rows)}
             open_requests = {r["id"]: r for r in _requests(db, book, "open")}
@@ -237,7 +245,7 @@ def _preview(store, body, actor, lab, recheck, derived):
     content, source = derived or (body.get("content"), None)
     after = share.content(content) if content is not None else before
     for key in requests:
-        require(key in open_requests, "修改建议已处理，请刷新")
+        _fresh(key in open_requests, "修改建议已处理，请重新核对")
         row = open_requests[key]
         after = share.merge(history[row["base"]], row["content"], after)
     if body.get("edits"):
@@ -274,12 +282,12 @@ def _publish(db, body, actor, lab):
     last = db.execute("SELECT digest FROM shared_ontologies WHERE book=?", (book,)).fetchall()
     if packet["base"]:
         _own(db, book, actor)
-        require(_rows(db, book, team, lab)[-1]["digest"] == packet["base"], "本体已有新版，请刷新后重新预览")
+        _fresh(_rows(db, book, team, lab)[-1]["digest"] == packet["base"], "本体已有新版，请按新版核对后再发布")
     else:
         require(not last and not any(json.loads(r["data"])["name"] == packet["name"] for r in db.execute(
             "SELECT data FROM shared_ontologies WHERE team=? AND lab=?", (team, int(lab)))), "团队已有同名本体")
     still_open = {r["id"] for r in _requests(db, book, "open")}
-    require(set(packet["requests"]) <= still_open, "修改建议已处理，请重新预览")
+    _fresh(set(packet["requests"]) <= still_open, "修改建议已处理，请重新核对")
     data = {**{k: packet[k] for k in ("book", "name", "team", "lab", "version", "content", "base", "requests", "source")},
             "note": short(body.get("note", ""), 600, empty=True)}
     digest, stamp = fingerprint(data), now()

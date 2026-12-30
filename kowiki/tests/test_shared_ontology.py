@@ -16,7 +16,7 @@ from kowiki.tests import shared_ontology_fixture as fixture
 from kowiki.tests.studio_accounts import account
 from kowiki.workspace import center
 from kowiki.workspace.agent_host import _package_for
-from kowiki.workspace.store import Forbidden, encode
+from kowiki.workspace.store import Conflict, Forbidden, encode
 
 TEAM = fixture.TEAM
 
@@ -66,8 +66,7 @@ class SharedOntology(Case):
         self.assertNotIn("object-business.notice", self.draft(self.first)["items"])
         self.assertIn("object-business.notice", self.draft(second)["items"])
 
-        request = self.post({"op": "suggestOntology", "id": second["id"], "items": ["business.loan.phone"],
-                             "why": "通知需要联系方式"}, self.other)
+        request = self.post({**self.asking(second, "通知需要联系方式"), "items": ["business.loan.phone"]}, self.other)
         self.assertEqual([r["title"] for r in request["changes"]], ["租约 · 联系方式"])
         self.assertEqual(self.newer(ref["book"], requests=[request["id"]])["version"], "1.1")
         self.assertEqual(self.newer(ref["book"], edits=[
@@ -229,7 +228,7 @@ class SharedOntology(Case):
         self.assertTrue(shared["preview"]["shared"])
         self.assertFalse(shared["canReplay"] or shared["canMerge"])
         self.assertNotIn("blocked", private["preview"])
-        ask = {"op": "suggestOntology", "id": self.first["id"], "why": "学习资料的口径不同"}
+        ask = self.asking(self.first, "学习资料的口径不同")
         with self.assertRaisesRegex(ValueError, "没有涉及共用定义"):
             self.post({**ask, "evolution": packets[1]["id"]})
         done = self.post({**ask, "evolution": packets[0]["id"]})
@@ -249,7 +248,7 @@ class SharedOntology(Case):
                 {"id": link, "label": "复核"}], "why": "用词", "test": "核对", "evidence": [1]}], [quote])
             s["evolutionState"] = {"proposals": {packet["id"]: packet}}
             repository.save(db, s, self.expert, "合成提案")
-        done = self.post({"op": "suggestOntology", "id": self.first["id"], "why": "用词不准", "evolution": packet["id"]})
+        done = self.post({**self.asking(self.first, "用词不准"), "evolution": packet["id"]})
         self.assertEqual(done["kept"], [])
         request = self.get("ontologyOpen", team=TEAM, book=ref["book"])["requests"][0]
         self.assertEqual([(r["op"], r["before"]["label"], r["after"]["label"]) for r in request["changes"]],
@@ -410,7 +409,7 @@ class Center(Case):
         ref = self.extract(objects=["loan"])
         with self.acting(self.first):
             self.move(ref, "1.0")
-        ask = {"op": "suggestOntology", "id": self.first["id"], "why": "其他 Agent 也要用"}
+        ask = self.asking(self.first, "其他 Agent 也要用")
         one = self.post({**ask, "items": ["business.memo"]}, self.other)
         two = self.post({**ask, "edits": [{"op": "set", "id": "property:loan.qty", "body": {"unit": "个"}}]}, self.other)
         with self.assertRaisesRegex(ValueError, "相同的修改建议"):
@@ -436,7 +435,7 @@ class Center(Case):
         ref = self.extract()
         with self.acting(self.first):
             self.move(ref, "1.0")
-        ask = {"op": "suggestOntology", "id": self.first["id"], "why": "需要留痕"}
+        ask = self.asking(self.first, "需要留痕")
         grow = self.post({**ask, "edits": [{"op": "set", "id": "property:memo.+1", "body": {"label": "复核人", "type": "string"}}]})
         drop = self.post({**ask, "edits": [{"op": "delete", "id": "object:memo"}]})
         note = {"op": "set", "id": "property:loan.+1", "body": {"label": "备注", "type": "string"}}
@@ -465,6 +464,57 @@ class Center(Case):
             self.newer(ref["book"], requests=[grow["id"]], edits=[note])
         opened = self.get("ontologyOpen", team=TEAM, book=ref["book"])
         self.assertEqual((opened["version"], {r["status"] for r in opened["requests"]}), ("2.0", {"open"}))
+
+    def test_requests_on_an_object_that_was_redefined_are_returned(self):
+        ref = self.extract()
+        with self.acting(self.first):
+            self.move(ref, "1.0")
+        ask = self.asking(self.first, "核对单需要留痕")
+        link = next(r["id"] for r in self.get("ontologyOpen", team=TEAM, book=ref["book"])["rows"] if r["kind"] == "relation")
+        field = {"label": "复核人", "type": "string"}
+        old = [self.post({**ask, "edits": [edit]})["id"] for edit in (
+            {"op": "set", "id": "property:memo.+1", "body": field}, {"op": "set", "id": link, "body": {"label": "核对"}})]
+        apart = self.post({**ask, "edits": [{"op": "set", "id": "property:loan.+1", "body": {**field, "label": "经手人"}}]})["id"]
+        self.newer(ref["book"], edits=[{"op": "set", "id": "property:memo.+1", "body": {**field, "label": "归档号"}}])
+        requests = {r["id"]: r for r in self.get("ontologyOpen", team=TEAM, book=ref["book"])["requests"]}
+        self.assertFalse(any("stale" in r for r in requests.values()))
+        self.newer(ref["book"], edits=[{"op": "set", "id": "object:memo", "body": {
+            "label": "仓库", "identity": "库房编号", "description": "收货地址对应的仓库"}}])
+        requests = {r["id"]: r for r in self.get("ontologyOpen", team=TEAM, book=ref["book"])["requests"]}
+        for key in old:
+            self.assertIn("“核对单”的名称、唯一标识、含义已修改", requests[key]["stale"])
+            with self.assertRaisesRegex(ValueError, "退回后按新版重提"):
+                self.newer(ref["book"], requests=[key, apart])
+        self.assertNotIn("stale", requests[apart])
+        self.assertEqual(self.newer(ref["book"], requests=[apart])["version"], "2.1")
+
+    def test_a_suggestion_from_an_outdated_page_never_restores_old_words(self):
+        """The page shows 1.0 in pieces. The Agent moves to 2.0 in tons before the page is submitted."""
+        ref = self.extract()
+        with self.acting(self.first):
+            self.move(ref, "1.0")
+            page = self.asking(self.first, "补充含义")
+            self.newer(ref["book"], edits=[{"op": "set", "id": "property:loan.qty", "body": {"unit": "吨"}}])
+            self.meta["rev"] = self.load()["rev"]
+            self.move(ref, "2.0")
+        row = {"label": "数量", "type": "number", "unit": "件", "description": "按台账登记"}
+        for body in ({"edits": [{"op": "set", "id": "property:loan.qty", "body": row}]}, {"items": ["business.memo"]}):
+            with self.assertRaisesRegex(Conflict, "已换为 租借记录 2.0，请按新版核对"):
+                self.post({**page, **body})
+        with self.assertRaisesRegex(ValueError, "版本摘要"):
+            self.post({k: v for k, v in page.items() if k != "base"})
+        opened = self.get("ontologyOpen", team=TEAM, book=ref["book"])
+        self.assertEqual(opened["requests"], [])
+        # Sent again from the version in use, only the word that was typed changes.
+        done = self.post({**self.asking(self.first, "补充含义"), "edits": [
+            {"op": "set", "id": "property:loan.qty", "body": {"description": "按台账登记"}}]})
+        self.assertEqual([(r["title"], r["fields"]) for r in done["changes"]], [("租约 · 数量", ["description"])])
+        self.newer(ref["book"], requests=[done["id"]])
+        field = self.get("ontologyOpen", team=TEAM, book=ref["book"])["content"]["objects"]["loan"]["properties"]["qty"]
+        self.assertEqual((field["unit"], field["description"]), ("吨", "按台账登记"))
+        with self.assertRaisesRegex(Conflict, "已有新版"):
+            self.post({"op": "ontologyPreview", "team": TEAM, "book": ref["book"], "base": opened["digest"], "edits": [
+                {"op": "delete", "id": "object:memo"}]})
 
     def test_the_maintainer_hands_over_and_a_lost_one_can_be_replaced(self):
         for name in ("建模人", "接手人", "第三人"):

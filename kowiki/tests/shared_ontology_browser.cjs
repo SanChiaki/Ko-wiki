@@ -31,9 +31,22 @@ try:
                 if key:=command.get("heavier"):
                     # The team moves to tons while an older request still counts pieces.
                     book=x.get("ontologyList")["ontologies"][0]["book"]
-                    x.post({"op":"suggestOntology","id":key,"why":"按个更清楚",
+                    x.post({**x.asking({"id":key}, "按个更清楚"),
                             "edits":[{"op":"set","id":"property:loan.qty","body":{"unit":"个"}}]}, x.other)
                     x.newer(book, edits=[{"op":"set","id":"property:loan.qty","body":{"unit":"吨"}}])
+                if key:=command.get("overtake"):
+                    # A colleague drops an object and moves the Agent while its developer still has the old page open.
+                    current=x.get("ontologyList")["ontologies"][0]
+                    content=x.get("ontologyOpen", team=demo.TEAM, book=current["book"])["content"]
+                    borrower=next(k for k, o in content["objects"].items() if o["label"]=="借用人")
+                    done=x.newer(current["book"], edits=[{"op":"delete","id":"object:"+borrower}])
+                    with x.acting({"id":key}):
+                        x.move(done, done["version"])
+                if key:=command.get("revise"):
+                    current=x.get("ontologyList")["ontologies"][0]
+                    done=x.newer(current["book"], edits=[{"op":"set","id":"property:memo.+1","body":{"label":"归档号","type":"string"}}])
+                    with x.acting({"id":key}):
+                        x.move(done, done["version"])
                 if key:=command.get("release"):
                     x.release(x.first if key==x.first["id"] else {"id":key})
                 s=x.draft({"id":command["show"]}) if command.get("show") else {}
@@ -224,7 +237,7 @@ const fits = async () => assert.equal(await p.evaluate(() =>
   await panel.filter({hasText:'引用共用本体'}).waitFor();
   await click('ontologyChoose');
   await click('ontologyPlan', published.book + '|1.0');
-  await dialog().getByText('沿用本 Agent 已有的定义').first().waitFor({state:'attached'});
+  await dialog().getByText('与本 Agent 已有的定义相同，直接沿用').first().waitFor({state:'attached'});
   await fits();
   await shot('08-narrow', false);
   await p.keyboard.press('Escape');
@@ -244,6 +257,11 @@ const fits = async () => assert.equal(await p.evaluate(() =>
   const adopted = await dialog().innerText();
   assert.match(adopted, /会改成共用定义 · 1 项[\s\S]*单位\s+件\s+改为 吨[\s\S]*请重新核对[\s\S]*是否追查/);
   await fits();
+  await dialog().locator('details summary').click();
+  const handled = text => dialog().locator('details p').filter({hasText:text}).innerText();
+  assert.match(await handled('租约 · 数量'), /采用共用定义/);
+  assert.doesNotMatch(await handled('租约 · 数量'), /沿用/);
+  assert.match(await handled('租约 · 期限'), /直接沿用/);
   await shot('11-adopt', false);
   await field('why').fill('团队统一按吨登记');
   await field('checked').check();
@@ -254,10 +272,81 @@ const fits = async () => assert.equal(await p.evaluate(() =>
   p = owner;
   await p.reload();
   await requests.first().waitFor();
-  assert.match(await requests.innerText(), /已被另行修改，请退回后按新版重提：租约 · 数量/);
+  assert.match(await requests.innerText(), /退回后按新版重提：租约 · 数量（已被另行修改）/);
   assert.equal(await requests.locator('[name=ontologyTake]').isDisabled(), true);
   await shot('12-stale', false);
+
+  const conflict = async press => {
+    const answer = p.waitForResponse(r => r.status() === 409);
+    await press();
+    await answer;
+    await done();
+    assert.deepEqual(errors.splice(0), [['/api/studio/builder', 409]]);
+  };
+
+  // An open page can be overtaken. What was typed stays, and only the typed words are sent.
   p = developer;
+  await p.setViewportSize({width:1440,height:940});
+  await p.goto(base + '/builder.html#ontology/' + published.book + '/1.1/' + made.id);
+  const describe = async (object, prop, text) => {
+    await p.locator('.on-object').filter({has:p.getByRole('heading', {name:object})}).locator('[data-act=ontologyObject]').click();
+    const rows = p.locator('dialog .on-field');
+    const names = await rows.locator('[name=fieldLabel]').evaluateAll(all => all.map(v => v.value));
+    await rows.nth(names.indexOf(prop)).locator('[name=fieldDescription]').fill(text);
+    await submit('ontologyObject');
+  };
+  await describe('租约', '数量', '按台账登记');
+  await describe('借用人', '部门', '借出时所在的部门');
+  await host({overtake:made.id});
+  await click('ontologySuggest');
+  assert.match(await dialog().innerText(), /基于 1\.1 · 2 项修改/);
+  await field('why').fill('含义写清楚');
+  await conflict(() => p.locator('form[data-form=ontologySuggest] button[type=submit]').click());
+  const moved = p.locator('#on-moved');
+  await moved.filter({hasText:'已换为 租借记录 3.0'}).waitFor();
+  await done();
+  assert.match(await moved.innerText(), /你填的内容还在，提交前请逐项核对[\s\S]*3\.0 已不存在，没有保留：借用人 · 部门/);
+  assert.match(p.url(), /\/3\.0\/[^/]+$/);
+  assert.match(await p.locator('.on-bar').innerText(), /1 处修改/);
+  await shot('13-overtaken', false);
+  await click('ontologySuggest');
+  assert.equal(await field('why').inputValue(), '含义写清楚');
+  const sending = await dialog().innerText();
+  assert.match(sending, /基于 3\.0 · 1 项修改[\s\S]*租约 · 数量[\s\S]*含义\s+未填写\s+改为 按台账登记/);
+  assert.doesNotMatch(sending, /单位/);
+  await fits();
+  await shot('14-resend', false);
+  await p.locator('form[data-form=ontologySuggest] button[type=submit]').click();
+  await p.waitForURL('**/?agent=' + made.id + '#work/knowledge');
+  p = owner;
+  await p.reload();
+  const rewritten = requests.filter({hasText:'含义写清楚'});
+  await rewritten.waitFor();
+  assert.doesNotMatch(await rewritten.innerText(), /单位|退回后按新版重提/);
+  await rewritten.locator('[name=ontologyTake]').check();
+
+  // The same holds for the maintainer's own page and for the choice of an Agent's extensions.
+  p = developer;
+  await panel.waitFor();
+  await click('ontologyAsk');
+  await dialog().getByText('催还单', {exact:true}).click();
+  await field('why').fill('通知单各处通用');
+  await host({revise:made.id});
+  await conflict(() => p.locator('form[data-form=ontologyAsk] button[type=submit]').click());
+  await panel.filter({hasText:'租借记录 3.1'}).waitFor();
+  assert.equal(await field('why').inputValue(), '通知单各处通用');
+  assert.equal(await dialog().locator('[name=item]:checked').count(), 1);
+  await submit('ontologyAsk', 'suggestOntology');
+  p = owner;
+  await conflict(() => click('ontologyPreview'));
+  await p.locator('#on-moved').filter({hasText:'本体已有新版'}).waitFor();
+  assert.match(await p.locator('.on-bar').innerText(), /纳入 1 条建议/);
+  assert.equal(await rewritten.locator('[name=ontologyTake]').isChecked(), true);
+  await click('ontologyPreview');
+  await dialog().getByText('核对 · 租借记录 4.0').waitFor();
+  await p.keyboard.press('Escape');
+  p = developer;
+  await p.setViewportSize({width:390,height:844});
   await p.goto(base + '/builder.html#ontology/' + published.book);
   await p.locator('.on-object').first().waitFor();
   await fits();

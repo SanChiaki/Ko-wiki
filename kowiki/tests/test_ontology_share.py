@@ -90,7 +90,7 @@ class Content(unittest.TestCase):
         both = share.merge(SITE, mine, theirs)
         self.assertEqual({r["id"] for r in share.diff(SITE, both)}, {"property:site.owner", "property:site.qty"})
         other = share.amend(SITE, [{"op": "set", "id": "property:site.qty", "body": {"unit": "米"}}])
-        with self.assertRaisesRegex(ValueError, "另行修改.*现有根数"):
+        with self.assertRaisesRegex(ValueError, "现有根数（已被另行修改）"):
             share.merge(SITE, other, theirs)
 
     def test_a_suggestion_never_lands_on_ground_that_moved(self):
@@ -103,13 +103,21 @@ class Content(unittest.TestCase):
         link = ("relation:", {"from": "plan", "to": "site", "label": "引用"})
         grown = edited(("property:plan.owner", {"label": "复核人", "type": "string"}))
         gone = edited(("object:plan", None))
+        # The id stays, yet a review field and a relation of a work order make no sense on a warehouse.
+        other = edited(("object:plan", {"label": "仓库", "identity": "库房编号", "description": "收货地址对应的仓库"}))
         for name, mine, theirs in (
                 ("新增属性，对象已删", grown, gone), ("删对象，其下已有新属性", gone, grown),
                 ("新增关系，一端已删", edited(link), gone), ("删对象，已有新关系", gone, edited(link)),
                 ("改关系名，关系已删", self.renamed("复核"), edited((self.edge(), None))),
-                ("改关系名，已改为别名", self.renamed("复核"), self.renamed("核对"))):
-            with self.subTest(name), self.assertRaisesRegex(ValueError, "退回后按新版重提"):
-                share.merge(SITE, mine, theirs)
+                ("改关系名，已改为别名", self.renamed("复核"), self.renamed("核对")),
+                ("新增属性，对象已换含义", grown, other), ("删属性，对象已换含义", edited(("property:plan.state", None)), other),
+                ("改关系名，一端已换含义", self.renamed("复核"), other), ("新增关系，一端已换含义", edited(link), other)):
+            # Neither author saw the result, so it does not matter which of the two was published first.
+            for first, second in ((mine, theirs), (theirs, mine)):
+                with self.subTest(name), self.assertRaisesRegex(ValueError, "退回后按新版重提"):
+                    share.merge(SITE, first, second)
+        with self.assertRaisesRegex(ValueError, "工程量 · 复核人（“工程量”的名称、唯一标识、含义已修改）"):
+            share.merge(SITE, grown, other)
         with self.assertRaisesRegex(ValueError, "不相容.*同名属性"):
             share.merge(SITE, grown, edited(("property:plan.checker", {"label": "复核人", "type": "string"})))
         # Independent work on the same object still combines, also when both did the same.
@@ -117,6 +125,10 @@ class Content(unittest.TestCase):
         self.assertEqual({r["id"] for r in share.diff(SITE, both)},
                          {"object:room", "property:plan.owner", "property:plan.state"})
         self.assertEqual(share.merge(SITE, gone, gone), gone)
+        self.assertEqual(share.merge(SITE, other, share.amend(other, [
+            {"op": "set", "id": "property:site.owner", "body": {"label": "归属", "type": "string"}}]))["objects"]["plan"]["label"], "仓库")
+        same = share.amend(other, [{"op": "set", "id": "property:plan.owner", "body": {"label": "复核人", "type": "string"}}])
+        self.assertEqual(share.merge(SITE, grown, same), same)
         self.assertEqual(share.merge(SITE, self.renamed("复核"), grown)["relations"][0]["label"], "复核")
 
     def test_only_a_change_that_landed_counts_as_adopted(self):
@@ -311,6 +323,7 @@ class ChangeVersion(unittest.TestCase):
         self.assertEqual(items["function-business.fix-f1"]["reads"], ["site.qty"])
         self.assertCountEqual([r["title"] for r in share.extensions(items, SITE)], ["站点 · 海拔", "加固表", "加固表 说明 站点"])
         self.assertEqual({(r["title"], *r["fields"]) for r in plan["replaced"]}, {("站点", "identity", "description")})
+        self.assertEqual({n["title"]: n["op"] for n in plan["notes"]}, {"站点": "replace", "站点 · 现有根数": "adopt"})
         other = deepcopy(own)
         other["objects"][0]["fields"]["n"][2] = "米"
         blocked = share.preview(agent(other, [decision]), None, SITE)
@@ -339,6 +352,7 @@ class ChangeVersion(unittest.TestCase):
         self.assertEqual({(r["id"], *r["fields"]) for r in plan["replaced"]}, {
             ("object:site", "description"), ("property:site.qty", "label", "unit"), ("property:site.place", "type")})
         self.assertEqual({n["title"] for n in plan["notes"] if n["op"] == "recheck"}, {"核量", "核实"})
+        self.assertEqual({n["title"] for n in plan["notes"] if n["op"] == "replace"}, {"站点", "站点 · 现有重量", "站点 · 环境"})
         self.assertEqual(plan["recheck"], ["business.reuse"])
         # The same holds for a field that a later version shares for the first time.
         less = share.amend(SITE, [{"op": "delete", "id": "property:site.qty"}])

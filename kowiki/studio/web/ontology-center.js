@@ -28,16 +28,29 @@ const count = (rows, kind) => rows.filter(r => r.kind === kind).length;
 export const sizes = rows => `${count(rows,'object')} 个对象 · ${count(rows,'property')} 个属性 · ${count(rows,'relation')} 条关系`;
 
 // Overlay the pending edits on the version that is open. Nothing is saved until the server previews them.
+// An edit holds only the words that were changed, so it never carries an old value back.
 function current() {
   const rows = new Map(view.rows.map(r => [r.id, {...r, mark:''}]));
   for (const [id, edit] of view.edits) {
     const old = rows.get(id);
-    rows.set(id, {id, kind:id.split(':')[0], definition:edit.body || old.definition,
+    rows.set(id, {id, kind:id.split(':')[0], definition:{...old?.definition, ...edit.body},
       mark:edit.op === 'delete' ? 'delete' : old ? 'modify' : 'add'});
   }
   return [...rows.values()];
 }
 const ownerOf = id => id.slice(id.indexOf(':') + 1).split('.')[0];
+// The same rows as a published difference, for the person who is about to send them.
+function pending() {
+  const rows = current();
+  const names = Object.fromEntries(rows.filter(r => r.kind === 'object').map(r => [ownerOf(r.id), r.definition.label]));
+  return rows.filter(r => r.mark).map(r => {
+    const d = r.definition;
+    return {id:r.id, op:r.mark, kind:r.kind, before:original(r.id), after:r.mark === 'delete' ? null : d,
+      fields:Object.keys(view.edits.get(r.id).body || {}),
+      title:r.kind === 'object' ? d.label : r.kind === 'property' ? names[ownerOf(r.id)] + ' · ' + d.label :
+        [names[d.from], d.label, names[d.to]].join(' ')};
+  });
+}
 const mark = r => r.mark ? pill(...ops[r.mark]) : '';
 
 function objectCard(r, rows, editable) {
@@ -128,7 +141,7 @@ function workbench() {
     ${view.agent ? notice('直接在下面修改，再提给维护人。确认并发新版之前，本体和你的 Agent 都不变。') :
       b.canEdit && !newest ? notice('这是历史版本，只能查看。请在最新版上修改。') :
       !b.canEdit ? notice('需要改动时，请在引用它的 Agent 里提修改建议，由维护人确认后出新版。') : ''}
-    <div id="on-bar">${bar()}</div>
+    <div id="on-moved"></div><div id="on-bar">${bar()}</div>
     <div class="wiki-layout"><aside class="card"><h3>版本</h3>${b.versions.map((v,i) => `<a href="${ontologyPath(b.book,v.version)}"
         aria-current="${v.version === b.version}"><b>${e(v.version)}</b>${i ? '' : pill('最新','green')}
         <small>${e(v.by)} · ${date(v.time)}</small></a>`).join('')}
@@ -153,7 +166,41 @@ function redraw() {
   $('#on-definitions').innerHTML = definitions(true);
 }
 
-export async function ontologyRoute(head) {
+/** Lay the edits of an outdated page over the version that is open now. Return what no longer has a place. */
+function carry(old) {
+  const known = new Set(old.rows.map(r => r.id)), titles = new Map(old.pending.map(r => [r.id, r.title])), lost = [];
+  const has = key => key.startsWith('+') ? view.edits.has('object:' + key) : !!original('object:' + key);
+  for (const [id, edit] of old.edits) {
+    const now = original(id), kind = id.split(':')[0];
+    const homeless = known.has(id) ? !now : kind === 'property' ? !has(ownerOf(id)) :
+      kind === 'relation' && ![edit.body.from, edit.body.to].every(has);
+    if (homeless && edit.op !== 'delete') lost.push(titles.get(id));
+    if (homeless) continue;
+    if (edit.op === 'delete') view.edits.set(id, edit);
+    else stage(id, now, edit.body);
+  }
+  for (const r of view.book.requests)
+    if (old.taken.has(r.id) && r.status === 'open' && !r.stale) view.taken.add(r.id);
+  return lost;
+}
+
+/** The ontology moved on while this page was open. Keep what was typed and ask for another look. */
+async function reopen(error) {
+  if (error.status !== 409 || !view.book) throw error;
+  const old = {...view, pending:pending()};
+  await ontologyRoute(view.head, true);
+  Object.assign(view, {why:old.why, note:old.note});
+  const lost = carry(old);
+  redraw();
+  $('#on-moved').innerHTML = notice(error.message + '。你填的内容还在，提交前请逐项核对。' +
+    (lost.length ? '这些定义在 ' + view.book.version + ' 已不存在，没有保留：' + lost.join('、') : ''), 'amber');
+  for (const box of $$('[name=ontologyTake]')) box.checked = view.taken.has(box.value);
+  close();
+  scrollTo(0, 0);
+  toast(error.message, true);
+}
+
+export async function ontologyRoute(head, newest = false) {
   const [, book, version, agent] = location.hash.split('/').map(decodeURIComponent);
   document.title = '本体中心 · Ko-wiki Studio';
   const page = body => { $('#root').innerHTML = head + `<main class="center hub">${centers('ontology')}${body}</main>`; };
@@ -169,7 +216,19 @@ export async function ontologyRoute(head) {
     view = {...state, listing};
     return page(book && book !== 'new' ? back() + notice('没有权限或找不到这个本体。','amber') : directory(listing));
   }
-  const opened = await fetchData('ontologyOpen', {team:row.team, book, ...(version ? {version} : {})});
+  // A suggestion is always made on the version that the Agent holds now, whatever an older link says.
+  let held;
+  if (agent) try {
+    held = (await fetchData('ontologyExtensions', {id:agent})).ref;
+    if (held.book !== book) throw Error('这个 Agent 现在引用的是另一份本体，请返回 Agent 重新打开。');
+  } catch (error) {
+    // An open page keeps its input. A fresh one has nothing to lose.
+    if (newest) throw error;
+    return page(back() + notice(error.message,'amber'));
+  }
+  const at = held ? held.version : newest ? '' : version;
+  if ((at || '') !== (version || '')) history.replaceState(null, '', ontologyPath(...[book, at, agent].filter(Boolean)));
+  const opened = await fetchData('ontologyOpen', {team:row.team, book, ...(at ? {version:at} : {})});
   view = {...state, listing, book:opened, team:row.team, rows:opened.rows};
   page(workbench());
 }
@@ -183,9 +242,9 @@ function fieldRow(id = '', d = {}) {
     ${ico('ontologyFieldRemove','trash','移除属性')}</fieldset>`;
 }
 
-const changed = (a, b) => Object.keys(b).some(k => (a[k] || '') !== b[k]);
 function stage(id, before, body) {
-  if (!before || changed(before, body)) view.edits.set(id, {op:'set', body});
+  const words = before ? Object.fromEntries(Object.entries(body).filter(([k, v]) => (before[k] || '') !== v)) : body;
+  if (Object.keys(words).length) view.edits.set(id, {op:'set', body:words});
   else view.edits.delete(id);
 }
 const original = id => view.rows.find(r => r.id === id)?.definition;
@@ -217,13 +276,14 @@ const packed = () => [...view.edits].map(([id, edit]) => ({id:id.startsWith('rel
 
 async function preview(source) {
   progress('正在比较版本…');
-  const r = await send({op:'ontologyPreview', team:view.team, ...source});
+  const r = await send({op:'ontologyPreview', team:view.team, ...source}).catch(reopen);
+  if (!r) return;
   const reach = new Set((view.book?.agents || []).map(a => a.id)).size;
   modal('核对 · ' + r.name + ' ' + r.version, form('ontologyPublish', hidden('token', r.token) +
     (r.breaking ? notice('含修改或删除，所以升大版本。','amber') : '') +
     (reach ? notice(reach + ' 个 Agent 引用旧版。发布后它们不变，由各自的开发者决定何时换。') : '') +
     (view.book ? `<h3>变化 · ${r.changes.length} 项</h3>` : `<p>${sizes(r.rows)}</p>`) + changeRows(r.changes) +
-    area('note','版本说明','','可选，告诉引用方为什么改',2,'maxlength="600"') +
+    area('note','版本说明',view.note || '','可选，告诉引用方为什么改',2,'maxlength="600"') +
     check('checked','已核对这些定义，同意发布。'), '发布 ' + r.version, btn('close','返回修改')), 'on-dialog');
 }
 
@@ -289,13 +349,15 @@ handlers({
   ontologyDiscard: () => {
     view.edits.clear();
     view.taken.clear();
+    view.why = '';
     for (const box of $$('[name=ontologyTake]')) box.checked = false;
     redraw();
   },
   ontologyPreview: () => preview(view.book ? {book:view.book.book, base:view.book.digest, edits:packed(), requests:[...view.taken]} :
     {name:view.name, edits:packed()}),
   ontologySuggest: () => modal('提给维护人 ' + view.book.owner, form('ontologySuggest',
-    area('why','修改理由','','说明哪里不够用，依据是什么',3,'required maxlength="1200"'), '提交建议', btn('close','取消')), 'small-dialog'),
+    `<h3>基于 ${e(view.book.version)} · ${view.edits.size} 项修改</h3>` + changeRows(pending()) +
+    area('why','修改理由',view.why,'说明哪里不够用，依据是什么',3,'required maxlength="1200"'), '提交建议', btn('close','取消')), 'on-dialog'),
   ontologyReturn: id => reply('退回建议','ontologyReturn','提出人会看到退回理由。',hidden('key',id),'退回','退回理由'),
   ontologyOwner: () => view.book.heirs.length ? reply('移交维护人','ontologyOwner','移交后只有新的维护人能处理建议和发布新版。',
     select('owner','交给谁',view.book.heirs.map(n => [n,n])),'确认移交') : toast('团队里还没有其他开发者', true),
@@ -344,7 +406,9 @@ forms({
   },
   ontologyPublish: async data => {
     progress('正在发布…');
-    const saved = await send({op:'ontologyPublish', token:data.token, checked:data.checked, note:data.note});
+    view.note = data.note;
+    const saved = await send({op:'ontologyPublish', token:data.token, checked:data.checked, note:data.note}).catch(reopen);
+    if (!saved) return;
     close();
     const at = '#ontology/' + saved.book;
     if (location.hash === at) await ontologyRoute(view.head);
@@ -352,7 +416,9 @@ forms({
     toast('已发布 ' + saved.name + ' ' + saved.version);
   },
   ontologySuggest: async data => {
-    await send({op:'suggestOntology', id:view.agent, edits:packed(), why:data.why});
+    view.why = data.why;
+    const saved = await send({op:'suggestOntology', id:view.agent, base:view.book.digest, edits:packed(), why:data.why}).catch(reopen);
+    if (!saved) return;
     close();
     toast('已提给维护人 ' + view.book.owner);
     location.assign('/?agent=' + encodeURIComponent(view.agent) + '#work/knowledge');
