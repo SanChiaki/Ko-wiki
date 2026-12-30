@@ -73,7 +73,13 @@ def plan(items, proposal, *, sources=None, origins=None):
         require(any(p.get("kind") != "visual" for p in points), "图像判读不能独立作为结构修改的依据")
         for target in row["to"]:
             citations[edits.ids[target["id"]]] = points
-    updated, proofs = migrate(items, edits, sources or {}, citations)
+    return compiled(items, edits, proposal["id"], citations, sources=sources, origins=origins)
+
+
+def compiled(items, edits, ident, citations, *, sources=None, origins=None, confirmed=()):
+    """Shared by reviewed proposals and by a change of the referenced ontology version."""
+    before = edits.base
+    updated, proofs = migrate(items, edits, sources or {}, citations, confirmed)
     after = inventory(updated)
     changes = diff(before, after)
     require(changes, "整组操作没有改变本体")
@@ -90,7 +96,7 @@ def plan(items, proposal, *, sources=None, origins=None):
         rows.extend(deepcopy(p) for p in proof if p not in rows)
     moved = {k: v for k, v in mapping.items() if v != [k]}
     affected = impact.scope(before, after, changed, mapping)
-    result = {"proposal": proposal["id"], "items": updated, "decisionSources": proofs,
+    result = {"proposal": ident, "items": updated, "decisionSources": proofs,
               "origins": history, "changes": changes, "migrations": moved, "affected": affected}
     return {**result, "digest": fingerprint(result)}
 

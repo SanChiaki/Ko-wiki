@@ -6,7 +6,7 @@ from copy import deepcopy
 from ...ontology import require, text
 from ...sources import fingerprint
 from ..decision_review import check_needs
-from . import corrections
+from . import corrections, ontology_share
 from .evolution import learning
 from .induction import catalog, evidence_context
 from .trial import requirements
@@ -209,6 +209,8 @@ def refine(s, *, follow_up=False):
             note["reads"] = list(dict.fromkeys([*note["reads"], *needs["fields"]]))
         if contract:
             corrections.bind(revised, contract)
+        if shared := ontology_share.registered(s.manifest):
+            ontology_share.guard(revised["base"], shared)
         catalog(revised["base"], revised["decisions"])
         if answer.get("evolution", []) != []:
             learning.packet(learning.candidate_cards(s, revised), answer, points if "ontology" in context else {},

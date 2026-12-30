@@ -330,6 +330,7 @@ def new_draft(b, actor, lab):
     }
     if b.get("mode") == "grow":
         s["mode"] = "grow"
+        s["ownLine"] = True
         from ..agent.definition import FORMAT
 
         runtime = b.get("runtime", FORMAT)

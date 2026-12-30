@@ -4,7 +4,7 @@ from copy import deepcopy
 
 from ... import sources
 from ...ontology import require
-from . import families, induction, interview, reading, record_learning, trial, vision
+from . import families, induction, interview, ontology_share, reading, record_learning, trial, vision
 from .evolution import learning
 from .session import discover
 
@@ -220,4 +220,6 @@ def counts(b):
 def projection(s, version):
     b = deepcopy(s.get(version))
     b.setdefault("requirements", trial.requirements(s))
-    return induction.application(b, s.goal)
+    p = induction.application(b, s.goal)
+    shared = ontology_share.registered(s.manifest)
+    return ontology_share.annotate(p, shared) if shared else p

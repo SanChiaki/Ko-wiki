@@ -181,10 +181,10 @@ def new_agent(name):
 
 
 def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(), contract=None, agent_name=None,
-          pilots=(), early_inputs=(), early_references=(), pilot_team=None):
+          pilots=(), early_inputs=(), early_references=(), pilot_team=None, ontology=None):
     """Each explicit role accepts files or directories in selection order."""
     from ... import learning
-    from . import intake, ledger, pilots as pilot_options
+    from . import intake, ledger, ontology_share, pilots as pilot_options
 
     require(inputs and history, "请提供历史输入与交付件")
     require(agent_name is None or not hold, "含隔离位置的学习不能接入团队 Agent")
@@ -233,6 +233,7 @@ def start(folder, goal, inputs, history, *, hold=(), references=(), elements=(),
                 **experiment,
                 **({"elementRefs": [item["ref"] for item in manifest[-len(elements):]]} if elements else {}),
                 **({"contract": contract} if contract else {}),
+                **(ontology_share.register(ontology) if ontology else {}),
             },
         )
     return manifest
