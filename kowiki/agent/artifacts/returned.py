@@ -6,7 +6,9 @@ change is right. Everything that cannot be matched is listed instead of dropped.
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
+from decimal import Decimal
 from difflib import SequenceMatcher
 from io import BytesIO
 from posixpath import basename
@@ -20,6 +22,9 @@ from .native import cell_token
 
 FORMAT = "ko-office-return/1"
 _NS = {"mc": "http://schemas.openxmlformats.org/markup-compatibility/2006"}
+_DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/main"
+_EMPTY = "（空）"
+_RESCALED = re.compile(r'[%万亿千百]|"\s*[KkMmBb\d]|,(?![#0?])')  # A number format that prints another amount or unit.
 _MOVE = 0.004  # About five pixels on the 1280 canvas. Office rounds far below this.
 
 
@@ -66,12 +71,71 @@ def _grid(table):
     return rows
 
 
+def _written(host):
+    """Text typed into a chart. Fields such as [VALUE] repeat the data and are left out."""
+    return "\n".join(filter(None, ("".join(p.xpath("./a:r/a:t/text()")).strip() for p in host.xpath(".//a:p"))))
+
+
+def _cached(node, path):
+    """Cached chart points by their own index. Office leaves an empty cell out of the list."""
+    rows = {}
+    for host in node.xpath(path):
+        for point in host.xpath(".//c:lvl[1]/c:pt") or host.xpath(".//c:pt"):
+            if point.get("idx", "").isdigit():
+                rows[int(point.get("idx"))] = "".join(point.xpath("./c:v/text()")).strip()
+    return rows
+
+
+def _measure(value):
+    """Office writes 2.3 as 2.2999999999999998. An error value has no amount."""
+    try:
+        number = Decimal(repr(float(value)))
+    except ValueError:
+        return None
+    return f"{number.normalize():f}" if number.is_finite() else None
+
+
+def _series(node):
+    names, values = _cached(node, "./c:cat | ./c:xVal"), _cached(node, "./c:val | ./c:yVal")
+    typed = {row.xpath("string(./c:idx/@val)"): _written(row) for row in node.xpath("./c:dLbls/c:dLbl[c:tx]")}
+    return {
+        "name": "".join(node.xpath("./c:tx//c:v/text()")).strip(),
+        "outer": ["".join(p.xpath("./c:v/text()")) for p in node.xpath("./c:cat//c:lvl[position()>1]/c:pt")],
+        "points": [{"label": names.get(n, ""), "value": _measure(values.get(n, "")), "typed": typed.get(str(n), "")}
+                   for n in sorted({*names, *values})],
+    }
+
+
 def _points(shape):
+    """Everything a reader can see in a chart, series by series. The embedded workbook is not read."""
+    from pptx.oxml import parse_xml
+
     graph = shape.chart._element
-    labels = [n.text or "" for n in graph.xpath(".//c:ser[1]/c:cat//c:pt/c:v")]
-    values = [n.text or "" for n in graph.xpath(".//c:ser[1]/c:val//c:pt/c:v")]
-    series = len(graph.xpath(".//c:ser"))
-    return {"labels": labels, "values": values, "series": series, "kind": str(shape.chart.chart_type)}
+    series = [_series(node) for node in graph.xpath(".//c:ser")]
+    title = ""
+    for node in graph.xpath("./c:chart/c:title"):
+        # A title without wording of its own shows the name of a single series.
+        title = _written(node) or "".join(node.xpath("./c:tx//c:v/text()")) or (series[0]["name"] if len(series) == 1 else "")
+    drawn = []
+    for rel in shape.chart.part.rels.values():
+        if not rel.is_external and str(rel.reltype).endswith("/chartUserShapes"):
+            drawn += [t for node in parse_xml(rel.target_part.blob).iter("{%s}p" % _DRAWING)
+                      if (t := "".join(v.text or "" for v in node.iter("{%s}t" % _DRAWING)).strip())]
+    return {"title": title, "series": series, "drawn": drawn, "kind": str(shape.chart.chart_type),
+            "axes": [t for node in graph.xpath("./c:chart/c:plotArea/*/c:title") if (t := _written(node))],
+            "units": [*graph.xpath("./c:chart/c:plotArea/*/c:dispUnits/*/@val"), *sorted({
+                f for f in graph.xpath(".//c:dLbls/c:numFmt/@formatCode | .//c:dLbl/c:numFmt/@formatCode | .//c:ser/c:val//c:formatCode/text()")
+                if _RESCALED.search(f)})]}
+
+
+def _chart_text(points):
+    lines = [points["title"]] if points["title"] else []
+    for series in points["series"]:
+        if len(points["series"]) > 1:
+            lines.append(f"【{series['name'] or '未命名系列'}】")
+        lines += [f"{p['label']}  {p['value'] or _EMPTY}" + (f"（标签写作“{p['typed']}”）" if p["typed"] else "")
+                  for p in series["points"]]
+    return "\n".join(lines + points["axes"] + points["drawn"])
 
 
 def _shape(shape, transform, size, slide):
@@ -87,7 +151,7 @@ def _shape(shape, transform, size, slide):
         row["text"] = "\n".join(" | ".join(c["text"] for c in r if c) for r in row["grid"])
     elif shape.has_chart:
         row.update(kind="chart", points=_points(shape))
-        row["text"] = "\n".join(f"{a}  {b}" for a, b in zip(row["points"]["labels"], row["points"]["values"]))
+        row["text"] = _chart_text(row["points"])
     elif shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
         row["kind"] = "picture"
         for rid in shape._element.xpath(".//a:blip/@r:embed")[:1]:
@@ -228,7 +292,7 @@ def _pair_shapes(before, after, taken):
             index[s["token"]].append(j)
     left = []
     for i, b in enumerate(before):
-        rows = [j for j in index.get(b["token"], ()) if j in free]
+        rows = [j for j in index.get(b["token"], ()) if j in free and after[j]["kind"] == b["kind"]]
         if not rows:
             left.append(i)
             continue
@@ -316,6 +380,39 @@ def _pair_grid(before, after):
     return rows, cols
 
 
+def _pair_series(before, after):
+    """Series by name, then by their data. A series keeps its identity when it is only renamed."""
+    def alike(a, b):
+        here = {(figures.compact(p["label"]), p["value"]) for p in b["points"]}
+        names = {n for n, _ in here}
+        return sum(((n := figures.compact(p["label"])), p["value"]) in here or 0.5 * (n in names) for p in a["points"])
+
+    pairs = {}
+    for i, a in enumerate(before):
+        same = [j for j, b in enumerate(after) if j not in pairs.values() and figures.compact(b["name"]) == figures.compact(a["name"])]
+        if same:
+            pairs[i] = max(same, key=lambda j: (alike(a, after[j]), -j))
+    for i, a in enumerate(before):
+        left = [j for j in range(len(after)) if j not in pairs.values()]
+        if i not in pairs and left:
+            best = max(left, key=lambda j: (alike(a, after[j]), -j))
+            if alike(a, after[best]) or len(before) == len(after):
+                pairs[i] = best
+    return pairs
+
+
+def _pair_points(before, after):
+    """Points by category name. A renamed category is paired by its place and never by its value."""
+    old, new = ([figures.compact(figures.plain(p["label"])) for p in rows] for rows in (before, after))
+    pairs = {i: new.index(n) for i, n in enumerate(old) if old.count(n) == new.count(n) == 1}
+    rows = [i for i in range(len(old)) if i not in pairs]
+    cols = [j for j in range(len(new)) if j not in pairs.values()]
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, [old[i] for i in rows], [new[j] for j in cols], autojunk=False).get_opcodes():
+        if tag in ("equal", "replace"):
+            pairs.update(zip(rows[i1:i2], cols[j1:j2]))
+    return pairs
+
+
 # Comparison -------------------------------------------------------------------------------------
 
 
@@ -368,13 +465,17 @@ class _Comparison:
         self.changes.append(row)
         return row
 
+    def claim(self, text, place, trace=None):
+        """New wording has no binding. Check the amounts it gives for a record by name."""
+        self.loose += [{**row, "place": place} for row in figures.claims(self.view["facts"], text, trace)]
+
     def quote(self, token, text, place, *, original=False):
         """Record what this element says about its evidence, whether or not it was edited."""
         if original and token in self.view["trace"]:
             text = self.view["trace"][token]["value"]
         trace = self.sources.get(token)
+        self.claim(text, place, trace)
         if not trace:
-            self.loose.append({"value": text, "place": place})
             return {}
         found, extra = figures.read(trace, self.view["facts"], text)
         for row in found:
@@ -405,9 +506,9 @@ class _Comparison:
         self.kept["changed"] += 1
         self.add("text", page, base, token, old, text, label, how=how, copy=copied, **self.quote(token, text, place))
 
-    def table(self, b, a, page, base, *, copied, how):
+    def table(self, b, a, page, base, *, copied, how, mark=""):
         rows, cols = _pair_grid(b["grid"], a["grid"])
-        name = self.label(b["token"], b)
+        name = self.label(b["token"], b) + mark
         head = [c["text"].strip() if c else "" for c in b["grid"][0]]
 
         def text(cells):
@@ -426,7 +527,7 @@ class _Comparison:
                 self.kept["added"] += sum(c is not None for c in a["grid"][j])
                 self.add("rows", page, base, b["token"], "", quoted, f"{name} · 新增第 {j + 1} 行", how=how,
                          newNumbers=figures.numbers(quoted))
-                self.loose.append({"value": quoted, "place": {"page": page, "token": b["token"], "label": name}})
+                self.claim(quoted, {"page": page, "token": b["token"], "label": name})
         moved = [j for _, j in sorted(rows.items())]
         if moved != sorted(moved):
             self.add("rowOrder", page, base, b["token"], label=f"{name} · 行的顺序有调整", how=how)
@@ -441,7 +542,7 @@ class _Comparison:
                 self.kept["added"] += sum(a["grid"][r][c] is not None for r in rows.values())
                 self.add("columns", page, base, b["token"], "", quoted, f"{name} · 新增第 {c + 1} 列", how=how,
                          newNumbers=figures.numbers(quoted))
-                self.loose.append({"value": quoted, "place": {"page": page, "token": b["token"], "label": name}})
+                self.claim(quoted, {"page": page, "token": b["token"], "label": name})
         looks = set()
         for i, j in rows.items():
             for c, d in cols.items():
@@ -459,31 +560,112 @@ class _Comparison:
             self.add("style", page, base, b["token"], after="、".join(_STYLES[k] for k in _STYLES if k in looks),
                      label=name, content="strike" in looks)
 
-    def chart(self, b, a, page, base):
+    def chart(self, b, a, page, base, *, copied, how, mark=""):
         item = self.items.get(b["token"])
+        entries = [p.get("entry") for p in item["chart"]["points"]] if item else []
         old, new = b["points"], a["points"]
-        label = self.label(b["token"])
-        names = [figures.compact(v) for v in new["labels"]]
-        for n, point in enumerate(item["chart"]["points"] if item else ()):
-            key = point.get("entry")
-            if key not in self.view["facts"] or names.count(figures.compact(point["label"])) != 1:
+        label = self.label(b["token"]) + mark
+        place = {"page": page, "token": b["token"], "label": label}
+        notes, rescaled = [], old["units"] != new["units"]
+        if rescaled:
+            notes.append("数值的显示单位或格式有变化")
+
+        def wording(name, x, y):
+            if x != y:
+                self.claim(y, place)
+                x, y = ("、".join(v.split("\n")) for v in (x, y))
+                notes.append(f"{name}改为“{y}”" if y else f"删除{name}“{x}”")
+
+        wording("标题", old["title"], new["title"])
+        pairs = _pair_series(old["series"], new["series"])
+        for i, series in enumerate(old["series"]):
+            if i not in pairs:
+                notes.append(f"删除系列“{series['name']}”")
                 continue
-            value = new["values"][names.index(figures.compact(point["label"]))]
-            self.sightings.append({"fact": key, "before": old["values"][n], "value": value,
-                                   "place": {"page": page, "token": b["token"], "label": label}})
+            other = new["series"][pairs[i]]
+            if series["name"] != other["name"]:
+                notes.append(f"系列“{series['name']}”改名为“{other['name'] or _EMPTY}”")
+                self.claim(other["name"], place)
+            if series["outer"] != other["outer"]:
+                notes.append("上级类别有变化")
+                self.claim("\n".join(other["outer"]), place)
+            route = _pair_points(series["points"], other["points"])
+            if [j for _, j in sorted(route.items())] != sorted(route.values()):
+                notes.append("类别的顺序有调整")
+            for n, point in enumerate(series["points"]):
+                key = entries[n] if i == 0 and n < len(entries) and entries[n] in self.view["facts"] else None
+                if n not in route:
+                    notes.append(f"删除类别“{point['label']}”")
+                    continue
+                self.point(point, other["points"][route[n]], key, place, notes, rescaled)
+            for j, point in enumerate(other["points"]):
+                if j not in route.values():
+                    notes.append(f"新增类别“{point['label']}”")
+                    self.claim(_said(point), place)
+        for j, series in enumerate(new["series"]):
+            if j not in pairs.values():
+                notes.append(f"新增系列“{series['name']}”")
+                self.series(series, place)
+        for name, key in (("坐标轴标题", "axes"), ("图表内的文字", "drawn")):
+            wording(name, "\n".join(old[key]), "\n".join(new[key]))
+        if old["kind"] != new["kind"]:
+            notes.append("图表类型有变化")
         if old == new:
             self.kept["same"] += 1
             return
         self.kept["changed"] += 1
-        detail = "" if (old["kind"], old["series"]) == (new["kind"], new["series"]) else "图表类型或数据列有变化"
-        self.add("chart", page, base, b["token"], b["text"], a["text"], label, detail=detail)
+        self.add("chart", page, base, b["token"], b["text"], a["text"], label, detail="；".join(notes), how=how, copy=copied)
+
+    def point(self, old, new, key, place, notes, rescaled):
+        """One issued chart point. Its record is only confirmed by the same category with a value."""
+        why, value = "", new["value"]
+        name = old["label"]
+        if figures.compact(figures.plain(name)) != figures.compact(figures.plain(new["label"])):
+            notes.append(f"类别“{name}”改为“{new['label'] or _EMPTY}”")
+            why = f"在图表里改成了“{new['label'] or _EMPTY}”"
+        elif value is None and old["value"] is not None:
+            notes.append(f"“{name}”的数值被清空")
+            why = "在图表里的数值被清空"
+        elif rescaled:
+            why = "在图表里的显示单位或格式改了"
+        if old["typed"] != new["typed"]:
+            notes.append(f"“{name}”的数据标签改为“{new['typed']}”" if new["typed"] else f"“{name}”的数据标签恢复为数值")
+        if key is None:
+            if old != new:
+                self.claim(_said(new), place)
+            return
+        self.sightings.append({"fact": key, "before": old["value"], "value": None if why else value, "why": why, "place": place})
+        if new["typed"]:
+            # A label typed over the bar is what the reader sees, whatever the data says.
+            if typed := figures.amount(new["typed"]):
+                self.sightings.append({"fact": key, "before": old["value"], "value": typed, "place": place})
+            else:
+                self.claim(new["typed"], place)
+
+    def series(self, series, place):
+        self.claim(series["name"], place)
+        for point in series["points"]:
+            self.claim(_said(point), place)
+
+    def fresh(self, s, place):
+        """A shape nobody issued. Tables and charts keep their structure, so a heading never runs into the next row."""
+        if s["kind"] == "table":
+            for row in s["grid"]:
+                self.claim(" | ".join(c["text"].strip() for c in row if c), place)
+        elif s["kind"] == "chart":
+            points = s["points"]
+            self.claim("\n".join([points["title"], *points["axes"], *points["drawn"]]), place)
+            for series in points["series"]:
+                self.series(series, place)
+        else:
+            self.claim(s["text"], place)
 
     def shape(self, b, a, page, base, *, copied, how):
         token, label = b["token"], self.label(b["token"], b)
         if b["kind"] == "table":
             self.table(b, a, page, base, copied=copied, how=how)
         elif b["kind"] == "chart":
-            self.chart(b, a, page, base)
+            self.chart(b, a, page, base, copied=copied, how=how)
         elif b["kind"] == "line":
             if b["link"] != a["link"]:
                 self.kept["changed"] += 1
@@ -512,15 +694,21 @@ class _Comparison:
         names = {"table": "表格", "chart": "图表", "picture": "图片", "line": "连线", "unknown": "无法读取的对象"}
         kind = "copied" if owner else "unknown" if s["kind"] == "unknown" else "added"
         label = self.label(owner["token"], owner) if owner else names.get(s["kind"], "文字框" if s["text"].strip() else "图形")
+        mark = "（副本）" if owner else ""
         info = {}
-        place = {"page": page, "token": owner["token"] if owner else "", "label": label}
+        place = {"page": page, "token": owner["token"] if owner else "", "label": label + mark}
         if owner and owner["kind"] == "text":
             item = self.items.get(owner["token"])
             info = self.quote(owner["token"], _unwrap(item, s["text"]), place)
-        elif s["text"].strip():
-            self.loose.append({"value": s["text"], "place": place})
+        elif not owner and s["text"].strip():
+            self.fresh(s, place)
             info = {"newNumbers": figures.numbers(s["text"])}
         self.add(kind, page, base, owner["token"] if owner else "", "", s["text"], label, shape=s["kind"], **info)
+        if owner and s["kind"] in ("table", "chart"):
+            # Compare the copy with its original cell by cell. It is no issued element of its own.
+            kept = self.kept.copy()
+            getattr(self, s["kind"])(owner, s, page, base, copied=True, how="id", mark=mark)
+            self.kept = kept
 
     def gone(self, b, base):
         trace = [self.view["trace"][t] for t in self.view["trace"] if t == b["token"] or (
@@ -547,8 +735,7 @@ class _Comparison:
                          objects=dict(Counter(s["kind"] for s in page["shapes"])))
                 self.kept["added"] += sum(map(_size, page["shapes"]))
                 for s in page["shapes"]:
-                    if s["text"].strip():
-                        self.loose.append({"value": s["text"], "place": {"page": n, "token": "", "label": "新增的一页"}})
+                    self.fresh(s, {"page": n, "token": "", "label": "新增的一页"})
                 continue
             b, base = before[i], i + 1
             copied = j in copies
@@ -570,7 +757,7 @@ class _Comparison:
                 lost += [(s, i + 1, True, 0) for s in before[i]["shapes"]]
         # A shape cut from one slide and pasted on another keeps its name.
         for s, n, base in spare:
-            hit = next((r for r in lost if r[0]["token"] == s["token"] and s["token"]), None)
+            hit = next((r for r in lost if r[0]["token"] == s["token"] and s["token"] and r[0]["kind"] == s["kind"]), None)
             if not hit and s["token"] not in owners and figures.compact(s["text"]):
                 hit = next((r for r in lost if r[0]["kind"] == s["kind"] and _similar(r[0]["text"], s["text"]) == 1), None)
             if hit and hit[1] != base:
@@ -579,7 +766,8 @@ class _Comparison:
                          label=self.label(hit[0]["token"], hit[0]))
                 self.shape(hit[0], s, n, hit[1], copied=False, how="id" if s["token"] in owners else "content")
             else:
-                self.extra(s, n, base, owners.get(s["token"]) if s["token"] else None)
+                owner = owners.get(s["token"])
+                self.extra(s, n, base, owner if owner and owner["kind"] == s["kind"] else None)
         for s, base, silent, n in lost:
             if not silent:
                 self.gone(s, base)
@@ -605,7 +793,13 @@ class _Comparison:
         if a["motion"] and not b["motion"]:
             self.add("style", n, base, "", after="动画", label="加了动画")
         if fresh := list((Counter(a["backdrop"]) - Counter(b["backdrop"])).elements()):
-            self.add("backdrop", n, base, "", after="\n".join(v.partition(":")[2] for v in fresh).strip(), label="母版或版式带有内容")
+            text = "\n".join(v.partition(":")[2] for v in fresh).strip()
+            self.add("backdrop", n, base, "", after=text, label="母版或版式带有内容")
+            self.claim(text, {"page": n, "token": "", "label": "母版或版式"})
+
+
+def _said(point):
+    return f"{point['label']}  {point['typed'] or point['value'] or _EMPTY}"
 
 
 def _size(shape):
