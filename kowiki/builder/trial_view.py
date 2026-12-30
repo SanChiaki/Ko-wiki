@@ -151,8 +151,7 @@ def read(store, s, params, actor, lab, *, render_local=False):
         require(trial, "请先选择试做稿")
         output = runs.output(trial, params.get("variant"))
         return population.selection(index, params, runs.get_json(store, s, output["rendered"])["facts"])
-    code = record.get("growth", {})
-    refs = {k: record["docs"][v]["name"] for k, v in code.get("references", {}).items() if v in record["docs"]}
+    refs = {k: record["docs"][v]["name"] for k, v in materials.references(record).items() if v in record["docs"]}
     docs = _element_documents(store, record)
     view = runs.get_json(store, s, trial["rendered"]) if trial else {}
     result = element_review.report(
@@ -179,7 +178,7 @@ def read(store, s, params, actor, lab, *, render_local=False):
                 targets[key] = {"term": key, "label": str(entity["key"]), "values": [], "count": 1}
     return {**result, "trial": trial and trial["id"], "rev": record["rev"],
             "pageReviewReason": _page_review_reason(trial),
-            "documents": code.get("references", {}),
+            "documents": materials.references(record),
             "inputDocuments": {ref: d["id"] for ref, d in documents.items()},
             "retest": discovery.retest_context(record, trial),
             "archived": bool(trial and trial != runs.trial_now(s)),

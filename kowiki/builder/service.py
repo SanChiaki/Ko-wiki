@@ -129,7 +129,7 @@ def _public_study(study):
 
 def detail(db, s, actor, *, validation=False):
     from ..agent.provenance import tag
-    from . import bridge, evolution, knowledge, overview, wiki
+    from . import added_cases, bridge, evolution, knowledge, overview, wiki, wiki_update
 
     actor.check("developer")
     can_study_with_model = study.enabled(s)
@@ -139,7 +139,7 @@ def detail(db, s, actor, *, validation=False):
         if k
         not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned",
                 "additionalChecks", "evolutionState", "ontologySources", "evolutionDocuments", "proposalDocuments",
-                "wikiGuards")
+                "wikiGuards", "wikiRebase", "wikiPositions", "wikiLinks", "addedCases")
     }
     # A developer can also validate. Only the explicit validation view needs
     # the held-out file metadata, never the learning or trial views.
@@ -150,7 +150,8 @@ def detail(db, s, actor, *, validation=False):
                                      and runs.trial_now(s).get("agentRun") and study.enabled(s))
     public["validationView"] = validation
     if s.get("growth"):
-        public["growth"] = {k: v for k, v in s["growth"].items() if k not in ("decisionSources", "evolution")}
+        public["growth"] = {**{k: v for k, v in s["growth"].items() if k not in ("decisionSources", "evolution")},
+                            "references": docs.references(s)}
     if s.get("mode") == "grow" and s.get("learned"):
         public["evolution"] = evolution.public(s)
     from . import correction_checks
@@ -180,6 +181,12 @@ def detail(db, s, actor, *, validation=False):
     public["supplements"] = knowledge.public(s)
     public["canLearnMore"] = bool(s["status"] == "draft" and s["contract"] and bridge.enabled(s))
     public["canBindWiki"] = wiki.can_bind(s)
+    public["canAddCase"] = added_cases.can_add(s)
+    public["canRebaseWiki"] = wiki_update.can_rebase(s)
+    if s.get("wikiRebase"):
+        public["wikiRebase"] = wiki_update.public(s)
+    if s.get("addedCases"):
+        public["addedCases"] = added_cases.public(s)
     if s.get("wiki"):
         public["wikiUpdate"] = libraries.changes(db, s["wiki"])
     public["sizes"] = overview.counts(s)

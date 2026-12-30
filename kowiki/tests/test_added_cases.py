@@ -1,0 +1,300 @@
+"""A later historical project is compared with a finished study. Synthetic data and scripted replies only."""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from pptx import Presentation
+
+from kowiki.agent import host
+from kowiki.agent.authoring.__main__ import main as authoring
+from kowiki.builder import bridge, definitions, materials, runs, service
+from kowiki.quality import cli
+from kowiki.sources import fingerprint
+from kowiki.tests import test_decision_cases as decision
+from kowiki.tests.test_evolution_learning import Learner
+from kowiki.tests.test_growth import TABLE
+from kowiki.tests.test_native_inputs import binary, page
+from kowiki.workspace import agent_host
+
+LATER = "存量共6件，归还4件，待核2件"
+EXTRA = "逾期超过三十天的另发催收函"
+
+
+def encoded(raw):
+    return base64.b64encode(raw).decode()
+
+
+def delivery(block=LATER, extra=EXTRA):
+    deck = Presentation()
+    page(deck, decision.TITLE + "\n" + block + "\n" + extra)
+    return binary(deck)
+
+
+class Reader(Learner):
+    """The second project is read from its own delivery, so its history differs from the first one."""
+
+    uncovered = True
+    results = (5, 3)
+
+    def answer(self, p):
+        if "你只负责从历史成品" in p:
+            shown = json.loads(self.prompts[-1].split("\n材料\n")[1])["history"]
+            source, text = next((k, v) for k, v in shown.items() if "存量共" in v)
+            total, back, left = (6, 4, 2) if LATER in text else (8, 5, 3)
+            block = LATER if LATER in text else decision.BLOCK
+            return {"cases": [{**decision.CASE, "source": source, "block": block,
+                               "expected": {"O1": {"value": back, "quote": f"归还{back}件"},
+                                            "O2": {"value": left, "quote": f"待核{left}件"}},
+                               "constraints": [{**decision.CASE["constraints"][0], "value": total,
+                                                "quote": f"存量共{total}件"}]}], "gaps": []}
+        if "找出它写到了、而现有定义完全没有提到" in p:
+            shown = json.loads(self.prompts[-1].split("\n材料\n")[1])["delivery"]
+            hit = next((k for k, v in shown.items() if EXTRA in v), None)
+            return {"missing": [{"kind": "rule", "title": "逾期催收的发函条件", "source": hit, "quote": EXTRA,
+                                 "why": "现有判断没有提到催收函"}] if hit and self.uncovered else []}
+        reply = super().answer(p)
+        if "本次评测后的主动复盘人" in p and (later := re.search(r"out[3-9]@1", self.prompts[-1])):
+            reply["queries"][1]["ref"] = later[0]
+        if "逐个范围给出可复核" in p:
+            reply["answers"]["C1"]["values"] = {f"O{i}": decision.fact(n) for i, n in enumerate(self.results, 1)}
+        return reply
+
+
+class Finished(unittest.TestCase):
+    """A completed study with one project and one confirmed interview."""
+
+    def setUp(self):
+        f = self.f = decision.DecisionHosts()
+        self.addCleanup(f.doCleanups)
+        with patch.object(decision, "Reader", Reader):
+            f.setUp()
+        f.post("replyGrowth", key="chase", fields={k: "签收凭证必须留存" for k in "DORA"})
+        f.post("grow", authorized=True)
+        self.store = f.store
+
+    def study_files(self):
+        root = bridge.folder_for(self.store, self.f.state())
+        return {str(p.relative_to(root)): fingerprint(p.read_bytes().hex()) for p in root.rglob("*") if p.is_file()}
+
+    def add(self, case="B", **options):
+        body = {"case": case, "edition": "v1", "scope": "第二批", "authorized": True,
+                "inputs": [{"name": "清单B.csv", "data": encoded(TABLE.replace("R1", "K7").encode())}],
+                "outputs": [{"name": "盘点B.pptx", "data": encoded(delivery())}], **options}
+        self.f.post("addCase", **body)
+        return self.f.get()["addedCases"][-1]
+
+    def compare(self, case, **options):
+        for _ in range(9):
+            self.f.post("compareCase", key=case["id"], authorized=True, **options)
+            options = {}
+            case = next(c for c in self.f.get()["addedCases"] if c["id"] == case["id"])
+            if case["compared"]:
+                return case
+        self.fail("对照没有结束")
+
+
+class AddedCases(Finished):
+    def test_second_project_yields_differences_without_touching_the_first_study(self):
+        f = self.f
+        before, files = f.state(), self.study_files()
+        definition = agent_host._package_for(self.store, runs.snapshot(before))
+        case = self.add()
+        after = f.state()
+        for key in ("items", "growth", "studies", "changes"):
+            self.assertEqual(before[key], after[key], key)
+        self.assertEqual(bridge.source_key(before), bridge.source_key(after))
+        self.assertEqual(runs.definition(before), runs.definition(after))
+        self.assertEqual(runs.authoring(before), runs.authoring(after))
+        self.assertIn("还没有对照完", str(f.get()["gates"]["steps"][2]["missing"]))
+        self.assertTrue(f.get()["gates"]["canRunTrial"])
+        case = self.compare(case)
+        self.assertEqual({r["kind"] for r in case["rows"]}, {"difference", "uncovered"})
+        diff = next(r for r in case["rows"] if r["kind"] == "difference")
+        self.assertEqual({(d["expected"], d["actual"]) for d in diff["differences"] if d["kind"] == "result"},
+                         {(4, 5), (2, 3)})
+        gap = next(r for r in case["rows"] if r["kind"] == "uncovered")
+        self.assertEqual((gap["quote"], f.state()["docs"][gap["document"]]["name"]), (EXTRA, "盘点B.pptx"))
+        after = f.state()
+        for key in ("items", "growth", "studies", "changes"):
+            self.assertEqual(before[key], after[key], key)
+        self.assertEqual(files, self.study_files())
+        package = agent_host._package_for(self.store, runs.snapshot(after))
+        self.assertEqual(definition["graph"], package["graph"])
+        for private in (LATER, EXTRA, "盘点B"):
+            self.assertNotIn(private, json.dumps(package, ensure_ascii=False))
+        # Only the delivered file joins the guards, so an old report still belongs to the same definition.
+        self.assertNotEqual(definition["digest"], package["digest"])
+        self.assertIn(definition["digest"], list(bridge.replayed_agents(self.store, after)))
+
+    def test_never_shares_a_project_with_independent_acceptance(self):
+        f = self.f
+        blind = "租约,借出,归还\nZ1,7,2\n".encode()
+        f.post("upload", name="独立.csv", use="blind", case="C", scope="C", edition="v1", data=encoded(blind))
+        for options, message in (
+            ({"case": "C"}, "独立验收"),
+            ({"inputs": [{"name": "换名.csv", "data": encoded(blind)}]}, "独立验收"),
+            ({"outputs": [{"name": "说明.txt", "data": encoded("C 项目借出7件".encode())}]}, "独立验收"),
+            ({"case": "A"}, "同名"), ({"authorized": False}, "获准"), ({"inputs": []}, "原始输入"),
+            ({"outputs": [{"name": "旧稿.pptx", "data": encoded(self.original())}]}, "已经登记"),
+        ):
+            with self.subTest(options=list(options)), self.assertRaisesRegex(ValueError, message):
+                self.add(**options)
+        self.assertNotIn("addedCases", f.state())
+        case = self.add()
+        for options in ({"use": "blind", "case": "B", "data": encoded(b"a,b\n1,2\n"), "name": "另一份.csv"},
+                        {"use": "gold", "case": "C", "data": encoded(delivery()), "name": "预期.pptx"}):
+            with self.subTest(options=options["use"]), self.assertRaises(ValueError):
+                f.post("upload", scope="B", edition="v1", **options)
+        f.post("dropCase", key=case["id"], why="登记错了批次")
+        self.assertFalse(f.get().get("addedCases"))
+        with self.assertRaises(ValueError):
+            f.post("upload", name="预期.pptx", use="gold", case="C", scope="C", edition="v1", data=encoded(delivery()))
+
+    def original(self):
+        s = self.f.state()
+        doc = next(d for d in s["docs"].values() if d["use"] == "pastOut" and d["ext"] == ".pptx")
+        return self.store.blob(s["id"], doc["sha"])
+
+    def test_every_difference_needs_an_account_and_drafts_with_merged_changes_can_append(self):
+        f = self.f
+        logic = next(i for i in f.state()["items"].values() if definitions.is_logic(i))
+        f.post("change", key=logic["id"], editAs="wording", title=logic["title"],
+               body=logic["body"] + "先核对签收凭证。", why="补充取证顺序")
+        change = next(iter(f.state()["changes"]))
+        f.post("review", key=change, outcome="merge", why="已复核")
+        self.assertFalse(f.get()["canResetGrowth"])
+        case = self.compare(self.add())
+        rows = {r["kind"]: r for r in case["rows"]}
+        first, gap = rows["difference"]["id"], rows["uncovered"]["id"]
+        self.assertEqual(rows["difference"]["candidates"], [])
+        for body, message in (
+            ({"rows": [first], "outcome": "keep"}, "为什么"),
+            ({"rows": [first], "outcome": "revised", "changes": [change], "why": "旧修改"}, "此后合入"),
+            ({"rows": [first, gap], "outcome": "keep", "why": "一起略过"}, "逐条"),
+            ({"rows": ["none"], "outcome": "keep", "why": "x"}, "刷新"),
+        ):
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, message):
+                f.post("settleCase", key=case["id"], confirmed=True, **body)
+        with self.assertRaisesRegex(ValueError, "2 处差异"):
+            f.post("confirm", checked=True, why="直接确认")
+        body = f.state()["items"][logic["id"]]["body"]
+        f.post("change", key=logic["id"], editAs="wording", title=logic["title"],
+               body=body + "第二批按盘点数核对。", why="第二个项目按盘点数")
+        later = list(f.state()["changes"])[-1]
+        f.post("review", key=later, outcome="merge", why="已复核")
+        case = f.get()["addedCases"][0]
+        self.assertTrue(case["stale"])
+        row = next(r for r in case["rows"] if r["id"] == first)
+        self.assertEqual([c["id"] for c in row["candidates"]], [later])
+        f.post("settleCase", key=case["id"], rows=[first], outcome="revised", changes=[later], confirmed=True)
+        f.post("settleCase", key=case["id"], rows=[gap], outcome="keep", why="只适用于第二批", confirmed=True)
+        self.assertNotIn("追加案例", str(f.get()["gates"]["steps"][2]["missing"]))
+        f.fake.results = (4, 2)
+        again = self.compare(case, again=True)
+        self.assertEqual([(r["kind"], r["status"]) for r in again["rows"]], [("uncovered", "keep")])
+        self.assertEqual(again["same"], 1)
+        with self.assertRaisesRegex(ValueError, "对照完"):
+            f.post("compareCase", key=case["id"], authorized=True)
+
+    def test_an_open_proposal_still_merges_after_a_project_was_added(self):
+        f = self.f
+        key = f.assessed()
+        f.reviewed(key)
+        f.post("decisionPropose", key=key, authorized=True)
+        case = self.add()
+        before = f.state()
+        f.post("decisionReject", key=key, proposal=before["decisionReports"][0]["proposal"]["id"], reason="改用新说法")
+        f.post("decisionPropose", key=key, authorized=True)
+        params = {"key": key, "confirmed": True, "authorized": True}
+        f.post("dropCase", key=case["id"], why="登记错了批次")
+        self.add("C")
+        f.post("decisionAccept", proposal=f.get()["decisionReports"][0]["proposal"]["id"], **params)
+        after = f.state()
+        self.assertNotEqual(before["items"], after["items"])
+        self.assertEqual(bridge.source_key(before), bridge.source_key(after))
+        self.assertTrue(self.compare(f.get()["addedCases"][0])["compared"])
+
+    def test_the_same_comparison_runs_from_the_command_line_without_a_workspace(self):
+        bundle = agent_host._package_for(self.store, runs.snapshot(self.f.state()))
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"agent.json").write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
+            (root/"清单B.csv").write_text(TABLE.replace("R1", "K7"), encoding="utf-8")
+            (root/"盘点B.pptx").write_bytes(delivery())
+            with patch("sys.argv", ["authoring", "--dir", str(root/"case"), "init", "--goal", "核对新项目",
+                                    "--input", str(root/"清单B.csv"), "--history", str(root/"盘点B.pptx")]):
+                authoring()
+
+            def exchange(prompt, images, timeout):
+                return self.f.fake(prompt, timeout=timeout)[0].encode()
+
+            args = ["added-case", "--dir", str(root/"case"), "--agent", str(root/"agent.json"), "--pin", bundle["digest"],
+                    "--trial", "--out", str(root/"report.json"), "--host"]
+            with patch.object(host, "_files", exchange):
+                result = cli.execute(cli.arguments().parse_args(args))
+            self.assertEqual((result["different"], result["uncovered"]), (1, 1))
+            report = json.loads((root/"report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["coverage"]["missing"][0]["quote"], EXTRA)
+            self.assertFalse(report["independent"])
+            self.assertEqual(json.loads((root/"agent.json").read_text(encoding="utf-8")), bundle)
+
+
+class Imported(unittest.TestCase):
+    """An Agent learned in another harness is an ordinary draft once it was opened."""
+
+    def test_an_agent_learned_outside_studio_takes_a_project_and_binds_knowledge(self):
+        from kowiki.tests.test_study_handoff import TEAM, Handoff
+
+        x = Handoff()
+        self.addCleanup(x.doCleanups)
+        x.setUp()
+        x.learn()
+        for field in "DORA":
+            x.fx.call("answer", "--decision", "chase", "--field", field, "--by", "演练", "--simulated", stdin="核实期限")
+        x.fx.learn()
+        x.fx.mock.reset_mock()
+        meta = {"id": x.open()}
+
+        def post(op, **data):
+            body = {"id": meta["id"], "rev": x.read(meta["id"])["rev"], "op": op, **data}
+            return service.write(x.store, body, x.actor, False, lambda: x.actor)
+
+        before = x.read(meta["id"])
+        self.assertTrue(all(d["studyRef"] for d in before["docs"].values()))
+        post("addCase", case="第二批", edition="v1", scope="第二批", authorized=True,
+             inputs=[{"name": "清单B.csv", "data": encoded(TABLE.replace("R1", "K7").encode())}],
+             outputs=[{"name": "盘点B.pptx", "data": encoded(delivery())}])
+        manual, = [d for d in before["docs"].values() if d["use"] in materials.GENERAL]
+        raw = x.store.blob(before["id"], manual["sha"]).decode()
+        preview = post_team(x, {"op": "wikiPreview", "team": TEAM, "name": "借还规范", "authorized": True, "sources": [
+            {"name": "规范.txt", "edition": "2027", "scope": "借还", "audience": "team",
+             "data": encoded((raw.strip() + "\n第9条 逾期三十天须发催收函。\n").encode())}]})
+        edition = post_team(x, {"op": "wikiPublish", "token": preview["token"], "checked": True})
+        post("rebaseWiki", digest=edition["digest"], sources=[preview["sources"][0]["id"]], authorized=True)
+        after = x.read(meta["id"])
+        for key in ("items", "growth", "changes"):
+            self.assertEqual(before[key], after[key], key)
+        self.assertEqual(bridge.source_key(before), bridge.source_key(after))
+        self.assertEqual([r["kind"] for r in after["wikiRebase"]["rows"]], ["added"])
+        self.assertIn("superseded", after["docs"][manual["id"]])
+        self.assertEqual(after["wiki"]["version"], 1)
+        # Every replay from now on reads both projects and the new manual, never the replaced one.
+        files = {f["name"] for f in bridge.replay_session(x.store, after).manifest["files"]}
+        self.assertLessEqual({"清单B.csv", "盘点B.pptx", "规范.txt"}, files)
+        self.assertNotIn(manual["name"], files)
+        x.fx.mock.assert_not_called()
+
+
+def post_team(x, body):
+    return service.write(x.store, body, x.actor, False, lambda: x.actor)
+
+
+if __name__ == "__main__":
+    unittest.main()

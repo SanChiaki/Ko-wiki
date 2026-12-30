@@ -73,7 +73,7 @@ def _dependencies(s, b):
         # Another independent addition is safe. Changes to the learning context
         # or the sealed pool must force a new authorization before inference.
         return [*common, s["items"], docs.pick(s, docs.SEALED), s["retired"]]
-    if op in ("upload", "reuse", "note"):
+    if op in ("upload", "reuse", "note", "addCase"):
         return common
     if op == "retire":
         return [*common, s["docs"].get(key), study.active(s)]
@@ -157,8 +157,13 @@ def prepare(store, s, b, actor, reusable=None, *, render_local=False):
         from . import wiki
 
         return wiki.prepare(store, s, b, actor)
-    from . import evolution
+    from . import added_cases, evolution, wiki_update
 
+    if op in wiki_update.ACTIONS:
+        return wiki_update.dispatch(store, s, b, actor)
+
+    if op in added_cases.ACTIONS:
+        return added_cases.dispatch(store, s, b, actor)
     if op in evolution.ACTIONS:
         return evolution.prepare(store, s, b, actor)
     if op == "change" and b.get("editAs") == "wikiTerms":
@@ -634,6 +639,10 @@ def apply(db, s, b, actor, prepared, *, store=None):
         from . import wiki
 
         return wiki.apply(db, s, actor, prepared)
+    from . import wiki_update
+
+    if op in wiki_update.ACTIONS:
+        return wiki_update.commit(db, s, b, actor, prepared)
     if s.get("wiki") and op in ("grow", "confirm", "trial", "proof", "submit", "approve", "publish", "validate", "attest"):
         from . import wiki
 
@@ -642,8 +651,10 @@ def apply(db, s, b, actor, prepared, *, store=None):
             applicability.recheck(store, db, s, actor)
     if op in SEAL:
         return _seal(db, s, b, actor, prepared)
-    from . import evolution
+    from . import added_cases, evolution
 
+    if op in added_cases.ACTIONS:
+        return added_cases.commit(s, b, actor, prepared)
     if op in evolution.ACTIONS:
         return evolution.apply(s, b, actor, prepared)
     if op in ("addKnowledge", "retryKnowledge", "reviewKnowledge", "tagKnowledge"):
@@ -843,7 +854,7 @@ def apply(db, s, b, actor, prepared, *, store=None):
         if b["outcome"] == "merge" and s.get("wiki") and defs.is_logic(s["changes"][key]["after"]):
             from . import wiki
 
-            wiki.check(db, s, actor, definition=True)
+            wiki.check(db, s, actor, definition={s["changes"][key]["after"].get("target")})
         return note
     if op == "confirm":
         require(b.get("checked") is True, "请确认业务问题、定义和执行范围")

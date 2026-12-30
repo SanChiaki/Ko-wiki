@@ -55,6 +55,10 @@ def arguments():
     changes.add_argument("--follow-up", action="store_true", help="改为比较补访前后")
     host.options(changes, required=False)
     changes.add_argument("--out", type=Path, required=True)
+    editions = modes.add_parser("revision", help="逐句对照新旧两版规范，不需要 Agent 和模型")
+    editions.add_argument("--before", type=Path, nargs="+", required=True, help="旧版规范原件，可列多份")
+    editions.add_argument("--after", type=Path, nargs="+", required=True, help="新版规范原件，可列多份")
+    editions.add_argument("--out", type=Path, required=True)
     from . import evolution_cli
 
     evolution_cli.arguments(modes, Path)
@@ -73,6 +77,7 @@ def arguments():
         ("project", "核对本地项目的交付稿与本体"),
         ("exercise", "按独立用例回放指定决策，不向模型提供预期结果"),
         ("decision", "从历史案例和明示约束核对一项决策"),
+        ("added-case", "用现有定义对照一个新增的历史项目，列出差异和没有覆盖的内容"),
     ):
         sub = modes.add_parser(action, help=title)
         sub.add_argument("--out", type=Path, required=True)
@@ -91,6 +96,11 @@ def arguments():
                 action="store_true",
                 help="要求两个入口分别使用当前配置的 Flash",
             )
+            continue
+        if action == "added-case":
+            sub.add_argument("--dir", type=Path, required=True, help="只登记了新增历史项目的输入与交付的目录")
+            sub.add_argument("--case", help="目录里有多个历史项目时选择其中一个")
+            host.options(sub)
             continue
         if action == "decision":
             sub.add_argument("--dir", type=Path, required=True, help="有成组输入与历史交付的学习目录")
@@ -303,6 +313,12 @@ def execute(args):
         return {"written": True, "report": str(args.out), "businessAccepted": False,
                 "passed": report["passed"], "state": report["state"],
                 "axes": {k: v["state"] for k, v in report["axes"].items()}}
+    if args.action == "revision":
+        from .editions import compare
+
+        report = compare(args.before, args.after)
+        write_once(args.out, json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))
+        return {"written": True, "report": str(args.out), "businessAccepted": False, **report["summary"]}
     if args.action == "corrections":
         from ..agent.authoring.session import Session
         from . import corrections
@@ -344,6 +360,14 @@ def execute(args):
                 "passed": report["exercises"]["passed"],
                 "total": report["exercises"]["total"],
             }
+        elif args.action == "added-case":
+            from ..agent.authoring.session import Session
+            from . import added_case
+
+            report = added_case.run(bundle, Session(args.dir, invoke=_model(args)), args.case, folder)
+            states = [row["state"] for row in report["decisions"]]
+            summary = {"decisions": len(states), **{k: states.count(k) for k in ("same", "different", "empty", "failed")},
+                       "uncomparable": len(report["uncomparable"]), "uncovered": len(report["coverage"]["missing"])}
         elif args.action == "decision":
             from ..agent.authoring.session import Session
             from . import decision_cases, reassessment

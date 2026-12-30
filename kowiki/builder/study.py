@@ -60,7 +60,7 @@ def pending(s):
 def conflicts(s):
     """Prompt for competing editions and duplicate labels, never guess which text prevails."""
     by_name = defaultdict(list)
-    for d in docs.pick(s, docs.GENERAL):
+    for d in (d for d in docs.current(s) if d["use"] in docs.GENERAL):
         by_name[docs.normal(d["name"])].append(d)
     result = []
     for name, rows in by_name.items():

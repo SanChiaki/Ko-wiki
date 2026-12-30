@@ -9,7 +9,7 @@ from ..sources import fingerprint
 from ..workspace.agent_host import _package_for
 from ..workspace.exclusive import exclusive
 from ..workspace.store import now, uid
-from . import bridge, runs
+from . import bridge, materials, runs
 
 
 def current(s, item):
@@ -64,8 +64,8 @@ def investigate(store, s, b, actor, *, trial=None):
     require(trial.get("agentRun") and trial["definition"] == runs.definition(s), "该记录与当前定义不一致")
     require(not any(r["trial"] == trial["id"] for r in s.get("investigations", [])), "该试做已有调查，请查看记录")
     bundle = _package_for(store, runs.snapshot(s))
-    require(trial["agentRun"]["agent"]["digest"] == bundle["digest"], "试做使用的 Agent 已变化")
-    source = bridge._session(store, s)
+    require(trial["agentRun"]["agent"]["digest"] in bridge.replayed_agents(store, s), "试做使用的 Agent 已变化")
+    source = bridge.replay_session(store, s)
     case = trial.get("historicalCase", "")
     files = trial["inputs"]
     require(files and all(d["use"] in ("trial", "pastIn") and d == s["docs"].get(d["id"])
@@ -126,7 +126,7 @@ def reading_index(s):
     from . import knowledge
 
     source = s.get("growth") or {}
-    docs = source.get("references", {})
+    docs = materials.references(s)
     seen, rows = set(), []
 
     def record(subject, ref, location, excerpt):

@@ -1,0 +1,335 @@
+"""A finished draft moves to another knowledge edition. Fictional manuals and scripted replies only."""
+
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from kowiki.builder import bridge, runs, service, wiki, wiki_update
+from kowiki.quality import cli
+from kowiki.sources import fingerprint
+from kowiki.tests import wiki_fixture as demo
+
+FIRST = "第4条 使用不超过 36 个月、技术合格且得到客户许可后方可利旧。"
+SPARE = "第5条 每站备用电源线按现场走线长度预留。"
+RADIO = "第6条 射频线缆由另一专业核定。"
+LABEL = "第7条 完工后张贴标签。"
+OTHER = "business.spare"
+
+
+def text(*lines):
+    return "\n".join(lines) + "\n"
+
+
+class Rebased(unittest.TestCase):
+    def setUp(self):
+        self.x = demo.Workshop()
+        self.addCleanup(self.x.doCleanups)
+        self.x.setUp()
+
+    def publish(self, *files, base=None):
+        body = {"op": "wikiPreview", "team": demo.TEAM, "name": "线缆知识库", "authorized": True, "analyze": True,
+                "sources": [demo.source(name, body) for name, body in files]}
+        if base:
+            body.update(base=base, keep=[])
+        preview = self.x.post(body)
+        edition = self.x.post({"op": "wikiPublish", "token": preview["token"], "checked": True})
+        return edition, {v["name"]: v["id"] for v in preview["sources"]}
+
+    def first(self, *lines, appendix=demo.APPENDIX):
+        x = self.x
+        x.edition, ids = self.publish(("手册.txt", text(*lines or (FIRST, SPARE, RADIO, LABEL))), ("附录.txt", appendix))
+        self.newest = x.edition
+        x.manual, x.appendix = ids["手册.txt"], ids["附录.txt"]
+        return x.edition
+
+    def second(self, *lines, appendix=demo.APPENDIX, names=("手册.txt",), extra=()):
+        edition, ids = self.publish(("手册.txt", text(*lines)), ("附录.txt", appendix), *extra, base=self.newest["digest"])
+        self.newest = edition
+        return {"digest": edition["digest"], "sources": [ids[n] for n in names], "authorized": True}
+
+    def rebase(self, *lines, **options):
+        self.x.edit("rebaseWiki", **self.second(*lines, **options))
+        return self.view()["wikiRebase"]
+
+    def view(self):
+        return service.get(self.x.store, {"op": "detail", "id": self.x.meta["id"]}, self.x.expert, False)
+
+    def files(self):
+        root = bridge.folder_for(self.x.store, self.x.load())
+        return {str(p.relative_to(root)): fingerprint(p.read_bytes().hex()) for p in root.rglob("*") if p.is_file()}
+
+
+class Command(unittest.TestCase):
+    def test_two_editions_can_be_compared_without_a_draft_or_model(self):
+        with TemporaryDirectory() as tmp:
+            old, new, out = (Path(tmp)/name for name in ("手册一.txt", "手册二.txt", "report.json"))
+            old.write_text(text(FIRST, SPARE, RADIO, LABEL), encoding="utf-8")
+            new.write_text(text(FIRST.replace("36", "24"), RADIO.replace("第6条", "第5条"), LABEL.replace("第7条", "第6条")),
+                           encoding="utf-8")
+            args = cli.arguments().parse_args(["revision", "--before", str(old), "--after", str(new), "--out", str(out)])
+            result = cli.execute(args)
+            self.assertEqual({k: result[k] for k in ("changed", "removed", "added", "renumbered")},
+                             {"changed": 1, "removed": 1, "added": 0, "renumbered": 2})
+            report = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(report["changes"][0]["after"]["text"], FIRST.replace("36", "24"))
+
+
+class Relations(Rebased):
+    """Spike S1. Which judgments a new edition puts back on the table."""
+
+    def setUp(self):
+        super().setUp()
+        self.first()
+        self.x.build()
+        s = self.s = self.x.load()
+        # A second judgment that rests on another clause of the same manual.
+        s["items"]["decision-" + OTHER] = {
+            "id": "decision-" + OTHER, "kind": "decision", "key": OTHER, "title": "备用线预留", "body": "核定预留长度",
+            "origin": "learned", "identity": "", "properties": [], "review": {"elements": [], "reads": [], "rules": {}}}
+        s["growth"]["decisionSources"][OTHER] = {"elements": [], "inputs": {}, "logic": {"rule": [
+            {"ref": "ref1@1", "location": "line:2", "quote": SPARE, "kind": "reference"}]}}
+
+    def rows(self, *lines, **options):
+        prepared = wiki_update.prepare(self.x.store, self.s, self.second(*lines, **options), self.x.expert)
+        return prepared["rows"], prepared
+
+    def test_four_kinds_of_change_reach_the_right_judgment(self):
+        value = FIRST.replace("36", "24")
+        term = FIRST.replace("客户许可", "业主书面同意")
+        extra = "第8条 海上平台禁止利旧。"
+        cases = {
+            "value": ((value, SPARE, RADIO, LABEL), "changed", {demo.DECISION}),
+            "removed": ((SPARE, RADIO, LABEL), "removed", {demo.DECISION}),
+            "term": ((term, SPARE, RADIO, LABEL), "changed", {demo.DECISION}),
+            "added": ((FIRST, SPARE, RADIO, LABEL, extra), "added", set()),
+            "unused": ((FIRST, SPARE, RADIO, LABEL.replace("标签", "二维码标签")), "changed", set()),
+        }
+        for name, (lines, kind, touched) in cases.items():
+            with self.subTest(name):
+                rows, _ = self.rows(*lines)
+                texts = [r for r in rows if r["kind"] != "term"]
+                self.assertEqual([r["kind"] for r in texts], [kind])
+                self.assertEqual({v["key"] for v in texts[0]["subjects"]}, touched)
+                self.assertNotIn(OTHER, json.dumps(rows))
+                missing = {r["term"] for r in rows if r["kind"] == "term"}
+                self.assertEqual(missing, {"客户许可"} if name in ("removed", "term") else set())
+        self.assertIn(extra, json.dumps(self.rows(*cases["added"][0])[0], ensure_ascii=False))
+
+    def test_numbering_wrapping_and_order_alone_do_not_reopen_a_judgment(self):
+        moved = "第5条 新增要求另行通知。"
+        rows, prepared = self.rows(FIRST, moved, SPARE.replace("第5条", "第6条"), RADIO.replace("第6条", "第7条"),
+                                   LABEL.replace("第7条", "第8条"))
+        self.assertEqual([(r["kind"], r["subjects"]) for r in rows], [("added", [])])
+        self.assertEqual(prepared["renumbered"], 3)
+        self.assertIn([{"page": prepared["wiki"]["sources"][0], "location": "line:3",
+                        "quote": SPARE.replace("第5条", "第6条")}], list(prepared["positions"].values()))
+        # A definition that names the old clause number has to be looked at.
+        self.s["items"]["decision-" + OTHER]["body"] = "按手册第5条核定预留长度"
+        rows, _ = self.rows(FIRST, moved, SPARE.replace("第5条", "第6条"), RADIO, LABEL)
+        self.assertEqual([[v["key"] for v in r["subjects"]] for r in rows if r["kind"] == "renumbered"], [[OTHER]])
+
+    def test_uncited_wording_in_a_definition_is_still_found(self):
+        self.s["items"]["decision-" + OTHER]["body"] = "射频线缆由另一专业核定，不计入预留"
+        rows, _ = self.rows(FIRST, SPARE, "第6条 射频线缆由总包单位统筹。", LABEL)
+        self.assertEqual([[(v["key"], v["how"]) for v in r["subjects"]] for r in rows], [[(OTHER, ["沿用原用语"])]])
+        self.s["items"]["decision-" + OTHER]["body"] = "使用满 36 个月的不作备用"
+        rows, _ = self.rows(FIRST.replace("36", "24"), SPARE, RADIO, LABEL)
+        self.assertEqual({v["key"]: v["how"] for v in rows[0]["subjects"]}[OTHER], ["写有原数值"])
+
+    def test_a_cited_manual_cannot_be_left_out(self):
+        with self.assertRaisesRegex(ValueError, "手册.txt.*一并选为"):
+            self.rows(FIRST, SPARE, RADIO, LABEL.replace("张贴", "粘贴"), names=("附录.txt",))
+
+    def test_many_new_clauses_are_grouped_and_every_sentence_is_kept(self):
+        added = [f"第{n}条 新增要求{n}须单独核对。" for n in range(20, 30)]
+        guide = [f"{n}. 施工步骤{n}说明。" for n in range(1, 8)]
+        rows, prepared = self.rows(FIRST, SPARE, RADIO, LABEL, *added, extra=(("施工.txt", text(*guide)),))
+        self.assertEqual([(r["kind"], r["count"]) for r in rows], [("added", 10), ("document", 7)])
+        report = runs.get_json(self.x.store, self.s, prepared["asset"])
+        self.assertEqual(sum(c["kind"] == "added" for c in report["changes"]), 17)
+
+    def test_the_new_edition_must_differ_and_be_authorized(self):
+        body = {"digest": self.x.edition["digest"], "sources": [self.x.manual], "authorized": True}
+        with self.assertRaisesRegex(ValueError, "已经使用"):
+            wiki_update.prepare(self.x.store, self.s, body, self.x.expert)
+        with self.assertRaisesRegex(ValueError, "允许"):
+            wiki_update.prepare(self.x.store, self.s, {**body, "authorized": False}, self.x.expert)
+
+
+class Journey(Rebased):
+    def settle(self, rows, outcome="keep", **options):
+        self.x.edit("settleWiki", rows=[r["id"] for r in rows], outcome=outcome, confirmed=True, **options)
+
+    def reword(self, old, new, terms=()):
+        method = next(v for v in self.x.load()["items"].values() if v["kind"] == "method")
+        self.x.edit("change", key=method["id"], title=method["title"], editAs="wording",
+                    body=method["body"].replace(old, new), why="按新版规范")
+        key = list(self.x.load()["changes"])[-1]
+        self.x.edit("review", key=key, outcome="merge", why="已对照新版", **({"wikiTerms": list(terms)} if terms else {}))
+        return key
+
+    def test_the_draft_keeps_its_definitions_and_every_change_needs_an_account(self):
+        x = self.x
+        self.first()
+        x.build()
+        before, files = x.load(), self.files()
+        state = self.rebase(FIRST.replace("36", "24"), SPARE, RADIO, LABEL, "第8条 海上平台禁止利旧。")
+        after = x.load()
+        for key in ("items", "growth", "changes"):
+            self.assertEqual(before[key], after[key], key)
+        self.assertEqual(files, self.files())
+        self.assertEqual(bridge.source_key(before), bridge.source_key(after))
+        self.assertEqual((state["from"]["version"], state["to"]["version"], state["open"]), (1, 2, 2))
+        old, = [d for d in after["docs"].values() if d.get("superseded")]
+        new, = [d for d in after["docs"].values() if d.get("added")]
+        self.assertEqual((old["superseded"]["version"], new["added"]), (2, {"wiki": 2}))
+        need, = wiki.needs(after)
+        self.assertEqual(need["sources"], [{"page": new["wikiSource"], "location": "line:1"}])
+        changed, added = state["rows"]
+        self.assertEqual([changed["before"]["text"], changed["after"]["text"]], [FIRST, FIRST.replace("36", "24")])
+        with self.assertRaisesRegex(ValueError, "2 处变化"):
+            x.approve_definition()
+        for body, message in (
+            ({"rows": [changed["id"], added["id"]], "outcome": "keep", "why": "都不影响"}, "逐条"),
+            ({"rows": [changed["id"]], "outcome": "keep"}, "为什么"),
+            ({"rows": [changed["id"]], "outcome": "revised", "changes": []}, "修改"),
+        ):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                x.edit("settleWiki", confirmed=True, **body)
+        change = self.reword("核实环境", "核实使用不超过 24 个月、环境")
+        row = self.view()["wikiRebase"]["rows"][0]
+        self.assertEqual([c["id"] for c in row["candidates"]], [change])
+        self.settle([changed], "revised", changes=[change])
+        self.settle([added], why="本 Agent 不处理海上平台")
+        self.assertEqual(self.view()["wikiRebase"]["open"], 0)
+        x.release()
+        package = json.loads(x.download_agent("agentJson"))
+        self.assertEqual(package["wiki"]["version"], 2)
+        self.assertIn("24 个月", str(package["graph"]["decisions"][demo.DECISION]))
+        self.assertTrue(x.project())
+
+    def test_a_published_agent_stays_on_its_edition_and_the_next_draft_moves(self):
+        x = self.x
+        self.first()
+        x.build()
+        x.release()
+        released = x.download_agent("agentJson")
+        project = x.store.get(x.project())
+        self.assertFalse(self.view()["canRebaseWiki"])
+        body = self.second(FIRST.replace("36", "24"), SPARE, RADIO, LABEL)
+        with self.assertRaises(ValueError):
+            x.edit("rebaseWiki", **body)
+        x.edit("fork", version="1.1.0")
+        self.assertTrue(self.view()["canRebaseWiki"])
+        x.edit("rebaseWiki", **body)
+        self.assertEqual(released, x.download_agent("agentJson"))
+        self.assertEqual(x.store.get(project["id"])["selection"], project["selection"])
+        self.assertEqual(self.view()["wikiRebase"]["open"], 1)
+
+    def test_a_vanished_search_term_is_settled_by_changing_the_judgment(self):
+        x = self.x
+        self.first(appendix="沿海站点须核实防腐检测报告。")
+        x.build()
+        state = self.rebase(FIRST.replace("客户许可", "业主书面同意"), SPARE, RADIO, LABEL,
+                            appendix="沿海站点须核实防腐试验报告。")
+        terms = [r for r in state["rows"] if r["kind"] == "term"]
+        self.assertEqual({r["term"] for r in terms}, {"客户许可", "检测"})
+        with self.assertRaisesRegex(ValueError, "必查词"):
+            self.settle(terms[:1], why="不影响")
+        change = self.reword("检测和客户许可", "试验和业主书面同意", [
+            {"original": "客户许可", "term": "业主书面同意", "wording": "业主书面同意"},
+            {"original": "检测", "term": "试验", "wording": "试验"}])
+        state = self.view()["wikiRebase"]
+        self.assertEqual({r["status"] for r in state["rows"] if r["kind"] == "term"}, {"revised"})
+        for row in [r for r in state["rows"] if r["status"] == "open"]:
+            self.settle([row], "revised", changes=[change])
+        x.approve_definition()
+
+    def test_undo_restores_the_earlier_state_until_a_definition_was_revised(self):
+        x = self.x
+        self.first()
+        x.build()
+        x.approve_definition()
+        x.edit("trial", scope="试做", consent=True)
+        before = x.load()
+        self.rebase(FIRST.replace("36", "24"), SPARE, RADIO, LABEL)
+        self.assertIn("1 处变化", str(self.view()["gates"]["steps"][2]["missing"]))
+        x.edit("undoWiki")
+        after = x.load()
+        for key in ("wiki", "docs", "items", "growth", "studies", "wikiGuards", "ack", "attempts"):
+            self.assertEqual(before[key], after[key], key)
+        self.assertNotIn("wikiRebase", after)
+        self.assertEqual(runs.definition(before), runs.definition(after))
+        with self.assertRaises(ValueError):
+            x.edit("undoWiki")
+        state = self.rebase(FIRST.replace("36", "24"), SPARE, RADIO, LABEL + "并拍照。")
+        change = self.reword("核实环境", "核实使用不超过 24 个月、环境")
+        self.settle([state["rows"][0]], "revised", changes=[change])
+        with self.assertRaisesRegex(ValueError, "不能撤回"):
+            x.edit("undoWiki")
+
+    def test_an_unfinished_switch_continues_to_a_later_edition(self):
+        x = self.x
+        self.first()
+        x.build()
+        state = self.rebase(FIRST.replace("36", "24"), SPARE, RADIO, LABEL, "第8条 海上平台禁止利旧。")
+        self.settle([state["rows"][1]], why="不处理海上平台")
+        state = self.rebase(FIRST.replace("36", "12"), SPARE, RADIO, LABEL, "第8条 海上平台禁止利旧。")
+        self.assertEqual((state["from"]["version"], state["to"]["version"]), (2, 3))
+        first, second = state["rows"]
+        self.assertIn("36 个月", first["before"]["text"])
+        self.assertIn("12 个月", first["after"]["text"])
+        self.assertEqual((first["status"], second["status"], second["why"]), ("open", "keep", "不处理海上平台"))
+        self.settle([first], why="由另一流程核对年限")
+        state = self.rebase(FIRST.replace("36", "12"), SPARE, RADIO, LABEL.replace("标签", "铭牌"))
+        self.assertEqual([r["kind"] for r in state["rows"]], ["changed", "removed"])
+        self.assertIn("标签", state["rows"][0]["before"]["text"])
+        need, = wiki.needs(x.load())
+        self.assertEqual([p["location"] for p in need["sources"]], ["line:1"])
+        active = [d for d in x.load()["docs"].values() if d.get("wikiSource") and not d.get("superseded")]
+        self.assertEqual([d["wikiSource"] for d in active], x.load()["wiki"]["sources"])
+
+    def test_a_draft_learned_from_its_own_manual_can_bind_later(self):
+        x = self.x
+        self.first(FIRST.replace("36", "24"), SPARE, RADIO, LABEL)
+        x.meta = x.post({"op": "create", "mode": "grow", "name": "方案智能体", "team": demo.TEAM})
+        x.edit("contract", deliver="电源线改造方案")
+        x.edit("upload", name="自带手册.txt", use="standard", scope="站点改造", edition="2025", authorized=True,
+               data=demo.encoded(text(FIRST, SPARE, RADIO, LABEL)))
+        with patched_needs():
+            x.study()
+        before = x.load()
+        self.assertNotIn("wiki", before)
+        x.edit("rebaseWiki", digest=x.edition["digest"], sources=[x.manual], authorized=True)
+        state = self.view()["wikiRebase"]
+        self.assertIsNone(state["from"])
+        changed, *rest = state["rows"]
+        self.assertEqual((changed["before"]["name"], changed["after"]["name"]), ("自带手册.txt", "手册.txt"))
+        self.assertEqual([v["key"] for v in changed["subjects"]], [demo.DECISION])
+        self.assertEqual([r["kind"] for r in rest], ["added"])
+        self.assertEqual(before["items"], x.load()["items"])
+        for row in state["rows"]:
+            self.settle([row], why="已核对")
+        x.release()
+        self.assertEqual(json.loads(x.download_agent("agentJson"))["wiki"]["version"], 1)
+
+
+def patched_needs():
+    """Without an edition the interview has no source terms to propose."""
+    original = demo.learn
+
+    def learn(prompt):
+        answer = original(prompt)
+        for row in answer.get("patches", ()) if isinstance(answer, dict) else ():
+            row.pop("wikiNeeds", None)
+        return answer
+
+    return patch.object(demo, "learn", learn)
+
+
+if __name__ == "__main__":
+    unittest.main()
