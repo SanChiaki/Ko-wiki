@@ -6,7 +6,7 @@ import { inputRows } from './input-upload.js';
 import { address } from './decision-review.js';
 
 const changeName = {changed:'改动', number:'行首数字改变', removed:'删除', added:'新增', moved:'换了位置', scope:'适用范围改变',
-  renumbered:'条号改变', figure:'图片', term:'必查词查不到', document:'整份资料'};
+  renumbered:'条号改变', figure:'图片或附注', term:'必查词查不到', document:'整份资料'};
 const outcome = {keep:'不用修改定义', revised:'已改定义'};
 const gapName = {decision:'判断', object:'对象', rule:'规则', output:'交付内容'};
 const plain = {difference:'结果不同', unchecked:'没有对照', uncovered:'定义没有覆盖'};
@@ -29,7 +29,7 @@ function result(row, open) {
 
 /** An earlier account is a reminder only. The new result still needs its own. */
 const lastTime = ({last}) => last ? `<p class="du-about">上次处理：${e([outcome[last.status], last.why, last.by, date(last.time)]
-  .filter(Boolean).join(' · '))}。${last.changed ? '结果已经变化，请重新核对。' : '改过定义后结果仍然一样，请重新核对。'}</p>` : '';
+  .filter(Boolean).join(' · '))}。${last.changed ? '结果或依据已经变化，请重新核对。' : '改过定义后结果仍然一样，请重新核对。'}</p>` : '';
 
 function rowFrame(row, scope, title, body, extra = '', several = false) {
   const act = JSON.stringify([scope, [row.id]]);
@@ -51,7 +51,7 @@ function editionRow(row, _scope, several) {
   if (row.kind === 'figure') {
     const original = point => Object.values(space().docs).filter(d => d.wikiSource === point.page).map(d => d.id);
     return rowFrame(row, 'wiki', `${pill(changeName.figure, 'amber')}<b>${e(row.after.name)}</b>`,
-      '<p>两版的图片不同，或无法自动比对。文字对照不包括图片，请打开原件核对。</p>', [[row.before, '看原版'], [row.after, '看新版']]
+      '<p>两版的图片、脚注、页眉页脚或备注不同，或无法自动比对。这些不在文字对照范围内，请打开原件核对。</p>', [[row.before, '看原版'], [row.after, '看新版']]
         .flatMap(([point, label]) => original(point).map(id => small('source', label, id, 'eye'))).join(''), several);
   }
   const point = row.after || row.before;
@@ -85,7 +85,9 @@ function caseRow(row, scope, several) {
     ${row.differences.map(d => `<tr><td>${e(d.label)}<small>${e(d.note)}</small></td>
       <td>${value(d.expected, d.unit)}<small>${e(d.quote)}</small></td><td>${value(d.actual, d.unit)}${d.given ? `<small>${e(d.given)}</small>` : ''}</td></tr>`).join('')}</tbody></table>
     ${row.count > row.differences.length ? `<small>另有 ${row.count - row.differences.length} 项没有列出，${live ? '处理前请看完整对照' : '按新定义重新对照后可以看完整对照'}。</small>` : ''}`;
-  return rowFrame(row, scope, title, table, live ? small('benchmarkReport', '看完整对照', row.report, 'eye') : '');
+  const grounds = row.grounds?.length ? `<p class="du-about">依据 ${row.grounds.map(g =>
+    e([g.purpose, ...g.places].join('，'))).join('；')}</p>` : '';
+  return rowFrame(row, scope, title, table + grounds, live ? small('benchmarkReport', '看完整对照', row.report, 'eye') : '');
 }
 
 function list(rows, scope, draw) {
@@ -119,7 +121,7 @@ function caseCard(s, c) {
       <div class="actions">${act}${canEdit() ? link('duDrop', '撤下', c.id) : ''}</div></div>
     ${c.origin?.label ? `<small>${e(c.origin.label)}</small>` : ''}
     <small>${c.docs.map(k => s.docs[k]?.name).filter(Boolean).map(e).join('、')} · ${e(c.by)} · ${date(c.time)}</small>
-    ${c.compared ? `<p>${c.same ? c.same + ' 项判断结果一致。' : ''}${c.stale ? '定义已经改过，下面是改之前的对照结果。' : ''}</p>` : ''}
+    ${c.compared ? `<p>${c.same ? c.same + ' 项判断结果一致' + (c.conditional ? `，其中 ${c.conditional} 项带有成立条件。` : '。') : ''}${c.stale ? '定义已经改过，下面是改之前的对照结果。' : ''}</p>` : ''}
     ${c.failed.length && !c.compared ? notice(c.failed.length + ' 项判断没有跑完。先继续，做完后可以单独重试。', 'amber') : ''}
     ${list(rows, c.id, caseRow)}</section>`;
 }
@@ -170,7 +172,7 @@ function settle(scope, ids) {
   const options = rows[0].candidates || [];
   const shared = options.filter(c => rows.every(r => r.candidates?.some(v => v.id === c.id)));
   const first = rows[0];
-  const about = rows.length > 1 ? `<p>共 ${rows.length} 处</p>` : first.kind === 'figure' ? `<p><b>${e(first.after.name)}</b> 的图片</p>` : first.before || first.after
+  const about = rows.length > 1 ? `<p>共 ${rows.length} 处</p>` : first.kind === 'figure' ? `<p><b>${e(first.after.name)}</b> 的图片或附注</p>` : first.before || first.after
     ? `<div class="du-compare">${side(first.before, '原版')}${side(first.after, '新版')}</div>` : `<p><b>${e(first.title)}</b></p>`;
   modal('处理变化', form('duSettle', hidden('scope', scope) + hidden('rows', JSON.stringify(ids)) + about +
     (first.subjects?.length ? `<p class="du-about">涉及 ${first.subjects.map(v => e(v.title)).join('、')}</p>` : '') +

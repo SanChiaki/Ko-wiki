@@ -14,6 +14,7 @@ from kowiki.builder import bridge, dispositions, runs, service, wiki, wiki_updat
 from kowiki.quality import cli, editions
 from kowiki.sources import fingerprint
 from kowiki.tests import wiki_fixture as demo
+from kowiki.tests.test_manual_catalog import pdf
 from kowiki.tests.test_multimodal_study import bitmap
 from kowiki.wiki import revision
 
@@ -28,8 +29,8 @@ def text(*lines):
     return "\n".join(lines) + "\n"
 
 
-def word(color, *lines):
-    """A manual whose drawing carries a requirement of its own."""
+def word(color, *lines, note=""):
+    """A manual whose drawing carries a requirement of its own, and so can a footnote."""
     names = {k: "http://schemas.openxmlformats.org/" + v for k, v in {
         "w": "wordprocessingml/2006/main", "a": "drawingml/2006/main", "r": "officeDocument/2006/relationships"}.items()}
     paragraphs = "".join(f"<w:p><w:r><w:t>{line}</w:t></w:r></w:p>" for line in lines)
@@ -40,6 +41,9 @@ def word(color, *lines):
         z.writestr("word/_rels/document.xml.rels",
                    '<Relationships><Relationship Id="a" Type="r/image" Target="media/a.png"/></Relationships>')
         z.writestr("word/media/a.png", bitmap(color=color))
+        if note:
+            z.writestr("word/footnotes.xml", f'<w:footnotes xmlns:w="{names["w"]}"><w:footnote><w:p><w:r><w:t>{note}'
+                       '</w:t></w:r></w:p></w:footnote></w:footnotes>')
     return out.getvalue()
 
 
@@ -102,6 +106,9 @@ class Command(unittest.TestCase):
                 (Path(tmp)/f"{color}.docx").write_bytes(word(color, FIRST, SPARE))
             (Path(tmp)/"again.docx").write_bytes(word("blue", "手册", FIRST, SPARE))
             self.assertEqual(editions.compare([f"{tmp}/blue.docx"], [f"{tmp}/red.docx"])["figures"], ["red.docx"])
+            for months in ("36", "24"):
+                (Path(tmp)/f"{months}.docx").write_bytes(word("blue", FIRST, SPARE, note=f"不超过 {months} 个月"))
+            self.assertEqual(editions.compare([f"{tmp}/36.docx"], [f"{tmp}/24.docx"])["figures"], ["24.docx"])
             report = editions.compare([f"{tmp}/blue.docx"], [f"{tmp}/again.docx"])
             self.assertEqual((report["figures"], report["summary"]["added"]), ([], 1))
 
@@ -222,6 +229,23 @@ class Relations(Rebased):
                 self.assertLessEqual({c["kind"] for c in result.changes}, {"added"})
                 self.assertGreaterEqual(len(result.renumbered), 2)
 
+    def test_equal_sentences_in_another_place_or_order_are_listed(self):
+        ban, allow = "一、禁止利旧", "二、允许利旧"
+        for old, new in (
+            ([ban, "甲类线缆。", "乙类线缆。", allow, "丙类线缆。"], [ban, "甲类线缆。", allow, "乙类线缆。", "丙类线缆。"]),
+            (["以下情形禁止：", "沿海站点", "以下情形允许：", "内陆站点"], ["以下情形禁止：", "内陆站点", "以下情形允许：", "沿海站点"]),
+            (["（1）断电。", "（2）拆线。", "（3）测试。"], ["（1）拆线。", "（2）断电。", "（3）测试。"]),
+            (["3.1 断电。", "3.2 拆线。"], ["3.2 拆线。", "3.1 断电。"]),
+        ):
+            with self.subTest(new=new):
+                self.assertIn("moved", {c["kind"] for c in self.compare(old, new).changes})
+        # A chapter that moved as a whole is one entry, not one for each of its sentences.
+        chapters = ["第一章 供电", "第1条 甲。", "第2条 乙。", "第二章 接地", "第3条 丙。", "第4条 丁。", "第5条 戊。"]
+        self.assertEqual([c["kind"] for c in self.compare(chapters, chapters[3:] + chapters[:3]).changes], ["moved"])
+        # Values of neighbouring cells are not one wrapped number.
+        self.assertTrue(self.compare(["数量", "1", "12"], ["数量", "11", "2"]).changes)
+        self.assertTrue(self.compare(["36", "1 总则", "2 范围", "3 术语"], ["36", "1", "1 总则", "2 范围", "3 术语"]).changes)
+
     def test_a_lone_number_on_a_page_is_a_value_unless_the_pages_count_on(self):
         for old, new, kinds in (
             (["质保月数\n36"], ["质保月数\n24"], ["changed"]),
@@ -229,6 +253,13 @@ class Relations(Rebased):
             (["甲类。\n10", "乙类。\n11"], ["甲类。\n20", "乙类。\n21"], ["changed", "changed"]),
             (["甲类。\n1", "乙类。\n2"], ["总则。\n1", "甲类。\n2", "乙类。\n3"], ["added"]),
             (["甲类。\n第 11 页 共 20 页"], ["甲类。\n第 12 页 共 21 页"], []),
+            # A fraction, a page limit or a negative value in the place of a page number.
+            (["比例上限\n1/2"], ["比例上限\n1/3"], ["changed"]),
+            (["比例上限\n1/2", "乙类。"], ["比例上限\n1/3", "乙类。", "丙类。"], ["changed", "added"]),
+            (["投标文件篇幅上限\n30 页"], ["投标文件篇幅上限\n20 页"], ["changed"]),
+            (["温度下限\n-5"], ["温度下限\n-15"], ["changed"]),
+            (["甲类。\n1/2", "乙类。\n2/2"], ["总则。\n1/3", "甲类。\n2/3", "乙类。\n3/3"], ["added"]),
+            (["甲类。\n- 1 -", "乙类。\n- 2 -"], ["总则。\n- 1 -", "甲类。\n- 2 -", "乙类。\n- 3 -"], ["added"]),
         ):
             with self.subTest(new=new):
                 self.assertEqual([c["kind"] for c in self.compare(old, new, "page").changes], kinds)
@@ -523,6 +554,22 @@ class Journey(Rebased):
         package = json.loads(x.download_agent("agentJson"))
         decision = str(package["graph"]["decisions"][demo.DECISION])
         self.assertEqual((package["wiki"]["version"], "36 个月" in decision, "24 个月" in decision), (3, True, False))
+
+    def test_a_ratio_on_a_single_pdf_page_is_checked_before_a_release(self):
+        x, title = self.x, "通过检测后可利旧线缆占原配置的比例上限"
+        lines, names = (FIRST, SPARE, RADIO, LABEL), ("手册.txt", "比例.pdf")
+        self.first()
+        x.build()
+        x.edit("rebaseWiki", **self.second(*lines, names=names, extra=(("比例.pdf", pdf(title + "\n1/2")),)))
+        change = self.reword("核实环境", "核实利旧线缆不超过原配置的 1/2、环境")
+        for row in self.view()["wikiRebase"]["rows"]:
+            self.settle([row], "revised", changes=[change])
+        state = self.rebase(*lines, names=names, extra=(("比例.pdf", pdf(title + "\n1/3")),))
+        row = next(r for r in state["rows"] if r["kind"] == "changed")
+        self.assertEqual((row["before"]["text"], row["after"]["text"]), (title + "\n1/2", title + "\n1/3"))
+        self.assertEqual([v["key"] for v in row["subjects"]], [demo.DECISION])
+        with self.assertRaisesRegex(ValueError, "处变化"):
+            x.approve_definition()
 
     def test_a_draft_learned_from_its_own_manual_can_bind_later(self):
         x = self.x

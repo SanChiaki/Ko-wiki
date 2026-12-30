@@ -179,7 +179,7 @@ async function history(files) {
     await form.locator('[name=confirmed]').check();
   });
   await box.getByText('1 处待处理').waitFor();
-  assert.match(await diff.innerText(), /签收凭证齐全时/);
+  assert.match(await diff.innerText(), /签收凭证齐全时[^]*依据 核对租约，清单B\.csv · data · A、B、C/);
   await diff.getByText('处理', {exact:true}).click();
   await submit(async form => {
     await form.locator('[name=why]').fill('凭证齐全时可以接受');
@@ -192,7 +192,7 @@ async function history(files) {
   await box.getByText('按新定义重新对照').click();
   await submit(form => form.locator('[name=authorized]').check());
   await box.getByText('1 处待处理').waitFor();
-  assert.match(await diff.innerText(), /签收凭证不齐全时[^]*上次处理：不用修改定义 · 凭证齐全时可以接受[^]*结果已经变化/);
+  assert.match(await diff.innerText(), /签收凭证不齐全时[^]*上次处理：不用修改定义 · 凭证齐全时可以接受[^]*结果或依据已经变化/);
   assert.equal(await diff.getAttribute('data-state'), 'open');
   assert.equal(await gap.getAttribute('data-state'), 'keep');
   await fits(panel);

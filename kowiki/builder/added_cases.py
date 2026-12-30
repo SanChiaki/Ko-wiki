@@ -133,7 +133,7 @@ def advance(store, s, b, actor):
         with exclusive(("added-case", str(folder))):
             report = added_case.coverage(bundle, source, case["case"], folder)
         return {**base, "coverage": {"asset": runs.put_json(store, s, report),
-                                     **{k: report[k] for k in ("missing", "windows", "locations")}}}
+                                     **{k: report[k] for k in ("missing", "windows", "locations", "full")}}}
     folder = source.path / "benchmarks" / fingerprint([key, case["case"], ""])
     try:
         with exclusive(("benchmark", str(folder))):
@@ -145,6 +145,8 @@ def advance(store, s, b, actor):
     state = "empty" if not report["cases"] else "different" if rows else "same"
     return {**base, "decision": key, "record": record,
             "result": {"state": state, "report": record["id"], "digest": added_case.outcome(report), "rows": rows[:24], "count": len(rows),
+                       "grounds": added_case.grounds(report)[:8], "unseen": list(added_case.unseen(report)),
+                       "conditional": sum(report["summary"][g].get("conditionalMatch", 0) for g in ("history", "constraints")),
                        "matched": sum(report["summary"][g].get(k, 0) for g in ("history", "constraints")
                                       for k in added_case.SAME)}}
 
@@ -164,16 +166,22 @@ def _findings(s, case):
         title = names.get(key, key)
         if result["state"] == "different":
             rows.append(_row(case, "difference", [key, result["digest"]], title, about(key), decision=key,
-                             report=result["report"], differences=result["rows"], count=result["count"]))
+                             report=result["report"], differences=result["rows"], count=result["count"],
+                             grounds=result["grounds"]))
         elif result["state"] in ("empty", "failed"):
             reason = result.get("error") or "历史交付件里没有找到这项判断的结果"
             rows.append(_row(case, "unchecked", [key, result["state"], reason], title, [], decision=key, reason=reason))
+        if left := "；".join(result.get("unseen", ())):
+            rows.append(_row(case, "unchecked", [key, "partial", left], title, [], decision=key, reason=left))
     rows.extend(_row(case, "unchecked", [key, "none"], names.get(key, key), [], decision=key,
                      reason="这项判断没有可逐项核对的结果属性") for key in case["skipped"])
+    if full := case["coverage"]["full"]:
+        rows.append(_row(case, "unchecked", ["coverage", full], "通读新交付件", [], reason=f"有 {full} 段原文列满了 "
+                         f"{added_case.LISTED} 条没有覆盖的内容，可能还有没列出的，请对照原件"))
     docs = materials.references(s)
     for item in case["coverage"]["missing"]:
         ref, _, location = item["source"].partition("/")
-        rows.append(_row(case, "uncovered", item, item["title"], [], type=item["kind"],
+        rows.append(_row(case, "uncovered", {k: v for k, v in item.items() if k != "why"}, item["title"], [], type=item["kind"],
                          quote=item["quote"], reason=item["why"], document=docs.get(ref, ""), location=location))
     return rows
 
@@ -184,7 +192,7 @@ def _refresh(s, case, earlier, outcomes):
     An account of another result is shown next to the open row for reference. It settles nothing.
     """
     def about(row):
-        return row["kind"], row.get("decision") or row["title"]
+        return row["kind"], row.get("decision") or row["title"], row.get("reason") if row["kind"] == "unchecked" else ""
 
     known = {r["id"]: r for r in earlier if r["status"] in outcomes}
     last = {about(r): r for r in earlier if r["status"] != "open"}
@@ -278,6 +286,7 @@ def public(s):
     for case in s.get("addedCases", []):
         row = {k: v for k, v in case.items() if k not in ("definition", "previous", "coverage", "results", "prior")}
         row["done"] = len(case["results"]) + bool(case["compared"])
+        row["conditional"] = sum(r["state"] == "same" and bool(r["conditional"]) for r in case["results"].values())
         row["same"] = sum(r["state"] == "same" for r in case["results"].values())
         row["failed"] = [k for k, r in case["results"].items() if r["state"] == "failed"]
         row["stale"] = bool(case["compared"] and case["definition"] != runs.definition(s))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from io import BytesIO
 from pathlib import Path
@@ -11,8 +12,19 @@ from ..agent.authoring import figures, library
 from ..ontology import require
 from ..registry import digest
 from ..source_catalog import Attachment
+from ..source_documents import _xml
 from ..sources import read_document
 from ..wiki import revision
+
+ASIDE = re.compile(r"word/(?:(?:foot|end)notes|(?:header|footer)\d*|comments)|ppt/notesSlides/notesSlide\d+|xl/comments\d*")
+
+
+def _asides(z):
+    """Notes and running headers, which the text reader leaves out. They can carry a limit of their own."""
+    for name in z.namelist():
+        if name.endswith(".xml") and ASIDE.fullmatch(name[:-4]):
+            if words := "".join(_xml(z, name).itertext()).strip():
+                yield words
 
 
 def _pictures(item):
@@ -22,14 +34,15 @@ def _pictures(item):
         return Counter()
     raw = item.read()
     rows = figures.inventory(raw, ext, read_document(item, ext))
-    if not any("part" in row for row in rows):
+    if ext not in (".docx", ".pptx", ".xlsx"):
         return Counter({item.sha: 1} if rows else {})
     with ZipFile(BytesIO(raw)) as z:
-        return Counter((digest(z.read(row["part"])), *row["clip"]) if "part" in row else item.sha for row in rows)
+        seen = Counter((digest(z.read(row["part"])), *row["clip"]) if "part" in row else item.sha for row in rows)
+        return seen + Counter(_asides(z))
 
 
 def pictures_differ(before, after):
-    """True when a figure changed, or when two files with figures cannot be compared by their bytes."""
+    """True when a figure or a note changed, or when two files with figures cannot be compared by their bytes."""
     return before.sha != after.sha and _pictures(before) != _pictures(after)
 
 
@@ -54,4 +67,4 @@ def compare(before, after):
             "summary": {**{k: 0 for k in ("changed", "number", "removed", "added", "moved")},
                         **Counter(row["kind"] for row in changes), "renumbered": len(result.renumbered),
                         "figures": len(pictures)},
-            "scope": "只逐句对照文字。图片有变化或无法比对的文件列在 figures，要打开原件核对。没有判断变化是否影响业务，也没有修改任何 Agent。"}
+            "scope": "只逐句对照正文。图片、脚注、页眉页脚或备注有变化，以及无法比对的文件列在 figures，要打开原件核对。没有判断变化是否影响业务，也没有修改任何 Agent。"}

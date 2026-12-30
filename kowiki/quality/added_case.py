@@ -23,6 +23,7 @@ definition 是现有的判断、对象属性、规则和约束。delivery 是新
 只输出 {"missing":[{"kind":"decision 或 object 或 rule 或 output","title":"用业务语言概括的一句话，不带本项目取值",
 "source":"delivery 中的原址键","quote":"该位置的逐字连续短引","why":"现有定义为什么没有覆盖它"}]}。
 没有遗漏时 missing 填 []。同一件事只列一次，最多 12 条。"""
+LISTED = 12
 
 
 def comparable(bundle):
@@ -36,9 +37,46 @@ def outcome(report):
     """Identity of the whole result, whatever part of it a page shows.
 
     An account given for one result only holds while every value, condition, open question and constraint
-    is the same. The free explanation next to an answer is not part of its result.
+    is the same and rests on the same evidence. The free explanation next to an answer is not part of it.
     """
-    return fingerprint([report["outputs"], report["cases"], {k: v["values"] for k, v in report["answers"].items()}])
+    return fingerprint([report["outputs"], report["cases"], {
+        scope: [row["values"], sorted({fingerprint(_ground(report, key)) for key in row["used"]})]
+        for scope, row in report["answers"].items()}])
+
+
+def unseen(report):
+    """What this comparison did not reach. A matching rest must not make it look complete."""
+    covered = {item["key"] for case in report["cases"] for item in case["expected"]}
+    left = [v["label"] for k, v in report["outputs"].items() if k not in covered]
+    if left and report["cases"]:
+        yield "历史交付件里没有找到可以直接对照的" + "、".join(left)
+    if decision_cases.SAMPLED in report["gaps"]:
+        yield decision_cases.SAMPLED
+
+
+def _ground(report, key):
+    """What one cited query read. Its id and stated purpose are wording and can be reused for another query."""
+    row, tables = report["evidence"]["queries"][key], report["evidence"]["tables"]
+    files = {ref: v["sha256"] for ref, v in report["inputs"].items()}
+    return {**{k: row[k] for k in ("sql", "columns", "rows", "count", "complete")}, "request": row.get("source"),
+            "files": files, "reads": {t: [files[tables[t]["ref"]], tables[t]["sheet"], sorted(cols)]
+                                      for t, cols in row["reads"].items()}}
+
+
+def grounds(report):
+    """The cited queries for a reader, with the file, sheet and columns each of them read."""
+    rows = {}
+    for scope, answer in report["answers"].items():
+        for key in answer["used"]:
+            row = report["evidence"]["queries"][key]
+            places = [" · ".join([report["inputs"][tab["ref"]]["name"], tab["sheet"],
+                                  "、".join(c for c in cols if c not in ("_row", "*"))])
+                      for t, cols in row["reads"].items() if (tab := report["evidence"]["tables"][t])]
+            if request := row.get("source"):
+                name = report["inputs"].get(request.get("ref"), {}).get("name", "")
+                places.append(" · ".join(filter(None, [name, request.get("location") or request.get("search")])))
+            rows.setdefault(key, {"purpose": row["purpose"], "places": places, "scopes": []})["scopes"].append(scope)
+    return list(rows.values())
 
 
 def _given(report, case, item):
@@ -120,11 +158,11 @@ def coverage(bundle, source, case, folder):
     reader.reading = reader.visual = None
     reader.goal = "找出新案例中现有定义没有覆盖的业务内容"
     known = outline(bundle)
-    found, parts = {}, list(_windows(history))
+    found, parts, full = {}, list(_windows(history)), 0
     for number, part in enumerate(parts, 1):
         def check(reply, part=part):
             require(isinstance(reply, dict) and set(reply) == {"missing"} and isinstance(reply["missing"], list)
-                    and len(reply["missing"]) <= 12, "请按格式列出未覆盖的内容")
+                    and len(reply["missing"]) <= LISTED, "请按格式列出未覆盖的内容")
             for row in reply["missing"]:
                 require(isinstance(row, dict) and set(row) == {"kind", "title", "source", "quote", "why"}
                         and row["kind"] in KINDS and all(text(row[k]) for k in row)
@@ -134,10 +172,11 @@ def coverage(bundle, source, case, folder):
 
         reply = reader.call(f"added-coverage-{number}", READ, {"definition": known, "delivery": part}, check=check)
         reader.verified_turn(f"added-coverage-{number}")
+        full += len(reply["missing"]) == LISTED
         for row in reply["missing"]:
             row = {**row, "source": row["source"].partition("#")[0], "quote": row["quote"][:400]}
             found.setdefault(compact(row["title"]), row)
-    return {"case": case, "agent": bundle["digest"], "missing": list(found.values()), "windows": len(parts),
+    return {"case": case, "agent": bundle["digest"], "missing": list(found.values()), "windows": len(parts), "full": full,
             "locations": len(history), "receipts": decision_cases._trace(reader)}
 
 
@@ -157,7 +196,7 @@ def run(bundle, source, case, folder):
         rows = differences(report)
         state = "empty" if not report["cases"] else "different" if rows else "same"
         results.append({"decision": key, "name": names[key], "state": state, "differences": rows,
-                        "digest": outcome(report), "report": report})
+                        "digest": outcome(report), "grounds": grounds(report), "unseen": list(unseen(report)), "report": report})
     return {"engine": "ko-added-case/1", "agent": bundle["digest"], "case": case, "decisions": results,
             "uncomparable": [{"decision": k, "name": names[k]} for k in skipped],
             "coverage": coverage(bundle, source, case, folder / "coverage"),

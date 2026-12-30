@@ -44,6 +44,9 @@ class Reader(Learner):
     uncovered = True
     results = (5, 3)
     values = None  # Complete answers by scope, for results that carry a condition.
+    partial = False  # The delivery only states the first result.
+    repeated = 1
+    queries = used = reason = None  # What a replay reads, which of it an answer cites, and how it is explained.
 
     def answer(self, p):
         if "你只负责从历史成品" in p:
@@ -57,6 +60,9 @@ class Reader(Learner):
                                                     "quote": f"{a}存量共6件"}]} for a in AREAS], "gaps": []}
             total, back, left = (6, 4, 2) if LATER in text else (8, 5, 3)
             block = LATER if LATER in text else decision.BLOCK
+            if self.partial:
+                return {"cases": [{**decision.CASE, "source": source, "block": block, "constraints": [],
+                                   "expected": {"O1": {"value": back, "quote": f"归还{back}件"}}}], "gaps": []}
             return {"cases": [{**decision.CASE, "source": source, "block": block,
                                "expected": {"O1": {"value": back, "quote": f"归还{back}件"},
                                             "O2": {"value": left, "quote": f"待核{left}件"}},
@@ -65,13 +71,17 @@ class Reader(Learner):
         if "找出它写到了、而现有定义完全没有提到" in p:
             shown = json.loads(self.prompts[-1].split("\n材料\n")[1])["delivery"]
             hit = next((k for k, v in shown.items() if EXTRA in v), None)
-            return {"missing": [{"kind": "rule", "title": "逾期催收的发函条件", "source": hit, "quote": EXTRA,
-                                 "why": "现有判断没有提到催收函"}] if hit and self.uncovered else []}
+            return {"missing": [{"kind": "rule", "title": "逾期催收的发函条件" + (str(n) if n else ""), "source": hit,
+                                 "quote": EXTRA, "why": "现有判断没有提到催收函"} for n in range(self.repeated)]
+                    if hit and self.uncovered else []}
+        if "只回放一项决策" in p and self.queries:
+            return {"queries": self.queries}
         reply = super().answer(p)
         if "本次评测后的主动复盘人" in p and (later := re.search(r"out[3-9]@1", self.prompts[-1])):
             reply["queries"][1]["ref"] = later[0]
         if "逐个范围给出可复核" in p:
             answer = reply["answers"]["C1"]
+            answer.update({k: v for k, v in (("used", self.used), ("reason", self.reason)) if v})
             plain = {"C1": {f"O{i}": decision.fact(n) for i, n in enumerate(self.results, 1)}}
             reply["answers"] = {scope: {**answer, "values": v} for scope, v in (self.values or plain).items()}
         return reply
@@ -324,6 +334,61 @@ class AddedCases(Finished):
                 with self.assertRaisesRegex(ValueError, "1 处差异"):
                     f.post("confirm", checked=True, why="直接确认")
                 f.post("dropCase", key=case["id"], why="换下一组")
+
+    def test_a_result_that_was_not_compared_is_never_counted_as_equal(self):
+        f = self.f
+        f.fake.partial, f.fake.repeated = True, 12
+        f.fake.values = {"C1": {"O1": {"value": 4, "status": "conditional", "condition": "签收凭证齐全时"},
+                                "O2": decision.fact(2)}}
+        case = self.compare(self.add())
+        self.assertEqual((case["same"], case["conditional"]), (1, 1))
+        reasons = [r["reason"] for r in case["rows"] if r["kind"] == "unchecked"]
+        self.assertEqual(len(reasons), 2)
+        self.assertIn("待核", reasons[0])
+        self.assertIn("可能还有没列出的", reasons[1])
+        with self.assertRaisesRegex(ValueError, "14 处差异"):
+            f.post("confirm", checked=True, why="直接确认")
+
+    def test_the_same_number_from_another_column_needs_a_new_account(self):
+        f = self.f
+        f.fake.uncovered = False
+        table = "租约,借出,签收件数,发出件数\nK7,8,5,5\n"
+
+        def query(key, column, purpose, where=""):
+            return {"id": key, "purpose": purpose, "sql": f"SELECT [A],[{column}] FROM T1{where}"}
+
+        def answer(used, reason="按凭证核对。", queries=None):
+            f.fake.queries = queries or [query("received", "C", "核对签收"), query("sent", "D", "核对发出")]
+            f.fake.used, f.fake.reason = used, reason
+
+        answer(["received"])
+        case = self.compare(self.add(inputs=[{"name": "清单B.csv", "data": encoded(table.encode())}]))
+        row, = case["rows"]
+        self.assertEqual(row["grounds"][0]["places"], ["清单B.csv · data · A、C"])
+        why = "只有取自签收件数的 5 件才认可，发出不能算归还"
+        f.post("settleCase", key=case["id"], rows=[row["id"]], outcome="keep", why=why, confirmed=True)
+        # Another explanation, other ids, another order and one more uncited query change nothing.
+        for options in ((["received"], "换一种说法。"),
+                        (["q2"], "按凭证核对。", [query("q1", "D", "发出"), query("q2", "C", "签收"), query("q3", "B", "借出")])):
+            answer(*options)
+            same = self.again(case, None)
+            self.assertEqual((same["id"], same["status"], same["why"]), (row["id"], "keep", why))
+        for name, options in {
+            "another query is cited": (["sent"],),
+            "the id is reused for another column": (["received"], "按凭证核对。", [query("received", "D", "核对签收")]),
+            "both are cited": (["received", "sent"],),
+            "the filter changed": (["received"], "按凭证核对。", [query("received", "C", "核对签收", " WHERE [B]>0")]),
+        }.items():
+            with self.subTest(name):
+                answer(*options)
+                changed = self.again(case, None)
+                self.assertEqual([changed["differences"], changed["count"]], [row["differences"], row["count"]])
+                self.assertEqual((changed["status"], changed["last"]["why"]), ("open", why))
+                with self.assertRaisesRegex(ValueError, "1 处差异"):
+                    f.post("confirm", checked=True, why="直接确认")
+                answer(["received"])
+                back = self.again(case, None)
+                f.post("settleCase", key=case["id"], rows=[back["id"]], outcome="keep", why=why, confirmed=True)
 
     def test_one_failed_judgment_can_be_retried_without_losing_the_other_accounts(self):
         f = self.f

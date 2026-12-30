@@ -91,6 +91,7 @@ def _outcome(entries, expected, actual):
     return "match" if match else "mismatch"
 
 
+SAMPLED = "材料超出单轮可见范围，本次只覆盖取样片段。"
 _UNKNOWN = {"value": None, "status": "unknown", "condition": "试答未提供该字段"}
 
 
@@ -190,7 +191,7 @@ def run(bundle, source, decision, folder, *, case=None, element=None):
     cases, gaps = parse(result)
     gaps = list(gaps)
     if "historyPreview" in visible or "historyPreview" in samples:
-        gaps.append("材料超出单轮可见范围，本次只覆盖取样片段。")
+        gaps.append(SAMPLED)
     scopes = _scopes(cases)
     sealed = fingerprint([fields, cases])
     answers, queries, facts = {}, {}, {}

@@ -16,7 +16,8 @@ from pathlib import Path
 from ..registry import digest
 
 SENTENCE = re.compile(r"[^\n。！？；]*[。！？；]+|[^\n。！？；]+")
-PAGE_NUMBER = re.compile(r"[-—\s]*(?:第\s*)?(\d+)(?:\s*/\s*\d+)?(\s*页)?(?:[\s,，]*共\s*\d+\s*页)?[-—\s]*")
+PAGE_NUMBER = re.compile(r"(?P<dash>[-—]\s*)?(?P<named>第\s*)?(?P<page>\d+)(?:\s*/\s*(?P<of>\d+))?(?P<unit>\s*页)?"
+                         r"(?:[\s,，]*(?P<total>共\s*\d+\s*页))?(?(dash)\s*[-—])")
 CHINESE = "一二三四五六七八九十百零〇两"
 NUMBER = rf"([{CHINESE}\d]+)"
 MARKERS = (
@@ -32,6 +33,7 @@ MARKERS = (
     ("）", re.compile(r"(\d+)\s*[）)、]\s*(?!\d)"), 10),
     (".", re.compile(r"(\d+)[.．]\s*(?!\d)(?=\S)"), 10),
 )
+VALUE = re.compile(rf"[A-Za-z\d.%/{CHINESE}千万亿-]")
 MARKDOWN = re.compile(r"(#{1,6})\s+")
 BARE = re.compile(r"(\d{1,2}(?:\.\d{1,2}){0,5})[^\S\n]+(?=[^\W\d_])")
 CLAUSE = 4
@@ -180,19 +182,31 @@ def _markers(passages):
 
 
 def _folios(passages):
-    """Lines that only hold a page number. Any other lone number may be a value from a table."""
-    pages, offsets = {}, Counter()
+    """Lines at the edge of a page that provably hold only its number.
+
+    A lone "36", "1/2" or "-5" can be a limit from a table. It counts as a page number only if other pages
+    continue the sequence at the same edge, and a total after a slash is the real one. Otherwise it stays.
+    """
+    pages, found = {}, []
     for n, row in enumerate(passages):
         place, _, page = row["location"].partition(":")
         lines = [m for m in re.finditer(r"[^\n]+", row["text"]) if m[0].strip()]
         if place != "page" or not page.isdigit() or not lines:
             continue
-        pages[n] = [(m.start() + len(m[0]) - len(m[0].lstrip()), int(found[1]) - int(page), bool(found[2]))
-                    for m in lines if (found := PAGE_NUMBER.fullmatch(m[0].strip()))
-                    and (found[2] or m in (lines[0], lines[-1]))]
-        offsets.update({offset for _, offset, _ in pages[n]})
-    running = {k for k, count in offsets.items() if not k or count >= max(3, len(pages) / 2)}
-    return {(n, start) for n, rows in pages.items() for start, offset, named in rows if named or offset in running}
+        pages[int(page)] = n
+        for edge, line in {"last": lines[-1], "first": lines[0]}.items():
+            if match := PAGE_NUMBER.fullmatch(line[0].strip()):
+                start = line.start() + len(line[0]) - len(line[0].lstrip())
+                found.append(((n, start), int(match["page"]) - int(page), match["of"], (edge, match["of"]),
+                              bool(match["named"] and match["unit"] and match["total"])))
+    runs = Counter((offset, *form) for _, offset, _, form, _ in found)
+    last = max(pages, default=0)
+
+    def proven(offset, total, form):
+        several = runs[offset, *form] >= max(2 if not offset else 3, len(pages) / 2)
+        return several and (total is None or offset or int(total) == last)
+
+    return {at for at, offset, total, form, explicit in found if explicit or proven(offset, total, form)}
 
 
 def _split(row, marked, folios):
@@ -244,6 +258,15 @@ def units(doc):
             if level:
                 open_.append(len(rows) - 1)
     return rows
+
+
+def _joined(rows):
+    """The wording without its line breaks. Values in neighbouring cells stay apart: "1", "12" is not "11", "2"."""
+    text = ""
+    for row in rows:
+        part = normal(row["text"]) if text else row["key"]
+        text += ("\n" if VALUE.fullmatch(text[-1:]) and VALUE.match(part) else "") + part
+    return text
 
 
 def _grams(text):
@@ -343,7 +366,7 @@ class Comparison:
                     for i, j in zip(range(a, b), range(c, d), strict=True):
                         self.links[key, i] = (other, j, "same")
                     continue
-                if op == "replace" and "".join(u["key"] for u in left[a:b]) == "".join(u["key"] for u in right[c:d]):
+                if op == "replace" and _joined(left[a:b]) == _joined(right[c:d]):
                     # Only the line breaks moved. Point at the first sentence that now holds the text.
                     ends, total = [], 0
                     for j in range(c, d):
@@ -386,13 +409,23 @@ class Comparison:
     def _new(self, ref):
         return self.new[ref[0]][ref[1]]
 
-    @staticmethod
-    def _context(rows, i):
-        """Wording of the enclosing headings and clause. Its number does not define the meaning."""
-        return [rows[p]["key"] for p in rows[i]["parents"]]
+    def _displaced(self, key, i, ref, state):
+        """Equal wording in another place can apply to something else, or happen in another order.
+
+        A block that moved as a whole is reported once, at its first sentence. A new or deleted heading is
+        reported itself.
+        """
+        page, j = ref
+        above = {self.links.get((key, p), (None, None))[:2] for p in self.old[key][i]["parents"]} - {(None, None)}
+        now = {(page, p) for p in self.new[page][j]["parents"]}
+        if above - now or (now - above) & self._origin.keys():
+            return True
+        before, after = (self.links.get((key, i + step), (None, None))[:2] == (page, j + step) for step in (-1, 1))
+        # Equal text that was only read differently stays in place next to either neighbour.
+        return state == "moved" and not before or state == "changed" and not (before or after or i == j)
 
     def _changes(self):
-        rows = []
+        rows, self._origin = [], {link[:2]: old for old, link in self.links.items()}
         for key, doc in self.before.items():
             if (other := self.pairs.get(key)) and normal(doc["scope"]) != normal(self.after[other]["scope"]):
                 rows.append({"kind": "scope", "old": (key, None), "new": (other, None)})
@@ -403,13 +436,12 @@ class Comparison:
                     continue
                 ref, state = link[:2], link[2]
                 after = self._new(ref)
-                if state == "moved":
-                    # A clause under another heading may apply to something else.
-                    if (self.pairs.get(key) == ref[0]
-                            and self._context(self.old[key], i) == self._context(self.new[ref[0]], ref[1])):
-                        state = "same"
-                if state in ("same", "changed") and normal(unit["text"]) == normal(after["text"]):
-                    continue  # Equal, even if its number was read differently in the two documents.
+                equal = normal(unit["text"]) == normal(after["text"])
+                if state in ("same", "moved") or equal:
+                    state = "moved" if (self.pairs.get(key) != ref[0]
+                                        or self._displaced(key, i, ref, state)) else "same"
+                if state == "same" and equal:
+                    continue  # Even if its number was read differently in the two documents.
                 if state == "same":
                     if unit["number"] != after["number"] and not (unit["sure"] and after["sure"]):
                         # It may be a limit, or the name of a thing. Only a person can tell.

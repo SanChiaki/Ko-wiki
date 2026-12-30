@@ -316,7 +316,7 @@ class Plan:
                 page not in self.comparison.pairs and page not in self.comparison.pairs.values())
             tag = ((page, "document") if whole or not chosen else (page, change["kind"]))
             joins = groups and last and last[0] == tag and (
-                tag[1] == "document" or (tag[1] in ("added", "removed") and index == last[1] + 1))
+                tag[1] == "document" or (tag[1] in ("added", "removed", "moved") and index == last[1] + 1))
             if joins:
                 groups[-1][1].append(change)
             else:
