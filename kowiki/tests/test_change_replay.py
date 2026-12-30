@@ -159,6 +159,23 @@ class ChangeReplay(ChangeHosts):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.post("change", key="decision-" + KEY, editAs="wording", title="是否追查", body="判定缺口。", why="x", via=bad)
 
+    def test_a_proposal_about_a_report_is_checked_in_the_same_write_that_records_it(self):
+        report, before = self.get()["decisionReports"][-1]["id"], dict(self.meta)
+        action = next(k for k, v in self.state()["items"].items() if v["kind"] == "action")
+        self.post("change", key=action, editAs="wording", title="标记", body="缺凭证时标记疑似缺口。", why="补充条件")
+        key, = self.state()["changes"]
+        self.post("review", key=key, outcome="merge", why="已核对")
+        kept = self.state()
+        # Written against the older revision, where the report still held. Another item changed since.
+        body = {"key": METHOD, "editAs": "wording", "title": kept["items"][METHOD]["title"], "body": STRICT, "why": "口头不算"}
+        via = {"host": "dsh", "conversation": "talk-1", "basis": BASIS}
+        self.meta = dict(before)
+        with self.assertRaisesRegex(change_replay.Expired, "已经失效"):
+            self.post("change", **body, via={**via, "report": report})
+        self.assertEqual(self.state(), kept)
+        self.post("change", **body, via=via)
+        self.assertEqual([c["status"] for c in self.state()["changes"].values()], ["merge", "pending"])
+
     def test_a_change_typed_in_studio_keeps_its_existing_review(self):
         key = self.propose(via=None)
         self.assertNotIn("via", self.state()["changes"][key])

@@ -18,7 +18,7 @@ import traceback
 from ..agent import dsh_session
 from ..ontology import require
 from ..workspace.store import short
-from . import bridge, change_replay, decision_loop, evolution, session_mcp, session_tools, talks
+from . import bridge, change_replay, evolution, session_mcp, session_tools, talks
 from . import repository as repo
 
 READS = ("talk", "talks")
@@ -67,9 +67,10 @@ def closed(s, kind, report):
     if s.get("mode") != "grow" or kind != "learning" and not s.get("learned"):
         return "请先完成学习"
     if kind == "report":
-        record = change_replay.latest(s.get("decisionReports", []), report)
-        if not record or not decision_loop.current(s, record):
-            return "这份评测已经失效，请重新回放，再从新的评测开始对话"
+        try:
+            change_replay.standing(s, report)
+        except change_replay.Expired as exc:
+            return str(exc)
     return ""
 
 
@@ -123,6 +124,8 @@ class _Live:
             self.add("proposal", key=target, about=kw["label"])
         elif what == "answer":
             self.add("draft", decision=target, **kw)
+        elif what == "expired":
+            self.stop("stopped", target)
 
     # DSH
 
@@ -179,13 +182,13 @@ class _Live:
 
     def drive(self, words, speaker, resume):
         self.follows = 0
-        threading.Thread(target=self._watch, name="ko-talk-watch", daemon=True).start()
+        threading.Thread(target=self.grant.context.copy().run, args=(self._watch,), name="ko-talk-watch", daemon=True).start()
         try:
             while words:
                 self._run(words, speaker, resume)
                 resume = True
                 words, speaker = self._follow() or (None, None)
-            end = ("idle", "")
+            end = self.outcome or ("idle", "")
         except dsh_session.Stopped:
             end = self.outcome or ("failed", "DSH 中途退出，可以接着谈")
         except ValueError as exc:
@@ -229,9 +232,14 @@ class _Live:
             elif moment - checked > 3:
                 checked = moment
                 try:
-                    self.grant.check()
+                    actor = self.grant.check()
+                    with self.store.connection() as db:
+                        s = repo.load(db, self.grant.agent, actor, self.grant.lab)
+                    reason = closed(s, self.row["kind"], self.row["report"])
                 except ValueError as exc:
-                    self.stop("stopped", str(exc))
+                    reason = str(exc)
+                if reason:
+                    self.stop("stopped", reason)
 
 
 def _busy(key):
@@ -399,15 +407,22 @@ def _confirm(store, s, b, actor, lab, reauthorize, row):
     """The expert's own click records the answer, through the same operation as the interview form."""
     from . import service
 
-    with store.connection() as db:
-        drafted = [e for e in talks.events(db, row["id"], kinds=("draft",)) if e["decision"] == b.get("decision")]
-    require(drafted, "这项访谈还没有整理出纪要")
-    # The revision below belongs to the same read, so the question cannot change before the answer is recorded.
-    asked = session_tools.interviews(s.get("growth") or {}).get(b["decision"])
-    require(asked and asked["plan"] == drafted[-1].get("plan"),
-            "这项访谈已答复，或问题已更新。这份纪要没有记录，请继续对话，按新问题重新整理")
+    asked = session_tools.interviews(s.get("growth") or {}).get(b.get("decision"))
+
+    def seen():
+        """Only the draft on the person's page can be recorded. Checked again inside the write, before anything newer."""
+        with store.connection() as db:
+            drafted = [e for e in talks.events(db, row["id"], kinds=("draft",)) if e["decision"] == b.get("decision")]
+        require(drafted, "这项访谈还没有整理出纪要")
+        require(b.get("draft") == drafted[-1]["n"], "已有更新的纪要。这一份没有记录，请核对最新的一份")
+        require(asked and asked["plan"] == drafted[-1]["plan"],
+                "这项访谈已答复，或问题已更新。这份纪要没有记录，请继续对话，按新问题重新整理")
+        return reauthorize()
+
+    seen()
+    # The write refuses if the question changed after this revision was read.
     result = service.write(store, {"id": s["id"], "op": "replyGrowth", "rev": s["rev"], "key": b["decision"],
-                                   "fields": b.get("fields"), **({"simulated": True} if lab else {})}, actor, lab, reauthorize)
+                                   "fields": b.get("fields"), **({"simulated": True} if lab else {})}, actor, lab, seen)
     with store.connection(write=True) as db:
         talks.add(db, row["id"], "confirmed", decision=b["decision"], fields=b["fields"])
     return {**result, "talk": row["id"], "message": "已记录你的答复"}

@@ -143,7 +143,7 @@ def _spoken(s, conversation, row):
 
 def draft(store, s, b, actor):
     """Seal operations agreed in a conversation. The same plan a learned proposal needs must already build."""
-    via = change_replay.talk(b.get("via"))
+    via = change_replay.talk(s, b.get("via"))
     require(s.get("status") == "draft" and s.get("runtime") == definition.FORMAT
             and s["growth"].get("source") == bridge.source_key(s) and not s["growth"].get("next"),
             "请先完成本次学习，再修改本体")

@@ -52,7 +52,8 @@ try:
         if line.strip() == 'elsewhere':
             x.meta['rev'] = x.state()['rev']
             x.post('review', key=x.propose('另一种写法。', via=None), outcome='merge', why='换一种写法')
-        print(json.dumps({'items': x.state()['items'][replay.METHOD]['body'],
+        print(json.dumps({'items': x.state()['items'].get(replay.METHOD, {}).get('body'),
+                          'answers': [a['answer'] for a in x.state().get('growth', {}).get('answers', [])],
                           'changes': [[c['status'], c['by'], c.get('review', {}).get('replay')] for c in x.state()['changes'].values()]}))
     http.shutdown()
     http.server_close()
@@ -72,7 +73,8 @@ async function main() {
     return JSON.parse((await reply)[0]);
   };
   browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_PATH || undefined});
-  page = await browser.newPage({viewport:{width:1440,height:900}, deviceScaleFactor:shots ? 2 : 1});
+  const context = await browser.newContext({viewport:{width:1440,height:900}, deviceScaleFactor:shots ? 2 : 1});
+  page = await context.newPage();
   page.setDefaultTimeout(12000);
   page.on('pageerror', err => errors.push(err.message));
   checkResponses(page, errors);
@@ -82,7 +84,7 @@ async function main() {
   const state = value => page.locator(`#talk[data-state=${value}]`).waitFor();
   const say = async text => { await page.locator('#talk-say textarea').fill(text); await page.keyboard.press('Enter'); };
   await page.goto(root + '#work/benchmark/' + report);
-  if (learning) return fromScratch({root, user, click, state, say, talk});
+  if (learning) return fromScratch({root, user, click, state, say, talk, draft});
   await signIn(page, user);
   const before = await draft();
 
@@ -160,7 +162,7 @@ async function main() {
   assert.deepEqual(errors, []);
   console.log('OK conversation, question, replay, personal merge, stop and record');
 }
-async function fromScratch({root, user, click, state, say, talk}) {
+async function fromScratch({root, user, click, state, say, talk, draft}) {
   await page.goto(root + '#work');
   await signIn(page, user);
   await click('[data-act=talkAsk]');
@@ -177,7 +179,14 @@ async function fromScratch({root, user, click, state, say, talk}) {
   await page.locator('.job-activity').filter({hasText:'项判断待澄清'}).waitFor();
   await shot('6-interview');
   assert.match(await card.innerText(), /决定？[\s\S]*依据？/);
-  // A new study asks again. Notes drafted for the old one can no longer be recorded.
+  // Keep these notes open in a second tab. A new study asks again, so they can no longer be recorded.
+  const old = await page.context().newPage();
+  old.setDefaultTimeout(12000);
+  old.on('pageerror', err => errors.push(err.message));
+  await old.goto(root + '#work');
+  await old.locator('.desk-tabs button').filter({hasText:'学习资料'}).click();
+  await old.locator('[data-act=talkAsk]').first().click();
+  await old.locator('[data-draft] textarea').first().fill('旧页面上的旧答案');
   await page.locator('summary').filter({hasText:'历史资料与参考样式'}).click();
   await click('[data-act=restartGrowth]');
   await page.locator('form[data-form=resetGrowth] input[name=why]').fill('资料要重看');
@@ -190,11 +199,19 @@ async function fromScratch({root, user, click, state, say, talk}) {
   await say('签收凭证必须留存，没有就写待核');
   await card.waitFor();
   await state('idle');
+  // The newer notes do not vouch for the older ones. The old tab is refused and shows what replaced them.
+  await old.locator('[data-draft] button[type=submit]').click();
+  await old.locator('[data-draft]').filter({hasText:'已有更新的纪要'}).waitFor();
+  assert.equal(await old.locator('[data-draft] form').count(), 1);
+  assert.notEqual(await old.locator('[data-draft] form textarea').first().inputValue(), '旧页面上的旧答案');
+  assert.deepEqual((await draft()).answers, []);
+  await old.close();
   await card.locator('textarea').first().fill('签收凭证必须留存，缺失时写待核');
   await card.locator('button[type=submit]').click();
   await page.locator('.tk-dsh').filter({hasText:'学完了'}).waitFor();
   await state('idle');
   assert.match(await page.locator('[data-draft]').last().innerText(), /已按你确认的内容记录/);
+  assert.equal((await draft()).answers[0], '签收凭证必须留存，缺失时写待核');
   assert.match(await talk.innerText(), /纪要已确认，请继续/);
 
   // The finished study opens the ontology conversation. Its proposal goes through the existing group review.

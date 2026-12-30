@@ -171,8 +171,11 @@ class Grant:
                 "工具参数不符合说明")
         try:
             result = self.context.copy().run(getattr(self, "_" + name), **args)
-        except Exception:
+        except Exception as exc:
             self.note("tool", name, ok=False)
+            if isinstance(exc, change_replay.Expired):
+                self.revoke()
+                self.note("expired", str(exc))
             raise
         self.note("tool", name, ok=True)
         return result
@@ -216,8 +219,16 @@ class Grant:
 
     def _record(self, detail):
         record = change_replay.latest(detail.get("decisionReports", []), self.report)
-        require(record, "找不到这次对话对应的评测")
+        if not record or not record["current"]:
+            raise change_replay.Expired(change_replay.EXPIRED)
         return record
+
+    def _draft(self):
+        """The draft a tool works from. A conversation about a report ends once that result is obsolete."""
+        detail = self._get("detail")
+        if self.kind == "report":
+            self._record(detail)
+        return detail
 
     def _cards(self, detail):
         key = self._record(detail)["decision"]
@@ -236,7 +247,7 @@ class Grant:
         return ("ontology", packet["id"]) if packet else (None, None)
 
     def _read_definition(self):
-        detail = self._get("detail")
+        detail = self._draft()
         cards = self._cards(detail)
         self.rev = detail["rev"]
         kind, key = self._pending(detail)
@@ -268,7 +279,7 @@ class Grant:
 
     def _read_source(self, document="", query="", location=""):
         # Sealed files are absent from this view, so a guessed id fails like any unknown one.
-        detail = self._get("detail")
+        detail = self._draft()
         documents = {k: d for k, d in detail["docs"].items() if k in detail["knowledgeSources"]}
         if not document:
             uses = service.docs.USES
@@ -285,7 +296,7 @@ class Grant:
                 "more": bool(found["more"] or found.get("textNext") or len(rows) < len(found["rows"]))}
 
     def _read_ontology(self, id=""):  # noqa: A002 - the argument name is part of the tool
-        detail = self._get("detail")
+        detail = self._draft()
         nodes = evolution.inventory(detail["items"])
         self.rev = detail["rev"]
         if not id:
@@ -313,7 +324,7 @@ class Grant:
             if row.get("from") == "expert":
                 citations.within(row["quote"], self.quotes())
             rows.append({**row, "report": self._record(self._get("detail"))["id"]} if row.get("from") == "report" else row)
-        return {"host": "dsh", "conversation": self.conversation}, rows
+        return {"host": "dsh", "conversation": self.conversation, **({"report": self.report} if self.report else {})}, rows
 
     def withdraw(self, why):
         """Take back this conversation's own open proposal. Other people's work is never a target."""
@@ -340,7 +351,7 @@ class Grant:
         with self.lock:
             require(self.rev, "请先读取当前定义")
             require(not self.busy(), "上一版还在重跑，请等它结束")
-            detail = self._get("detail")
+            detail = self._draft()
             card = next((v for v in self._cards(detail) if v["id"] == item), None)
             require(card, "只能修改这项决策的说明、判断逻辑或动作")
             via, rows = self._cited(basis)
@@ -352,12 +363,12 @@ class Grant:
             require(self.rev, "请先读取本体")
             require(not self.busy(), "上一版还在重跑，请等它结束")
             via, rows = self._cited(basis)
-            return self._submit("draftEvolution", self._get("detail"), "ontology", operations=operations, basis=rows, via=via)
+            return self._submit("draftEvolution", self._draft(), "ontology", operations=operations, basis=rows, via=via)
 
     def _start_replay(self):
         with self.lock:
             require(not self.busy(), "正在重跑，请查询进度")
-            detail = self._get("detail")
+            detail = self._draft()
             kind, key = self._pending(detail)
             require(key, "请先提出一处修改")
             op = change_replay.ACTION if kind == "change" else "replayEvolution"

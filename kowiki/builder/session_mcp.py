@@ -55,11 +55,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send(self, code, body=None):
         raw = b"" if body is None else json.dumps(body, ensure_ascii=False).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except ConnectionError:  # A stopped conversation no longer waits for its last answer.
+            self.close_connection = True
 
     def _grant(self):
         # A browser always sends Origin across sites, and a rebound name changes Host.

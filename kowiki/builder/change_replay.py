@@ -19,23 +19,32 @@ from . import bridge, citations, decision_loop, runs
 ACTION = "replayChange"
 HOSTS = {"dsh": "DSH"}
 SUPERSEDED = "由同一次对话的新版本取代"
+EXPIRED = "这份评测已经失效，请重新回放，再从新的评测开始对话"
 LIMITS = {"atMost": "至多", "atLeast": "至少", "sum": "合计"}
 
 
-def talk(via):
+class Expired(ValueError):
+    """The result a conversation set out from no longer describes the draft."""
+
+
+def talk(s, via):
+    """Which conversation proposes this. One about a report may only propose while that result still holds."""
     require(isinstance(via, dict) and via.get("host") in HOSTS and isinstance(via.get("conversation"), str)
             and 0 < len(via["conversation"]) <= 80, "对话提案需要注明来自哪次对话")
-    return {k: via[k] for k in ("host", "conversation")}
+    if via.get("report"):
+        standing(s, via["report"])
+    return {k: via[k] for k in ("host", "conversation", "report") if via.get(k)}
 
 
 def cite(store, s, b, actor):
     """Quotes are checked before the writer lock. The draft keeps only what was found."""
-    return {**talk(b["via"]), "basis": citations.verify(store, s, b["via"].get("basis"), actor)}
+    return {**talk(s, b["via"]), "basis": citations.verify(store, s, b["via"].get("basis"), actor)}
 
 
 def origin(s, b, actor, via):
     """Mark a change drafted with a Harness. Its own earlier version is withdrawn, never another person's."""
     require(b.get("editAs") == "wording", "对话中只能提出文字修改")
+    talk(s, via)  # Another definition may have been merged while the quotes were being checked.
     if b.get("replaces"):
         supersede(s, b["replaces"], via, actor)
     return via
@@ -62,6 +71,13 @@ def latest(records, key):
     record = next((r for r in records if r["id"] == key), None)
     while record and (later := next((r for r in records if r.get("replayOf") == record["id"]), None)):
         record = later
+    return record
+
+
+def standing(s, key):
+    record = latest(s.get("decisionReports", []), key)
+    if not record or not decision_loop.current(s, record):
+        raise Expired(EXPIRED)
     return record
 
 

@@ -295,8 +295,51 @@ class Conversation(Talks):
         self.post("review", key=change, outcome="merge", why="已核对")
         with self.assertRaisesRegex(ValueError, "评测已经失效"):
             self.send("talkAnswer", talk=key, request=view["question"]["request"], answers=[{"id": "permit", "selected": [OPTION]}])
-        self.send("talkStop", talk=key)
-        self.assertRegex(self.talk(key)["closed"], "评测已经失效")
+        # Nobody has to press stop: the turn ends by itself and says why.
+        view = self.until(key, "stopped", seconds=15)
+        self.assertRegex(view["reason"], "评测已经失效")
+        self.assertEqual(view["closed"], view["reason"])
+
+    def merged_elsewhere(self, body):
+        """Another page changes the same judgement while a turn is under way."""
+        self.meta["rev"] = self.state()["rev"]
+        self.post("review", key=super().propose(body, via=None), outcome="merge", why="换一种写法")
+        return self.state()
+
+    def test_a_turn_under_way_stops_at_its_next_step_once_the_report_is_obsolete(self):
+        seen = []
+
+        def play(turn, words):
+            turn.tool("read_difference")
+            turn.tool("read_definition")
+            turn.say("我先想想")
+            merged.wait(30)
+            seen.extend(turn.tool(name, **args) for name, args in steps)
+            raise dsh_session.Stopped("closed")
+
+        wording = {"item": replay.METHOD, "body": replay.STRICT, "why": "口头清点不算数",
+                   "basis": [{"from": "expert", "quote": "口头清点不算数"}]}
+        for body, steps in {"另一种写法。": [("read_definition", {}), ("propose_change", wording)],
+                            "再换一种写法。": [("propose_change", wording)],
+                            "还有一种写法。": [("read_ontology", {})], "最后一种写法。": [("start_replay", {})]}.items():
+            with self.subTest(steps[0][0]):
+                merged, Script.play = threading.Event(), play
+                seen.clear()
+                self.meta["rev"] = self.state()["rev"]
+                self.post("decisionBenchmark", decision=cases.KEY, case="A", element="跟进", authorized=True)
+                self.report = self.get()["decisionReports"][-1]["id"]
+                with patch.object(embedded._Live, "_watch"):  # The tool itself must refuse, not only the watcher.
+                    key = self.start("口头清点不算数")
+                    while "assistant" not in self.kinds(self.talk(key)):
+                        time.sleep(0.05)
+                    before = self.merged_elsewhere(body)
+                    merged.set()
+                    view = self.until(key, "stopped")
+                self.assertRegex(seen[0], "评测已经失效")
+                self.assertTrue(all("失效" in v or "401" in v or "已停止" in v for v in seen), seen)
+                self.assertRegex(view["reason"], "评测已经失效")
+                self.assertIn("我先想想", [e.get("text") for e in view["events"]])
+                self.assertEqual(self.state(), before)
 
     def test_only_the_owner_with_a_standing_account_and_an_open_switch(self):
         colleague, outsider = Actor("乙", "developer", (TEAM,)), Actor("丙", "developer", ("team-other",))
@@ -393,10 +436,13 @@ class FromScratch(Talks):
         view = self.until(key, "idle")
         draft = next(e for e in view["events"] if e["kind"] == "draft")
         self.assertTrue(self.state()["growth"]["waiting"])
-        self.send("talkConfirm", talk=key, decision=draft["decision"], fields=draft["fields"])
+        confirm = {"talk": key, "decision": draft["decision"], "draft": draft["n"],
+                   "fields": {**draft["fields"], "D": "签收凭证必须留存，缺失时写待核"}}
+        self.send("talkConfirm", **confirm)
         self.assertEqual(self.state()["growth"]["waiting"], [])
+        self.assertEqual({a["field"]: a["answer"] for a in self.state()["growth"]["answers"]}, confirm["fields"])
         with self.assertRaises(ValueError):
-            self.send("talkConfirm", talk=key, decision=draft["decision"], fields=draft["fields"])
+            self.send("talkConfirm", **confirm)
         self.send("talkSend", talk=key, text="继续")
         view = self.until(key, "idle")
         self.assertEqual(view["events"][-1]["text"], "学完了")
@@ -413,7 +459,7 @@ class FromScratch(Talks):
         draft = next(e for e in view["events"] if e["kind"] == "draft")
         self.assertEqual(draft["questions"]["D"], "决定？")
         self.assertEqual(view["interviews"], {"chase": draft["plan"]})
-        confirm = {"talk": key, "decision": "chase", "fields": draft["fields"]}
+        confirm = {"talk": key, "decision": "chase", "draft": draft["n"], "fields": draft["fields"]}
         original = self.fake.answer
 
         def asks_something_else(p):
@@ -441,8 +487,35 @@ class FromScratch(Talks):
         view = self.until(key, "idle")
         draft = [e for e in view["events"] if e["kind"] == "draft"][-1]
         self.assertEqual(draft["questions"]["D"], "缺口数量采用哪个阈值？")
-        self.send("talkConfirm", talk=key, decision="chase", fields=draft["fields"])
+        # A page left open still shows the first notes. A newer draft must not vouch for them.
+        before = self.state()
+        for stale in (confirm, {k: v for k, v in confirm.items() if k != "draft"}):
+            with self.assertRaisesRegex(ValueError, "已有更新的纪要"):
+                self.send("talkConfirm", **stale)
+        self.assertEqual(self.state(), before)
+        latest = {**confirm, "draft": draft["n"], "fields": {**draft["fields"], "D": "阈值是 1 件"}}
+        self.send("talkConfirm", **latest)
         self.assertEqual(self.state()["growth"]["waiting"], [])
+        self.assertEqual({a["field"]: a["answer"] for a in self.state()["growth"]["answers"]}, latest["fields"])
+
+    def test_notes_that_arrive_during_the_write_are_not_overtaken_by_the_older_ones(self):
+        self.early = False
+        Script.play = learn
+        key = self.start("帮我从这个项目学一个", kind="learning", report=None)
+        self.until(key, "idle")
+        self.send("talkSend", talk=key, text="签收凭证必须留存，没有就写待核")
+        draft = next(e for e in self.until(key, "idle")["events"] if e["kind"] == "draft")
+        original, before = service.write, self.state()
+
+        def slow(store, b, *args):
+            if b["op"] == "replyGrowth":
+                with store.connection(write=True) as db:
+                    embedded.talks.add(db, key, "draft", **{k: v for k, v in draft.items() if k not in ("n", "time", "kind")})
+            return original(store, b, *args)
+
+        with patch.object(service, "write", slow), self.assertRaisesRegex(ValueError, "已有更新的纪要"):
+            self.send("talkConfirm", talk=key, decision="chase", draft=draft["n"], fields=draft["fields"])
+        self.assertEqual(self.state(), before)
 
 
 @unittest.skipUnless(dsh_session.installed(), "需要 kowiki/requirements-dsh.txt")
@@ -539,6 +612,25 @@ class RealProcess(Talks):
         view = self.until(key, "idle")
         self.assertEqual(view["events"][-1]["text"], "接上了")
         self.assertEqual([e["text"] for e in view["events"] if e["kind"] == "user"][1:], ["还在吗", "再来", "接着谈"])
+
+    def test_an_obsolete_report_ends_the_running_process(self):
+        reading, merged = threading.Event(), threading.Event()
+
+        def play(words, results, body):
+            if results:
+                reading.set()
+                merged.wait(30)
+            return "tool", "mcp__ko__read_definition", {}
+
+        self.play = play
+        with patch.object(embedded._Live, "_watch"):
+            key = self.start()
+            self.assertTrue(reading.wait(30))
+            self.meta["rev"] = self.state()["rev"]
+            self.post("review", key=self.propose(via=None), outcome="merge", why="已核对")
+            merged.set()
+            self.assertRegex(self.until(key, "stopped")["reason"], "评测已经失效")
+        self.assertEqual(self.processes(), [])
 
     def test_two_people_at_once_keep_their_own_words_and_unreviewed_components_send_nothing(self):
         colleague = Actor("乙", "developer", (TEAM,))

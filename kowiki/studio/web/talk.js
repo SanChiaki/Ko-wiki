@@ -53,7 +53,7 @@ function entry(row) {
     <b>${row.about === 'ontology' ? '一组本体修改' : '一处说明修改'}</b><small class="tk-status"></small>
     ${btn('talkReview', '查看', 'eye', 'slim', JSON.stringify([row.about, row.key]))}</section>`;
   if (row.kind === 'draft') return `<section class="tk-card" data-draft="${e(row.decision)}" data-plan="${e(row.plan)}">${form('talkConfirm',
-    `<b>请核对这份访谈纪要</b><small>可以直接改。确认之后才会记录。</small>` + hidden('decision', row.decision) +
+    `<b>请核对这份访谈纪要</b><small>可以直接改。确认之后才会记录。</small>` + hidden('decision', row.decision) + hidden('draft', row.n) +
     Object.entries(row.fields).map(([key, text]) =>
       area('field-' + key, (dimensions[key] || key) + '　' + row.questions[key], text, '', 3, 'required maxlength="4000"')).join('') +
     `<details><summary>你的原话</summary>${row.quotes.map(q => `<blockquote>${e(q)}</blockquote>`).join('')}</details>`,
@@ -197,9 +197,14 @@ async function list() {
     pill(states[t.state][0], states[t.state][1]) + btn('talkOpen', '打开', '', 'slim', t.id))).join('') || '<p>还没有对话。</p>', 'small-dialog');
 }
 const act = async (op, data = {}) => {
-  const reply = await send({ id:T.agent, op, talk:T.id, ...data });
-  await poll();
-  return reply;
+  try {
+    const reply = await send({ id:T.agent, op, talk:T.id, ...data });
+    await poll();
+    return reply;
+  } catch (err) {
+    if (!err.expired) await poll();  // A refusal usually means that this page is behind. Show what replaced it.
+    throw err;
+  }
 };
 
 handlers({
@@ -237,7 +242,7 @@ forms({
     id:q.id, selected:$$(`[name="pick-${i}"]:checked`, f).map(el => el.value), custom:f.elements['own-' + i].value })) }),
   talkConfirm: async (data, f) => {
     const fields = Object.fromEntries([...new FormData(f)].filter(([k]) => k.startsWith('field-')).map(([k, v]) => [k.slice(6), v]));
-    const reply = await act('talkConfirm', { decision:data.decision, fields });
+    const reply = await act('talkConfirm', { decision:data.decision, draft:Number(data.draft), fields });
     toast(reply.message);
     await act('talkSend', { text:'纪要已确认，请继续。' });
   },
