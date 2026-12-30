@@ -15,6 +15,7 @@ from ..workspace import catalogs, knowledge as libraries, ontologies, providers 
 from ..workspace.store import Forbidden
 from . import (
     applicability,
+    change_replay,
     criteria,
     delivery,
     feedback,
@@ -142,6 +143,8 @@ def detail(db, s, actor, *, validation=False):
                 "additionalChecks", "evolutionState", "ontologySources", "evolutionDocuments", "proposalDocuments",
                 "wikiGuards", "wikiRebase", "wikiPositions", "wikiLinks", "addedCases")
     }
+    if any(c.get("replay") for c in s["changes"].values()):
+        public["changes"] = {k: change_replay.listed(s, c) for k, c in s["changes"].items()}
     # A developer can also validate. Only the explicit validation view needs
     # the held-out file metadata, never the learning or trial views.
     from . import discovery
@@ -167,6 +170,9 @@ def detail(db, s, actor, *, validation=False):
 
     public["materialOptions"] = docs.options(s)
     public["canStudyWithDsh"] = bridge.enabled(s)
+    from . import embedded
+
+    public["embeddedDsh"] = embedded.available(s)
     public["canStudyImages"] = public["canStudyWithDsh"] and vision.available()
     public["studyWorkers"] = parallel.workers()
     learned = knowledge.learned(s)
@@ -319,6 +325,10 @@ def get(store, b, actor, lab, *, render_local=False):
             return ontology_ref.with_usage(db, ontologies.read(db, b, actor, lab), lab)
         if op in ("conversation", "conversationPreview", "conversationProgress", "conversationContext"):
             return harness.read(store, db, b, actor, lab)
+        if op in ("talk", "talks"):
+            from . import embedded
+
+            return embedded.read(store, db, b, actor, lab)
         if op == "list":
             actor.check(*repo.ROLES)
             from . import study_entry
@@ -435,6 +445,8 @@ def get(store, b, actor, lab, *, render_local=False):
         record = next((v for v in s.get("decisionReports", []) if v["id"] == b.get("key")), None)
         require(record and _current_benchmark(s, record), "该决策或资料版本已变更，请重新回放")
         return _scoped(runs.get_json(store, s, record["report"]))
+    if op == "changeReplay":
+        return change_replay.detail(store, s, b.get("key"))
     if op == "decisionInvestigation":
         from .decision_loop import investigation, select
 
@@ -633,6 +645,10 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         return ontology_ref.suggest(store, b, actor, lab, reauthorize)
     if op in proposals.ACTIONS:
         return proposals.dispatch(store, b, actor, lab, reauthorize)
+    if op in ("talkStart", "talkSend", "talkAnswer", "talkStop", "talkDrop", "talkConfirm"):
+        from . import embedded
+
+        return embedded.write(store, b, actor, lab, reauthorize)
     if op in ("receiveStudy", "replyStudy"):
         return study_panel.submit(store, b, actor, lab, reauthorize)
     if op == "syncStudy" or (op == "conversation" and str(b.get("version")).startswith("checkpoint-")):

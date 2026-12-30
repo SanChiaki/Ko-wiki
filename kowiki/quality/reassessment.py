@@ -138,6 +138,20 @@ def replay(bundle, source, report, folder, *, fixed_evidence=False, supplement=F
     }
 
 
+def _condition(value):
+    """A stated premise or gap is part of the answer. A plain fact has none."""
+    return " ".join(str(value.get("condition") or "").split()) if value["status"] in ("conditional", "unknown") else ""
+
+
+def _worse(old, new):
+    """An answer stopped agreeing with history, or a gap that was admitted became a wrong answer."""
+    if old == "match":
+        return new != "match"
+    if old == "conditionalMatch":
+        return new not in ("match", "conditionalMatch")
+    return old == "unknown" and new in ("mismatch", "conditionalMismatch")
+
+
 def changes(before, after):
     """Scope observations count once even when more than one historical page uses that scope."""
     require(after["previous"] == fingerprint(before) and before["baseline"] == after["baseline"]
@@ -150,15 +164,18 @@ def changes(before, after):
         for key, spec in before["outputs"].items():
             left = answer["values"].get(key, cases._UNKNOWN)
             right = after["answers"][scope]["values"].get(key, cases._UNKNOWN)
-            if any(left[k] != right[k] for k in ("status", "value")):
-                changed.append({"scope": scope, "key": key, "label": spec["label"], "before": left, "after": right})
+            moved = any(left[k] != right[k] for k in ("status", "value"))
+            if moved or _condition(left) != _condition(right):
+                # No program can tell a reversed premise from a rephrased one. A person reads both.
+                changed.append({"scope": scope, "key": key, "label": spec["label"], "before": left, "after": right,
+                                **({} if moved else {"conditionOnly": True})})
     # Gains elsewhere must not mask a newly broken check. The same frozen
     # assertion may be printed on multiple historical pages. Count it once.
     regressions = {}
     for left, right in zip(before["cases"], after["cases"], strict=True):
         for section in ("expected", "constraints"):
             for old, new in zip(left[section], right[section], strict=True):
-                if old["status"] != "match" or new["status"] == "match":
+                if not _worse(old["status"], new["status"]):
                     continue
                 subject = old["key"] if section == "expected" else [old["terms"], old["op"], old["value"]]
                 token = fingerprint([left["scope"], section, subject])

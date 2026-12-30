@@ -48,9 +48,11 @@ class Capture(Reader):
             if self.peak == 4:
                 self.ready.set()
         try:
+            # Text answers are instant. Unless they wait too, the images only meet each other once
+            # every text file is read, and a slow machine runs out of time before that.
+            if not self.ready.wait(10):
+                raise AssertionError("通读和读图未按配置并发")
             if "images" in kw:
-                if not self.ready.wait(10):
-                    raise AssertionError("读图未按配置并发")
                 return flash(prompt, **kw)
             if "根据决策需要逐一核对本块" in prompt:
                 seen = json.loads(prompt.split("\n材料\n")[1])["evidence"]

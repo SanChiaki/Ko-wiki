@@ -59,6 +59,7 @@ import { trial, acceptance, archivedReport, release, hydrate, verificationInput,
 import { records, resetHistory, readHistory, historyPath } from './run-history.js';
 import { assessmentOverview, benchmarkPanel, openReport } from './build-benchmark.js';
 import { executionShell, mountExecution } from './build-execution.js';
+import { mountTalk } from './talk.js';
 
 import { modePicker } from './build-growth.js';
 const surfaces = [job, job, knowledge, trial, acceptance, release];
@@ -458,6 +459,7 @@ async function go(step, keep = false) {
   else if (B.library) await mountInventory(s);
   else if (!redirect && !B.library) await hydrate();
   window.scrollTo(0, scroll);
+  mountTalk();
 }
 B.go = go;
 B.showDesk = (pane, target = null) => {
@@ -584,6 +586,7 @@ export function clearWorkspace() {
   resetGraph();
   clearTimeout(B.pendingNavigation);
   B.s = null;
+  mountTalk();
   B.index = null;
   B.trial = null;
   B.drafts = {};

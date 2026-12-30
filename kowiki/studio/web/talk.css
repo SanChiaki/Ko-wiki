@@ -1,0 +1,53 @@
+#talk { position:fixed; z-index:30; inset:0 0 0 auto; width:420px; display:flex; flex-direction:column; background:white; border-left:1px solid var(--line); box-shadow:-8px 0 24px rgb(20 47 96 / 6%); font-size:14px }
+@media (min-width:1100px) {
+  body.talking { padding-right:420px }
+  .talking .build-head :is(.crumb,.slash) { display:none }
+  .talking :is(.h-tabs,.desk-tabs) { overflow-x:auto; scrollbar-width:none }
+  .talking :is(.h-tabs,.desk-tabs) button { flex:none }
+  .talking .desk-tabs { gap:12px; padding:0 14px }
+  .talking .desk-tabs svg { display:none }
+}
+@media (max-width:640px) { #talk { width:100vw } }
+#talk-head { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:14px 14px 12px 18px; border-bottom:1px solid var(--line) }
+#talk-head>div { display:flex; align-items:center; gap:10px }
+#talk-head b { font-size:16px }
+#talk-log { flex:1; min-height:80px; overflow:auto; overscroll-behavior:contain; padding:16px 18px; display:flex; flex-direction:column; gap:12px }
+#talk-log p { margin:0; line-height:1.7 }
+#talk-log p+p { margin-top:8px }
+.tk-me { align-self:flex-end; max-width:88%; padding:9px 13px; border-radius:14px 14px 4px 14px; background:var(--pale); overflow-wrap:anywhere }
+.tk-dsh { max-width:96%; overflow-wrap:anywhere }
+.tk-steps { display:flex; flex-wrap:wrap; gap:4px 14px; color:var(--muted); font-size:12.5px }
+.tk-steps [data-refused] { color:var(--warn) }
+.tk-event { color:var(--muted); font-size:12.5px; padding-left:10px; border-left:2px solid var(--line) }
+.tk-event[data-note=failed] { color:var(--warn); border-color:currentColor }
+.tk-card { border:1px solid #cfdcf6; border-radius:12px; padding:12px 14px }
+.tk-card[data-proposal] { display:flex; align-items:center; gap:10px }
+.tk-card[data-proposal] .btn { margin-left:auto }
+.tk-card[data-status=pending] { background:var(--pale) }
+.tk-card form>small { margin-bottom:8px }
+.tk-card details { margin-top:8px; font-size:13px }
+.tk-card blockquote,.cr-basis { margin:8px 0; padding:4px 12px; border-left:3px solid #bfceed; background:#f7f9fe }
+#talk-ask:empty { display:none }
+#talk-ask { max-height:56%; overflow:auto; border-top:1px solid var(--line); padding:14px 18px; background:#fbfcff }
+#talk-ask fieldset { border:0; padding:0; margin:0 0 10px }
+#talk-ask legend { font-weight:650; padding:0; margin-bottom:8px; line-height:1.6 }
+.tk-option { display:flex; gap:10px; align-items:flex-start; border:1px solid var(--line); border-radius:10px; padding:9px 12px; margin-bottom:7px; background:white; cursor:pointer }
+.tk-option:has(input:checked) { border-color:var(--primary); background:var(--pale) }
+.tk-option input { margin-top:4px; accent-color:var(--primary) }
+#talk-ask .footer { margin-top:0 }
+#talk-say { border-top:1px solid var(--line); padding:12px 18px 4px; display:grid; gap:8px }
+#talk-say textarea { width:100%; resize:vertical; min-height:64px; max-height:220px; border:1px solid #cbd8ec; border-radius:10px; padding:9px 12px; line-height:1.6 }
+#talk-say .btn { justify-self:end }
+#talk-foot { padding:6px 18px 14px; display:flex; gap:10px; align-items:center }
+.cr-panel { margin:18px 0; display:grid; gap:10px }
+.cr-panel h3 { margin:0 }
+.cr-origin { display:flex; align-items:center; gap:10px; margin:10px 0 }
+.cr-basis p { margin:2px 0 }
+.cr-case { border:1px solid var(--line); border-radius:12px; padding:12px 14px }
+.cr-case small { display:inline; margin-left:8px }
+.cr-case td small { display:block; margin:3px 0 0; color:var(--warn) }
+.cr-case table { width:100%; border-collapse:collapse; margin:10px 0 }
+.cr-case :is(th,td) { text-align:left; vertical-align:top; padding:7px 10px 7px 0; border-top:1px solid var(--line); font-weight:400; overflow-wrap:anywhere }
+.cr-case th { background:none }
+.cr-case thead th { color:var(--muted); font-size:12.5px; border:0 }
+.cr-case tbody th small { display:block; margin:0 }

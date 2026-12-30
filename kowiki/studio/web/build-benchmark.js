@@ -6,6 +6,7 @@ import {
 import { address } from './decision-review.js';
 import { sourceBadge } from './ui.js';
 import { replayCard, replayRates, scorecard } from './capability.js';
+import { talkButton } from './talk.js';
 import { auditTitle, comparisonPanel, reflectionPanel, registerAssessment } from './assessment.js';
 
 const status = {
@@ -146,7 +147,7 @@ export async function openReport(key) {
     .filter(([, t]) => t.ref === ref).map(([id,t]) => id + ' · ' + t.sheet).join('　'))}</small></div>`).join('');
   modal('决策评测 · ' + (r.element || r.name), `<div class="bk-report">
     <div class="bk-info"><b>${e(r.case)}　·　${r.summary.cases} 个案例　·　${r.summary.scopes} 组条件</b>
-      <div class="actions">${small('map-show','定位决策', JSON.stringify([r.decision, r.element]), 'graph')}${canEdit() ? small('benchmarkAsk','再次回放', JSON.stringify([r.decision, r.element]),'refresh') : ''}</div></div>
+      <div class="actions">${item.current ? talkButton('report', '和 DSH 谈这条差异', key, 'small') : ''}${small('map-show','定位决策', JSON.stringify([r.decision, r.element]), 'graph')}${canEdit() ? small('benchmarkAsk','再次回放', JSON.stringify([r.decision, r.element]),'refresh') : ''}</div></div>
     ${originals(r)}
     ${comparison ? comparisonPanel(item,comparison,counts,example,r) : counts(r)}
     ${extra ? `<section class="ar-wrap ar-supplement"><h3>Agent 自主补查</h3>

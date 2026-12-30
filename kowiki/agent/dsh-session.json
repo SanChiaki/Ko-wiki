@@ -1,0 +1,31 @@
+{
+  "sdk": "0.3.0rc2",
+  "off": [
+    "tool-plugin-manager", "tool-bash", "tool-pwsh", "tool-jobs", "tool-fs", "tool-fs-search",
+    "agent-instructions", "skill-filesystem", "tool-skill", "upstream-skills", "tool-agent-team",
+    "tool-subagent-control", "tool-subagent", "tool-subagent-fork", "tool-workflow", "tool-todo",
+    "tool-goal", "tool-web", "tool-cordis", "tool-schedule", "present", "plugin-manager",
+    "mcp-manager", "action-cards", "creation-recommendations", "plugin-recommendations",
+    "tool-document", "skill-office", "mcp-resources"
+  ],
+  "keep": [
+    "timer", "llm", "deepseek-llm-api-extensions", "session", "session-log-deepseek", "typert",
+    "typert-loader", "typert-gateway", "remote-access", "session-title", "user-questions", "agent",
+    "plugin-package-inventory-deepseek", "agent-default-model", "jobs", "llm-retry",
+    "config-editor", "settings", "authorization", "deepseek-account", "deepseek-auth",
+    "credentials", "llm-pi-ai", "session-persistence-jsonl", "session-data-persisted",
+    "attachment-local", "session-query-sqlite", "working-directory", "working-directory-context",
+    "session-projection", "storage", "storage-json", "storage-domain", "session-projection-cache",
+    "otel", "session-telemetry-otel", "subprocess", "cli-account", "sandbox", "sandbox-policy",
+    "bash-sandbox", "pwsh-sandbox", "approval", "permission", "shell-env", "skill", "commands",
+    "command-feedback", "goal", "goal-round-driver", "command-goal", "plan-mode", "token-meter",
+    "compaction-basic", "command-compact", "subagent", "agent-team", "subagent-spawn-in-process",
+    "subagent-fork-in-process", "ptc-runtime", "workflow-ptc", "timeout-policy", "spill-local",
+    "spill-policy", "session-checkpoint-policy", "tool-result-pruner", "image-offload",
+    "repeat-tool-reminder", "web", "web-search-deepseek", "web-deepseek-api", "web-fetch-http",
+    "tools", "tool-registry-native", "system-prompt", "agent-loop", "fs-sandbox", "llm-deepseek",
+    "llm-deepseek-account", "sdk-app-startup", "sdk-jsonrpc-server", "office-kit",
+    "workspace-dependencies", "connection", "file-upload", "workspace", "schedule", "time-context",
+    "tool-ask-user", "file-reference-local", "deliverable-file-references", "cordis-host-runner"
+  ]
+}
