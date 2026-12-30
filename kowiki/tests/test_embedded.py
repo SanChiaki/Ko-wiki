@@ -1,0 +1,293 @@
+"""Studio conversations end to end, below the page. The scripts stand in for DSH and for the model."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import signal
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from kowiki.agent import dsh_session
+from kowiki.builder import embedded, service
+from kowiki.tests import test_change_replay as replay
+from kowiki.tests import test_decision_cases as cases
+from kowiki.tests.wiki_fixture import TEAM
+from kowiki.workspace.store import Actor, Forbidden
+
+PASSWORD = "a long test password"
+OPTION = "没有盘点记录都写待核"
+ASK = [{"id": "permit", "header": "清点依据", "question": "只有口头清点算不算数？",
+        "options": [{"label": OPTION, "description": "更严"}, {"label": "口头也算", "description": "注明口头"}]}]
+
+
+class Script:
+    """Plays DSH's part for one message and calls the real tool endpoint, like its MCP client."""
+
+    play = None
+    log = []
+
+    def __init__(self, folder, conversation, *, url, token, instructions, on_question, on_text, on_beat):
+        self.folder, self.url, self.token, self.instructions = folder, url, token, instructions
+        self.on_question, self.say, self.beat = on_question, on_text, on_beat
+        self.closed = threading.Event()
+
+    def run(self, words, *, resume, speaker):
+        type(self).log.append((speaker, words, resume))
+        try:
+            type(self).play(self, words)
+        finally:
+            self.closed.set()
+
+    def close(self):
+        self.closed.set()
+
+    def ask(self, questions=ASK):
+        return self.on_question("ask-" + str(len(self.log)), questions, self.closed)
+
+    def tool(self, name, **args):
+        link = http.client.HTTPConnection("127.0.0.1", int(self.url.split(":")[2].split("/")[0]), timeout=60)
+        try:
+            link.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                     "params": {"name": name, "arguments": args}}),
+                         {"Authorization": "Bearer " + self.token})
+            response = link.getresponse()
+            body = json.loads(response.read())
+        finally:
+            link.close()
+        if response.status != 200:
+            return "HTTP " + str(response.status)
+        value = json.loads(body["result"]["content"][0]["text"])
+        return "错误：" + value if body["result"]["isError"] else value
+
+
+class Talks(replay.ChangeHosts):
+    """One learned synthetic Agent, one report and one signed-in developer."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.dict(os.environ, {"KOWIKI_EMBEDDED_DSH_TEAMS": TEAM}))
+        self.enterContext(patch.object(dsh_session, "installed", return_value=True))
+        self.enterContext(patch.object(dsh_session, "Turn", Script))
+        Script.log = []
+        self.account(self.person)
+        self.report = self.get()["decisionReports"][-1]["id"]
+        self.addCleanup(self.halt)
+
+    def account(self, person):
+        self.store.set_password(person.name, PASSWORD, person.role, list(person.projects))
+
+    def halt(self):
+        for live in list(embedded._live.values()):
+            live.stop("stopped", "")
+            live.ended.wait(15)
+
+    def send(self, op, *, person=None, **kw):
+        person = person or self.person
+        return service.write(self.store, {"id": self.meta["id"], "op": op, **kw}, person, False, lambda: person)
+
+    def start(self, text="为什么这里算成了利旧", *, person=None, **kw):
+        kw = {"kind": "report", "report": self.report, "authorized": True, **kw}
+        return self.send("talkStart", text=text, person=person, **kw)["talk"]
+
+    def talk(self, key, after=0, person=None):
+        return service.get(self.store, {"id": self.meta["id"], "op": "talk", "talk": key, "after": after},
+                           person or self.person, False)
+
+    def until(self, key, *states, person=None, seconds=60):
+        deadline = time.monotonic() + seconds
+        while (view := self.talk(key, person=person))["state"] not in states:
+            self.assertFalse(view["state"] in ("failed", "stopped", "idle") or time.monotonic() > deadline, view)
+            time.sleep(0.05)
+        return view
+
+    def kinds(self, view):
+        return [e["kind"] for e in view["events"]]
+
+
+for name in [n for n in dir(cases.DecisionHosts) if n.startswith("test_")]:
+    setattr(Talks, name, None)
+
+
+def propose(turn, body=replay.STRICT, quote=OPTION):
+    turn.tool("read_definition")
+    return turn.tool("propose_change", item=replay.METHOD, body=body, why="口头清点不算数",
+                     basis=[{"from": "expert", "quote": quote}])
+
+
+class Conversation(Talks):
+    def test_from_a_difference_to_a_replayed_proposal_that_only_the_person_merges(self):
+        def play(turn, words):
+            if words.startswith("后台工作"):
+                result = turn.tool("replay_status")
+                return turn.say(f"变化 {result['changed']} 处，变差 {result['regressions']} 处")
+            turn.tool("read_difference")
+            picked = turn.ask()[0]["selected"][0]
+            self.assertIn("等专家复核", propose(turn, quote=picked)["state"])
+            turn.tool("start_replay")
+            turn.say("正在重跑，完成后告诉你")
+
+        Script.play = play
+        before = self.state()["items"]
+        key = self.start()
+        view = self.until(key, "asking")
+        self.assertEqual(view["question"]["questions"][0]["options"][0]["label"], OPTION)
+        with self.assertRaisesRegex(ValueError, "正在等你回答"):
+            self.send("talkSend", talk=key, text="先等等")
+        request = view["question"]["request"]
+        for bad, why in ((None, "回答每一个"), ([{"id": "permit"}], "选择一项"),
+                         ([{"id": "permit", "selected": ["别的"]}], "给出的选项"),
+                         ([{"id": "permit", "selected": [OPTION, "口头也算"]}], "给出的选项")):
+            with self.assertRaisesRegex(ValueError, why):
+                self.send("talkAnswer", talk=key, request=request, answers=bad)
+        self.send("talkAnswer", talk=key, request=request, answers=[{"id": "permit", "selected": [OPTION]}])
+        with self.assertRaisesRegex(ValueError, "已经回答过"):
+            self.send("talkAnswer", talk=key, request=request, answers=[{"id": "permit", "selected": [OPTION]}])
+        view = self.until(key, "idle")
+        self.assertEqual(self.kinds(view), [
+            "user", "step", "question", "answer", "step", "proposal", "step", "work", "step", "assistant", "work", "step",
+            "assistant"], view["events"])
+        self.assertEqual(view["events"][-1]["text"], "变化 2 处，变差 0 处")
+        self.assertEqual([(s, r) for s, _, r in Script.log], [("专家", False), ("Studio ", True)])
+        self.assertEqual(self.talk(key, after=view["last"])["events"], [])
+        self.assertEqual(self.state()["items"], before)
+        change, = self.state()["changes"].values()
+        self.assertEqual((change["status"], change["by"], change["via"]["conversation"]), ("pending", self.person.name, key))
+        self.assertEqual(change["via"]["basis"][0]["quote"], OPTION)
+        self.assertEqual(self.get("talks")["talks"][0]["title"], "为什么这里算成了利旧")
+        self.assertEqual(embedded._live, {})
+        self.assertIsNone(embedded._endpoint._server)
+
+    def test_a_stop_blocks_everything_that_finishes_late_and_the_talk_can_continue(self):
+        late, seen = threading.Event(), []
+
+        def play(turn, words):
+            if words == "接着谈":
+                return turn.say("接上了")
+            turn.tool("read_definition")
+            turn.say("我先想想")
+            turn.closed.wait(30)
+            seen.append(propose(turn))
+            late.set()
+            raise dsh_session.Stopped("closed")
+
+        Script.play = play
+        key = self.start()
+        while "assistant" not in self.kinds(self.talk(key)):
+            time.sleep(0.05)
+        with self.assertRaisesRegex(ValueError, "正在处理上一句"):
+            self.send("talkSend", talk=key, text="还有一件事")
+        before = self.state()
+        self.send("talkStop", talk=key)
+        view = self.talk(key)
+        self.assertEqual(view["state"], "stopped")
+        self.assertIn("已停止", view["reason"])
+        self.assertTrue(late.wait(10))
+        self.assertRegex(str(seen[0]), "已停止|HTTP 401")
+        self.assertEqual(self.state(), before)
+        self.send("talkSend", talk=key, text="接着谈")
+        view = self.until(key, "idle")
+        self.assertEqual(view["events"][-1]["text"], "接上了")
+        self.assertEqual(Script.log[-1], ("专家", "接着谈", True))
+
+    def test_a_crash_or_silence_shows_the_reason_and_keeps_the_proposal(self):
+        def crash(turn, words):
+            propose(turn, quote="口头清点不算数")
+            raise ValueError("DSH 未能启动或中途退出，请检查账号、额度和网络后重试")
+
+        Script.play = crash
+        key = self.start("口头清点不算数，请改")
+        view = self.until(key, "failed")
+        self.assertRegex(view["reason"], "请检查账号")
+        self.assertIn("proposal", self.kinds(view))
+        self.assertEqual([c["status"] for c in self.state()["changes"].values()], ["pending"])
+
+        def hang(turn, words):
+            turn.closed.wait(30)
+            raise dsh_session.Stopped("closed")
+
+        Script.play = hang
+        with patch.object(embedded, "IDLE", 0.5):
+            self.send("talkSend", talk=key, text="还在吗")
+            view = self.until(key, "failed", seconds=10)
+        self.assertRegex(view["reason"], "长时间没有响应")
+        Script.play = lambda turn, words: 1 / 0
+        self.send("talkSend", talk=key, text="再试一次")
+        with patch("traceback.print_exc"):
+            self.assertRegex(self.until(key, "failed")["reason"], "意外中断")
+        # Dropping withdraws what was not merged. The record stays readable, and nothing more can be said in it.
+        self.send("talkDrop", talk=key)
+        self.assertEqual([c["status"] for c in self.state()["changes"].values()], ["cancel"])
+        self.assertEqual(self.talk(key)["state"], "dropped")
+        self.assertFalse((self.store.root / "talks" / key).exists())
+        with self.assertRaisesRegex(ValueError, "已放弃"):
+            self.send("talkSend", talk=key, text="回来")
+
+    def test_a_question_outlives_its_process_and_a_restart_reads_as_interrupted(self):
+        def play(turn, words):
+            if "我的答复是" in words:
+                return turn.say("收到：" + propose(turn)["state"])
+            turn.ask()
+
+        Script.play = play
+        key = self.start()
+        with patch.object(embedded, "PATIENCE", 0.3):
+            view = self.until(key, "idle")
+        self.assertTrue(view["question"])
+        with embedded.repo.Store(self.store.root).connection(write=True) as db:
+            embedded.talks.mark(db, key, "running")  # What a killed server leaves behind.
+        view = self.talk(key)
+        self.assertEqual((view["state"], view["reason"]), ("failed", embedded.INTERRUPTED))
+        self.send("talkAnswer", talk=key, request=view["question"]["request"],
+                  answers=[{"id": "permit", "selected": [], "custom": OPTION + "，除非有照片"}])
+        view = self.until(key, "idle")
+        self.assertIsNone(view["question"])
+        self.assertIn("等专家复核", view["events"][-1]["text"])
+        self.assertIn("只有口头清点算不算数？", Script.log[-1][1])
+
+    def test_only_the_owner_with_a_standing_account_and_an_open_switch(self):
+        colleague, outsider = Actor("乙", "developer", (TEAM,)), Actor("丙", "developer", ("team-other",))
+        reader = Actor("丁", "user", (TEAM,))
+        for person in (colleague, outsider, reader):
+            self.account(person)
+
+        def play(turn, words):
+            turn.say("在")
+            turn.closed.wait(30)
+            raise dsh_session.Stopped("closed")
+
+        Script.play = play
+        with self.assertRaisesRegex(ValueError, "授权 DeepSeek"):
+            self.start(authorized=False)
+        with self.assertRaisesRegex(ValueError, "评测差异"):
+            self.start(report="nope")
+        for person in (outsider, reader):
+            with self.assertRaises(Forbidden):
+                self.start(person=person)
+        with patch.dict(os.environ, {"KOWIKI_EMBEDDED_DSH_TEAMS": "team-other"}):
+            self.assertFalse(self.get()["embeddedDsh"])
+            with self.assertRaisesRegex(ValueError, "没有开放"):
+                self.start()
+        self.assertTrue(self.get()["embeddedDsh"])
+        mine, theirs = self.start(), self.start(person=colleague)
+        for person, key in ((colleague, mine), (self.person, theirs), (outsider, mine), (reader, mine)):
+            with self.assertRaises(Forbidden):
+                self.talk(key, person=person)
+            for op in ("talkStop", "talkDrop"):
+                with self.assertRaises(Forbidden):
+                    self.send(op, talk=key, person=person)
+        with patch.object(embedded, "PROCESSES", 2), self.assertRaisesRegex(ValueError, "已满"):
+            self.start()
+        self.assertEqual(len(self.get("talks")["talks"]), 1)
+        # A reset account ends its own work even while no page is open. The other conversation goes on.
+        self.account(self.person)
+        self.assertRegex(self.until(mine, "stopped", seconds=20)["reason"], "账号")
+        self.assertEqual(self.talk(theirs, person=colleague)["state"], "running")
+        self.send("talkStop", talk=theirs, person=colleague)
+
+
+if __name__ == "__main__":
+    unittest.main()

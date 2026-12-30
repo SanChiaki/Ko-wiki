@@ -168,6 +168,9 @@ def detail(db, s, actor, *, validation=False):
 
     public["materialOptions"] = docs.options(s)
     public["canStudyWithDsh"] = bridge.enabled(s)
+    from . import embedded
+
+    public["embeddedDsh"] = embedded.available(s)
     public["canStudyImages"] = public["canStudyWithDsh"] and vision.available()
     public["studyWorkers"] = parallel.workers()
     learned = knowledge.learned(s)
@@ -311,6 +314,10 @@ def get(store, b, actor, lab, *, render_local=False):
             return libraries.read(db, b, actor, lab)
         if op in ("conversation", "conversationPreview", "conversationProgress", "conversationContext"):
             return harness.read(store, db, b, actor, lab)
+        if op in ("talk", "talks"):
+            from . import embedded
+
+            return embedded.read(store, db, b, actor, lab)
         if op == "list":
             actor.check(*repo.ROLES)
             from . import study_entry
@@ -617,6 +624,10 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         return libraries.write(store, b, actor, lab, reauthorize)
     if op in proposals.ACTIONS:
         return proposals.dispatch(store, b, actor, lab, reauthorize)
+    if op in ("talkStart", "talkSend", "talkAnswer", "talkStop", "talkDrop", "talkConfirm"):
+        from . import embedded
+
+        return embedded.write(store, b, actor, lab, reauthorize)
     if op in ("receiveStudy", "replyStudy"):
         return study_panel.submit(store, b, actor, lab, reauthorize)
     if op == "syncStudy" or (op == "conversation" and str(b.get("version")).startswith("checkpoint-")):

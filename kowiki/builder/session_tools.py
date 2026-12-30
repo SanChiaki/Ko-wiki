@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextvars import copy_context
 
 from ..agent.authoring import evolution, interview
 from ..agent.authoring.evolution.operations import KINDS, OPS, TYPES
@@ -120,6 +121,8 @@ class Grant:
         self.lock = threading.RLock()
         self.rev = None
         self.job = None
+        # Tools run on the endpoint's threads. They must see the same installed extensions as the browser request.
+        self.context = copy_context()
 
     def check(self):
         if self.revoked.is_set():
@@ -151,7 +154,7 @@ class Grant:
         require(not args.keys() - fields["properties"].keys() and not set(fields["required"]) - args.keys(),
                 "工具参数不符合说明")
         try:
-            result = getattr(self, "_" + name)(**args)
+            result = self.context.copy().run(getattr(self, "_" + name), **args)
         except Exception:
             self.note("tool", name, ok=False)
             raise
@@ -165,11 +168,12 @@ class Grant:
 
     def _launch(self, label, target, failure, work):
         """A tool call may last a minute. The work itself keeps this grant and reports through the status tool."""
-        job = self.job = {"label": label, "target": target, "error": None}
+        job = self.job = {"label": label, "target": target, "error": None, "seen": False}
+        context = copy_context()
 
         def run():
             try:
-                work()
+                context.run(work)
             except ValueError as exc:
                 job["error"] = str(exc)[:400] or failure
             except Exception:  # noqa: BLE001 - the model only needs to know that nothing was recorded
@@ -186,7 +190,11 @@ class Grant:
         deadline = time.monotonic() + HOLD
         while self.busy() and time.monotonic() < deadline and not self.revoked.wait(0.1):
             pass
-        return self.busy()
+        if running := self.busy():
+            return running
+        if self.job:
+            self.job["seen"] = True
+        return False
 
     # Reads
 
@@ -295,19 +303,28 @@ class Grant:
             rows.append({**row, "report": self._record(self._get("detail"))["id"]} if row.get("from") == "report" else row)
         return {"host": "dsh", "conversation": self.conversation}, rows
 
+    def withdraw(self, why):
+        """Take back this conversation's own open proposal. Other people's work is never a target."""
+        detail = self._get("detail")
+        kind, key = self._pending(detail)
+        if kind == "change":
+            return self._write("review", detail["rev"], key=key, outcome="cancel", why=why)["rev"]
+        if kind:
+            return self._write("reviewEvolution", detail["rev"], key=key, outcome="dismiss", confirmed=True, why=why)["rev"]
+        return detail["rev"]
+
     def _submit(self, op, detail, kind, **kw):
-        """Withdraw this conversation's earlier version with the new one, never another person's work."""
         prior, key = self._pending(detail)
         rev = self.rev
+        stale = "定义刚被改过，或已有别人提交的待复核修改。请重新读取后告诉专家"
         if prior and prior != kind:
-            rev = self._write("review", rev, key=key, outcome="cancel", why=change_replay.SUPERSEDED)["rev"] if prior == "change" \
-                else self._write("reviewEvolution", rev, key=key, outcome="dismiss", confirmed=True,
-                                 why=change_replay.SUPERSEDED)["rev"]
-            prior = None
+            if detail["rev"] != rev:
+                raise Conflict(stale)
+            rev, prior = self.withdraw(change_replay.SUPERSEDED), None
         try:
             reply = self._write(op, rev, **kw, **({"replaces": key} if prior else {}))
         except Conflict:
-            raise Conflict("定义刚被改过，或已有别人提交的待复核修改。请重新读取后告诉专家") from None
+            raise Conflict(stale) from None
         detail = self._get("detail")
         self.rev, self.job = detail["rev"], None
         self.note("proposal", self._pending(detail)[1], label=kind)

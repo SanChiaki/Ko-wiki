@@ -89,11 +89,11 @@ def check(composed):
 class Turn:
     """One process for one message. History lives in the private home, so the next message resumes it."""
 
-    def __init__(self, folder, conversation, *, url, token, instructions, on_question, on_text):
+    def __init__(self, folder, conversation, *, url, token, instructions, on_question, on_text, on_beat=lambda: None):
         self.home, self.work = Path(folder) / "home", Path(folder) / "work"
         self.conversation = conversation
         self.url, self.token, self.instructions = url, token, instructions
-        self.on_question, self.on_text = on_question, on_text
+        self.on_question, self.on_text, self.on_beat = on_question, on_text, on_beat
         self._lock = threading.Lock()
         self._client = None
         self._closed = False
@@ -123,6 +123,7 @@ class Turn:
         return {"answers": self.on_question(request.request_id, request.questions, cancelled)}
 
     def _notice(self, note):
+        self.on_beat()
         event = note.payload.get("event")
         if (note.method != "session.event" or note.payload.get("sessionId") != self.conversation
                 or not isinstance(event, dict) or event.get("type") != "assistant/message"):
@@ -133,7 +134,19 @@ class Turn:
         if text.strip():
             self.on_text(text.strip())
 
-    def run(self, text, *, resume):
+    def _session(self, client, resume):
+        """A process that died before its first record has nothing to resume."""
+        from deepseek_harness.errors import HarnessError
+
+        if resume:
+            try:
+                return client.resume_session(self.conversation)
+            except HarnessError:
+                if self._closed:
+                    raise
+        return client.start_session(self.conversation)
+
+    def run(self, text, *, resume, speaker="专家"):
         """Block until DSH is idle. Raise a readable reason when it cannot finish."""
         from deepseek_harness.errors import HarnessError
 
@@ -144,9 +157,9 @@ class Turn:
                     raise Stopped("对话已停止")
                 self._client = client
             client.start()
-            session = client.resume_session(self.conversation) if resume else client.start_session(self.conversation)
-            # DSH treats a leading slash as a host command. People's words are always plain text here.
-            result = session.run("专家说：" + text, on_notification=self._notice)
+            self.on_beat()
+            # DSH treats a leading slash as a host command. Words from here are always plain text.
+            result = self._session(client, resume).run(f"{speaker}说：{text}", on_notification=self._notice)
         except (OSError, subprocess.SubprocessError, HarnessError, TimeoutError, UnicodeError) as exc:
             if self._closed:
                 raise Stopped("对话已停止") from None
