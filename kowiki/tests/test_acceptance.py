@@ -98,6 +98,30 @@ class Acceptance(fixture.Workshop):
         self.audit("exam", rubric=RUBRIC[:1])
         self.assertEqual(self.outline()["have"]["rubric"], ["交付要素表 · 网页编制.xlsx"])
 
+    def history(self, case="B", text="站点,需求根数,现有根数,环境\nB站,7,2,沿海\n"):
+        return {"case": case, "edition": "v1", "authorized": True,
+                "inputs": [{"name": "追加清单.csv", "data": fixture.encoded(text)}],
+                "outputs": [{"name": "追加成品.pptx", "data": fixture.encoded(fixture.reference(parts=fixture.PARTS))}]}
+
+    def test_a_project_held_out_with_one_form_cannot_be_taught_afterwards(self):
+        self.ready()
+        page = self.history(case="V-2", text="站点,需求根数,现有根数,环境\nV-2,7,2,沿海\n")
+        self.audit("exam", **self.exam(case="V-2"))
+        before = self.load()
+        for words, body in [("已用作独立验收", page), ("出现了独立验收项目的编号", {**page, "case": "B"})]:
+            with self.subTest(words), self.assertRaisesRegex(ValueError, words):
+                self.edit("addCase", **body)
+        self.assertEqual(self.load(), before)
+
+    def test_a_taught_project_cannot_be_held_out_with_one_form(self):
+        self.ready()
+        self.edit("addCase", **self.history(case="B", text="站点,需求根数,现有根数,环境\nV-2,7,2,沿海\n"))
+        before = self.load()
+        for words, case in [("不能与学习或试做范围相同", "B"), ("已出现在历史输入、历史交付件或试做资料中", "V-2")]:
+            with self.subTest(words), self.assertRaisesRegex(ValueError, words):
+                self.audit("exam", **self.exam(case=case))
+        self.assertEqual(self.load(), before)
+
 
 def load_tests(loader, _tests, _pattern):
     """The fixture carries tests of its own. Run only the ones defined here."""

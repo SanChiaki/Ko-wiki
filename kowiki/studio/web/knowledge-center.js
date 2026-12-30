@@ -3,6 +3,7 @@ import { B, $, e, ic, btn, primary, select, check, input, area, hidden, form, da
   modal, close, notice, toast, empty, handlers, forms, progress, fetchData, send, update } from './build-base.js';
 import { inputRows } from './input-upload.js';
 import { centers } from './centers.js';
+import { rebaseButton } from './draft-updates.js';
 
 const audience = [['team', '全团队'], ['developers', '仅开发者'], ['off', '暂停引用']];
 const audienceLabel = Object.fromEntries(audience);
@@ -124,16 +125,18 @@ export function wikiLink(row) {
 }
 
 export function wikiPanel(s) {
-  if (!s.wiki && !s.canBindWiki) return '';
+  if (!s.wiki && !s.canBindWiki && !s.canRebaseWiki) return '';
   const lock = s.wiki;
   const change = s.wikiUpdate;
   return `<section class="wiki-bound" data-place="wiki"><i>${ic('book',20)}</i><div>
     <strong>${lock ? '知识引用 · K' + lock.version : '从知识中心引用规范'}</strong>
     <p>${lock ? '构建选用 ' + lock.sources.length + ' 份资料。运行时可按权限查询同一版本中的其他条款。' :
-       '选择可复用的手册或条款。只影响这个 Agent 草稿。'}</p>
+       s.canBindWiki ? '选择可复用的手册或条款。只影响这个 Agent 草稿。' :
+       '还没有绑定知识版本。绑定后运行时可以按权限查库，已有定义不变。'}</p>
     ${change?.mustReview ? notice('知识维护者要求复核旧版本，请核实新版后再发布。','amber') :
        change?.latest ? '<small>已有 K' + change.latest + '，当前仍沿用 K' + lock.version + '。</small>' : ''}
     </div><div class="actions">${lock ? wikiLink(s) : ''}
+    ${rebaseButton(s)}
     ${s.canBindWiki ? btn('wikiChoose', lock ? '调整引用' : '选择知识版本', 'book', 'slim') : ''}</div></section>`;
 }
 
@@ -142,7 +145,7 @@ async function choose() {
   const items = books.filter(r => r.team === B.s.team && !r.mustReview);
   const rows = items.map(r => `<button class="ws-choice" data-act="wikiSelect" data-arg="${e(r.digest)}">
     ${ic('book',18)}<span><b>${e(r.name)} · K${r.version}</b><small>${date(r.time)} · ${e(r.team)}</small></span>${ic('right',16)}</button>`).join('');
-  modal('选择知识版本', notice('开始学习后锁定版本。选择构建时要核对的资料，运行时仍可按权限补查。') +
+  modal('选择知识版本', notice('选择构建时要核对的资料，运行时仍可按权限补查。学完以后也能换版本，已有定义不变。') +
     `<div class="vstack">${rows || empty('本团队还没有可用的知识库','可以在知识中心单独建库。','book')}</div>
     <div class="actions footer"><a class="btn" href="${path()}" target="_blank" rel="noopener">打开知识中心</a>
     ${B.s.wiki ? btn('wikiDetach','取消本次引用') : ''}</div>`, 'small-dialog');

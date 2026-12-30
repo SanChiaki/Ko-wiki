@@ -119,7 +119,7 @@ def _history(s, key):
     facts = {}
     # Growth binds attributes to the documented schema. Do not turn a column
     # header or historical excerpt into a value for a particular instance.
-    growth = s.get("growth", {})
+    growth, refs = s.get("growth", {}), materials.references(s)
     business_objects = {row["key"] for row in s["items"].values() if row["kind"] == "object"}
     for decision, origins in growth.get("decisionSources", {}).items():
         for path, citations in origins.get("inputs", {}).items():
@@ -127,7 +127,7 @@ def _history(s, key):
             if obj not in business_objects:
                 continue
             for ev in citations:
-                ref = growth.get("references", {}).get(ev.get("ref"))
+                ref = refs.get(ev.get("ref"))
                 if ref not in docs:
                     continue
                 doc = docs[ref]
@@ -223,7 +223,7 @@ def _related_reads(facts, evidence, bindings, trail):
 
 def input_columns(store, record, docs, reviews, objects, evidence=None, facts=None):
     """Join learning and trial aliases only for identical, still available input versions."""
-    aliases = record.get("growth", {}).get("references", {})
+    aliases = materials.references(record)
     inputs = {doc["sha"]: (ref, doc) for ref, doc in docs.items()
               if doc.get("use") in ("trial", "pastIn") and doc.get("ext") in (".csv", ".xlsx")}
     columns, sheets, bindings = set(), {}, defaultdict(set)
@@ -311,7 +311,7 @@ def view(store, db, s, actor, params):
     return {
         **case,
         "docs": {k: {**d, "sourceTag": tag(d)} for k, d in case["docs"].items()},
-        "documents": record.get("growth", {}).get("references", {}),
+        "documents": materials.references(record),
         "factStates": model.fact_states(case["facts"]),
         "ref": ref,
         "id": s["id"],

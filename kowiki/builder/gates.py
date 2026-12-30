@@ -215,6 +215,11 @@ def statuses(s):
     if stale:
         misses[2].append(f"有 {stale} 条定义或依据发生变化，请复核影响")
     misses[2].extend(Need(text, "workPane", "gaps") for text in correction_checks.blockers(s))
+    if grow:
+        from . import added_cases, wiki_update
+
+        misses[2].extend(wiki_update.misses(s))
+        misses[2].extend(added_cases.misses(s))
     confirmable = not any(misses[:3])
     confirmed = prepared(s)
     if not confirmed and (not grow or s.get("runtime")):

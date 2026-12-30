@@ -2,7 +2,7 @@
 
 import unittest
 
-from kowiki.builder import gates, inbox, service
+from kowiki.builder import gates, inbox, runs, service
 from kowiki.tests import wiki_fixture as fixture
 from kowiki.tests.studio_accounts import account
 from kowiki.tests.test_recheck import Recheck
@@ -117,6 +117,60 @@ class Inbox(fixture.Workshop):
         self.assertNotIn("owner", self.listed(self.assessor)["now"][0])
         user = self.store.session_actor(self.user_session)
         self.assertEqual(service.get(self.store, {"op": "inbox"}, user, False), {"drafts": []})
+
+    def held(self):
+        """Which of the three signatures still count for the current draft."""
+        s = self.load()
+        return gates.prepared(s), s.get("proof", {}).get("id") == (runs.trial_now(s) or {}).get("id"), gates.ready(s)
+
+    def handed(self, act, arg):
+        """The item is listed for whoever holds the definition, and opens at the same place for both."""
+        account(self.store, self.assessor.name, "developer", [fixture.TEAM])
+        self.assertEqual([(i["act"], i["arg"], i.get("owner")) for i in self.covered()["now"][:1]], [(act, arg, None)])
+        self.edit("assign", key="definition", name=self.assessor.name, why="请逐条核对")
+        for actor, owner in ((self.expert, self.assessor.name), (self.assessor, None)):
+            self.assertIn((act, arg, owner), [(i["act"], i["arg"], i.get("owner")) for i in self.listed(actor)["now"]])
+
+    def test_a_new_knowledge_edition_ends_every_signature_until_its_rows_are_settled(self):
+        self.signed_draft()
+        self.assertEqual(self.held(), (True, True, True))
+        preview = self.post({"op": "wikiPreview", "team": fixture.TEAM, "name": "线缆知识库", "authorized": True,
+                             "analyze": True, "base": self.edition["digest"], "keep": [], "sources": [
+                                 fixture.source("手册.txt", fixture.RULE + "\n第9条 拆下的线缆须留存记录。"),
+                                 fixture.source("附录.txt", fixture.APPENDIX)]})
+        newer = self.post({"op": "wikiPublish", "token": preview["token"], "checked": True})
+        self.assertEqual(self.held(), (True, True, True))
+        self.assertIn("知识 K2 已发布，请决定是否换用", [i["title"] for i in self.listed()["now"]])
+        self.edit("rebaseWiki", digest=newer["digest"], sources=[preview["sources"][0]["id"]], authorized=True)
+        self.assertEqual(self.held(), (False, False, False))
+        self.assertNotIn("知识 K2 已发布，请决定是否换用", [i["title"] for i in self.listed()["now"]])
+        self.handed("library", "edition")
+        with self.assertRaisesRegex(ValueError, "处变化"):
+            self.approve_definition()
+        rows = [r["id"] for r in self.state()["wikiRebase"]["rows"]]
+        self.edit("settleWiki", rows=rows, outcome="keep", why="已对照新版", confirmed=True)
+        self.assertEqual(self.held(), (False, False, False))
+        # What remains is the one confirmation of everything that changed, and the rerun after it.
+        self.assertEqual([(i["act"], i["arg"]) for i in self.covered()["now"]], [("recheck", "")])
+        self.assertIn("知识库版本", [c["title"] for c in self.state()["recheck"]["changes"]])
+        self.rerun()
+        self.assertTrue(gates.prepared(self.load()))
+        self.assertFalse(gates.ready(self.load()))
+
+    def test_an_added_project_is_listed_until_it_is_compared_or_withdrawn(self):
+        self.signed_draft()
+        self.edit("addCase", case="B", edition="v1", authorized=True,
+                  inputs=[{"name": "清单B.csv", "data": fixture.encoded("站点,需求根数,现有根数,环境\nB站,7,2,沿海\n")}],
+                  outputs=[{"name": "成品B.pptx", "data": fixture.encoded(fixture.reference(True, fixture.PARTS))}])
+        case, = self.state()["addedCases"]
+        # Nothing in the definition changed, so what was signed still holds. The release waits for the comparison.
+        self.assertEqual(self.held(), (True, True, True))
+        self.handed("library", "case/" + case["id"])
+        with self.assertRaisesRegex(ValueError, "还没有对照完"):
+            self.edit("submit", why="固定合成版本")
+        self.edit("dropCase", key=case["id"], why="登记错了")
+        self.assertEqual(self.held(), (True, True, True))
+        self.assertNotIn("library", [i["act"] for i in self.covered()["now"]])
 
     def test_another_line_can_register_its_own_work(self):
         self.signed_draft()

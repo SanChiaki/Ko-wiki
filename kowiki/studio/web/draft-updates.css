@@ -1,0 +1,29 @@
+.du-panel {margin-bottom:16px}
+.du-panel h3 {margin:0}
+.du-panel>p {margin-bottom:14px}
+.du-row,.du-case {border-top:1px solid var(--line);padding:14px 0;overflow-wrap:anywhere}
+.du-row .headrow {align-items:flex-start;gap:12px;margin:0}
+.du-title {flex:1;min-width:12em;display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.du-title input {width:18px;height:18px;margin:0}
+.du-row p {margin:6px 0;line-height:1.7}
+.du-row small {color:var(--muted);line-height:1.6}
+.du-row blockquote {border-left:3px solid #4da491;margin:8px 0 0;padding:2px 0 2px 12px}
+.du-row ol {margin:8px 0;padding-left:1.6em;line-height:1.7}
+.du-row li small {display:block}
+.du-row details {border:0}
+.du-row summary,.du-done summary {cursor:pointer;padding:6px 0;font-weight:600}
+.du-compare {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0}
+.du-compare>div {background:#f6f9fd;border-radius:8px;padding:12px 14px}
+.du-compare p {white-space:pre-wrap;margin:4px 0 0}
+.du-subject {display:inline-flex;align-items:center;gap:4px;margin-right:14px}
+.du-result {display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:8px}
+.du-result>span:nth-child(2) {flex:1;min-width:12em}
+.du-table {width:100%;border-collapse:collapse;margin:10px 0}
+.du-table :is(th,td) {text-align:left;vertical-align:top;padding:8px 10px 8px 0;border-bottom:1px solid var(--line)}
+.du-table small {display:block}
+.du-batch {display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:14px 0;border-top:1px solid var(--line)}
+.du-changes {border:1px solid var(--line);border-radius:8px;margin:0 0 14px;padding:6px 14px}
+.du-changes[hidden] {display:none}
+@media (max-width:640px) {
+  .du-compare {grid-template-columns:1fr}
+}

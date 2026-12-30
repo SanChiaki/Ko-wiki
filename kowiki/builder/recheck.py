@@ -61,6 +61,8 @@ def _text(value):
             return " ".join(str(value[k]) for k in ("label", "unit", "description") if value.get(k))
         if value.get("book") and value.get("name"):
             return f"{value['name']} {value['version']}"
+        if value.get("book"):
+            return f"K{value['version']} · {len(value['sources'])} 份规范"
         return "；".join(f"{k} {_text(v)}" for k, v in value.items() if v not in (None, "", [], {}))
     return str(value)
 

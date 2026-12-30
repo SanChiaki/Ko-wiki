@@ -10,6 +10,7 @@
 | 让多位业务专家一起开发 | 使用登记了交付组件的宿主，打开 `/builder.html` | 个人账号和团队授权见运行包内 `source/docs/builder.md`。提供知识学习、定义修改、独立验收和团队内版本发布 |
 | 从真实材料学习 | `ko-runtime/batch.py` 或 `python -m kowiki batch` | 按项目隔离的业务证据和待审候选 |
 | 复核自主学习的 Agent 如何变更本体 | Studio 的「知识 → 本体演进」或 `python -m kowiki quality evolution` | 对照对象、属性和关系的五种操作，按历史项目验证依赖迁移 |
+| 学完后追加历史项目，或换用新版规范 | Studio 的「知识」页，或 `python -m kowiki quality added-case`、`quality revision` | 保留已有定义，列出差异和受影响的判断。步骤见运行包内 `source/docs/draft-updates.md` |
 
 站点方案 LLD 应用、站点模板和该应用的案例验收随企业仓维护。通用发行包保留协议、教学资料和回归测试。`blank/` 中没有预设站点结论，正式运行只向学习过程提供本批次批准的材料。
 

@@ -399,12 +399,16 @@ class EvidenceBoundaries(unittest.TestCase):
             data = materials.read(self.store, self.state, previous)
             self.assertTrue(materials.mentions_scope(data, scope))
             self.assertFalse(materials.mentions_scope(data, scope[:-1]))
-            self.state["retired"].append(self.state["docs"].pop(previous["id"]))
+            del self.state["docs"][previous["id"]]
             sealed = self.register("blind", "独立记录.csv", "编号,件数\n新,5".encode(), scope)
+            self.state["retired"].append(previous)
+            # Registered first, the project is still refused before generation.
             with patch.object(runs, "generate") as generate, self.assertRaisesRegex(ValueError, "编号已出现"):
                 runs._sealed_inputs(self.store, self.state, scope, self.actor)
             generate.assert_not_called()
             self.state["docs"].pop(sealed["id"])
+            with self.assertRaisesRegex(ValueError, "编号已出现"):
+                self.register("blind", "独立记录.csv", "编号,件数\n新,5".encode(), scope)
 
     def test_case_audit_uses_actual_native_cell_for_peer_and_subject(self):
         deck = Presentation()
