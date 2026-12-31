@@ -57,7 +57,7 @@ FALLBACK = [
 WEB = [
     (("start.js", "account.", "session.js", "index.html", "builder.html", "app.js", "builder.js"), "session"),
     (("build-recheck", "build-acceptance", "build-criteria", "todo-inbox"), "recheck"),
-    (("office-return",), "office_return"),
+    (("office-return", "case-"), "office_return"),
     (("wiki-", "centers.", "knowledge", "project-delivery", "build-knowledge",
       "build-verification", "workspace-shell"), "wiki"),
     (("live-study", "study-inbox"), "live_study"),

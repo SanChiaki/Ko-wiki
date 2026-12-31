@@ -17,6 +17,7 @@ from pathlib import Path
 from pptx import Presentation
 from kowiki.studio import server
 from kowiki.tests import wiki_fixture as demo
+from kowiki.tests.studio_accounts import account
 from kowiki.workspace import service
 x=demo.Workshop()
 def edit(source, texts, target):
@@ -44,15 +45,20 @@ try:
         turn=modify("chat",model=True,text="按本次补证修改工作稿",authorizedFacts=True,
                     supplements=[{"name":"补证.txt","data":demo.encoded(demo.PROOF)}])["messages"][-1]["id"]
         modify("accept",turn=turn,replace=True)
+        x.edit("fork",version="1.1.0")
+        dev=account(x.store,x.expert.name,"developer",[demo.TEAM])
     http=server.Server(x.store)
     threading.Thread(target=http.serve_forever, daemon=True).start()
-    print(json.dumps([http.server_port,x.user_account,pid]))
+    print(json.dumps([http.server_port,x.user_account,pid,dev,x.meta["id"]]))
     for line in sys.stdin:
         command=json.loads(line)
         try:
             with redirect_stdout(sys.stderr):
                 if "edit" in command:
                     edit(command["edit"],command["texts"],command["save"])
+                if "retitle" in command:
+                    modify("deck",op="edit",page="p1",item="head",props={"text":command["retitle"]})
+                    modify("agentCheck")
                 s=x.store.get(pid)
                 result={"rev":s["rev"],"final":s.get("finalization"),"returned":bool(s.get("officeReturn")),
                         "draft":[s["pages"],s["records"]]}
@@ -103,17 +109,21 @@ const send = async file => {
 };
 
 (async () => {
-  const [port, user, pid] = JSON.parse((await once(lines, 'line'))[0]);
+  const [port, user, pid, dev, agent] = JSON.parse((await once(lines, 'line'))[0]);
   const base = 'http://127.0.0.1:' + port;
   browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined});
-  const context = await browser.newContext({viewport:{width:1440,height:940},
-    deviceScaleFactor:Number(process.env.KOWIKI_TEST_SCALE || 1)});
-  p = await context.newPage();
-  p.setDefaultTimeout(14000);
-  p.on('pageerror', e => { console.error(e.message); errors.push(e.stack); });
-  checkResponses(p, errors);
-  await p.goto(base + '/?project=' + pid + '#work');
-  await signIn(p, user);
+  const login = async (account, address) => {
+    const context = await browser.newContext({viewport:{width:1440,height:940},
+      deviceScaleFactor:Number(process.env.KOWIKI_TEST_SCALE || 1)});
+    p = await context.newPage();
+    p.setDefaultTimeout(14000);
+    p.on('pageerror', e => { console.error(e.message); errors.push(e.stack); });
+    checkResponses(p, errors);
+    await p.goto(base + address);
+    await signIn(p, account);
+    return p;
+  };
+  const owner = await login(user, '/?project=' + pid + '#work');
   const scope = p.locator('.project-scope');
   await scope.waitFor();
   assert.match(await scope.innerText(), /工作稿 · 仅本项目/);
@@ -191,8 +201,112 @@ const send = async file => {
   await p.locator('dialog[open] .proof-receipt').filter({hasNotText:'客户改稿'}).waitFor();
   assert.equal((await result()).final.office, undefined);
   assert.doesNotMatch(await scope.textContent(), /待核对/);
+
+  // The owner offers the confirmed files. The developer opens them and declines with a reason.
+  await within('caseOffer').click();
+  const files = p.locator('dialog[open] .case-files li');
+  assert.deepEqual(await files.locator('b').allInnerTexts(), ['勘测.csv', '补证.txt', 'A站改造方案-定稿.pptx']);
+  assert.equal(await field('share').isChecked(), false);
+  await shot('06-offer');
+  await field('share').check();
+  await submit('caseOffer');
+  const status = p.locator('dialog[open] .case-offer');
+  await status.filter({hasText:'等待开发者接收'}).waitFor();
+  assert.equal(await within('caseOffer').count(), 0);
+  const developer = await login(dev, '/builder.html#' + agent);
+  await click('runtime');
+  const offered = p.locator('dialog[open] [data-case]');
+  await offered.waitFor();
+  assert.match(await offered.innerText(), /A站改造方案[^]*Agent 写成/);
+  const shared = await saved(offered.locator('[data-act=file]').last(), '案例定稿.pptx');
+  assert.equal(fs.readFileSync(shared).subarray(0, 2).toString(), 'PK');
+  await shot('07-inbox');
+  await within('caseDecline').click();
+  await field('why').fill('已有同类案例，暂不需要。');
+  await submit('caseDecline');
+  await p.locator('dialog[open]').waitFor({state:'hidden'});
+  p = owner;
+  await p.reload();
+  await scope.waitFor();
+  await click('finalReview');
+  await status.filter({hasText:'未接收。理由：已有同类案例'}).waitFor();
+
+  // Offered again, then the draft is edited. The earlier consent stays visible and can be taken back at once.
+  await within('caseOffer').click();
+  await field('share').check();
+  await submit('caseOffer');
+  await status.filter({hasText:'等待开发者接收'}).waitFor();
+  p = developer;
+  await p.reload();
+  await click('runtime');
+  await offered.waitFor();
+  p = owner;
+  await result({retitle:'电源线改造方案 修订'});
+  await p.reload();
+  await scope.waitFor();
+  assert.match(await scope.innerText(), /当前为工作稿，保留定稿/);
+  await click('finalReview');
+  await status.filter({hasText:'同意提供之前的定稿 A站改造方案-定稿.pptx'}).waitFor();
+  assert.equal(await within('caseOffer').count(), 0);
+  await shot('08-stale-offer');
+  await within('caseWithdraw').click();
+  await status.filter({hasText:'已撤回'}).waitFor();
+  assert.equal(await within('caseWithdraw').count(), 0);
+  // The inbox the developer left open no longer hands the file over. After a refresh it is gone.
+  p = developer;
+  const old = errors.length;
+  await within('caseTake').click();
+  await submit('caseTake');
+  await p.locator('#toast').filter({hasText:'已有处理结果'}).waitFor();
+  errors.splice(old);
+  await p.reload();
+  await p.locator('[data-act=runtime]:visible').first().waitFor();
+  await click('runtime');
+  await p.locator('dialog[open]').waitFor();
+  assert.equal(await offered.count(), 0);
+
+  // The revised draft is confirmed from Office with a reason, offered and received under another name.
+  p = owner;
+  await p.keyboard.press('Escape');
+  await click('officeReturn');
+  const revised = await saved(within('officeSource'), '修订稿.pptx');
+  const spare = path.join(folder, '客户终稿.pptx');
+  await result({edit:revised, save:spare, texts:{'p1/note':'利旧 4 根，新增 3 根'}});
+  await send(spare);
+  await field('reason0').fill(why);
+  await field('checked').check();
+  await submit('officeFinal');
+  await within('finalDownload').waitFor();
+  await p.keyboard.press('Escape');
+  await click('finalReview');
+  await within('caseOffer').click();
+  await field('share').check();
+  await submit('caseOffer');
+  await status.filter({hasText:'等待开发者接收'}).waitFor();
+  p = developer;
+  await p.reload();
+  await click('runtime');
+  await offered.waitFor();
+  await within('caseTake').click();
+  assert.equal(await field('case').inputValue(), 'A站改造方案');
+  await field('case').fill('历史案例甲');
+  await shot('08-receive');
+  await submit('caseTake');
+  const added = p.locator('[data-du=cases] [data-case]');
+  await added.waitFor();
+  await p.reload();
+  await added.waitFor();
+  assert.match(await added.innerText(), /历史案例甲[^]*A站改造方案[^]*同意提供[^]*不能当作独立证据[^]*Office 里改过 1 个[^]*补证\.txt/);
+  assert((await added.innerText()).includes(why));
+  await shot('09-added');
+  p = owner;
+  await p.reload();
+  await scope.waitFor();
+  await click('finalReview');
+  await status.filter({hasText:'接收为案例'}).waitFor();
+  assert.equal(await within('caseWithdraw').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('OK returned PPT listed, contradictions settled, exact file finalized');
+  console.log('OK returned PPT listed, contradictions settled, exact file finalized, case received');
 })().catch(async error => {
   console.error(error);
   if (p) {

@@ -3,6 +3,7 @@ import { U, act, active, btn, call, date, download, esc as e, form, ic, label, m
 import { scopeReview, scopePanel, scopeAnswers } from './wiki-scope.js';
 import { inputRows } from './input-upload.js';
 import { withChatWait } from './harness-review.js';
+import { offerPanel } from './case-offer.js';
 import { conflictAnswers, conflictPanel, returnButtons, returnScope } from './office-return.js';
 
 function status(s) {
@@ -131,6 +132,7 @@ async function finalReview() {
          ${d.final.figures.map(f => `<p>${e(f.text)}<br>理由：${e(f.why)}</p>`).join('')}
          <div class="actions">${btn('finalDownload','下载定稿 PPT','download','primary')}
          ${d.returned?.done ? btn('officeReview','查看改动清单','eye') : ''}</div></div>` : ''}
+      ${offerPanel(s)}
       ${d.returned?.waiting ? `<p class="alert">有一份传回的改稿还没核对。</p><div class="actions">${btn('officeReview','核对改稿','check')}</div>` : ''}
       ${d.current ? (d.disabled ? scopePanel(s.wikiTrace) : `<details><summary>改用系统里的工作稿定稿</summary>${confirm}</details>`) +
         '<p>定稿仅保存在本项目。继续编辑会产生新修订，已确认的文件仍可下载。</p>' :

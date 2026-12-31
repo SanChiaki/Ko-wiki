@@ -492,12 +492,17 @@ def groups(s):
     return groups
 
 
+def project_names(name):
+    """A project can have a longer name than a case. The form cuts it, so both spellings mean that project."""
+    return list(dict.fromkeys((name, name[:90])))
+
+
 def overlap(s, scope):
-    previously = {
-        normal(v["case"])
-        for v in list(s["docs"].values()) + s["retired"]
-        if v["use"] in HISTORY
-    }
+    previously = set()
+    for doc in [*s["docs"].values(), *s["retired"]]:
+        if doc["use"] in HISTORY:
+            # A received case may carry another name here. Its project stays excluded, even once withdrawn.
+            previously.update(map(normal, (doc["case"], *project_names(doc.get("project", "")))))
     previously.update(normal(v["scope"]) for v in s["attempts"])
     return normal(scope) in previously
 

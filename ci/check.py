@@ -93,8 +93,8 @@ elif suite == "wiki":
     from kowiki.tests import test_wiki_journey, test_wiki_revisions, test_wiki_applicability
     modules = (test_wiki_journey, test_wiki_revisions, test_wiki_applicability)
 elif suite == "delivery":
-    from kowiki.tests import test_office_return
-    modules = (test_office_return,)
+    from kowiki.tests import test_case_offers, test_office_return
+    modules = (test_office_return, test_case_offers)
 elif suite == "knowledge":
     from kowiki.tests import (
         test_decision_cases, test_knowledge, test_live_study, test_reading, test_study_references,
@@ -429,7 +429,7 @@ def browsers():
             timeout=120,
         ),
         Case(
-            "传回 Office 改稿、逐处核对、数字矛盾说明与定稿",
+            "传回 Office 改稿、逐处核对、定稿及同意作为团队案例",
             ["node", "kowiki/tests/office_return_browser.cjs"],
             marker="OK returned PPT listed",
             timeout=90,

@@ -89,7 +89,7 @@ def state(store, s, actor):
     }
     graph, agent = model.definition_views(s)
     if s.get("agentRun"):
-        from ..builder import feedback, repository
+        from ..builder import case_offers, feedback, repository
         from ..quality import element_review, layers
         from . import agent_host
 
@@ -117,6 +117,8 @@ def state(store, s, actor):
 
         with store.connection() as db:
             public["agentFeedback"] = feedback.history(db,s)
+            if delivery:
+                delivery["offer"] = case_offers.view(store, db, s)
             public["conversation"] = conversation.view(db, s, actor)
     public.update(
         **model.resolve(s),
@@ -313,6 +315,9 @@ def _transition(store, s, body, actor, db, chat):
     if kind == "agentFeedback":
         from ..builder import feedback
         return feedback.submit(db, s, body, actor)
+    if kind in ("offerCase", "withdrawCase"):
+        from ..builder import case_offers
+        return case_offers.offer(store, db, s, actor, body) if kind == "offerCase" else case_offers.withdraw(db, s, actor, body)
     if kind == "agentCheck":
         from . import agent_host
         require(s.get("agentRun") and chat, "未运行 Agent 成品核对")

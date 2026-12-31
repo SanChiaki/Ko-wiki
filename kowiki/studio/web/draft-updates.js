@@ -5,6 +5,7 @@ import { B, e, ic, btn, primary, small, link, pill, date, notice, form, input, a
 import { inputRows } from './input-upload.js';
 import { talkButton } from './talk.js';
 import { address } from './decision-review.js';
+import { written, figureNotes } from './case-files.js';
 
 const changeName = {changed:'改动', number:'行首数字改变', removed:'删除', added:'新增', moved:'换了位置', scope:'适用范围改变',
   folio:'页首页尾的数字', renumbered:'条号改变', figure:'图片或附注', term:'必查词查不到', document:'整份资料'};
@@ -131,7 +132,7 @@ function caseCard(s, c) {
     : c.stale && s.canStudyWithDsh ? btn('duCompare', '按新定义重新对照', 'refresh', 'slim', c.id + '|again') : '';
   return `<section class="du-case" data-case="${e(c.id)}" data-place="case/${e(c.id)}"><div class="headrow"><h3>${e(c.case)}　${status}</h3>
       <div class="actions">${act}${c.compared && !c.open ? '' : talkButton('learning', '和 DSH 一起看', '', 'slim')}${canEdit() ? link('duDrop', '撤下', c.id) : ''}</div></div>
-    ${c.origin?.label ? `<small>${e(c.origin.label)}</small>` : ''}
+    ${c.origin ? `<small>${e(c.origin.label)}</small><p>${e(written(c.origin.written))}</p>${figureNotes(c.origin.figures)}` : ''}
     <small>${c.docs.map(k => s.docs[k]?.name).filter(Boolean).map(e).join('、')} · ${e(c.by)} · ${date(c.time)}</small>
     ${c.compared ? `<p>${c.same ? c.same + ' 项判断结果一致' + (c.conditional ? `，其中 ${c.conditional} 项带有成立条件。` : '。') : ''}${c.stale ? '定义已经改过，下面是改之前的对照结果。' : ''}</p>` : ''}
     ${c.failed.length && !c.compared ? notice(c.failed.length + ' 项判断没有跑完。先继续，做完后可以单独重试。', 'amber') : ''}

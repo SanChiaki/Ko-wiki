@@ -1,5 +1,6 @@
 import { reviewWords } from './harness-review.js';
 import { accessButton } from './harness.js';
+import { caseInbox } from './case-inbox.js';
 import {
   B,
   e,
@@ -25,7 +26,7 @@ export function agentLabel(a) {
 
 export function runtimeButton(s) {
   if (s.mode !== 'grow' || role() !== 'developer') return '';
-  const count = (s.feedbackInbox?.length || 0) + (s.suggestionInbox?.length || 0);
+  const count = (s.feedbackInbox?.length || 0) + (s.suggestionInbox?.length || 0) + (s.caseInbox?.length || 0);
   return btn('runtime', '运行与反馈' + (count ? ' · ' + count : ''), 'play', 'slim plain');
 }
 
@@ -57,6 +58,7 @@ function inbox(s) {
       ${r.canMerge ? '<button type="submit" class="btn primary" value="merge">确认合入草稿</button>' : ''}</div>
     </form>` : reviewWords(r,false)}</article>`).join('');
   return `<div class="ar-inbox">
+    ${caseInbox(s)}
     ${suggestions.length ? `<div class="pushrow"><h3>对话修改建议 · ${suggestions.length}</h3>
       ${s.status === 'published' ? btn('fork','创建下一版','add') : ''}</div>
       <p>只修改开发草稿。已发布版本和存量项目不受影响。</p>${proposed}` : ''}
