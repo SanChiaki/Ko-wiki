@@ -5,9 +5,10 @@ from __future__ import annotations
 import base64
 import json
 import unittest
+from contextlib import redirect_stderr
 from copy import deepcopy
 from http.client import HTTPConnection
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -510,7 +511,7 @@ class TestServer(Workspace):
     def request(self, path, method="GET", payload=None, headers=None):
         c = HTTPConnection("127.0.0.1", self.http.server_port, timeout=12)
         head = {"X-Ko-Studio": "1", "Content-Type": "application/json", **(headers or {})}
-        c.request(method, path, encode(payload) if payload is not None else None, head)
+        c.request(method, path, encode(payload).encode("utf-8") if payload is not None else None, head)
         resp = c.getresponse()
         raw = resp.read()
         c.close()
@@ -563,6 +564,54 @@ class TestServer(Workspace):
         self.assertEqual(self.request("/api/info")[0], 401)
         self.assertEqual(self.db.projects(), [])
         self.assertEqual(json.loads(self.request("/api/studio/laboratory")[1]), {"users": {}})
+
+    def test_serve_rejects_removed_demo_option(self):
+        from kowiki import cli
+
+        parser = cli.build_parser(studio=True)
+        with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit) as exit_info:
+            parser.parse_args(["studio", "serve", "--dir", str(self.db.root), "--demo"])
+        self.assertEqual(exit_info.exception.code, 2)
+        self.assertIn("--demo", stderr.getvalue())
+
+    def test_legacy_demo_project_requires_login_and_keeps_approval_simulated(self):
+        project = projects.new(self.db, self.pid, "历史盘点示例", kind="stock")
+        project["demo"] = True
+        self.db.create(project)
+        self.http = self.serve()
+        for path in ("/api/info", "/api/batch/state"):
+            self.assertEqual(self.request(path)[0], 401)
+            self.assertEqual(self.request(path, headers={"X-Demo-Role": "developer"})[0], 401)
+
+        cookie = session(self.db, "editor", "developer", [self.pid])
+        headers = {"Cookie": "ko_studio=" + cookie}
+        status, raw = self.request("/api/batch/state", headers=headers)
+        self.assertEqual(status, 200)
+        state = json.loads(raw)
+        self.assertTrue(state["demo"])
+
+        def interview(op, **options):
+            nonlocal state
+            body = {"rev": state["rev"], "kind": "interview", "op": op, **options}
+            status, raw = self.request("/api/batch/op", "POST", body, headers)
+            self.assertEqual(status, 200, raw)
+            state = json.loads(raw)
+            return state["conversations"][0]
+
+        tid = interview("start", object="inventory.Recount")["id"]
+        answers = {"D": "是否复盘？", "O": "同一批次", "R": "检查差异", "A": "暂缓入账"}
+        for step, answer in answers.items():
+            interview("answer", id=tid, step=step, answer=answer)
+        draft = interview("submit", id=tid, confirmed=answers, accept="复核差异及处理依据")
+        row = interview("approve", id=tid, digest=draft["digest"], checked=True, comment="已核对")
+        self.assertEqual(row["status"], "approved")
+        release, = self.db.get(self.pid)["releases"]
+        self.assertEqual(release["reviewer"], "editor")
+        self.assertTrue(release["method"]["simulation_only"])
+        self.assertFalse((self.db.folder(self.pid) / "registry").exists())
+        status, raw = self.request(f"/api/batch/file?what=method&id={tid}", headers=headers)
+        self.assertEqual(status, 400)
+        self.assertIn("仅可导出真实审核通过的规则定义", json.loads(raw)["error"])
 
     def test_user_cannot_read_or_modify_developer_data(self):
         self.make(populated=True)
