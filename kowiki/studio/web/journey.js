@@ -103,7 +103,7 @@ function journey(tab) {
       )
       .join('')}</nav>
     <header><h3>${path.goal}</h3>${pill('当前身份 · ' + roleNames[role], 'blue')}</header>
-    ${role === 'developer' && key === 'developer' && U.info.builder ? '<a class="btn primary" href="/builder.html">打开 Agent 中心</a>' : ''}
+    ${role === 'developer' && key === 'developer' && U.info.builder ? '<a class="btn primary" href="/builder.html#agents">打开 Agent 中心</a>' : ''}
     <ol>${path.steps
       .map(
         ([name, text, route, action], i) =>

@@ -44,7 +44,7 @@ async function main() {
     const p = await browser.newPage({ viewport: { width: 1440, height: 930 } });
     p.setDefaultTimeout(7500);
     p.on('pageerror', (err) => errors.push(err.message));
-    await p.goto('http://127.0.0.1:' + port + '/builder.html');
+    await p.goto('http://127.0.0.1:' + port + '/builder.html#agents');
     await signIn(p, user);
     await p.locator('[data-act=open]').first().click();
     await p.locator('[data-act=doraGrowth][data-arg=' + key + ']').click();

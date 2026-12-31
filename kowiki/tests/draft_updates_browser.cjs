@@ -80,6 +80,22 @@ async function submit(fill) {
   await idle();
 }
 
+// Open the item from the first page. It must stop at the row or project that settles it.
+async function todo(title, place) {
+  const back = page.url();
+  await page.goto(new URL('/builder.html', back).href);
+  await page.locator('.todo-card').first().waitFor();
+  await page.locator('[data-todo]').filter({hasText:title}).locator('[data-act=todoGo]').click();
+  const target = page.locator(place + '.landed');
+  await target.waitFor();
+  assert.equal(await target.evaluate(el => el === document.activeElement), true);
+}
+async function settled(title) {
+  await page.goto(new URL('/builder.html', page.url()).href);
+  await page.locator('.todo-card').first().waitFor();
+  assert.equal(await page.locator('[data-todo]').filter({hasText:title}).count(), 0);
+}
+
 async function editions() {
   const panel = page.locator('[data-du=wiki]');
   const row = text => panel.locator('.du-row').filter({hasText:text});
@@ -101,6 +117,7 @@ async function editions() {
   await submit(form => form.locator('[name=authorized]').check());
 
   await panel.getByText('K1 换到 K2 · 4 处待处理').waitFor();
+  await todo('换用 K2 后还有 4 处变化待处理', '[data-du=wiki] .du-row[data-state=open]');
   assert.match(await row('24 个月').innerText(), /36 个月[^]*24 个月[^]*涉及/);
   assert.match(await row('完工后张贴标签').innerText(), /删除/);
   assert.equal(await row('海上平台').locator('.du-about').count(), 0);
@@ -149,7 +166,9 @@ async function editions() {
   });
   await panel.getByText('K1 换到 K2 · 已全部处理').waitFor();
   // A revision written against the new edition would lose its ground, so the switch now stays.
-  assert.equal(await panel.getByText('撤回这次更换').count(), 0);}
+  assert.equal(await panel.getByText('撤回这次更换').count(), 0);
+  await settled('换用 K2 后');
+}
 
 async function history(files) {
   const panel = page.locator('[data-du=cases]');
@@ -163,9 +182,11 @@ async function history(files) {
     await form.locator('[name=authorized]').check();
   });
   const box = panel.locator('.du-case');
+  await todo('追加案例“B”还没有对照完', '.du-case');
   await box.getByText('用现有定义对照').click();
   await submit(form => form.locator('[name=authorized]').check());
   await box.getByText('2 处待处理').waitFor();
+  await todo('追加案例“B”还有 2 处差异待处理', '.du-case .du-row[data-state=open]');
   const diff = box.locator('.du-row[data-kind=difference]'), gap = box.locator('.du-row[data-kind=uncovered]');
   const cells = await diff.locator('.du-table tbody tr').allInnerTexts();
   assert.ok(cells.some(v => /4/.test(v) && /5/.test(v)), cells.join('\n'));
@@ -201,6 +222,7 @@ async function history(files) {
   await box.locator('[data-act=duDrop]').click();
   await submit(form => form.locator('[name=why]').fill('资料版本登记有误'));
   await box.waitFor({state:'detached'});
+  await settled('追加案例“B”');
 }
 
 async function main() {

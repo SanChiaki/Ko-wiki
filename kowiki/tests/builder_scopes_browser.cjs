@@ -35,7 +35,8 @@ async function main() {
         releases: [],
         ...options,
       };
-      await page.goto('http://studio.test/builder.html');
+      await page.goto('http://studio.test/builder.html#agents');
+      await page.reload();
       await page.locator('main.center').waitFor();
       return page.locator('main.center').innerText();
     }

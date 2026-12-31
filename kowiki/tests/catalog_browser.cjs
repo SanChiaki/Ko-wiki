@@ -63,7 +63,7 @@ const shot = async name => {
     p.setDefaultTimeout(10000);
     p.on('pageerror', e => errors.push(e.stack));
     checkResponses(p, errors);
-    await p.goto(base + '/builder.html');
+    await p.goto(base + '/builder.html#agents');
     await signIn(p, account);
   }
   await login(dev);

@@ -75,7 +75,7 @@ function shell() {
  ${s.selection.trialRev ? pill('试做 r' + s.selection.trialRev + ' · 未发布', 'warm') : s.demo ? pill('合成示例', 'warm') : ''}
  <div class="push"></div>
  ${!U.info.demoUser ? `<a href="/builder.html#projects" class="revision" title="返回我的项目">${ic('project',16)}我的项目</a>` : ''}
- ${U.info.builder ? `<a href="/builder.html" class="revision" title="进入 Agent 中心">${ic('cube', 16)}Agent 中心</a>` : ''}
+ ${U.info.builder ? `<a href="/builder.html#agents" class="revision" title="进入 Agent 中心">${ic('cube', 16)}Agent 中心</a>` : ''}
  <button class="revision" data-act="history" title="查看修订历史">${ic('time', 16)}<span>修订 </span>r${s.rev}</button>
  <div class="mast-actions">${ico('journey', 'guide', '使用指南')}${btn('docs', '资料', 'project', 'plain')}${btn('exports', '导出', 'download', 'primary')}</div>
  <button class="profile" data-act="account" title="${esc(s.user)} · ${roleNames[s.role]}" aria-label="账号与身份">${esc(roleNames[s.role].slice(0, 1))}</button>

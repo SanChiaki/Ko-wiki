@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from kowiki import sdk
 from kowiki.agent.authoring import __main__ as authoring, evolution, ontology_share as share
-from kowiki.builder import bridge, definitions, repository, runs, service
+from kowiki.builder import bridge, definitions, recheck, repository, runs, service
 from kowiki.sources import fingerprint
 from kowiki.tests import shared_ontology_fixture as fixture
 from kowiki.tests.studio_accounts import account
@@ -33,6 +33,12 @@ class Case(unittest.TestCase):
         if "x" not in vars(self):
             raise AttributeError(name)
         return getattr(self.x, name)
+
+    def waiting(self, actor=None):
+        """What the first page lists about shared ontologies, by the name on its card."""
+        return {row["name"]: [(i["title"], i["act"], i["arg"], i.get("owner")) for i in row["now"]
+                              if row.get("book") or "共用本体" in i["title"]]
+                for row in self.get("inbox", actor)["drafts"]}
 
 
 class SharedOntology(Case):
@@ -77,6 +83,8 @@ class SharedOntology(Case):
             self.assertEqual(fingerprint(self.store.get(pid)), digest)
             self.project(meta)
             self.assertEqual(self.get("detail", id=meta["id"])["ontologyUpdate"], "2.0")
+            self.assertEqual(self.waiting()[self.draft(meta)["name"]],
+                             [("共用本体“租借记录”已有 2.0，另开新版后可以换用", "step", 5, None)])
 
         with self.acting(self.first):
             self.edit("fork", version="1.1.0")
@@ -91,9 +99,14 @@ class SharedOntology(Case):
         # Its own field was accepted unchanged, so this Agent moves without any change of definition.
         with self.acting(second):
             self.edit("fork", version="1.1.0")
+            before = self.load()
             plan = self.move(ref, "1.1")
             self.assertEqual(plan["plan"]["changes"], [])
             self.assertFalse(self.load().get("evolutionHead"))
+            # The person who confirms it still sees that the version moved.
+            self.assertEqual([(c["title"], c["fields"][0]["before"], c["fields"][0]["after"])
+                              for c in recheck.changes(before, self.load())],
+                             [("共用本体版本", "租借记录 1.0", "租借记录 1.1")])
         self.release(second)
         self.assertEqual(self.sealed(second, "1.1.0")[2]["modules"], old["second"][0][2]["modules"])
         self.assertEqual({(a["name"], a["version"], a["ontology"]) for a in
@@ -562,6 +575,26 @@ class Center(Case):
         self.assertTrue(self.get("ontologyOpen", third, team=TEAM, book=ref["book"])["canClaim"])
         self.post({**move, "owner": "第三人"}, third)
         self.assertTrue(self.get("ontologyOpen", third, team=TEAM, book=ref["book"])["canEdit"])
+
+    def test_the_maintainer_and_each_agent_find_their_own_item_on_the_first_page(self):
+        ref = self.extract()
+        second = self.second(ref)
+        self.assertNotIn(ref["name"], self.waiting())
+        self.assertEqual(self.waiting()[fixture.SECOND], [])
+        asked = [self.post(self.asking(second, why, key), self.other)["id"] for why, key in
+                 [("通知需要联系方式", "business.loan.phone"), ("通知单也通用", "business.notice")]]
+        item = ("2 条修改建议等待处理", "ontology", ref["book"])
+        self.assertEqual(self.waiting()[ref["name"]], [(*item, None)])
+        self.assertEqual(self.waiting(self.other)[ref["name"]], [(*item, self.expert.name)])
+        self.newer(ref["book"], requests=asked[:1])
+        self.assertEqual(self.waiting()[ref["name"]][0][0], "1 条修改建议等待处理")
+        self.assertEqual(self.waiting()[fixture.SECOND], [("共用本体“租借记录”已有 1.1，请决定是否换用", "library", "ontology", None)])
+        self.post({"op": "ontologyReturn", "team": TEAM, "book": ref["book"], "key": asked[1], "checked": True, "why": "先不共用"})
+        for actor in (self.expert, self.other):
+            self.assertNotIn(ref["name"], self.waiting(actor))
+        with self.acting(second):
+            self.move(ref, "1.1")
+        self.assertEqual(self.waiting()[fixture.SECOND], [])
 
     def test_an_altered_edition_is_never_used(self):
         ref = self.extract()

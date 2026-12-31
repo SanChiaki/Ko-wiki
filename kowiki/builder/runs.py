@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from ..agent import wiki_review
 from ..ontology import require
-from ..quality import assessment, composition, policy, vision_model, visual, visual_quality, visual_reading
+from ..quality import assessment, composition, policy, rubric, vision_model, visual, visual_quality, visual_reading
 from ..quality.policy import review_percent
 from ..quality.probes import probe_from_sheet
 from ..quality.probes import probe_template as probe_template  # noqa: PLC0414 - public builder export
@@ -314,16 +314,42 @@ def trial_sources(s):
     return inputs, options
 
 
-def trial(store, s, b, actor):
+def trial_inputs(s, case=None):
+    """The exact files a trial would hand to the model. Nothing is read or sent here."""
     inputs, source = trial_sources(s)
     if source["history"]:
         ids = source["cases"]
-        selected = b.get("historicalCase") or (ids[0] if len(ids) == 1 else None)
+        selected = case or (ids[0] if len(ids) == 1 else None)
         require(selected in ids, "请选择一个历史项目，试做会使用这组原始输入")
         inputs = [v for v in inputs if v["case"] == selected]
     elif s.get("mode") == "grow":
         require(len({v.get("case") for v in inputs}) <= 1, "试做只接受同一项目的一组输入")
     require(inputs, "先选择本次试做的输入资料")
+    return inputs
+
+
+def _condition(scope, inputs, request, formats):
+    return scope, tuple(d["id"] for d in inputs), request, tuple(formats)
+
+
+def _condition_of(attempt):
+    return _condition(attempt["scope"], attempt["inputs"], attempt.get("request", ""), attempt.get("requestedFormats", []))
+
+
+def replayed(s, inputs, signed):
+    """Files of earlier trials that a rerun on these inputs also hands to the model.
+
+    Every question raised on a trial is replayed with the input it was raised on, even if that file has been
+    withdrawn since. A question raised under the same conditions needs no run of its own.
+    """
+    now_ = _condition(signed["scope"], inputs, signed.get("request", ""), signed.get("requestedFormats", []))
+    attempts = {t["id"]: t for t in s["attempts"]}
+    raised = [attempts[i["attempt"]] for i in s["issues"].values() if i["origin"] == "trial"]
+    return [d for t in raised if _condition_of(t) != now_ for d in t["inputs"]]
+
+
+def trial(store, s, b, actor):
+    inputs = trial_inputs(s, b.get("historicalCase"))
     scope = short(b.get("scope"), 120)
     require(not docs.reserved(s, scope), "请换一个未用于验收的试做范围")
     payload = snapshot(s)
@@ -382,7 +408,7 @@ def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, fro
             "deck": store.put(s["id"], raw),
             "lineage": put_json(store, s, model.lineage(project, rendered)),
         }
-        cached[scope, tuple(d["id"] for d in inputs), key, request, tuple(extra_formats)] = rendered
+        cached[_condition(scope, inputs, request, extra_formats), key] = rendered
 
     companions = {}
     output_review = None
@@ -414,19 +440,13 @@ def _record_trial(store, s, actor, p, inputs, scope, request, extra_formats, fro
             continue
         original = next(x for x in s["attempts"] if x["id"] == issue["attempt"])
         selected = issue.get("variant") or current
-        key = (
-            original["scope"],
-            tuple(d["id"] for d in original["inputs"]),
-            selected,
-            original.get("request", ""),
-            tuple(original.get("requestedFormats", [])),
-        )
+        key = (_condition_of(original), selected)
         if key not in cached:
             require(reused_files is None, "有历史问题需要回放，请用登记的输入重新验证")
             prior = generate(
                 store,
                 snapshot(s),
-                key[0],
+                original["scope"],
                 _inputs(store, s, original["inputs"]),
                 actor,
                 instructions={
@@ -563,12 +583,39 @@ def incident(store, s, b, actor):
     return issue
 
 
-def _sealed_inputs(store, s, scope, actor, *, allow_images=False):
+def images_allowed(run):
+    """Whether this run could look at pictures, from its own receipt. None when the receipt does not say."""
+    return run.get("inputCoverage", {}).get("imagesAllowed")
+
+
+def pictured(files):
+    """Whether any of these files holds pictures or scanned pages that need a separate permission."""
+    return any(d.get("visualCount") for d in files)
+
+
+def _exam_items(store, s):
+    require({v["use"] for v in docs.pick(s, docs.SEALED)} == set(docs.SEALED), "独立验收的四类资料尚未备齐")
+    rows = [r for d in docs.pick(s, {"rubric"}) for r in rubric.parse_rows(docs.read(store, s, d))]
+    require(any(r["critical"] for r in rows), "请至少指定一项交付关键项")
+
+
+def _exam_scope(store, s, scope):
     inputs = docs.pick(s, {"blind"})
     require(
         inputs and all(not x.get("case") or x["case"] == scope for x in inputs), "请按一个独立范围登记输入"
     )
     docs.unseen(store, s, scope)
+    return inputs
+
+
+def check_exam(store, s, scope):
+    """Everything about the sealed material that can be refused before it is kept or a model is called."""
+    _exam_items(store, s)
+    _exam_scope(store, s, scope)
+
+
+def _sealed_inputs(store, s, scope, actor, *, allow_images=False):
+    inputs = _exam_scope(store, s, scope)
     # PPTX core properties and notes embed the project id. Rechecking one sealed
     # submission must resolve to the same exact bytes, including the notes.
     sealed_id = "assessment-" + fingerprint([s["id"], validation_key(s), scope])[:28]
@@ -617,14 +664,17 @@ def validate(store, s, b, actor, *, render_local=False):
     """Build independently, then attach sealed references. The generator never receives answers."""
     scope = short(b.get("scope"), 120)
     require(b.get("independent") is True, "请核实此案例未参与学习或试做")
-    require({v["use"] for v in docs.pick(s, docs.SEALED)} == set(docs.SEALED), "独立验收的四类资料尚未备齐")
+    _exam_items(store, s)
     visual_options = _visual_options(store, s, b, actor, render_local)
     learned = s.get("mode") == "grow"
     if learned:
         require(b.get("consent") is True, "请允许本次独立输入和回放用例的输入项交由模型处理")
     p = _sealed_inputs(store, s, scope, actor, allow_images=b.get("allowImages") is True)
+    # One submission per version, so a permission given afterwards must not look as if it had been used.
+    require(b.get("allowImages") is not True or not pictured(docs.pick(s, {"blind"})) or images_allowed(p.get("agentRun") or {}) is not False,
+            "这一版的独立稿已经封存，生成时没有允许识别图片。请改为不识别图片，沿用这份稿子。要识别图片，请修改定义后重新验收")
     generated = deck.powerpoint(p)
-    review = comparison = None
+    review = comparison = view = None
     exports = {}
     if learned:
         from ..adaptive import companion
@@ -658,7 +708,6 @@ def validate(store, s, b, actor, *, render_local=False):
             require(not b.get("documentReview"), "参考演示按页比对，不接受其他格式的判读")
             require(raw != generated, "不能用当前生成文件作为自己的独立参考")
         assessment.install(store, p, files.register(store, p, name, raw, d["use"]))
-    require(any(r["critical"] for r in p["checks"]["rubric"]["rows"]), "请至少指定一项交付关键项")
     votes = {}
     if b.get("reviews"):
         current = verified(s)
@@ -743,6 +792,11 @@ def validate(store, s, b, actor, *, render_local=False):
         "report": put_json(store, s, report),
         "deck": store.put(s["id"], generated),
         "exports": {fmt: store.put(s["id"], raw) for fmt, raw in exports.items()},
+        # Lets a later rerun tell the person which pages differ from the ones they signed.
+        **({"rendered": put_json(store, s, view)} if view else {}),
+        "materials": [d["id"] for d in docs.pick(s, docs.SEALED)],
+        # The frozen submission keeps the choice it was written under. A later reading or signature cannot alter it.
+        **({"allowImages": images_allowed(p["agentRun"])} if p.get("agentRun") else {}),
         "delivery": {
             "score": delivery["score"],
             "variants": [

@@ -73,6 +73,9 @@ suite, = sys.argv[1:]
 if suite == "conversation":
     from kowiki.tests import test_harness, test_dialogue, test_canvas_feedback
     modules = (test_harness, test_dialogue, test_canvas_feedback)
+elif suite == "talk":
+    from kowiki.tests import test_change_replay, test_session_tools, test_embedded
+    modules = (test_change_replay, test_session_tools, test_embedded)
 elif suite == "archive":
     from kowiki.tests import test_mixed_study
     modules = (test_mixed_study,)
@@ -261,6 +264,7 @@ def isolated():
                 ("delivery", "移除 Studio 后验证传回 Office 改稿、数字核对与定稿", "完全移除 Studio 目录后通过"),
                 ("knowledge", "移除 Studio 后验证知识引用、决策回放、学习进度和本体演进", "完全移除 Studio 目录后通过"),
                 ("conversation", "移除 Studio 后验证对话、访谈与画布反馈", "完全移除 Studio 目录后通过"),
+                ("talk", "移除 Studio 后合入前重跑、对话工具与 DSH 接续", "完全移除 Studio 目录后通过"),
                 ("study", "移除 Studio 后图文通读、知识建库和能力分流", "完全移除 Studio 目录后通过"),
                 ("archive", "移除 Studio 后 300 份混合资料学习至人工复核", "完全移除 Studio 目录后通过"),
             )
@@ -359,6 +363,18 @@ def browsers():
             timeout=100,
         ),
         Case(
+            "和 DSH 谈评测差异、提问、重跑对比、本人合入与停止",
+            ["node", "kowiki/tests/talk_browser.cjs"],
+            marker="OK conversation, question, replay, personal merge, stop and record",
+            timeout=120,
+        ),
+        Case(
+            "和 DSH 一起学习、确认访谈纪要、复核本体修改",
+            ["node", "kowiki/tests/talk_browser.cjs", "--learning"],
+            marker="OK learning conversation, confirmed interview, ontology group review",
+            timeout=120,
+        ),
+        Case(
             "决策要素、输入输出与逻辑溯源、隔离回放与评测",
             ["node", "kowiki/tests/decision_browser.cjs"],
             marker="OK decision evidence",
@@ -386,6 +402,18 @@ def browsers():
             "独立知识库、构建引用、项目补查、补证、定稿与重开",
             ["node", "kowiki/tests/wiki_browser.cjs"],
             marker="OK Wiki edition, Agent references",
+            timeout=120,
+        ),
+        Case(
+            "待办首页、一页验收、改动后重跑与签认",
+            ["node", "kowiki/tests/recheck_browser.cjs"],
+            marker="OK 改动后一键重跑与签认单",
+            timeout=120,
+        ),
+        Case(
+            "重跑前列出的文件与模型实际读到的一致",
+            ["node", "kowiki/tests/recheck_browser.cjs", "--inputs"],
+            marker="OK 重跑前列出的文件与模型读到的一致",
             timeout=120,
         ),
         Case(

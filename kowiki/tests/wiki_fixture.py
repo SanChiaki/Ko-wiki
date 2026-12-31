@@ -40,17 +40,22 @@ def manual():
     return [source("手册.txt", RULE), source("附录.txt", APPENDIX)]
 
 
-def reference(history=False):
+PARTS = (("第 2 部分", ("载重待核", "走线待核", "防护待核", "余量待核")), ("第 3 部分", ("接地是否合格待核",)))
+
+
+def reference(history=False, parts=()):
     """A separate, hand-specified historical or sealed reference. Never reads a model output."""
     deck = Presentation()
     deck.slide_width, deck.slide_height = 1280*9525, 720*9525
-    page = deck.slides.add_slide(deck.slide_layouts[6])
-    for y, text in [(30, "电源线改造方案"),
-                    (116, "H站 · 需求 8 根 · 现有 3 根" if history else "V站 · 需求 9 根 · 现有 5 根"),
-                    (224, "利旧待核，新增待核"), (360, "请补充检测证明与客户许可")]:
-        shape = page.shapes.add_textbox(60*9525, y*9525, 1120*9525, 82*9525)
-        shape.text = text
-        shape.text_frame.paragraphs[0].runs[0].font.color.rgb = RGBColor.from_string("152F49")
+    first = [(30, "电源线改造方案"),
+             (116, "H站 · 需求 8 根 · 现有 3 根" if history else "V站 · 需求 9 根 · 现有 5 根"),
+             (224, "利旧待核，新增待核"), (360, "请补充检测证明与客户许可")]
+    for rows in [first, *([(30, title), *((120 + 90 * i, t) for i, t in enumerate(texts))] for title, texts in parts)]:
+        page = deck.slides.add_slide(deck.slide_layouts[6])
+        for y, text in rows:
+            shape = page.shapes.add_textbox(60*9525, y*9525, 1120*9525, 82*9525)
+            shape.text = text
+            shape.text_frame.paragraphs[0].runs[0].font.color.rgb = RGBColor.from_string("152F49")
     buf = BytesIO()
     deck.save(buf)
     return buf.getvalue()
@@ -270,9 +275,9 @@ class Workshop(base.Sandbox):
         self.edit("replyGrowth", key="reuse", fields={"D": "核量", "O": "手册", "R": "环境合格且许可", "A": "计算新增"})
         self.edit("grow", authorized=True)
 
-    def assessment_inputs(self, place="沿海"):
+    def assessment_inputs(self, place="沿海", parts=()):
         for name, use, raw in [("独立输入.csv", "blind", f"站点,需求根数,现有根数,环境\nV站,9,5,{place}\n"),
-                               ("独立预期.pptx", "gold", reference())]:
+                               ("独立预期.pptx", "gold", reference(parts=parts))]:
             self.audit("upload", name=name, use=use, case="V", scope="V", edition="合成验收", data=encoded(raw))
         self.audit("criteria", use="rubric", rows=[
             {"page": "1", "element": "note", "op": "pending", "critical": True, "label": "缺证明不能断定数量"},

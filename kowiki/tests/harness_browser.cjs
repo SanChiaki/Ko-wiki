@@ -129,7 +129,7 @@ async function main() {
       const u = new URL(r.request().url());
       return ['http:', 'https:'].includes(u.protocol) && u.origin !== base ? r.abort() : r.continue();
     });
-    await page.goto(base + '/builder.html');
+    await page.goto(base + '/builder.html#agents');
     await signIn(page, credentials);
     return page;
   };
@@ -323,7 +323,7 @@ async function main() {
   await field('confirm').check();
   await submit('hAccess');
   p = userPage;
-  await p.goto(base + '/builder.html');
+  await p.goto(base + '/builder.html#agents');
   await p.getByText('受邀试用', { exact: false }).first().waitFor();
   await p.locator('[data-chat-entry][href*="preview-"]').first().click();
   await p.locator('.h-workspace').waitFor(navigationWait);

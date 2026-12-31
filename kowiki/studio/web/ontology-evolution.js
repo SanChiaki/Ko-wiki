@@ -1,6 +1,7 @@
 // Render only the server's proposal, dependency diff, evidence and examiner's comparison.
 import { B, area, btn, canEdit, check, date, e, fetchData, form, forms, handlers, hidden,
   modal, notice, pill, progress, space, update } from './build-base.js';
+import { talkButton } from './talk.js';
 import { address } from './decision-review.js';
 import { sharedProposal } from './ontology-reference.js';
 
@@ -39,7 +40,8 @@ export function evolutionPanel(s) {
   const {proposals,ready,scan,counts} = s.evolution;
   const pending = proposals.filter(v=>v.status==='pending');
   const other = proposals.filter(v=>v.status!=='pending');
-  return `<section class="card pad ev-home"><div class="disc-title"><h2>本体演进 · ${pending.length} 组待复核</h2>
+  return `<section class="card pad ev-home" data-place="evolution"><div class="disc-title"><h2>本体演进 · ${pending.length} 组待复核</h2>
+    ${ready ? talkButton('ontology', '和 DSH 谈本体', '', 'slim') : ''}
     ${ready && s.canStudyWithDsh ? btn('evolutionScan','复查已有知识','refresh','slim') : ''}</div>
     <p>学习时可提出新增、修改、删除、合并和拆分。复核前保留当前定义。${ready ? '' : '完成学习并处理待复核修改后，可在草稿回放。'}</p>
     ${scan ? `<small>上次复查　${date(scan.time)} · ${scan.passages} 处原文 · ${scan.count} 组提案</small>` : ''}
@@ -56,6 +58,7 @@ function quote(point, s) {
   const where = point.location || point.where;
   const source = doc && point.kind!=='interview' ?
     btn('readQuote',doc.name+' · '+address(where),'file','slim plain',JSON.stringify([doc.id,where,point.offset||0])) :
+    where?.startsWith('talk:') ? e('对话中的原话 · ' + point.by) :
     e([point.simulated?'模拟访谈':'访谈',point.trialOnly?'仅限本轮试验':'',point.by,where].filter(Boolean).join(' · '));
   return `<blockquote>${source}<p>${e(point.quote)}</p></blockquote>`;
 }

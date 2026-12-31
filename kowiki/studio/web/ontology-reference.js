@@ -10,7 +10,7 @@ export function ontologyPanel(s) {
   const ref = s.ontologyRef;
   if (!ref && !s.canBindOntology) return '';
   const newer = s.ontologyUpdate;
-  return `<section class="wiki-bound on-bound"><i>${ic('graph',20)}</i><div>
+  return `<section class="wiki-bound on-bound" data-place="ontology"><i>${ic('graph',20)}</i><div>
     <strong>${ref ? '共用本体 · ' + e(ref.name) + ' ' + e(ref.version) : '引用共用本体'}</strong>
     <p>${ref ? '共用的对象、属性和关系不能在这里改。这个 Agent 可以加自己的。' :
       s.items && Object.keys(s.items).length ? '改用团队已发布的定义。换之前会列出变化和受影响的判断。' :

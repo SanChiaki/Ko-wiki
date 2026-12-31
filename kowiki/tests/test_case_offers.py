@@ -47,6 +47,12 @@ class OfferedCase(unittest.TestCase):
         rows = building.get(self.x.store, {"op": "detail", "id": self.x.meta["id"]}, self.x.expert, False)["caseInbox"]
         return [r for r in rows if r["project"]["id"] == self.pid]
 
+    def waiting(self, actor=None):
+        """What the home page lists while this project is the newest one offered. The draft is shared by the tests."""
+        rows = building.get(self.x.store, {"op": "inbox"}, actor or self.x.expert, False)["drafts"]
+        name = self.x.store.get(self.pid)["name"]
+        return [i["act"] for r in rows if r["id"] == self.x.meta["id"] for i in r["now"] if i["detail"] == name]
+
     def read(self, row, name, actor=None):
         return building.download(self.x.store, {**self.x.meta, "what": "caseFile", "key": row["id"], "variant": name},
                                  actor or self.x.expert, False)
@@ -58,11 +64,13 @@ class OfferedCase(unittest.TestCase):
         self.assertEqual((offer["disabled"], offer["latest"]), ("", None))
         self.assertEqual([(d["name"], d["supplement"]) for d in offer["package"]["inputs"]],
                          [("勘测.csv", False), ("补证.txt", True)])
-        self.assertEqual(self.inbox(), [])
+        self.assertEqual((self.inbox(), self.waiting()), ([], []))
         for body in ({"package": offer["package"]["digest"]}, {"share": True, "package": "0" * 64}):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 self.modify("offerCase", **body)
         self.assertEqual(self.share()["status"], "offered")
+        self.assertEqual(self.waiting(), ["runtime"])
+        self.assertEqual(self.waiting(self.actor), [])
         row, = self.inbox()
         self.assertEqual((row["actor"], row["scope"], row["agent"]["version"], row["wiki"], row["written"]["by"]),
                          (self.actor.name, "A站", "1.0.0", 1, "agent"))
@@ -118,7 +126,7 @@ class OfferedCase(unittest.TestCase):
         self.assertEqual(self.x.store.get(self.pid)["finalization"], kept["finalization"])
         self.assertEqual(self.offer["latest"]["status"], "received")
         self.assertIn("已被接收", self.offer["disabled"])
-        self.assertEqual(self.inbox(), [])
+        self.assertEqual((self.inbox(), self.waiting()), ([], []))
         with self.assertRaisesRegex(ValueError, "已有处理结果"):
             self.modify("withdrawCase", key=key)
         with self.assertRaisesRegex(ValueError, "已有处理结果"):

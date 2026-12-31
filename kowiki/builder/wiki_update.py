@@ -17,6 +17,7 @@ from ..wiki import revision
 from ..workspace import knowledge
 from ..workspace.store import now, uid
 from . import added_cases, dispositions, materials, runs, study, wiki
+from .gates import Need
 
 ACTIONS = ("rebaseWiki", "settleWiki", "undoWiki")
 HOW = {"cited": "直接引用", "adjacent": "同一条款", "heading": "所属章节或条款", "scope": "资料适用范围",
@@ -529,7 +530,7 @@ def commit(db, s, b, actor, prepared):
 
 def misses(s):
     if left := len(dispositions.outstanding(rows(s))):
-        yield f"换用 K{s['wikiRebase']['to']['version']} 后还有 {left} 处变化待处理"
+        yield Need(f"换用 K{s['wikiRebase']['to']['version']} 后还有 {left} 处变化待处理", "library", "edition")
 
 
 def detail(store, s, key):

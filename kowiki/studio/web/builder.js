@@ -1,8 +1,9 @@
 import { withChatWait } from './harness-review.js';
 import { followStudy, stopStudy } from './live-study.js';
 import { scopeButton, switchContext } from './workspace-shell.js';
-import { centers, recent, versionAction, chooseVersion, projects } from './centers.js';
+import { centers, recent, releaseChoices, versionAction, chooseVersion, projects } from './centers.js';
 import { libraryRoute, clearLibrary, wikiLink } from './knowledge-center.js';
+import { todoPage } from './todo-inbox.js';
 import { ontologyRoute, clearOntologies } from './ontology-center.js';
 import { ontologyOptions, ontologySelect, ontologyChoice } from './ontology-reference.js';
 import { openDirectoryTrace } from './directory-trace.js';
@@ -51,6 +52,7 @@ import {
   fetchData,
   send,
   progress,
+  toast,
 } from './build-base.js';
 import { checklistLink, deskPanel, draftChecks, job, openBrief, swapCanvas } from './authoring-work.js';
 import { resetGraph, suspendGraph, toGraph } from './build-graph.js';
@@ -59,6 +61,7 @@ import { trial, acceptance, archivedReport, release, hydrate, verificationInput,
 import { records, resetHistory, readHistory, historyPath } from './run-history.js';
 import { assessmentOverview, benchmarkPanel, openReport } from './build-benchmark.js';
 import { executionShell, mountExecution } from './build-execution.js';
+import { mountTalk } from './talk.js';
 
 import { modePicker } from './build-growth.js';
 const surfaces = [job, job, knowledge, trial, acceptance, release];
@@ -182,8 +185,42 @@ function leaveWorkspace() {
 }
 async function home() {
   leaveWorkspace();
+  history.replaceState(null, '', '/builder.html#agents');
   await loadIndex();
   showHome();
+}
+function showTodo() {
+  clearLibrary();
+  const create = creationTeams().length ? primary('create', '新建 Agent', '', 'add') : '';
+  return todoPage(logoHead('待办'), create + (releaseChoices() ? btn('chooseVersion', '新建项目', 'add') : ''));
+}
+async function todo() {
+  leaveWorkspace();
+  await loadIndex();
+  await showTodo();
+}
+// Each item opens its own release step first, so closing a dialog leaves the person beside the evidence.
+async function openTodo(key) {
+  const [id, act, arg, step] = JSON.parse(key);
+  if (act === 'ontology') {
+    history.pushState(null, '', '#ontology/' + encodeURIComponent(arg));
+    await centerRoute();
+    return landOn('requests');
+  }
+  await open(id, act === 'step' ? Number(arg) : step ?? undefined);
+  if (!B.s || act === 'step') return;
+  if (act === 'validate') $('details.xr-archive')?.setAttribute('open', '');
+  await B.handlers[act]?.(arg);
+}
+// A panel names its place. Go to the first row that is still open there, or to the panel itself.
+function landOn(place) {
+  const panel = [...document.querySelectorAll('[data-place]')].find(el => el.dataset.place === place);
+  if (!panel) return toast('这一项已经处理完，或已由其他人更新');
+  const target = panel.querySelector('[data-state=open]') || panel;
+  target.tabIndex = -1;
+  target.classList.add('landed');
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'center' });
 }
 async function open(id, n) {
   resetDesk();
@@ -255,13 +292,15 @@ function chat(target) {
 }
 async function centerRoute() {
   const route = location.hash.split('/')[0];
-  if (!['#knowledge', '#ontology', '#projects'].includes(route)) return false;
+  if (!['', '#agents', '#knowledge', '#ontology', '#projects'].includes(route)) return false;
   resetDesk();
   resetGraph();
   close();
   B.s = null;
   clearLibrary();
-  if (route === '#projects') projects(logoHead('我的项目'));
+  if (!route) await showTodo();
+  else if (route === '#agents') showHome();
+  else if (route === '#projects') projects(logoHead('我的项目'));
   else if (route === '#ontology') await ontologyRoute(logoHead('本体中心'));
   else await libraryRoute(logoHead('知识中心'));
   return true;
@@ -291,8 +330,8 @@ async function boot(info) {
   const [id, p] = location.hash.slice(1).split('/');
   if (id && B.index.agents.some((a) => a.id === id)) await open(id, p ? Number(p) : undefined);
   else {
-    if (id) history.replaceState(null, '', location.pathname);
-    showHome();
+    history.replaceState(null, '', location.pathname);
+    await showTodo();
   }
 }
 const taskText = (k) =>
@@ -458,6 +497,7 @@ async function go(step, keep = false) {
   else if (B.library) await mountInventory(s);
   else if (!redirect && !B.library) await hydrate();
   window.scrollTo(0, scroll);
+  mountTalk();
 }
 B.go = go;
 B.showDesk = (pane, target = null) => {
@@ -584,6 +624,7 @@ export function clearWorkspace() {
   resetGraph();
   clearTimeout(B.pendingNavigation);
   B.s = null;
+  mountTalk();
   B.index = null;
   B.trial = null;
   B.drafts = {};
@@ -601,12 +642,17 @@ handlers({
   directoryTrace: openDirectoryTrace,
   localLayerReview: localReport,
   home,
+  todo,
+  todoGo: openTodo,
   open,
   edition,
   brief: openBrief,
   workContext: () => switchContext({projects:B.projects,index:B.index,agent:B.s.id,
     extra:btn('directoryTrace', '打开作业目录', 'ppt')}),
-  library: () => go('knowledge'),
+  library: async place => {
+    await go('knowledge');
+    if (place) landOn(place);
+  },
   overview: () => go('overview'),
   workPane: (pane) => B.showDesk(pane),
   draftEvidence: () => {
@@ -722,7 +768,6 @@ function followLocation() {
       if (/^#work(\/|$)/.test(location.hash) && B.index.agents.some(a => a.id === target)) return open(target);
     }
     const [id, n] = location.hash.slice(1).split('/');
-    if (!id) return home();
     await loadIndex();
     if (await centerRoute() || openSameRelease()) return;
     if (!B.index.agents.some((a) => a.id === id)) return home();

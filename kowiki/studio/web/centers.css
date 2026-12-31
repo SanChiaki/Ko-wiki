@@ -91,3 +91,8 @@ dialog.wiki-dialog {width:min(780px,96vw)}
   .center-tabs a svg {display:none}
   .wiki-source summary>.icon:first-child {display:none}
 }
+.todo-card {margin-bottom:14px}
+.todo-card details {margin-top:8px}
+.todo-others {margin:18px 0}
+.todo-others > summary {margin-bottom:12px}
+.landed {outline:3px solid #84a8ff;outline-offset:4px;border-radius:8px}

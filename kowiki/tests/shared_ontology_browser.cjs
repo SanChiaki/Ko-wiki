@@ -95,6 +95,19 @@ const fits = async () => assert.equal(await p.evaluate(() =>
   document.documentElement.scrollWidth <= innerWidth + 1 &&
   [...document.querySelectorAll('dialog[open]')].every(d => d.scrollWidth <= d.clientWidth + 2)), true);
 
+// Open an item from the first page. It must stop where it is settled, and leave the list afterwards.
+const listed = async (origin, title) => {
+  await p.goto(origin + '/builder.html');
+  await p.locator('#todo-list > :not(p)').first().waitFor();
+  return p.locator('[data-todo]').filter({hasText:title});
+};
+const todo = async (origin, title, place) => {
+  await (await listed(origin, title)).locator('[data-act=todoGo]').click();
+  const target = p.locator(place + '.landed');
+  await target.waitFor();
+  assert.equal(await target.evaluate(el => el === document.activeElement), true);
+};
+
 (async () => {
   const [port, keeper, other, first] = JSON.parse((await once(lines, 'line'))[0]);
   const base = 'http://127.0.0.1:' + port;
@@ -176,6 +189,13 @@ const fits = async () => assert.equal(await p.evaluate(() =>
   const requests = p.locator('.on-request[data-request=open]');
   await requests.nth(1).waitFor();
   assert.equal(await requests.count(), 2);
+  await todo(base, '2 条修改建议等待处理', '.on-request[data-request=open]');
+  await requests.nth(1).waitFor();
+  p = developer;
+  const others = await listed(base, '2 条修改建议等待处理');
+  await p.locator('.todo-others > summary').click();
+  assert.match(await others.innerText(), new RegExp('由 ' + keeper.username + ' 维护'));
+  p = owner;
   const unit = requests.filter({hasText:'口径按个计'});
   await unit.locator('[data-act=ontologyReturn]').click();
   await field('why').fill('单位由台账统一，暂不改');
@@ -217,8 +237,10 @@ const fits = async () => assert.equal(await p.evaluate(() =>
   assert.equal(await requests.count(), 0);
 
   // The Agent stays on its version until its developer reviews the difference.
+  assert.equal(await (await listed(base, '条修改建议等待处理')).count(), 0);
+  await p.goto(base + '/builder.html#ontology/' + published.book);
   p = developer;
-  await p.reload();
+  await todo(base, '“租借记录”已有 1.1，请决定是否换用', '.on-bound');
   await panel.filter({hasText:'已有 1.1，当前仍用 1.0'}).waitFor();
   assert.equal((await host({show:made.id})).ref.version, '1.0');
   await click('ontologyChoose');
@@ -231,6 +253,7 @@ const fits = async () => assert.equal(await p.evaluate(() =>
   await field('checked').check();
   await submit('ontologyBind', 'bindOntology');
   await panel.filter({hasText:'共用本体 · 租借记录 1.1'}).waitFor();
+  assert.equal(await (await listed(base, '“租借记录”已有')).count(), 0);
   assert((await host({show:made.id})).items.some(k => k.startsWith('object-business.object-')));
 
   // The original Agent adopts the same ontology later. A narrow screen keeps every step usable.

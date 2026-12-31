@@ -20,6 +20,18 @@ CRITERIA = (
 )
 
 
+class Need(str):
+    """A missing item that also names the page action that settles it. Plain text everywhere else.
+
+    Items without an action still open on their own release step, so none can be lost.
+    """
+
+    def __new__(cls, text, act="step", arg=""):
+        item = super().__new__(cls, text)
+        item.act, item.arg = act, arg
+        return item
+
+
 def signature(s):
     return fingerprint(
         [
@@ -57,6 +69,17 @@ def _check_inputs(items):
     check_prerequisites(decisions)
 
 
+def unpictured(validation):
+    """An autonomous deck was graded before anyone could see its pages. A person cannot vote on that yet."""
+    delivery = validation["delivery"]
+    return bool(delivery.get("needsVisual") and delivery.get("visualState") == "unmeasured")
+
+
+def unread(validation):
+    """Pages whose sources nobody has checked. A passing score does not stand in for reading them."""
+    return validation["delivery"].get("unreviewed", 0)
+
+
 def ready(s):
     return bool(
         s.get("witness")
@@ -65,6 +88,7 @@ def ready(s):
         and runs.verified(s)
         and s["witness"]["report"] == s["validation"]["id"]
         and s["validation"]["passed"]
+        and not unread(s["validation"])
     )
 
 
@@ -154,17 +178,17 @@ def statuses(s):
     if not s["contract"]:
         misses[0].append("请先说明这版要交付什么")
     if not groups:
-        misses[1].append("至少登记一份通用资料或一个历史项目")
+        misses[1].append(Need("至少登记一份通用资料或一个历史项目", "workPane", "learn"))
     elif grow and (len(studies) < len(groups) or progress.get("next") or progress.get("waiting")):
         misses[1].append(
-            f"发布前需完成 {len({key for key, _ in progress['waiting']})} 组 DORA 访谈"
+            Need(f"发布前需完成 {len({key for key, _ in progress['waiting']})} 组 DORA 访谈", "workPane", "gaps")
             if progress.get("waiting")
-            else progress.get("nextLabel") or "请从历史交付开始试做"
+            else Need(progress.get("nextLabel") or "请从历史交付开始试做", "workPane", "learn")
         )
     elif len(studies) < len(groups):
         misses[1].append(f"还有 {len(groups) - len(studies)} 组资料待学习")
     if study.outstanding(s):
-        misses[1].append("同一资料有多个版本，请说明适用范围或撤下旧版")
+        misses[1].append(Need("同一资料有多个版本，请说明适用范围或撤下旧版", "workPane", "learn"))
     if not components:
         misses[2].append("请先完成差异对照" if grow else "请选择生成交付件所用的组件")
     if err:
@@ -186,11 +210,11 @@ def statuses(s):
     if interviews:
         misses[2].append(f"有 {interviews} 次访谈等待补充或提交")
     if waiting:
-        misses[2].append(f"还有 {len(waiting)} 项修改待复核")
+        misses[2].append(Need(f"还有 {len(waiting)} 项修改待复核", "reviews"))
     stale = sum(1 for r in s.get("impacts", {}).values() if not r.get("why"))
     if stale:
         misses[2].append(f"有 {stale} 条定义或依据发生变化，请复核影响")
-    misses[2].extend(correction_checks.blockers(s))
+    misses[2].extend(Need(text, "workPane", "gaps") for text in correction_checks.blockers(s))
     if grow:
         from . import added_cases, wiki_update
 
@@ -199,9 +223,10 @@ def statuses(s):
     confirmable = not any(misses[:3])
     confirmed = prepared(s)
     if not confirmed and (not grow or s.get("runtime")):
-        misses[2].append("请检查业务问题和本体，确认当前定义")
+        misses[2].append(Need("请检查业务问题和本体，确认当前定义", "k-confirm"))
     if not trial:
-        misses[3].append("本版还没有纳入验证的运行" if not s["attempts"] else "定义或输入已变更，请用新版重做")
+        misses[3].append(Need("本版还没有纳入验证的运行" if not s["attempts"] else "定义或输入已变更，请用新版重做",
+                              "workPane", "verify"))
     elif not runs.replay_ok(s):
         misses[3].append("仍有防错检查或原问题回放未通过")
     if any(runs.amending(i) for i in open_issues):
@@ -209,7 +234,7 @@ def statuses(s):
     if open_issues:
         misses[3].append(f"还有 {len(open_issues)} 个问题需要处理")
     if trial and s.get("proof", {}).get("id") != trial["id"]:
-        misses[3].append("请确认试做结果")
+        misses[3].append(Need("请确认试做结果", "proof"))
     restricted = correction_checks.trial_only(s)
     if restricted:
         misses[4].append("访谈授权仅限本次试验，不可正式签认或发布")
@@ -220,17 +245,21 @@ def statuses(s):
             else "模拟访谈仅供试做，需真实专家复核后另建正式候选"
         )
     if not validation:
-        misses[4].append(
-            "请使用独立项目进行验收" if not s.get("validation") else "本版或对照已变化，需重新验收"
-        )
-    elif not validation["passed"]:
-        misses[4].append(
-            "有要素等待人工判读"
-            if validation["delivery"]["awaiting"]
-            else "独立验收未通过，请核对扣分原因并回流"
-        )
+        misses[4].append(Need(
+            "请使用独立项目进行验收" if not s.get("validation") else "本版或对照已变化，需重新验收",
+            "validate" if {d["use"] for d in docs.pick(s, docs.SEALED)} == set(docs.SEALED) else "exam",
+        ))
+    elif not validation["passed"] and unpictured(validation):
+        misses[4].append(Need("验收稿没有成品页图，请登记页图或启用本机渲染后重新验收", "validate"))
+    elif not validation["passed"] or unread(validation):
+        if validation["delivery"]["awaiting"]:
+            misses[4].append(Need("有要素等待人工判读", "signSheet"))
+        if unread(validation):
+            misses[4].append(Need(f"还有 {unread(validation)} 页来源没有核对", "signSheet"))
+        if not validation["passed"] and not validation["delivery"]["awaiting"]:
+            misses[4].append(Need("独立验收未通过，请核对扣分原因并回流", "signSheet"))
     elif not ready(s):
-        misses[4].append("请签认两项验收结果")
+        misses[4].append(Need("请签认两项验收结果", "attest"))
     status = s["status"]
     if status == "draft":
         misses[5].append("请提交定稿")
@@ -248,8 +277,8 @@ def statuses(s):
         label = "待复核变更"
     elif cur == 3 and open_issues:
         label = "待解决问题"
-    elif cur == 4 and validation and not validation["passed"]:
-        label = "待判读" if validation["delivery"]["awaiting"] else "验收未通过"
+    elif cur == 4 and validation and (not validation["passed"] or unread(validation)):
+        label = "待判读" if validation["delivery"]["awaiting"] or unread(validation) else "验收未通过"
     elif cur == 5:
         label = {"review": "审核中", "approved": "可以发布"}.get(status, label)
     can_review = bool(status == "draft" and validation and (explore or cur >= TASK_KEYS.index("validation")))
@@ -268,7 +297,7 @@ def statuses(s):
         "canRunTrial": status == "draft" and (explore or cur >= TASK_KEYS.index("trial")),
         "canEvaluate": status == "draft" and (explore or can_sign),
         "canReviewReport": can_review,
-        "canAttestReport": can_review and can_sign and validation["passed"] and not ready(s),
+        "canAttestReport": can_review and can_sign and validation["passed"] and not unread(validation) and not ready(s),
         "needsReading": can_review and bool(report_delivery.get("awaiting") or report_delivery.get("unreviewed")),
         "canExportTrial": explore and not s.get("ontologyLock"),
         "openTasks": _open_tasks(s, cur, pending, open_issues),
