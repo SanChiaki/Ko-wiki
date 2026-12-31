@@ -1,14 +1,13 @@
 """Local project commands shared by the standalone and historical Studio CLIs."""
 
 import json
-import sys
 from pathlib import Path
 
 from ..agent import host
 from ..ontology import require
 from ..quality import assessment, policy, vision_model, visual
 from ..registry import identifier, write_once
-from . import applications, bindings, deck, files, model, projects, providers, service
+from . import applications, bindings, deck, files, model, projects, providers
 from .store import Actor
 
 
@@ -30,7 +29,6 @@ def startup_study(args):
     from ..builder.handoff import Study
 
     require(args.from_study and args.team, "接续 Agent 需指定 --from-study、--team，旧学习记录另需 --name")
-    require(not getattr(args, "demo", False), "演示项目不能接收学习资料")
     require(not getattr(args, "builder_lab", False) or args.team == "team-studio", "构建演练仅支持 team-studio 的合成资料")
     require(not args.dir.resolve().is_relative_to(args.from_study.resolve()), "Studio 工作区须在学习目录之外")
     return Study(args.from_study, args.team, args.name)
@@ -42,20 +40,6 @@ def link_study(store, study):
     require(study.live and not store.root.is_relative_to(study.root), "请核对学习目录和工作区")
     require(not (store.root / ".builder-lab").exists(), "演练工作区不可关联团队学习目录")
     return study_entry.register(store, study)
-
-
-def populate_examples(store, *, render_local=False):
-    existing = {p["project"] for p in store.projects()}
-    for app in applications.current().apps.values():
-        if not app.demo or app.key in existing:
-            continue
-        s = store.create(projects.new(store, app.key, app.demo, kind=app.key, demo=True))
-        if render_local and visual.available():
-            try:
-                visual.render_generated(store, s)
-            except ValueError as exc:
-                print(f"示例页面图未生成，改用原生结构核对。{exc}", file=sys.stderr)
-        service.assess(store, s, {"rev": s["rev"]}, Actor("示例基线", "developer", (app.key,)))
 
 
 def command(store, args):

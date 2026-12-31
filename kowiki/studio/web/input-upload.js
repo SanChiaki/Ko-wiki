@@ -1,5 +1,5 @@
 // Transport only. Roles, formats, parsing and evidence are decided by the host.
-import { demoSession, request } from './session.js';
+import { request } from './session.js';
 
 const block = 2 * 1024 ** 2;
 export const inputName = file => file.webkitRelativePath || file.name;
@@ -30,7 +30,7 @@ const transfer = data => request('/api/studio/input', data);
 const cancel = upload => transfer({upload, cancel:true}).catch(() => {});
 
 export async function inputData(file, stage = false) {
-  if (demoSession() || (!stage && file.size <= block)) return base64(file);
+  if (!stage && file.size <= block) return base64(file);
   let upload, offset = 0;
   try {
     do {

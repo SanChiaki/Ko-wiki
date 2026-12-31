@@ -74,7 +74,7 @@ function shell() {
  <i class="slash"></i>${scopeButton('projects', s.name, projectVersion(s), s.selection.agentName || '当前项目')}
  ${s.selection.trialRev ? pill('试做 r' + s.selection.trialRev + ' · 未发布', 'warm') : s.demo ? pill('合成示例', 'warm') : ''}
  <div class="push"></div>
- ${!U.info.demoUser ? `<a href="/builder.html#projects" class="revision" title="返回我的项目">${ic('project',16)}我的项目</a>` : ''}
+ <a href="/builder.html#projects" class="revision" title="返回我的项目">${ic('project',16)}我的项目</a>
  ${U.info.builder ? `<a href="/builder.html#agents" class="revision" title="进入 Agent 中心">${ic('cube', 16)}Agent 中心</a>` : ''}
  <button class="revision" data-act="history" title="查看修订历史">${ic('time', 16)}<span>修订 </span>r${s.rev}</button>
  <div class="mast-actions">${ico('journey', 'guide', '使用指南')}${btn('docs', '资料', 'project', 'plain')}${btn('exports', '导出', 'download', 'primary')}</div>
@@ -254,11 +254,6 @@ async function boot(reset = false, initialInfo) {
   }
 }
 U.refresh = boot;
-export function roleButton(role) {
-  return U.info.demoUser && U.s.role !== role
-    ? btn('switch', '切换为演示' + roleNames[role], 'swap', '', role)
-    : '';
-}
 function history() {
   modal(
     '修订历史',
@@ -327,12 +322,6 @@ act({
       `<form class="vform" data-form="create">${label('项目名称', '<input name="name" maxlength="96" required>')}${label('起点', `<select name="type">${opts(U.info.applications)}</select>`)}${tip('项目独立保存。也可以通过命令行载入现有 Ko-wiki 候选、锁定版本和案例。')}${submit('创建项目')}</form>`,
       'small'
     ),
-  switch: async (role) => {
-    if (!U.info.demoUser || !Object.hasOwn(roleNames, role)) return;
-    sessionStorage.koDemo = U.role = role;
-    await boot();
-    toast('当前身份为演示' + roleNames[role]);
-  },
   restore: (r) =>
     confirmDo(
       '恢复到 r' + r,

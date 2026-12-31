@@ -99,6 +99,13 @@ class Selection(TestCase):
         self.assertIn(quick.unit("test_wiki_journey"), selected)
         self.assertEqual([quick.browser_id(c) for c in selected if c in check.browsers()], ["wiki"])
 
+    def test_stock_fixture_runs_project_checks_and_authenticated_browser(self):
+        selected, unknown = quick.select(["kowiki/tests/stock_fixture.py", "kowiki/samples/stock.py"])
+        self.assertFalse(unknown)
+        for name in ("studio", "business", "visual_quality"):
+            self.assertIn(quick.unit("test_" + name), selected)
+        self.assertEqual([quick.browser_id(c) for c in selected if c in check.browsers()], ["studio"])
+
     def test_docs_tools_and_unmatched_files(self):
         self.assertEqual(quick.select(["README.md", "docs/architecture.md"]), ([], []))
         self.assertEqual(quick.select(["ci/check.py"]), (check.boundaries(), []))

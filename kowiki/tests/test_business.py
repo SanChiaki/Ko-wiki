@@ -209,11 +209,11 @@ class BusinessTest(unittest.TestCase):
 
 class ProjectBusinessTest(unittest.TestCase):
     def setUp(self):
-        from kowiki.workspace import projects
+        from kowiki.tests.stock_fixture import stock_project
         from kowiki.workspace.store import Store
 
         self.db = Store(self.enterContext(TemporaryDirectory()))
-        self.s = projects.new(self.db, "demo", "合成盘点", kind="stock", demo=True)
+        self.s = stock_project(self.db, "demo", "合成盘点")
         self.db.create(self.s)
 
     @staticmethod

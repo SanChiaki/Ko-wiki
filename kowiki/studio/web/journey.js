@@ -118,7 +118,7 @@ function journey(tab) {
               ? '当前是合成演练。流程可体验，记录不作为正式发布或客户验收。'
               : '流程使用个人工作区权限，重要操作保留记录。'
           )
-        : `<div class="journey-role"><span>${esc(path.label)}通常使用“${esc(roleNames[key])}”身份。查看指南不会更改权限。</span>${U.info.demoUser ? btn('switch', '切换演示身份', 'swap', 'slim', key) : btn('account', '查看账号', 'user', 'slim')}</div>`
+        : `<div class="journey-role"><span>${esc(path.label)}通常使用“${esc(roleNames[key])}”身份。查看指南不会更改权限。</span>${btn('account', '查看账号', 'user', 'slim')}</div>`
     }
     </section>`,
     'wide'

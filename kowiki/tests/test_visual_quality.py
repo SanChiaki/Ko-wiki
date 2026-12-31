@@ -339,12 +339,13 @@ class StructuredVisual(unittest.TestCase):
 class EvaluationEntrypoints(unittest.TestCase):
     def test_same_external_decks_and_missing_provenance_in_project_cli_and_workspace(self):
         from kowiki.quality import cli
-        from kowiki.workspace import projects, service
+        from kowiki.tests.stock_fixture import stock_project
+        from kowiki.workspace import service
         from kowiki.workspace.store import Actor
 
         root = Path(self.enterContext(TemporaryDirectory()))
         store, pid = Store(root / "project"), "compare"
-        store.create(projects.new(store, pid, "合成复核", kind="stock", demo=True))
+        store.create(stock_project(store, pid, "合成复核"))
         actor = Actor("评测人", "developer", (pid,))
         gold = root / "reference.pptx"
         gold.write_bytes(slides())
@@ -464,12 +465,13 @@ class EvaluationEntrypoints(unittest.TestCase):
     def test_workspace_cli_and_authorized_assessment_agree_for_both_modes(self):
         from kowiki.agent.artifacts import fidelity
         from kowiki.quality import cli
-        from kowiki.workspace import deck, projects, service
+        from kowiki.tests.stock_fixture import stock_project
+        from kowiki.workspace import deck, service
         from kowiki.workspace.store import Actor, Conflict, Forbidden
 
         root = Path(self.enterContext(TemporaryDirectory()))
         store, pid = Store(root / "data"), "demo"
-        s = store.create(projects.new(store, pid, "合成仓库", kind="stock", demo=True))
+        s = store.create(stock_project(store, pid, "合成仓库"))
         actor = Actor("评测人", "developer", (pid,))
         rev = s["rev"]
         raw = deck.powerpoint(s)

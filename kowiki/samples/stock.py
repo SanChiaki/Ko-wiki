@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..workspace import deck, files, model
+from ..workspace import deck, model
 
 DECISION = "inventory.Recount"
 BATCH = "inventory.Batch"
@@ -91,19 +91,6 @@ def init(store, pid, name, demo=False):
     }
     s["guidance"] = "同一批次的计量单位与截止时点要一致。复盘只是一项建议，不写入库存台账。"
     s["announcement"] = "绑定同一批次的账面件数、实盘件数及允许差额，检查复盘建议。"
-    if demo:
-        import json
-        from pathlib import Path
-
-        from ..quality import assessment
-        from ..workspace import bindings
-
-        root = Path(__file__).parents[2] / "examples" / "studio-stock"
-        files.register(store, s, "合成盘点.csv", (root / "batches.csv").read_bytes(), "input", "inventory@1")
-        bindings.apply(store, s, json.loads((root / "bindings.json").read_text(encoding="utf-8")), "fixture")
-        for filename, role in (("elements.csv", "rubric"), ("probes.json", "probes")):
-            d = files.register(store, s, filename, (root / filename).read_bytes(), role)
-            assessment.install(store, s, d)
     s["pages"] = build(s)
     return s
 
@@ -217,6 +204,5 @@ def application():
         derive,
         Delivery(build, workshop=Workshop("1.0.0", "按批次读取盘点表，生成差额和复核意见。")),
         profile=profile,
-        demo="D01 · 盘点复核",
         legacy=("stock@1.0.0",),
     )

@@ -301,7 +301,7 @@ class Handoff(unittest.TestCase):
         options = ["--from-study", str(self.root), "--team", TEAM, "--name", "核对"]
         for args, message in (
             (common + options[:-2], "--name"),
-            (common + options + ["--demo"], "演示"),
+            (common + options + ["--builder-lab"], "team-studio"),
             (common + ["--from-study", str(folder)] + options[2:], "intake.json"),
             (common + ["--dir", str(self.root / "inside")] + options, "学习目录之外"),
         ):

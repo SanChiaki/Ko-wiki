@@ -12,6 +12,7 @@ class Boundaries(TestCase):
         for code, source in (
             ("HTTP_IMPORT", "from ..agent import dsh as remote"),
             ("HTTP_IMPORT", "from ..builder import runs"),
+            ("HTTP_IMPORT", "from ..workspace.store import Actor"),
             ("HTTP_IMPORT", "import subprocess as sp"),
             ("DYNAMIC", "__import__('anything')"),
             ("HTTP_IMPORT", "from ..quality.assessment import score"),

@@ -79,6 +79,7 @@ def empty(pid, name, kind="generic", demo=False):
             if kind != "generic"
             else {}
         ),
+        # Persisted simulation marker shared by builder-lab and legacy project revisions.
         "demo": demo,
         "rev": 1,
         "docs": {},

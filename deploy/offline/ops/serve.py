@@ -1,4 +1,4 @@
-"""Linux service wrapper. Bind the stock server to loopback; never use demo or desktop tools."""
+"""Linux service wrapper. Bind the stock server to loopback without desktop tools."""
 
 import os
 import re

@@ -19,6 +19,8 @@ async function main() {
       if (url.pathname === '/api/studio/laboratory') return route.fulfill({ json: { users: {} } });
       if (url.pathname === '/api/studio/builder' && url.searchParams.get('op') === 'list')
         return route.fulfill({ json: current });
+      if (url.pathname === '/api/studio/builder' && url.searchParams.get('op') === 'ontologyList')
+        return route.fulfill({ json: { ontologies: [] } });
       if (/^\/[a-z-]+\.(html|css|svg|js)$/.test(url.pathname))
         return route.fulfill({ path: path.join(__dirname, '../studio/web', url.pathname) });
       errors.push(url.pathname);
@@ -60,6 +62,7 @@ async function main() {
     assert.equal(await create.count(), 0);
     await home({ teams: ['team-a', 'team-b'], offerings: [], growthTeams: ['team-b'] });
     await create.first().click();
+    await page.locator('select[name=team]').waitFor();
     assert.deepEqual(await page.locator('select[name=team] option').allTextContents(), ['team-b']);
     assert.equal(await page.locator('select[name=mode]').inputValue(), 'grow');
     await home({ offerings: [{ id: 'example' }], growthTeams: [] });

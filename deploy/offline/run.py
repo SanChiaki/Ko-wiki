@@ -18,7 +18,7 @@ def require(ok, message):
 
 
 def env():
-    # No demo, model, PYTHONPATH, model credentials or private pip configuration from the host.
+    # Exclude host model settings, credentials, PYTHONPATH and private pip configuration.
     whitelist = (
         "PATH",
         "HOME",

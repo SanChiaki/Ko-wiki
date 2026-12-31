@@ -108,7 +108,7 @@ function docs() {
   const groups = Object.values(U.s.docs);
   modal(
     '项目资料',
-    `<div class="vstack">${U.s.demo ? tip('合成示例可在本机切换身份查看。请勿在演示空间导入内部资料。', 'warn') : ''}
+    `<div class="vstack">${U.s.demo ? tip('演练项目只使用合成资料，请勿导入内部资料。', 'warn') : ''}
  ${U.s.deliveryPlan ? tip('新增资料可供手工核对和字段绑定，不会替换生成时的输入。更换输入后重新出稿，请另建工作稿。') : ''}
  <div class="actions">${roles().length ? btn('upload', '导入文件', 'upload', 'primary', roles()[0]) : ''}${U.s.extension.exports
    .filter((x) => x.area === 'inputs')
@@ -142,7 +142,7 @@ function upload(role) {
   if (!r.includes(role)) {
     modal(
       '导入权限',
-      `<p>此类资料需要对应的操作身份。</p>${U.info.demoUser ? btn('switch', '切换为演示开发者', 'swap', 'primary', 'developer') : ''}`,
+      '<p>此类资料需要对应的操作身份。</p>',
       'small'
     );
     return;
@@ -160,7 +160,7 @@ function upload(role) {
  ${U.s.deliveryPlan ? tip('这里添加的是补充材料。已生成的结论和原始输入保持不变。') : ''}
  <label id="upload-directory" class="tick" ${spec[role][0] ? 'hidden' : ''}><input id="choose-directory" type="checkbox">选择整个目录，包含子目录</label>
  <label class="upload-zone">${ic('upload', 28)}<b>选择本机资料</b><small id="format">${esc(spec[role][0] || '支持多选，无法解析的文件会单独标明')}</small><input type="file" name="raw" id="upload-raw" accept="${spec[role][0]}" required multiple></label>
- ${U.s.demo ? tip('示例项目允许切换身份，请只使用合成数据。', 'warn') : ''}
+ ${U.s.demo ? tip('演练项目只使用合成资料。', 'warn') : ''}
  <small>同名文件会保留新版本。已有绑定继续指向旧版本，选择新位置后才会变更。</small>
  <div class="actions end">${btn('close', '取消')}${submit('导入')}</div></form>`,
     'small'

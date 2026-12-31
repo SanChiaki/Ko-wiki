@@ -5,9 +5,10 @@ from __future__ import annotations
 import base64
 import json
 import unittest
+from contextlib import redirect_stderr
 from copy import deepcopy
 from http.client import HTTPConnection
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -26,6 +27,7 @@ from kowiki.decisions import Book
 from kowiki.quality import rubric, visual
 from kowiki.sources import Sources
 from kowiki.studio import server
+from kowiki.tests.stock_fixture import stock_project
 from kowiki.tests.studio_accounts import account, session
 from kowiki.workspace import deck, files, model, projects, service
 from kowiki.workspace.store import Actor, Conflict, Forbidden, Store, encode
@@ -37,14 +39,17 @@ class Workspace(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.db = Store(self.root / "work")
-        self.pid = "demo"
+        self.pid = "batch"
         self.user = Actor("designer", "user", (self.pid,))
         self.expert = Actor("engineer", "developer", (self.pid,))
         self.reviewer = Actor("office", "developer", (self.pid,))
         self.reader = Actor("reader", "viewer", (self.pid,))
 
-    def make(self, kind="stock", demo=True):
-        self.s = projects.new(self.db, self.pid, "合成测试", kind=kind, demo=demo)
+    def make(self, kind="stock", *, populated=False):
+        if populated:
+            self.s = stock_project(self.db, self.pid, "合成测试")
+        else:
+            self.s = projects.new(self.db, self.pid, "合成测试", kind=kind)
         self.db.create(self.s)
         return self.s
 
@@ -65,8 +70,8 @@ class Workspace(unittest.TestCase):
     def invoke(self, op, actor=None, **options):
         return self.change("interview", actor or self.expert, op=op, **options)
 
-    def serve(self, demo=False):
-        http = server.Server(self.db, 0, demo=demo)
+    def serve(self):
+        http = server.Server(self.db)
         t = Thread(target=http.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         t.start()
         self.addCleanup(http.server_close)
@@ -209,7 +214,7 @@ class TestProject(Workspace):
             model.definition_views(s)
 
     def test_interview_can_follow_a_proposal_without_retyping_its_object(self):
-        s = self.make("generic", False)
+        s = self.make("generic")
         oid = "business.Delivery"
         s["questions"]["business.choice"] = {"object": oid, "question": "如何交付？"}
         s["records"]["answer1"] = {"object": oid, "kind": "fact", "question": "business.choice"}
@@ -266,7 +271,7 @@ class TestProject(Workspace):
         )
 
     def test_generic_upload_one_cell_and_revision(self):
-        self.make("generic", False)
+        self.make("generic")
         ref = self.upload("编号,数量\nA1,12\n".encode(), "明细.csv")
         one = self.change("bind", key="units", ref=ref, location="data!B2", unit="件")
         self.assertEqual(str(one["fields"]["units"]["value"]), "12")
@@ -341,7 +346,7 @@ class TestProject(Workspace):
         self.assertTrue(all(v["pass"] for v in checked), checked)
 
     def test_imported_nullable_unit_in_exports_and_chat(self):
-        s = self.make("generic", False)
+        s = self.make("generic")
         s["records"]["answer1"] = {
             "label": "本期结论",
             "kind": "proposal",
@@ -371,7 +376,7 @@ class TestProject(Workspace):
         self.assertEqual(model.resolve(s)["trace"]["result-1/answer"]["status"], "pending")
 
     def test_revision_conflict_history_and_content_restore(self):
-        self.make()
+        self.make(populated=True)
         self.change("fields", values={"limit": 8})
         with self.assertRaises(Conflict):
             service.modify(self.db, self.pid, {"kind": "fields", "rev": 1, "values": {"limit": 0}}, self.user)
@@ -382,7 +387,7 @@ class TestProject(Workspace):
         self.assertEqual([x["rev"] for x in snap["history"]], [3, 2, 1])
 
     def test_reference_material_never_binds_gold(self):
-        self.make(demo=False)
+        self.make()
         history = self.upload(b"private answer\n", "prior.md", "history", self.expert)
         gold = self.upload(deck.powerpoint(self.s), "gold.pptx", "gold", self.reviewer)
         for ref, loc in [(gold, "slide:1"), (history, "line:1")]:
@@ -462,7 +467,7 @@ class TestAssessment(Workspace):
         self.assertEqual(fidelity.extract(b.getvalue())[0]["title"], "室外设备改造")
 
     def test_visual_score_and_immutable_cache(self):
-        self.make("generic", False)
+        self.make("generic")
         raw = deck.powerpoint(self.s)
 
         def pages(col, folder):
@@ -493,7 +498,7 @@ class TestAssessment(Workspace):
         self.assertEqual(Image.open(BytesIO(img)).size, (320, 180))
 
     def test_empty_assessment_never_passes(self):
-        self.make("generic", False)
+        self.make("generic")
         rep = self.score()
         for side in ["ontology", "delivery"]:
             self.assertEqual(rep[side]["state"], "incomplete")
@@ -506,7 +511,7 @@ class TestServer(Workspace):
     def request(self, path, method="GET", payload=None, headers=None):
         c = HTTPConnection("127.0.0.1", self.http.server_port, timeout=12)
         head = {"X-Ko-Studio": "1", "Content-Type": "application/json", **(headers or {})}
-        c.request(method, path, encode(payload) if payload is not None else None, head)
+        c.request(method, path, encode(payload).encode("utf-8") if payload is not None else None, head)
         resp = c.getresponse()
         raw = resp.read()
         c.close()
@@ -551,12 +556,69 @@ class TestServer(Workspace):
         renewed = self.db.sign_in("member", user["password"])
         self.assertEqual(self.db.session_actor(renewed), actor)
 
-    def test_demo_switch_cannot_promote_authenticated_user(self):
-        self.make(demo=True)
-        self.http = self.serve(demo=True)
+    def test_startup_keeps_empty_workspace_empty_and_lab_local(self):
+        with self.assertRaisesRegex(ValueError, "本机"):
+            server.Server(self.db, builder_lab=True, origin="https://studio.example.invalid")
+        self.assertFalse((self.db.root / ".builder-lab").exists())
+        self.http = self.serve()
+        self.assertEqual(self.request("/api/info")[0], 401)
+        self.assertEqual(self.db.projects(), [])
+        self.assertEqual(json.loads(self.request("/api/studio/laboratory")[1]), {"users": {}})
+
+    def test_serve_rejects_removed_demo_option(self):
+        from kowiki import cli
+
+        parser = cli.build_parser(studio=True)
+        with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit) as exit_info:
+            parser.parse_args(["studio", "serve", "--dir", str(self.db.root), "--demo"])
+        self.assertEqual(exit_info.exception.code, 2)
+        self.assertIn("--demo", stderr.getvalue())
+
+    def test_legacy_demo_project_requires_login_and_keeps_approval_simulated(self):
+        project = projects.new(self.db, self.pid, "历史盘点示例", kind="stock")
+        project["demo"] = True
+        self.db.create(project)
+        self.http = self.serve()
+        for path in ("/api/info", "/api/batch/state"):
+            self.assertEqual(self.request(path)[0], 401)
+            self.assertEqual(self.request(path, headers={"X-Demo-Role": "developer"})[0], 401)
+
+        cookie = session(self.db, "editor", "developer", [self.pid])
+        headers = {"Cookie": "ko_studio=" + cookie}
+        status, raw = self.request("/api/batch/state", headers=headers)
+        self.assertEqual(status, 200)
+        state = json.loads(raw)
+        self.assertTrue(state["demo"])
+
+        def interview(op, **options):
+            nonlocal state
+            body = {"rev": state["rev"], "kind": "interview", "op": op, **options}
+            status, raw = self.request("/api/batch/op", "POST", body, headers)
+            self.assertEqual(status, 200, raw)
+            state = json.loads(raw)
+            return state["conversations"][0]
+
+        tid = interview("start", object="inventory.Recount")["id"]
+        answers = {"D": "是否复盘？", "O": "同一批次", "R": "检查差异", "A": "暂缓入账"}
+        for step, answer in answers.items():
+            interview("answer", id=tid, step=step, answer=answer)
+        draft = interview("submit", id=tid, confirmed=answers, accept="复核差异及处理依据")
+        row = interview("approve", id=tid, digest=draft["digest"], checked=True, comment="已核对")
+        self.assertEqual(row["status"], "approved")
+        release, = self.db.get(self.pid)["releases"]
+        self.assertEqual(release["reviewer"], "editor")
+        self.assertTrue(release["method"]["simulation_only"])
+        self.assertFalse((self.db.folder(self.pid) / "registry").exists())
+        status, raw = self.request(f"/api/batch/file?what=method&id={tid}", headers=headers)
+        self.assertEqual(status, 400)
+        self.assertIn("仅可导出真实审核通过的规则定义", json.loads(raw)["error"])
+
+    def test_user_cannot_read_or_modify_developer_data(self):
+        self.make(populated=True)
+        self.http = self.serve()
         cookie = session(self.db, "member", "user", [self.pid])
-        headers = {"Cookie": "ko_studio=" + cookie, "X-Demo-Role": "developer"}
-        status, raw = self.request("/api/demo/state", headers=headers)
+        headers = {"Cookie": "ko_studio=" + cookie}
+        status, raw = self.request("/api/batch/state", headers=headers)
         self.assertEqual(status, 200)
         state = json.loads(raw)
         self.assertEqual(state["role"], "user")
@@ -574,7 +636,7 @@ class TestServer(Workspace):
             "locations",
         ):
             with self.subTest(download=what):
-                self.assertEqual(self.request("/api/demo/file?what=" + what, headers=headers)[0], 403)
+                self.assertEqual(self.request("/api/batch/file?what=" + what, headers=headers)[0], 403)
         for op, payload in (
             ("assess", {}),
             ("op", {"kind": "interview", "op": "start", "object": "inventory.Recount"}),
@@ -585,46 +647,48 @@ class TestServer(Workspace):
             ("op", {"kind": "adoptResult"}),
         ):
             with self.subTest(payload=payload):
-                status, _ = self.request("/api/demo/" + op, "POST", {"rev": 1, **payload}, headers)
+                status, _ = self.request("/api/batch/" + op, "POST", {"rev": 1, **payload}, headers)
                 self.assertEqual(status, 403)
         self.assertEqual(self.db.get(self.pid)["rev"], 1)
 
     def test_project_acl_login_rotation_and_browser_boundary(self):
-        self.make("generic", False)
+        self.make("generic")
         self.http = self.serve()
         cookie = session(self.db, "member", "user", [self.pid])
         hdr = {"Cookie": "ko_studio=" + cookie}
         self.assertEqual(self.request("/")[0], 200)
         self.assertEqual(self.request("/api/info")[0], 401)
         self.assertEqual(self.request("/api/info", headers=hdr)[0], 200)
-        self.assertEqual(self.request("/api/demo/state", headers=hdr)[0], 200)
+        self.assertEqual(self.request("/api/batch/state", headers=hdr)[0], 200)
         self.assertEqual(
-            self.request("/api/demo/state", headers={**hdr, "Origin": "https://other.invalid"})[0], 403
+            self.request("/api/batch/state", headers={**hdr, "Origin": "https://other.invalid"})[0], 403
         )
-        self.assertEqual(self.request("/api/demo/state", headers={**hdr, "X-Ko-Studio": "0"})[0], 403)
-        self.assertEqual(self.request("/api/demo/state", headers={**hdr, "Host": "other.invalid"})[0], 403)
+        self.assertEqual(self.request("/api/batch/state", headers={**hdr, "X-Ko-Studio": "0"})[0], 403)
+        self.assertEqual(self.request("/api/batch/state", headers={**hdr, "Host": "other.invalid"})[0], 403)
         self.assertEqual(self.request("/api/foreign/state", headers=hdr)[0], 403)
-        self.assertEqual(self.request("/api/demo/op", "POST", {"rev": 1, "kind": "generate"}, hdr)[0], 200)
-        self.assertEqual(self.request("/api/demo/op", "POST", {"rev": 1, "kind": "generate"}, hdr)[0], 409)
-        self.assertEqual(self.request("/api/demo/op", "POST", {"rev": 2, "kind": "shell"}, hdr)[0], 400)
+        self.assertEqual(self.request("/api/batch/op", "POST", {"rev": 1, "kind": "generate"}, hdr)[0], 200)
+        self.assertEqual(self.request("/api/batch/op", "POST", {"rev": 1, "kind": "generate"}, hdr)[0], 409)
+        self.assertEqual(self.request("/api/batch/op", "POST", {"rev": 2, "kind": "shell"}, hdr)[0], 400)
         account(self.db, "member", "user", [self.pid])
         self.assertEqual(self.request("/api/info", headers=hdr)[0], 401)
 
-    def test_demo_does_not_expose_private_project(self):
-        self.make("generic", False)
-        self.db.create(projects.new(self.db, "example", "示例", demo=True))
-        self.http = self.serve(demo=True)
-        status, data = self.request("/api/info")
+    def test_only_signed_in_accounts_can_open_authorized_projects(self):
+        self.make("generic")
+        self.db.create(projects.new(self.db, "other", "其他项目"))
+        self.http = self.serve()
+        self.assertEqual(self.request("/api/info")[0], 401)
+        self.assertEqual(self.request("/api/batch/state")[0], 401)
+        self.assertEqual(self.request("/api/batch/assess", "POST", {"rev": 1})[0], 401)
+        cookie = session(self.db, "editor", "developer", [self.pid])
+        headers = {"Cookie": "ko_studio=" + cookie}
+        status, data = self.request("/api/info", headers=headers)
         self.assertEqual(status, 200)
-        self.assertEqual([p["project"] for p in json.loads(data)["projects"]], ["example"])
-        self.assertEqual(self.request("/api/demo/state", headers={"X-Demo-Role": "developer"})[0], 403)
-        self.assertEqual(self.request("/api/example/assess", "POST", {"rev": 1})[0], 403)
-        self.assertEqual(
-            self.request(
-                "/api/example/assess", "POST", {"rev": 1, "render": True}, {"X-Demo-Role": "developer"}
-            )[0],
-            400,
-        )
+        self.assertEqual([p["project"] for p in json.loads(data)["projects"]], [self.pid])
+        self.assertEqual(self.request("/api/other/state", headers=headers)[0], 403)
+        self.assertEqual(self.request("/api/batch/assess", "POST", {"rev": 1, "render": True}, headers)[0], 400)
+
+    def test_unreadable_and_macro_files_cannot_run(self):
+        self.make("generic")
         with self.assertRaises(ValueError):
             files.inspect_package(b"not zip", ".xlsx")
         ref = self.upload(b"example", "example.xlsm")
@@ -638,7 +702,9 @@ class TestScopeAndAcceptance(Workspace):
         from kowiki.workspace import scenarios
 
         sample = Path(__file__).resolve().parents[2] / "examples" / "studio-stock"
-        self.make("stock", False)
+        project = self.make()
+        self.assertFalse(project["docs"] or project["checks"])
+        self.assertTrue(all(field["value"] is None for field in project["fields"].values()))
         profile = json.loads((sample / "bindings.json").read_text())
         profile["inputs"]["inventory"] = self.upload((sample / "batches.csv").read_bytes(), "sample.csv")
         data = self.change("profile", profile=profile)
@@ -664,7 +730,7 @@ class TestFlash(Workspace):
         import os
         from unittest.mock import patch
 
-        project = self.make(demo=False)
+        project = self.make()
         env = {"KOWIKI_MODEL_PROVIDER": "dsh", "KOWIKI_DSH_PROJECTS": self.pid}
 
         def view(who=self.user):
@@ -767,7 +833,7 @@ class TestFlash(Workspace):
         row = self.s["conversations"][0]
         self.assertIn("输出与后续动作", row["proposal"])
         for heading in ("输出与后续动作", "输出与后续操作"):
-            with self.subTest(heading=heading):
+            with self.subTest(heading=heading), TemporaryDirectory() as folder:
                 workspace = deepcopy(self.s)
                 draft = workspace["conversations"][0]
                 if heading == "输出与后续操作":
@@ -781,12 +847,12 @@ class TestFlash(Workspace):
                     "checked": True,
                     "comment": "已核对",
                 }
-                interviews.update(self.db, workspace, review, self.reviewer)
+                interviews.update(Store(folder), workspace, review, self.reviewer)
                 self.assertIn(heading, workspace["releases"][-1]["method"]["body"])
                 self.assertEqual(draft["digest"], review["digest"])
 
     def test_single_developer_can_review_verified_interview(self):
-        self.make(demo=False)
+        self.make()
         tid = self.invoke("start", object="inventory.Recount")["conversations"][0]["id"]
         answers = {"D": "是否暂缓？", "O": "来源与范围", "R": "检查差异", "A": "保留待定"}
         for key, answer in answers.items():
@@ -810,7 +876,7 @@ class TestFlash(Workspace):
         self.assertEqual(len(self.s["releases"]), 1)
 
     def test_simulated_private_interview_cannot_become_a_release(self):
-        self.make(demo=False)
+        self.make()
         thread = self.invoke("start", object="inventory.Recount", simulation_only=True)["conversations"][0]
         tid = thread["id"]
         answers = {"D": "是否暂缓？", "O": "来源与范围", "R": "示例假设，需验证", "A": "保留待定"}
