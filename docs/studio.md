@@ -4,12 +4,19 @@
 
 ## 五分钟跑起来
 
+在仓库根目录执行下面的命令。前三个 Studio 命令在独立临时目录创建盘点项目、绑定合成输入、设置开发者账号。按提示设置密码。重启服务时只需沿用原工作区路径运行最后一条命令。
+
 ```sh
 python3 -m pip install -r kowiki/requirements.txt
-python3 -m kowiki studio serve --dir "$HOME/ko-studio-demo" --demo
+W="$(mktemp -d)"
+S=examples/studio-stock
+python3 -m kowiki studio create --dir "$W" --id batch --name '盘点复核' --type stock
+python3 -m kowiki studio bind --dir "$W" --id batch --profile "$S/bindings.json" --input inventory="$S/batches.csv"
+python3 -m kowiki studio account --dir "$W" --project batch --role developer --user editor
+python3 -m kowiki studio serve --dir "$W"
 ```
 
-打开 [本机工作台](http://127.0.0.1:8765/)。底座演示盘点复核。需要对比实际渲染时，在启动命令中加 `--render-local`。Windows 可直接使用桌面版 PowerPoint 或 WPS 演示，也可在 PATH 中提供 `soffice` 和 `pdftoppm`。试做稿可按需交给 [dsh Flash 判读页面](studio-assessment.md#多模态判读)。演示项目仅在首次启动时创建，重启相同目录会保留已有修订。不要在演示目录使用内部资料。
+打开 [本机工作台](http://127.0.0.1:8765/)，用 `editor` 登录。可在评测页分别导入 `elements.csv` 和 `probes.json`，也可以[离线评测](#跨业务复用)。需要对比实际渲染时，在启动命令中加 `--render-local`。Windows 可直接使用桌面版 PowerPoint 或 WPS 演示，也可在 PATH 中提供 `soffice` 和 `pdftoppm`。试做稿可按需交给 [dsh Flash 判读页面](studio-assessment.md#多模态判读)。
 
 站点方案等应用通过[四个扩展接口](extensions.md)在独立仓库注册。使用对应企业入口启动，按业务选择 `--type`。旧应用的工作区必须由兼容的宿主提供服务。
 
@@ -38,8 +45,6 @@ python3 -m kowiki studio serve --dir "$HOME/ko-studio-demo" --demo
 | 用户 | [受邀试用、发布版对话](builder.md#用同一入口对话和改进-agent)及获授权的项目 | 确认范围与主键，绑定来源，试算并确认修订，编辑工作稿，反查血缘 | 导出当前稿件，在项目对话里说明问题和修改建议 |
 | 开发者 | 通用资料、历史案例和独立留出的验收材料 | 核对本体、开展 DORA 访谈、复核变更、验证和发布。也能使用项目工作台 | 核对反馈与证据，在新草稿试做和复验，通过后向团队开放 |
 
-演示项目默认进入用户视图。点右上角头像可切换到开发者，体验评测和访谈。受控服务按登录账号授权，页面上切换指南不会改变权限。
-
 ## 用自己的项目
 
 把 Studio 工作区与 Ko-wiki 原项目、Git 仓库、评审发布库分开保存。下列命令使用示例标识。为每位成员创建独立账号，按提示输入两遍密码。`--project` 可重复添加。`--project '*'` 允许访问所有项目，通常应逐个授权。开发者取得通配符授权后也可以新建独立项目。构建或使用团队发布版需要另行指定 `--project team-团队标识`。
@@ -57,7 +62,7 @@ python3 -m kowiki studio serve --dir "$W" --port 8766
 
 密码为 15 至 256 个字符。命令行默认隐藏输入，自动化部署可用 `--password-stdin` 从受控标准输入读取一行，避免把明文放入命令参数、脚本、日志或项目资料。数据库保存加盐的 scrypt 校验值和会话摘要。服务端会话最长 8 小时，连续失败 5 次后需等待 5 分钟。改密后仅办理改密的会话保持登录，其他会话失效。
 
-同源页面共享浏览器会话。演示与真实数据应使用独立工作区和主机名。同一主机上的不同端口会共享 Cookie。
+同源页面共享浏览器会话。本机构建演练与正式服务应使用独立工作区和主机名。同一主机上的不同端口会共享 Cookie。
 
 | 角色 | 能力 |
 |---|---|
@@ -183,7 +188,7 @@ python3 -m kowiki studio export --dir "$W" --id batch --out "$W/delivery.zip"
 python3 -m kowiki studio serve --dir "$W" --port 8766 --origin https://studio.example.invalid
 ```
 
-将域名换成实际受信任的服务源。共享入口禁用 `--demo`。项目状态存于 SQLite，资产按项目和摘要分目录保存。每次写入携带旧修订号，冲突时读取新版再提交。备份需保留数据库与对应的资产、版本库和页面图。工作区由宿主管理访问、加密、备份、保留期和账号权限。该实现面向单机和受控试点，不包含企业单点登录、分布式文件服务和高可用调度。
+将域名换成实际受信任的服务源。项目状态存于 SQLite，资产按项目和摘要分目录保存。每次写入携带旧修订号，冲突时读取新版再提交。备份需保留数据库与对应的资产、版本库和页面图。工作区由宿主管理访问、加密、备份、保留期和账号权限。该实现面向单机和受控试点，不包含企业单点登录、分布式文件服务和高可用调度。
 
 **可选模型。** 在服务进程环境设置 `KOWIKI_MODEL_URL` 为获准的完整 Chat Completions 端点、`KOWIKI_MODEL` 为模型名，按需设置 `KOWIKI_MODEL_KEY`。仅支持 HTTPS 或本机回环 HTTP。启动后由用户在对话区切换到模型模式。上下文包含目标、当前事实、选版、页面文字及近期对话，请依企业数据审批选择服务。模型不接收评测答案、历史原件、未采纳访谈或凭证。回复按 [assistant.py](../kowiki/adaptive/assistant.py) 的 JSON 合同校验。只允许提议修改输入、改写已知文本、追加带依据的页面或更新文稿，不提供任意命令执行、审批和发布工具。
 
@@ -198,7 +203,7 @@ KOWIKI_MODEL_PROVIDER=dsh KOWIKI_DSH_PROJECTS=design-lab \
 
 对话默认使用「本地推演」。如需在已授权的项目中默认选中 Flash，可在启动服务时加上 `KOWIKI_DSH_DEFAULT=1`。它只为有权发消息的账号预选模型，不扩大项目授权。已获团队授权的组件模式也会预选 Flash，点击学习后才会提交所选资料。打开页面不会触发推理。切回本地推演后，当前标签页会按账户和项目记住选择。开发工作台仍按团队单独授权。
 
-模型在服务端推理，桌面应用负责身份认证和调用。使用前核对可外发的数据范围与 dsh 自身的会话留存策略。空名单、演示项目和名单外项目均无权使用此入口。会话中的用户文字和页面内容也会发送，请勿把验收答案、敏感材料或密钥粘贴到对话中。接口不会自动附带评测对照、原始文件、访谈收件箱或凭证。
+模型在服务端推理，桌面应用负责身份认证和调用。使用前核对可外发的数据范围与 dsh 自身的会话留存策略。仅明确授权的项目可以使用此入口。会话中的用户文字和页面内容也会发送，请勿把验收答案、敏感材料或密钥粘贴到对话中。接口不会自动附带评测对照、原始文件、访谈收件箱或凭证。
 
 [调用适配器](../kowiki/agent/dsh.py) 在空临时目录使用 [Flash 配置](../kowiki/agent/dsh-flash.yml)，每次重新核查模型、服务商及工具状态。通过标准输入交付指定文本，不允许模型访问工程目录、运行命令、联网搜索或创建子智能体。配置不符、请求失败、出现工具调用或提案格式错误时会报错，保留原稿。旧版项目使用 HTTP 模型时移除 `KOWIKI_MODEL_PROVIDER` 和 `KOWIKI_DSH_PROJECTS`。
 

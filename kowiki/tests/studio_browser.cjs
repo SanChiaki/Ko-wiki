@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const { signIn, navigationWait } = require('./browser_accounts.cjs');
+const { signIn, checkResponses, navigationWait } = require('./browser_accounts.cjs');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ko-studio-browser-')),
   python = process.env.PYTHON || 'python3';
 const args = ['-m', 'kowiki', 'studio'];
@@ -20,28 +20,29 @@ const rawEnv = {
   KOWIKI_MODEL: '',
   KOWIKI_MODEL_KEY: '',
 };
-const user = { username: 'fixture', password: require('node:crypto').randomBytes(24).toString('hex') };
-const createAccount = spawnSync(
-  python,
-  [
-    ...args,
-    'account',
-    '--dir',
-    dir,
-    '--user',
-    user.username,
-    '--role',
-    'developer',
-    '--project',
-    '*',
-    '--password-stdin',
-  ],
-  { encoding: 'utf8', env: rawEnv, input: user.password + '\n' }
-);
-assert.equal(createAccount.status, 0, createAccount.stderr);
-assert.ok(!createAccount.stdout.includes(user.password));
+const stock = spawnSync(python, ['-c', `
+import sys
+from kowiki.tests.stock_fixture import stock_project
+from kowiki.workspace.store import Store
+store = Store(sys.argv[1])
+store.create(stock_project(store, "stock", "D01 · 盘点复核"))
+`, dir], { encoding: 'utf8', env: rawEnv });
+assert.equal(stock.status, 0, stock.stderr);
+function account(username, role, project) {
+  const password = require('node:crypto').randomBytes(24).toString('hex');
+  const result = spawnSync(
+    python,
+    [...args, 'account', '--dir', dir, '--user', username, '--role', role, '--project', project, '--password-stdin'],
+    { encoding: 'utf8', env: rawEnv, input: password + '\n' }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!result.stdout.includes(password));
+  return { username, password };
+}
+const member = account('member', 'user', 'stock');
+const developer = account('editor', 'developer', '*');
 let port;
-const service = spawn(python, [...args, 'serve', '--dir', dir, '--port', '0', '--demo'], {
+const service = spawn(python, [...args, 'serve', '--dir', dir, '--port', '0'], {
   stdio: ['ignore', 'pipe', 'inherit'],
   env: rawEnv,
 });
@@ -67,11 +68,14 @@ async function main() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
-  let errors = [];
+  const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('response', (r) => {
-    if (!r.ok()) errors.push(r.status() + ' ' + r.url());
-  });
+  checkResponses(page, errors);
+  const switchAccount = async (credentials) => {
+    await click('account');
+    await click('switchAccount');
+    await signIn(page, credentials);
+  };
   const host = 'http://127.0.0.1:' + port;
   const nav = async (k) => {
     await page.locator('.rail a[href="#' + k + '"]').click();
@@ -102,6 +106,7 @@ async function main() {
     return d;
   };
   await page.goto(host, { waitUntil: 'networkidle' });
+  await signIn(page, member);
   await page.locator('#drawing').waitFor();
   assert.equal(await page.locator('.thumb').count(), 1);
   assert.equal(await page.locator('.rail a[href="#tour"]').count(), 0);
@@ -112,12 +117,7 @@ async function main() {
   assert.match(await page.locator('dialog[open]').innerText(), /核对本体/);
   await click('close');
   assert.equal(await page.locator('.rail a[href="#dora"], .rail a[href="#report"]').count(), 0);
-  await click('account');
-  assert.deepEqual(await page.locator('dialog[open] [data-act=switch]').allTextContents(), [
-    '开发者',
-    '用户',
-  ]);
-  await click('switch', 'developer');
+  await switchAccount(developer);
   await page.locator('.rail a[href="#dora"]').waitFor();
   const atNode = (key) => page.locator('#at-graph .at-node[data-arg="' + key + '"]');
   const taskLink = (key) => page.locator('.at-inspector .lp-task-link[data-arg="' + key + '"]');
@@ -256,6 +256,9 @@ async function main() {
   assert.match(await page.locator('.lp-results').innerText(), /建议复盘/);
   await scope('definition');
   await nav('report');
+  await page.locator('.setup').waitFor();
+  await click('assessStart');
+  await save(() => submit('assess'), 'assess');
   await page.locator('.score-hero').waitFor();
   assert.match(await page.locator('.score-hero').innerText(), /覆盖不完整/);
   const shots = async name => {
@@ -393,16 +396,13 @@ attach(db,s["id"],raw,[(20,n,90) for n in range(len(fidelity.extract(raw)))])
   assert.equal(reviewed.conversations[0].author, reviewed.conversations[0].reviewer);
   await click('doraActivate');
   await save(() => click('confirm'));
-  await click('account');
-  await click('switch', 'user');
+  await switchAccount(member);
   await page.locator('main.v-work').waitFor();
   assert.equal(await act('askObject').count(), 0);
   await click('exports');
   const bundle = await download('file', 'bundle');
   assert.ok(fs.statSync(await bundle.path()).size > 2048);
-  await click('account');
-  await page.locator('#modal details summary').click();
-  await signIn(page, user);
+  await switchAccount(developer);
   await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   await click('projects');
   await click('create');

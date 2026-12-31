@@ -15,6 +15,8 @@ import check
 # First matching prefix per file. Keep integration paths that have no namesake test here.
 PYTHON = [
     (("studio/server.py",), ("session_http", "studio.TestServer")),
+    (("samples/stock.py", "tests/stock_fixture.py"), ("studio", "business", "visual_quality")),
+    (("workspace/applications.py",), ("studio_sdk", "studio_delivery", "project_changes", "session_http")),
     (("builder/wiki_update", "wiki/revision", "quality/editions"), ("wiki_rebase",)),
     (("builder/added_cases", "quality/added_case"), ("added_cases",)),
     (("builder/dispositions",), ("wiki_rebase", "added_cases")),
@@ -129,6 +131,8 @@ def select(paths):
                     targets = (stem,)
                 else:
                     targets = next((t for prefixes, t in FALLBACK if name.startswith(prefixes)), ())
+            if "studio" in targets:
+                browsers.add("studio")
             if not targets:
                 unknown.append(path)
             tests.update("test_" + t for t in targets)

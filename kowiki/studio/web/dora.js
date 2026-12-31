@@ -53,7 +53,6 @@ const developer = () => U.s.role === 'developer';
 const owned = (c) => developer() && c.author === U.s.user;
 const editable = (c) => owned(c) && ['draft', 'returned'].includes(c.status);
 const ask = (x, notice, after) => op({ kind: 'interview', ...x }, notice, after);
-const context = () => (U.doraPlan?.pid === U.pid ? U.doraPlan : {});
 function newThread(id, ev) {
   if (U.s.agentRun) {
     const route = topicRoute(id) || topicRoute();
@@ -63,19 +62,11 @@ function newThread(id, ev) {
   }
   const ledger = options();
   if (!developer()) {
-    if (U.info.demoUser) {
-      U.doraPlan = { pid: U.pid, id, ev };
-      modal(
-        '以开发者身份访谈',
-        `<p>开发者可以发起访谈并评审。本次为合成演示，不能发布到业务项目。</p><div class="actions end">${btn('close', '取消')}${btn('demoDeveloper', '切换为演示开发者', 'swap', 'primary')}</div>`,
-        'small'
-      );
-    } else
-      modal(
-        '需要开发者身份',
-        `<p>开发者可以发起访谈、修订并逐条确认。</p>${btn('account', '账号与身份', 'user')}`,
-        'small'
-      );
+    modal(
+      '需要开发者身份',
+      `<p>开发者可以发起访谈、修订并逐条确认。</p>${btn('account', '账号与身份', 'user')}`,
+      'small'
+    );
     return;
   }
   if (!ledger.length) {
@@ -112,10 +103,9 @@ function lifecycle(c) {
   return `<div class="dora-life">${['专家访谈', '逐条核对', '评审', '项目选版', '已采用'].map((t, i) => `<span class="${i < phase ? 'done' : i === phase ? 'now' : ''}"><i>${i < phase ? ic('check', 12) : i + 1}</i>${t}</span>`).join('')}</div>`;
 }
 function guide() {
-  const canStart = developer() || U.info.demoUser;
   return `<section class="dora-guide"><div class="guide-copy"><span class="kicker">DORA　/　知识获取</span><h2>从一次改判，问清专家怎么做选择</h2>
  <p>选一个会改变方案的决定。从原文和当前定义起草，请专家补上判断依据、边界与例外。只有经过评审、选入项目的规则定义才会被下次出稿使用。</p>
- <div class="actions">${canStart ? btn('doraNew', '发起访谈', 'add', 'primary') : ''}${btn('nav', '查看项目定义', 'graph', '', 'graph')}</div></div>
+ <div class="actions">${developer() ? btn('doraNew', '发起访谈', 'add', 'primary') : ''}${btn('nav', '查看项目定义', 'graph', '', 'graph')}</div></div>
  <div class="interview-guide-grid">${seq().map((k, i) => `<article><i>${k}</i><h3>${prompt(k)[0]}</h3><p>${prompt(k)[1]}</p><small>${prompt(k)[2]}</small></article>`).join('')}</div>
  ${U.s.demo ? tip('开发者可以演练访谈与评审。模拟记录只在合成项目中生效。') : ''}</section>`;
 }
@@ -312,11 +302,6 @@ act({
     const [ref, location] = JSON.parse(arg);
     newThread(null, { ref, location });
   },
-  demoDeveloper: async () => {
-    const { id, ev } = context();
-    await U.handlers.switch('developer');
-    newThread(id, ev);
-  },
   doraStep: (k) => {
     U.interviewStep = k;
     U.render();
@@ -355,7 +340,6 @@ form({
     await ask({ op: 'start', ...f }, '已生成待核草稿', (s) => {
       U.thread = s.conversations[0].id;
       U.interviewStep = 'D';
-      U.doraPlan = null;
     });
     navigate('dora');
   },

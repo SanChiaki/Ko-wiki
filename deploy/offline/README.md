@@ -3,7 +3,7 @@
 本目录从 [SanChiaki/Ko-wiki](https://github.com/SanChiaki/Ko-wiki) 的单个 Git 提交生成。`REVISION` 为完整提交号，`manifest.json` 提供文件摘要。`source/` 是对应的应用、协议、示例与文档子集。技能目录链接已展开为普通文件。`batch.py` 与源码命令 `python -m kowiki batch` 使用同一套实现。
 
 - `blank/` 只含 `project.yaml` 和 `draft.yaml`。既无项目历史，也无站点定义、决策、模板或已批准经验。
-- `source/` 内有库自带的示例、回归用例和教学材料。正式学习进程只读取通用协议和分配给它的业务资料。请勿把分发目录作为语料库。不要开启 `--demo`。
+- `source/` 内有库自带的示例、回归用例和教学材料。正式学习进程只读取通用协议和分配给它的业务资料。请勿把分发目录作为语料库。
 - `requirements.lock`、`wheels/`、`ops/wheel-digests.json` 对应 CPython 3.12 的离线依赖。没有打包 Python、企业模型、服务证书、第三方工程工具、Office、字体或系统软件。
 - `manifest.json` 便于检查解压是否完整。先从经批准的独立渠道校对压缩包 SHA-256，再运行包内脚本。
 - `run.py` 只做分发检查与离线安装。使用有 `venv` 和 `ensurepip` 的 CPython 3.12，工作目录请放在分发目录外。解压后不要往本目录写密钥、虚拟环境、草稿或业务资料。

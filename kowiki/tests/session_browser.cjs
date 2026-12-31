@@ -13,22 +13,24 @@ from kowiki.studio import projects, server
 from kowiki.studio.store import Store
 from kowiki.tests.studio_accounts import account
 
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as lab_dir:
     store = Store(tmp)
     store.create(projects.new(store, "alpha", "开发工作稿"))
     store.create(projects.new(store, "beta", "业务工作稿"))
     developer = account(store, "开发甲", "developer", ["team-a", "alpha"])
     user = account(store, "业务乙", "user", ["beta"])
-    with server.Server(store) as http:
+    with server.Server(store) as http, server.Server(Store(lab_dir), builder_lab=True) as lab:
         threading.Thread(target=http.serve_forever, daemon=True).start()
-        print(json.dumps([http.server_port, developer, user]))
+        threading.Thread(target=lab.serve_forever, daemon=True).start()
+        print(json.dumps([http.server_port, developer, user, lab.server_port]))
         sys.stdin.readline()
+        lab.shutdown()
         http.shutdown()
 `], { stdio: ['pipe', 'pipe', 'inherit'] });
 let browser;
 
 async function main() {
-  const [port, developer, user] = JSON.parse((await once(createInterface({ input: server.stdout }), 'line'))[0]);
+  const [port, developer, user, labPort] = JSON.parse((await once(createInterface({ input: server.stdout }), 'line'))[0]);
   const base = 'http://127.0.0.1:' + port;
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || undefined });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -79,6 +81,7 @@ async function main() {
   const guest = await open(other, '/builder.html', 'build-catalog.js');
   await guest.close();
   const work = await open(context, '/?project=beta#work', 'editor.js');
+  assert.equal(await work.locator('[data-act=lab]').count(), 0);
   await reject(work, { ...user, password: developer.password });
   await signIn(work, user);
   // The first authenticated download fails. Reload must preserve the selected project.
@@ -120,6 +123,24 @@ async function main() {
   assert.equal(await builder.locator('.welcome').count(), 0);
   await second.reload();
   await second.locator('button.ws-context').waitFor();
+  // A lab uses its own workspace and browser context. The picker still issues a session.
+  const lab = await browser.newPage();
+  lab.setDefaultTimeout(7500);
+  lab.on('pageerror', (e) => errors.push(e.message));
+  await lab.goto('http://127.0.0.1:' + labPort + '/builder.html#agents');
+  await lab.locator('.auth-screen [data-act=lab]').first().waitFor();
+  assert.equal(await form(lab).count(), 0);
+  for (const [name, role] of [['林悦', 'developer'], ['周岚', 'user']]) {
+    const ready = lab.waitForResponse(r => r.url().endsWith('/api/info') && r.ok());
+    await lab.locator('[data-act=lab][data-arg="' + name + '"]').click();
+    const info = await (await ready).json();
+    assert.deepEqual([info.name, info.role, info.lab], [name, role, true]);
+    await lab.locator('.person').filter({ hasText: name }).waitFor();
+    await action(lab, 'login');
+    assert.equal(await lab.locator('[data-act=password], [data-act=switchAccount]').count(), 0);
+  }
+  await action(lab, 'logout');
+  await lab.locator('.auth-screen [data-act=lab]').first().waitFor();
   assert.deepEqual(errors, []);
   console.log('PASS · account switch, wrong password, change password, session revocation and tab sign-out');
 }

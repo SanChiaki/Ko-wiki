@@ -105,7 +105,7 @@ function setup() {
  <div class="actions">${review() ? btn('upload', '导入', 'upload', 'slim', k) : ''}${k === 'rubric' || (k === 'probes' && U.s.extension.samples) ? btn('file', '下载样表', 'download', 'slim', k) : ''}</div></article>`
    )
    .join('')}</div>
- <div class="actions">${review() ? btn('assessStart', '开始评测', 'play', 'primary') : U.info.demoUser ? btn('switch', '切换为演示开发者', 'swap', 'primary', 'developer') : ''}</div>
+ <div class="actions">${review() ? btn('assessStart', '开始评测', 'play', 'primary') : ''}</div>
  </section>`;
 }
 function header() {
@@ -546,7 +546,7 @@ function setupRun() {
   if (!review()) {
     modal(
       '评测资料由开发者管理',
-      `<p>开发者可单独导入专家要素表、参考文稿、独立能力用例和外部作品，运行并保存报告。</p><div class="actions end">${U.info.demoUser ? btn('reviewMode', '切换为演示开发者', 'swap', 'primary') : btn('account', '登录开发者账号', 'lock', 'primary')}</div>`,
+      `<p>开发者可单独导入专家要素表、参考文稿、独立能力用例和外部作品，运行并保存报告。</p><div class="actions end">${btn('account', '登录开发者账号', 'lock', 'primary')}</div>`,
       'small'
     );
     return;
@@ -743,10 +743,6 @@ act({
   exportReport: () => download('report', { id: r().id }),
   printReport: () => download('reportHtml', { id: r().id }),
   assessStart: setupRun,
-  reviewMode: async () => {
-    await U.handlers.switch('developer');
-    setupRun();
-  },
   sceneInfo,
   sample: (k) => download(k),
   targetCatalog: () => download('locations', { ref: $('#run-target').value }),

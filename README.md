@@ -53,10 +53,15 @@ python3 -I -B examples/check_batch.py
 ## 在网页中生成和验收交付件
 
 ```sh
-python3 -m kowiki studio serve --dir "$HOME/ko-studio-demo" --demo
+W="$(mktemp -d)"
+S=examples/studio-stock
+python3 -m kowiki studio create --dir "$W" --id batch --name '盘点复核' --type stock
+python3 -m kowiki studio bind --dir "$W" --id batch --profile "$S/bindings.json" --input inventory="$S/batches.csv"
+python3 -m kowiki studio account --dir "$W" --project batch --role developer --user editor
+python3 -m kowiki studio serve --dir "$W"
 ```
 
-打开 [Ko-wiki Studio](http://127.0.0.1:8765/)，选择盘点复核。点顶部的「使用指南」查看用户和开发者两条路径。演示项目默认使用用户身份，点右上角头像可切换到开发者体验评测和访谈。从 [Agent 定义](http://127.0.0.1:8765/#agent) 选择业务问题，检查[对象关系](http://127.0.0.1:8765/#graph)、决策和项目实例。调整实盘数量后再看工作稿和血缘。示例只放合成数据，真实项目使用独立工作区与个人账号。
+按提示设置密码，用 `editor` 登录 [Ko-wiki Studio](http://127.0.0.1:8765/)。在 [Agent 定义](http://127.0.0.1:8765/#agent) 选择业务问题，到[本体图谱](http://127.0.0.1:8765/#graph)检查决策与项目实例。试着把实盘件数从 18 改为 19，查看复盘建议和血缘。要运行评测，请在评测页导入[合成要素表和能力用例](examples/studio-stock/)。正式项目请使用[独立工作区和个人账号](docs/studio.md#用自己的项目)。
 
 ## 业务专家协作构建
 

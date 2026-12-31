@@ -57,10 +57,10 @@ python -X utf8 -B -m unittest -v kowiki.tests.test_file_publication
 ## 2　先在隔离目录验收
 
 ```sh
-(cd "$R/source" && "$PY" -B -m kowiki studio serve --dir "$BASE/demo" --demo --port 8765)
+(cd "$R/source" && "$PY" -B -m kowiki studio serve --dir "$BASE/builder-lab" --builder-lab --port 8765)
 ```
 
-打开 `http://127.0.0.1:8765/`。示例默认提供盘点复核。点右上角使用指南，查看用户和开发者两条路径。演示身份只能使用合成数据。按 Ctrl+C 退出。
+打开 `http://127.0.0.1:8765/builder.html`，选择林悦，按[本机构建演练](builder.md#本机体验)核对界面和流程。演练只用合成资料。按 Ctrl+C 退出。
 
 使用另一个目录创建正式项目。新项目默认使用通用工作台。企业应用使用自己的启动入口，例如 `"$PY" -I -B "$E/run.py" --runtime "$R" studio ...`。位于 `$E` 的应用需要与当前底座兼容，不能把应用文件复制进运行目录。
 
@@ -73,7 +73,7 @@ cd "$R/source"
 "$PY" -B -m kowiki studio serve --dir "$W" --port 8766
 ```
 
-开发者可构建、验收、审核、发布及使用。用户可用团队已发布的版本新建项目，并操作已授权的工作稿。每人使用独立账号。管理员按命令行提示设置密码。升级时核对[旧版账号迁移](studio.md#旧版账号迁移)。演示与正式目录分开。账号管理、备份、访问日志、加密和离职回收由内部部署方管理。Linux 单机试点可参考 `ops/` 中的服务与反向代理示例，使用独立账户和 HTTPS 源，禁止共享入口启用演示模式。服务默认只监听本机。企业入口可通过 `ops.serve.main(registry)` 复用同一组服务限制。
+开发者可构建、验收、审核、发布及使用。用户可用团队已发布的版本新建项目，并操作已授权的工作稿。每人使用独立账号。管理员按命令行提示设置密码。升级时核对[旧版账号迁移](studio.md#旧版账号迁移)。账号管理、备份、访问日志、加密和离职回收由内部部署方管理。Linux 单机试点可参考 `ops/` 中的服务与反向代理示例，使用独立账户和 HTTPS 源。服务默认只监听本机。企业入口可通过 `ops.serve.main(registry)` 复用同一组服务限制。
 
 ## 3　从空白到项目选版
 

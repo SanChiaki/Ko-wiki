@@ -8,7 +8,6 @@ from pathlib import Path
 
 from .. import delivery, learning, registry
 from ..ontology import qualify, require
-from ..quality import assessment
 from ..sources import Sources, fingerprint, read_mapping
 from . import applications, bindings, deck, files, model
 from .store import project_id, uid
@@ -224,22 +223,20 @@ def generic(s):
     return pages
 
 
-def new(store, pid, name, *, kind="generic", demo=False):
+def new(store, pid, name, *, kind="generic"):
     project_id(pid)
     if kind != "generic":
         app = applications.select(kind)
-        s = app.init(store, pid, name, demo=demo)
-        require(s["id"] == pid and s["kind"] == kind and s["demo"] is demo, "应用初始化返回的项目不匹配")
+        s = app.init(store, pid, name, demo=False)
+        require(s["id"] == pid and s["kind"] == kind and s["demo"] is False, "应用初始化返回的项目不匹配")
         model.separate_decisions(s)
         s["application"] = app.pin()
         if not s["pages"]:
             s["pages"] = app.delivery.build(s)
         applications.validate(store, s)
         model.resolve(s)
-        if demo and app.delivery.samples:
-            assessment.seed(store, s, app.delivery.samples())
     else:
-        s = model.empty(pid, name, kind, demo)
+        s = model.empty(pid, name, kind)
         s["selection"] = {"draft": "local"}
         s["modules"] = {
             "business": {

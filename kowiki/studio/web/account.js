@@ -110,14 +110,7 @@ function option(action, label, icon) {
 
 export function account() {
   let body;
-  if (info.demoUser) {
-    const roles = Object.entries(roleNames).map(([role, label]) =>
-      btn('switch', label, role === info.role ? 'check' : 'user', role === info.role ? 'active' : '', role)
-    );
-    body = `<p>演示身份仅用于合成示例，请勿上传内部资料。</p>
-      <div class="auth-buttons">${roles.join('')}</div>
-      <details><summary>使用账号密码登录</summary>${loginForm()}</details>`;
-  } else if (info.lab) {
+  if (info.lab) {
     body = picker() + btn('logout', '退出演练', 'lock', 'auth-exit');
   } else {
     body = `<div class="auth-options">
@@ -130,7 +123,7 @@ export function account() {
 }
 
 function password() {
-  if (!info || info.demoUser || info.lab) return;
+  if (!info || info.lab) return;
   modal('修改密码', `<p>正在修改 ${esc(info.name)} 的密码。新密码需为 15 至 256 个字符。</p>
     <form method="post" class="auth-form" data-form="password">
       <input type="hidden" name="username" autocomplete="username" value="${esc(info.name)}">

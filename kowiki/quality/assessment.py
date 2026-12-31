@@ -42,18 +42,6 @@ def install(store, s, doc):
     s["checks"][role] = spec
 
 
-def seed(store, s, samples):
-    """Explicitly labeled self-regression reference, never an independent customer oracle."""
-    rows = samples["rubric"]
-    for name, role, raw in [
-        ("合成要素表.xlsx", "rubric", rubric.workbook(rows)),
-        ("独立能力用例.json", "probes", encode(samples["probes"]).encode()),
-        ("初始版式基线.pptx", "gold", deck.powerpoint(s)),
-    ]:
-        install(store, s, files.register(store, s, name, raw, role))
-    s["baseline"]["synthetic"] = s["checks"]["gold"]["sha"]
-
-
 def summary(rows):
     total = sum(r["weight"] for r in rows)
     failures = [r for r in rows if r["pass"] is False]

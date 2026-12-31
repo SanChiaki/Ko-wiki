@@ -321,6 +321,11 @@ def browsers():
             timeout=100,
         ),
         Case(
+            "Agent 中心按账号、团队和构建权限显示入口",
+            ["node", "kowiki/tests/builder_scopes_browser.cjs"],
+            marker="PASS · user, project-only, disabled, team-scoped growth and component creation",
+        ),
+        Case(
             "Harness 一键学习后登录 Studio 接续 Agent 草稿",
             ["node", "kowiki/tests/study_handoff_browser.cjs"],
             marker="OK Harness study to one editable Agent",

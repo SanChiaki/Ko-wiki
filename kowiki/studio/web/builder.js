@@ -308,10 +308,6 @@ async function centerRoute() {
 async function boot(info) {
   B.projects = info.projects || [];
   B.hasProjects = !!B.projects.length;
-  if (info.demoUser) {
-    location.replace('/');
-    return;
-  }
   await loadIndex();
   const target = destination('agent');
   if (target) {

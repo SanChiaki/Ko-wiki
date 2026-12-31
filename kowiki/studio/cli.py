@@ -10,8 +10,6 @@ from urllib.parse import urlsplit
 
 from ..workspace import ROLES
 
-DEMO_USERS = {role: "演示" + label for role, label in ROLES.items()}
-
 
 def configure(sub):
     root = sub.add_parser("studio", help="可视化业务 Agent 工作台")
@@ -36,7 +34,6 @@ def configure(sub):
             p.add_argument("--name", help="旧学习记录必填。新建 Agent 默认沿用 Harness 登记的名称")
         if name == "serve":
             p.add_argument("--port", type=int, default=8765)
-            p.add_argument("--demo", action="store_true", help="启用独立的合成体验项目")
             p.add_argument(
                 "--render-local", action="store_true", help="允许开发者按需渲染本服务自身生成的工作稿"
             )
@@ -113,21 +110,17 @@ def command(args):
     if op == "link-study":
         return projects_cli.link_study(store, study)
     if op == "serve":
-        require(not args.builder_lab or not (args.demo or args.origin), "构建演练请使用单独的本机服务")
+        require(not args.builder_lab or not args.origin, "构建演练请使用单独的本机服务")
         if args.origin:
             require(
                 urlsplit(args.origin).scheme == "https"
                 and urlsplit(args.origin).netloc
-                and not urlsplit(args.origin).path
-                and not args.demo,
-                "共享部署请使用无路径 HTTPS 源并禁用演示模式",
+                and not urlsplit(args.origin).path,
+                "共享部署请使用无路径 HTTPS 源",
             )
-        if args.demo:
-            projects_cli.populate_examples(store, render_local=args.render_local)
         with Server(
             store,
             args.port,
-            demo=args.demo,
             origin=args.origin,
             render_local=args.render_local,
             builder_lab=args.builder_lab,

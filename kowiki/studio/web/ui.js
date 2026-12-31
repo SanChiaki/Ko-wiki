@@ -179,7 +179,6 @@ export const U = {
   info: null,
   s: null,
   pid: localStorage.koProject || '',
-  role: Object.hasOwn(roleNames, sessionStorage.koDemo) ? sessionStorage.koDemo : 'user',
   view: 'work',
   page: '',
   sub: 'ppt',
@@ -242,7 +241,7 @@ export function query(obj) {
 }
 export function call(api, body, blob = false) {
   const path = api.startsWith('/') ? api : '/api/' + U.pid + '/' + api;
-  return request(path, body, blob, U.role);
+  return request(path, body, blob);
 }
 export async function download(what, params = {}) {
   const res = await call('file?' + query({ what, ...params }), null, true);

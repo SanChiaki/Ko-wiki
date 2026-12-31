@@ -106,8 +106,6 @@ dialog.auth-dialog {
 .auth-person .pill {
   flex-shrink: 0;
 }
-.auth-dialog details,
-.auth-person + p,
 .auth-buttons,
 .auth-options {
   margin-top: 18px;

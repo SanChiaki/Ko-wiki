@@ -24,7 +24,7 @@ sys.path.insert(0, str(source))
 from kowiki import sdk
 
 
-def init(store, pid, name, demo):
+def init(store, pid, name, demo=False):
     s = sdk.empty(pid, name, "orders", demo)
     s["selection"] = {"template": "orders@1.0.0"}
     s["modules"]["order"] = {
@@ -36,7 +36,7 @@ def init(store, pid, name, demo):
                        "reads": ["Lot.count"], "returns": "Lot.total"}]
     }
     s["fields"]["count"] = {
-        "label": "份数", "value": 7 if demo else None, "type": "integer",
+        "label": "份数", "value": None, "type": "integer",
         "unit": "份", "min": 0, "object": "order.Lot"
     }
     return s
@@ -78,7 +78,6 @@ app = sdk.Application(
         sdk.Export("print", "印量文本", "当前输入的计算结果", "copies.txt",
                    lambda work: sdk.display(work["facts"]["total"]["value"]).encode()),
     )),
-    demo="印量核对 · 合成",
     tools=(sdk.Tool("order.copies@1.0.0", "复算印量",
                     lambda f: {"count": f["count"]["value"]}, copies),),
     ui=sdk.UI(assistant="印量助手", panel="核对", diagrams=(),
@@ -95,17 +94,19 @@ raise SystemExit(run(sdk.Registry(app, examples=False), sys.argv[2:]))
 ```sh
 # 用已装好底座依赖的解释器。CORE 指向含 kowiki 的目录。
 W="$(mktemp -d)"
-"$PY" -I -B run.py "$CORE" studio serve --dir "$W" --demo
+"$PY" -I -B run.py "$CORE" studio create --dir "$W" --id batch --name 批次 --type orders
+"$PY" -I -B run.py "$CORE" studio account --dir "$W" --project batch --user editor --role developer
+"$PY" -I -B run.py "$CORE" studio serve --dir "$W"
 ```
 
-在「工作台 → 核对」看印量，在参数表里点「复算印量」，在「导出」取文本。`--demo` 只用于隔离演练。正式项目执行 `studio create --dir "$W" --id batch --name 批次 --type orders` 并逐人创建账号。在生产项目中还应为印量单位、来源、反例及交付物单独建立验收用例。
+按提示设置密码，用 `editor` 登录工作台。在参数表里输入 7 份并保存，点「复算印量」，在「工作台 → 核对」查看结果，在「导出」取文本。在生产项目中还应为印量单位、来源、反例及交付物单独建立验收用例。
 
 ## 接口约定
 
 ### 1　应用与版本
 
 - 构造 `Registry(*apps, examples=False)` 只装入指定应用和通用工作台。默认额外装入盘点示例。项目文件、模型回复和 HTTP 请求只能提交已登记标识。应用代码和界面资源与宿主具有同等信任级别，需经过代码评审。这里没有第三方插件沙箱。
-- 应用初始化签名为 `init(store, pid, name, demo=...)`。用 `sdk.empty` 起步，`modules` 放模块，`methods` 放选定方法，`questions` 放交付问题和验收条件，`fields` 放输入，`selection` 记录业务选版。`demo=False` 应从空业务事实起步。真实学习请先走候选及发布流程。
+- SDK v1 的初始化签名为 `init(store, pid, name, demo=False)`。用 `sdk.empty` 起步，`modules` 放模块，`methods` 放选定方法，`questions` 放交付问题和验收条件，`fields` 放输入，`selection` 记录业务选版。旧入口若向 `sdk.Application` 或 `sdk.create_project` 传过 `demo` 参数，升级时请移除该参数，保留初始化函数的签名。新项目从空业务事实起步，显式导入输入和验收材料。真实学习请先走候选及发布流程。
 - `derive(facts)` 在本次推导的副本里追加带依赖和依据的结果。缺失量用 `None` 与待核标记表示。保存或出稿前通过 `validate(store, s)` 检查业务范围，`profile(s, template)` 提供跨表取数配置，`scope` 指定范围字段。可选 `reply(s, text, page)` 提供本地推演，返回答复和待确认提案，或交由底座继续处理。
 - 软件提交、SDK 主版本、应用版本以及本体和规则定义选版分别固定。变更会影响用户结果的规则、工具或模板时提升相应版本并回放。更换应用版本需先在备份上迁移和验证，或让旧工作区继续使用原入口。`legacy=("orders@1.0.0",)` 仅接受该模板明确声明的早期无应用锁快照。首次修改在新修订写入锁，不重写旧修订。
 - 编程接口通过 `with apps.activate():` 限定有效范围，使用 `sdk.create_project`、`sdk.project_state`、`sdk.update_project`、`sdk.resolve` 等调用。命令行和服务用 `sdk.run`。切勿依赖某个请求设置的全局变量。

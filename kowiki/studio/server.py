@@ -13,8 +13,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 from .. import builder
 from ..ontology import require
 from ..workspace import applications, commands
-from ..workspace.store import Actor, Conflict, Forbidden, encode
-from .cli import DEMO_USERS
+from ..workspace.store import Conflict, Forbidden, encode
 
 # Bound the JSON transport frame. Attachments can span any number of upload frames.
 MAX_JSON_BYTES = 32 * 1024**2 + 8192
@@ -31,14 +30,12 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, store, port=0, *, demo=False, origin=None, render_local=False, builder_lab=False, study=None):
-        require(not builder_lab or (not demo and not origin), "构建演练只能在独立的本机服务上运行")
-        require(not (demo and study), "演示项目不能接收学习资料")
+    def __init__(self, store, port=0, *, origin=None, render_local=False, builder_lab=False, study=None):
+        require(not builder_lab or not origin, "构建演练只能在独立的本机服务上运行")
         self.study = study
         self.lab_actors = builder.laboratory(store, builder_lab)
         self.registry = applications.current()
         self.store = store
-        self.demo = demo
         self.origin = origin
         self.render_local = render_local
         super().__init__(("127.0.0.1", port), Handler)
@@ -103,37 +100,31 @@ class Handler(BaseHTTPRequestHandler):
             return ""
         return jar["ko_studio"].value if "ko_studio" in jar else ""
 
-    def _actor(self, projects):
+    def _actor(self):
         key = self._session()
+        if not key:
+            raise NotSignedIn("请使用账号和密码登录")
+        try:
+            actor = self.server.store.session_actor(key)
+        except Forbidden:
+            raise NotSignedIn("登录已过期，请重新登录") from None
         expected = self.headers.get("X-Ko-Actor")
-        if key:
-            try:
-                actor = self.server.store.session_actor(key)
-            except Forbidden:
-                raise NotSignedIn("登录已过期，请重新登录") from None
-            if expected and actor.name != unquote(expected):
-                raise NotSignedIn("其他窗口已切换账号，请刷新后继续")
-            return actor
-        if self.server.demo:
-            role = self.headers.get("X-Demo-Role", "user")
-            require(role in DEMO_USERS, "演示身份不存在")
-            if expected and unquote(expected) != DEMO_USERS[role]:
-                raise NotSignedIn("当前账号已退出，请重新登录")
-            return Actor(DEMO_USERS[role], role, tuple(p["project"] for p in projects if p["demo"]))
-        raise NotSignedIn("请使用账号和密码登录")
+        if expected and actor.name != unquote(expected):
+            raise NotSignedIn("其他窗口已切换账号，请刷新后继续")
+        return actor
 
     def _account(self, path, body):
         store = self.server.store
         old = self._session()
         if path == "/api/studio/logout":
             if old and self.headers.get("X-Ko-Actor"):
-                self._actor([])
+                self._actor()
             if old:
                 store.sign_out(old)
             return self._json({"ok": True}, session="")
         if path == "/api/studio/password":
-            self._actor([])
-            if not old or self.server.lab_actors:
+            self._actor()
+            if self.server.lab_actors:
                 raise Forbidden("演练身份无法修改密码")
             try:
                 key = store.change_password(old, body.get("currentPassword"), body.get("newPassword"))
@@ -227,56 +218,45 @@ class Handler(BaseHTTPRequestHandler):
             if not write:
                 return self._json({"users": builder.LAB_USERS if self.server.lab_actors else {}})
             return self._account(url.path, body)
-        # Anonymous visitors don't need to scan any project before the login form appears.
-        listing = store.projects() if self.server.demo else None
-        actor = self._actor(listing)
-        if listing is None:
-            listing = store.projects()
+        actor = self._actor()
         study = self.server.study
         if url.path == "/api/studio/open-study":
             if not study or not study.permitted(actor):
                 raise Forbidden("当前账号没有待接续的学习记录")
             require(write and not url.query and body == {"key": study.key}, "请刷新后打开本次学习记录")
-            key = study.open(store, actor, bool(self.server.lab_actors), lambda: self._actor([]))
+            key = study.open(store, actor, bool(self.server.lab_actors), self._actor)
             return self._json({"id": key})
         if url.path == "/api/studio/input":
             require(write and not url.query, "只接受资料分块上传")
-            if self.server.demo:
-                raise Forbidden("请使用独立工作区的账号登录")
             return self._json(commands.append_upload(store, self._session(), body))
         with commands.bind_uploads(store, self._session(), body if write else None):
-            return self._dispatch(url, body, write, store, listing, actor)
+            return self._dispatch(url, body, write, store, actor)
 
-    def _dispatch(self, url, body, write, store, listing, actor):
+    def _dispatch(self, url, body, write, store, actor):
         study = self.server.study
         if url.path == "/api/studio/directory-trace":
             require(write and not url.query, "只接受本次选择的作业文件")
-            if self.server.demo:
-                raise Forbidden("请先使用独立工作区账号登录")
             return self._json(commands.directory_trace(body))
         if url.path in ("/api/studio/builder", "/api/studio/build-file"):
             from ..builder import service as building
 
-            if self.server.demo:
-                raise Forbidden("请使用有团队权限的账号或独立的构建演练工作区")
             lab = bool(self.server.lab_actors)
             if url.path.endswith("/build-file"):
                 require(not write, "下载请使用只读请求")
                 filename, data = building.download(store, body, actor, lab)
                 return self._send(200, "application/octet-stream", data, filename)
             if write and body.get("op") != "caseEvidence":
-                return self._json(building.write(store, body, actor, lab, lambda: self._actor([]),
+                return self._json(building.write(store, body, actor, lab, self._actor,
                                                  render_local=self.server.render_local))
             return self._json(building.get(store, body, actor, lab, render_local=self.server.render_local))
         if not write and url.path == "/api/info":
             result = commands.directory(
-                listing, actor, demo=self.server.demo, render_local=self.server.render_local,
+                store.projects(), actor, render_local=self.server.render_local,
                 store=store, lab=bool(self.server.lab_actors),
             )
             return self._json({
                 **result,
                 **({"study": study.key} if study and study.permitted(actor) else {}),
-                "demoUser": self.server.demo and not self._session(),
                 "lab": bool(self.server.lab_actors),
             })
         if write and url.path == "/api/create":
@@ -284,7 +264,7 @@ class Handler(BaseHTTPRequestHandler):
         _, _, pid, op = url.path.split("/")
         result = commands.project(
             store, actor, pid, op, body, write=write,
-            reauthorize=lambda: self._actor(store.projects()), render_local=self.server.render_local,
+            reauthorize=self._actor, render_local=self.server.render_local,
         )
         if isinstance(result, commands.Download):
             return self._send(200, result.mime, result.data, result.filename)

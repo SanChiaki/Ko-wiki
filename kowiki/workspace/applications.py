@@ -95,7 +95,6 @@ class Application:
     derive: Callable
     delivery: Delivery
     api: int = API
-    demo: str = ""
     ui: UI = UI()
     tools: tuple[Tool, ...] = ()
     profile: Callable | None = None  # (state, empty_profile) -> profile
@@ -156,8 +155,6 @@ def _check(app):
         isinstance(app.legacy, tuple) and all(isinstance(item, str) and item for item in app.legacy),
         "旧版模板清单无效",
     )
-    if app.demo:
-        _label(app.demo)
     if app.scope:
         _field(app.scope)
     _label(ui.assistant)
