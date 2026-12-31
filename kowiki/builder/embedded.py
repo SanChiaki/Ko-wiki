@@ -75,6 +75,21 @@ def closed(s, kind, report):
     return ""
 
 
+def waiting(db, s, actor):
+    """What DSH left for this person to answer or check. Nobody else is told about the conversation."""
+    if not available(s):
+        return
+    plans = {k: r["plan"] for k, r in session_tools.interviews(s.get("growth") or {}).items()}
+    for row in talks.listed(db, s, actor):
+        if row["state"] == "dropped" or closed(s, row["kind"], row["report"]):
+            continue
+        if question := talks.open_question(db, row["id"]):
+            yield row["id"], "DSH 在对话里问了你一个问题", question["questions"][0]["question"]
+        notes = {e["decision"]: e["plan"] for e in talks.events(db, row["id"], kinds=("draft",))}
+        if left := sum(plans.get(k) == plan for k, plan in notes.items()):
+            yield row["id"], f"DSH 整理了 {left} 份访谈纪要，等你核对", row["title"]
+
+
 def _subject(s, kind, report):
     lines = ["Agent：" + s["name"]]
     if kind == "report":

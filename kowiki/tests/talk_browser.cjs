@@ -100,6 +100,11 @@ async function main() {
   await page.reload();
   await state('asking');
   assert.match(await talk.innerText(), /口头清点不该算[\s\S]*读评测差异[\s\S]*只有口头清点算不算数/);
+  // The first page lists the question too, and opens the conversation that asked it.
+  const asked = page.locator('[data-todo]').filter({hasText:'DSH 在对话里问了你一个问题'});
+  await page.goto(`http://127.0.0.1:${port}/builder.html`);
+  await asked.locator('[data-act=todoGo]').click();
+  await state('asking');
   await page.locator('.tk-option').filter({hasText:'没有盘点记录都写待核'}).click();
   await click('form[data-form=talkAnswer] button[type=submit]');
   await state('idle');

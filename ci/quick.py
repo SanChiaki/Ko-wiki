@@ -32,6 +32,9 @@ PYTHON = [
     (("wiki/", "tests/fixtures/mini/"), ("wiki",)),
     (("builder/live_study",), ("live_study",)),
     (("builder/harness", "workspace/conversation"), ("harness",)),
+    (("quality/stability",), ("stability", "recheck")),
+    (("builder/recheck",), ("stability", "recheck", "inbox")),
+    (("builder/gates",), ("builder", "inbox")),
     (("builder/evolution", "agent/authoring/evolution"), ("evolution", "evolution_builder")),
     (("builder/embedded", "builder/talks", "agent/dsh_session", "agent/dsh-session", "requirements-dsh",
       "tests/scripted_provider"), ("embedded",)),
@@ -53,6 +56,7 @@ FALLBACK = [
 ]
 WEB = [
     (("start.js", "account.", "session.js", "index.html", "builder.html", "app.js", "builder.js"), "session"),
+    (("build-recheck", "build-acceptance", "build-criteria", "todo-inbox"), "recheck"),
     (("office-return",), "office_return"),
     (("wiki-", "centers.", "knowledge", "project-delivery", "build-knowledge",
       "build-verification", "workspace-shell"), "wiki"),

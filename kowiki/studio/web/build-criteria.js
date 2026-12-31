@@ -115,7 +115,7 @@ function expectation(op) {
     op === 'connect' ? '起点代号→终点代号' : '按独立对照填写'
   );
 }
-function displayChoice(c) {
+export function displayChoice(c) {
   return c === 'true' ? '是' : c === 'false' ? '否' : c;
 }
 function inputs(fields, row = {}) {
@@ -253,6 +253,35 @@ async function edit(use) {
   refreshList();
   makeGrid();
 }
+/** Convert typed text into one replay case. Blank means not supplied, 空值 means known to be missing. */
+export function replay(spec, fields, given, expected, outType) {
+  if (spec.cycles?.length) throw Error('决策存在循环依赖，请先修订');
+  const supplied = {};
+  for (const [key, field] of Object.entries(fields)) {
+    const raw = given(key);
+    if (raw == null || raw === '') continue;
+    supplied[key] =
+      raw === '空值'
+        ? null
+        : field.type === 'boolean'
+          ? raw === 'true'
+          : ['integer', 'number'].includes(field.type)
+            ? Number(raw)
+            : raw;
+    if (Number.isNaN(supplied[key])) throw Error(field.label + ' 需要数字或“空值”');
+  }
+  if (!Object.keys(supplied).length) throw Error('行为回放需要输入');
+  const wanted =
+    expected === '待核'
+      ? null
+      : spec.type === 'boolean'
+        ? expected === 'true'
+        : (spec.decision ? spec.numeric : outType === 'number')
+          ? Number(expected)
+          : expected;
+  if (Number.isNaN(wanted)) throw Error('期望请填写数字或待核');
+  return { result: spec.id, input: supplied, expected: wanted };
+}
 function addRow(data) {
   const s = get();
   let row = { label: data.label, weight: Number(data.weight), critical: data.critical, hint: data.hint };
@@ -286,35 +315,10 @@ function addRow(data) {
     }
     if (row.kind === 'behavior') {
       if (data.expectedStatus) row.expectedStatus = data.expectedStatus;
-      row.input = {};
-      row.result = data.result;
-      const spec = s.results.find((v) => v.id === row.result);
+      const spec = s.results.find((v) => v.id === data.result);
       if (!spec || (spec.decision && spec.decision !== row.object))
         throw Error('结果项与选中的决策不一致，请重新选择');
-      if (spec.cycles?.length) throw Error('决策存在循环依赖，请先修订');
-      for (const key of Object.keys(s.inputs)) {
-        const raw = data['given-' + key];
-        if (raw == null || raw === '') continue;
-        row.input[key] =
-          raw === '空值'
-            ? null
-            : s.inputs[key].type === 'boolean'
-              ? raw === 'true'
-              : ['integer', 'number'].includes(s.inputs[key].type)
-                ? Number(raw)
-                : raw;
-        if (Number.isNaN(row.input[key])) throw Error(s.inputs[key].label + ' 需要数字或“空值”');
-      }
-      if (!Object.keys(row.input).length) throw Error('行为回放需要输入');
-      row.expected =
-        data.expected === '待核'
-          ? null
-          : spec.type === 'boolean'
-            ? data.expected === 'true'
-            : (spec.decision ? spec.numeric : data.outType === 'number')
-              ? Number(data.expected)
-              : data.expected;
-      if (Number.isNaN(row.expected)) throw Error('期望请填写数字或待核');
+      Object.assign(row, replay(spec, s.inputs, (key) => data['given-' + key], data.expected, data.outType));
     }
   }
   if (s.rows.some((x) => x.label === row.label)) throw Error('请用不同的名称区分用例');

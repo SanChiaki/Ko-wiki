@@ -13,6 +13,7 @@ from ..sources import fingerprint
 from ..workspace.exclusive import exclusive
 from ..workspace.store import now, short, uid
 from . import bridge, decision_loop, dispositions, materials, runs
+from .gates import Need
 
 ACTIONS = ("addCase", "compareCase", "settleCase", "dropCase")
 
@@ -282,9 +283,9 @@ def misses(s):
     """What still blocks a release. Trials stay available."""
     for case in s.get("addedCases", []):
         if not case["compared"]:
-            yield f"追加案例“{case['case']}”还没有对照完"
+            yield Need(f"追加案例“{case['case']}”还没有对照完", "library", "case/" + case["id"])
         elif left := len(dispositions.outstanding(case["rows"])):
-            yield f"追加案例“{case['case']}”还有 {left} 处差异待处理"
+            yield Need(f"追加案例“{case['case']}”还有 {left} 处差异待处理", "library", "case/" + case["id"])
 
 
 def public(s):

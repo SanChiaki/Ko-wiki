@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from kowiki.builder import bridge, dispositions, runs, service, wiki, wiki_update
+from kowiki.builder import bridge, dispositions, recheck, runs, service, wiki, wiki_update
 from kowiki.quality import cli, editions
 from kowiki.sources import fingerprint
 from kowiki.tests import wiki_fixture as demo
@@ -449,6 +449,8 @@ class Journey(Rebased):
         self.assertEqual(files, self.files())
         self.assertEqual(bridge.source_key(before), bridge.source_key(after))
         self.assertEqual((state["from"]["version"], state["to"]["version"], state["open"]), (1, 2, 2))
+        listed = {r["title"]: r["fields"][0] for r in recheck.changes(before, after)}["知识库版本"]
+        self.assertEqual((listed["before"], listed["after"]), ("K1 · 1 份规范", "K2 · 1 份规范"))
         old, = [d for d in after["docs"].values() if d.get("superseded")]
         new, = [d for d in after["docs"].values() if d.get("added")]
         self.assertEqual((old["superseded"]["version"], new["added"]), (2, {"wiki": 2}))

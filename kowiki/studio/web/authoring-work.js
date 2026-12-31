@@ -4,6 +4,7 @@ import { discoveryBanner, discoveryView } from './discoveries.js';
 // A workbench can show another artifact without navigating away from the Agent.
 // Gates, publication permissions and the scope of validation data come from the host.
 import { B, $, e, ic, cut, link, notice, space, btn, date } from './build-base.js';
+import { recheckBar } from './build-recheck.js';
 import { growthContract, learning, gaps } from './build-growth.js';
 import { contract, materials } from './build-study.js';
 
@@ -135,6 +136,7 @@ export function swapCanvas({ s, header, body, layout, draft, locked }) {
   canvas.dataset.revision = cacheKey;
   canvas.innerHTML = `<div id="changed"></div>
     ${draft ? `<div class="draft-note">已保留一份冲突草稿 ${link('draft', '查看草稿')}</div>` : ''}
+    ${recheckBar(s)}
     ${locked ? notice('该版本已固定，可在发布区查看版本记录。', 'blue', 'lock') : ''}
     ${body}`;
   restoreBrief();

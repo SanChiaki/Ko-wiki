@@ -128,7 +128,7 @@ export function wikiPanel(s) {
   if (!s.wiki && !s.canBindWiki && !s.canRebaseWiki) return '';
   const lock = s.wiki;
   const change = s.wikiUpdate;
-  return `<section class="wiki-bound"><i>${ic('book',20)}</i><div>
+  return `<section class="wiki-bound" data-place="wiki"><i>${ic('book',20)}</i><div>
     <strong>${lock ? '知识引用 · K' + lock.version : '从知识中心引用规范'}</strong>
     <p>${lock ? '构建选用 ' + lock.sources.length + ' 份资料。运行时可按权限查询同一版本中的其他条款。' :
        s.canBindWiki ? '选择可复用的手册或条款。只影响这个 Agent 草稿。' :

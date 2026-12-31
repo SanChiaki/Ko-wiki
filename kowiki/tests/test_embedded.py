@@ -120,6 +120,11 @@ class Talks(replay.ChangeHosts):
     def kinds(self, view):
         return [e["kind"] for e in view["events"]]
 
+    def listed(self, person=None):
+        rows = service.get(self.store, {"op": "inbox"}, person or self.person, False)["drafts"]
+        return [(i["title"], i["arg"], i["detail"]) for r in rows if r["id"] == self.meta["id"] and r["mine"]
+                for i in r["now"] if i["act"] == "talkOpen"]
+
 
 for name in [n for n in dir(cases.DecisionHosts) if n.startswith("test_")]:
     setattr(Talks, name, None)
@@ -129,6 +134,31 @@ def propose(turn, body=replay.STRICT, quote=OPTION):
     turn.tool("read_definition")
     return turn.tool("propose_change", item=replay.METHOD, body=body, why="口头清点不算数",
                      basis=[{"from": "expert", "quote": quote}])
+
+
+class Waiting(Talks):
+    def test_a_question_is_on_the_first_page_of_its_owner_until_it_is_answered(self):
+        Script.play = lambda turn, words: turn.say("收到") if "我的答复是" in words else turn.ask()
+        self.assertEqual(self.listed(), [])
+        key = self.start()
+        view = self.until(key, "asking")
+        other = Actor("旁人", "developer", (TEAM,))
+        self.account(other)
+        self.assertEqual(self.listed(), [("DSH 在对话里问了你一个问题", key, ASK[0]["question"])])
+        self.assertEqual(self.listed(other), [])
+        with patch.dict(os.environ, {"KOWIKI_EMBEDDED_DSH_TEAMS": ""}):
+            self.assertEqual(self.listed(), [])
+        self.send("talkAnswer", talk=key, request=view["question"]["request"],
+                  answers=[{"id": "permit", "selected": [OPTION]}])
+        self.until(key, "idle")
+        self.assertEqual(self.listed(), [])
+
+    def test_a_dropped_conversation_asks_for_nothing(self):
+        Script.play = lambda turn, words: turn.ask()
+        key = self.start()
+        self.until(key, "asking")
+        self.send("talkDrop", talk=key)
+        self.assertEqual(self.listed(), [])
 
 
 class Conversation(Talks):
@@ -419,6 +449,20 @@ class FromScratch(Talks):
     def get(self, op="detail", **kw):
         view = super().get(op, **kw)
         return {"decisionReports": [{"id": None}], **view} if self.early else view
+
+    def test_notes_are_listed_until_the_expert_confirms_them(self):
+        self.early = False
+        Script.play = learn
+        key = self.start("帮我从这个项目学一个", kind="learning", report=None)
+        self.until(key, "working")
+        self.until(key, "idle")
+        self.assertEqual(self.listed(), [])
+        self.send("talkSend", talk=key, text="签收凭证必须留存，没有就写待核")
+        view = self.until(key, "idle")
+        self.assertEqual([row[:2] for row in self.listed()], [("DSH 整理了 1 份访谈纪要，等你核对", key)])
+        draft = next(e for e in view["events"] if e["kind"] == "draft")
+        self.send("talkConfirm", talk=key, decision=draft["decision"], draft=draft["n"], fields=draft["fields"])
+        self.assertEqual(self.listed(), [])
 
     def test_learning_continues_in_the_background_and_the_expert_confirms_each_answer(self):
         self.early = False

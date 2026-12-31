@@ -405,6 +405,18 @@ def browsers():
             timeout=120,
         ),
         Case(
+            "待办首页、一页验收、改动后重跑与签认",
+            ["node", "kowiki/tests/recheck_browser.cjs"],
+            marker="OK 改动后一键重跑与签认单",
+            timeout=120,
+        ),
+        Case(
+            "重跑前列出的文件与模型实际读到的一致",
+            ["node", "kowiki/tests/recheck_browser.cjs", "--inputs"],
+            marker="OK 重跑前列出的文件与模型读到的一致",
+            timeout=120,
+        ),
+        Case(
             "学完的草稿换知识版本、逐条处理和撤回",
             ["node", "kowiki/tests/draft_updates_browser.cjs"],
             marker="OK knowledge edition switched",

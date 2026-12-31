@@ -697,7 +697,7 @@ async function main() {
       return route.continue();
     });
     checkResponses(tab, errors);
-    await tab.goto(base + '/builder.html');
+    await tab.goto(base + '/builder.html#agents');
     await signIn(tab, account);
     return tab;
   };
@@ -706,7 +706,7 @@ async function main() {
   await reviewLayers(snapshots);
   await authorFromBlank(table, history, teammate);
   await teammate.close();
-  await p.goto(base + '/builder.html');
+  await p.goto(base + '/builder.html#agents');
   await click('open', id);
   await intention('submit', '合成流程送审');
   await intention('approve', '核对适用范围，仅限本次合成用例');

@@ -115,7 +115,7 @@ function list(rows, scope, draw) {
 export function rebasePanel(s) {
   const r = s.wikiRebase;
   if (!r) return '';
-  return `<section class="card pad du-panel" data-du="wiki"><div class="disc-title">
+  return `<section class="card pad du-panel" data-du="wiki" data-place="edition"><div class="disc-title">
       <h2>${r.from ? `K${r.from.version} 换到 K${r.to.version}` : `绑定 K${r.to.version}`} · ${r.open ? r.open + ' 处待处理' : '已全部处理'}</h2>
       ${canEdit() && r.canUndo ? link('duUndo', '撤回这次更换', '', 'left') : ''}</div>
     <p>定义和学习记录没有改动。${r.open ? '下面是两版规范的差异，处理完才能确认定义。' : ''}${r.renumbered ? `其中 ${r.renumbered} 条只改了条号。${link('duFull', '查看', 'renumbered')}` : ''}</p>
@@ -129,7 +129,7 @@ function caseCard(s, c) {
   const status = !c.compared ? pill('对照 ' + steps, 'amber') : c.open ? pill(c.open + ' 处待处理', 'amber') : pill('已全部处理', 'green');
   const act = !canEdit() ? '' : !c.compared ? s.canStudyWithDsh ? btn('duCompare', c.done ? '继续对照' : '用现有定义对照', 'play', 'primary slim', c.id) : ''
     : c.stale && s.canStudyWithDsh ? btn('duCompare', '按新定义重新对照', 'refresh', 'slim', c.id + '|again') : '';
-  return `<section class="du-case" data-case="${e(c.id)}"><div class="headrow"><h3>${e(c.case)}　${status}</h3>
+  return `<section class="du-case" data-case="${e(c.id)}" data-place="case/${e(c.id)}"><div class="headrow"><h3>${e(c.case)}　${status}</h3>
       <div class="actions">${act}${c.compared && !c.open ? '' : talkButton('learning', '和 DSH 一起看', '', 'slim')}${canEdit() ? link('duDrop', '撤下', c.id) : ''}</div></div>
     ${c.origin?.label ? `<small>${e(c.origin.label)}</small>` : ''}
     <small>${c.docs.map(k => s.docs[k]?.name).filter(Boolean).map(e).join('、')} · ${e(c.by)} · ${date(c.time)}</small>

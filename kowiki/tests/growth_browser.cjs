@@ -63,7 +63,7 @@ async function main() {
   const field = (name, value) => page.locator(`[name="${name}"]:visible`).first().fill(value);
   const submit = (name) => page.locator(`form[data-form="${name}"] button[type="submit"]`).click();
   const done = () => page.locator('body:not([aria-busy="true"])').waitFor();
-  await page.goto(`http://127.0.0.1:${port}/builder.html`);
+  await page.goto(`http://127.0.0.1:${port}/builder.html#agents`);
   await signIn(page, user);
   await click('create');
   await field('name', '租约核对');

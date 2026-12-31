@@ -14,6 +14,7 @@ from ..sources import fingerprint
 from ..workspace import catalogs, knowledge as libraries, ontologies, providers as assistant
 from ..workspace.store import Forbidden
 from . import (
+    acceptance,
     applicability,
     change_replay,
     criteria,
@@ -23,11 +24,13 @@ from . import (
     graph,
     harness,
     harness_changes,
+    inbox,
     interview_chat,
     manuals,
     ontology_ref,
     preview_access,
     proposals,
+    recheck,
     run_history,
     runs,
     study,
@@ -141,7 +144,7 @@ def detail(db, s, actor, *, validation=False):
         if k
         not in ("retired", "docs", "studies", "sealedRuns", "validation", "attempts", "itemChecks", "learned",
                 "additionalChecks", "evolutionState", "ontologySources", "evolutionDocuments", "proposalDocuments",
-                "wikiGuards", "wikiRebase", "wikiPositions", "wikiLinks", "addedCases")
+                "wikiGuards", "wikiRebase", "wikiPositions", "wikiLinks", "addedCases", "signed", "witnessed")
     }
     if any(c.get("replay") for c in s["changes"].values()):
         public["changes"] = {k: change_replay.listed(s, c) for k, c in s["changes"].items()}
@@ -243,7 +246,7 @@ def detail(db, s, actor, *, validation=False):
         public["validation"] = {
             k: v
             for k, v in s["validation"].items()
-            if k != "scopeReceipt" and (k not in ("scope", "deck", "report", "exports") or validation)
+            if k not in ("scopeReceipt", "rendered", "materials") and (k not in ("scope", "deck", "report", "exports") or validation)
         }
         if not validation and public["validation"].get("policy"):
             public["validation"]["policy"] = {k: v for k, v in public["validation"]["policy"].items()
@@ -270,6 +273,7 @@ def detail(db, s, actor, *, validation=False):
         members=repo.members(db, s["team"]),
         gates=progress,
         releaseActions=gates.release_actions(s, actor, progress),
+        recheck=recheck.view(db, s, actor, validation=validation),
         conflicts=study.conflicts(s),
         model=assistant.model_name() if can_study_with_model else None,
         preferDshStudy=can_study_with_model and assistant.prefer_dsh(),
@@ -358,6 +362,9 @@ def get(store, b, actor, lab, *, render_local=False):
                 "uses": docs.USES,
                 "causes": runs.CAUSES,
             }
+        if op == "inbox":
+            actor.check(*repo.ROLES)
+            return inbox.listing(db, actor, lab)
         if op in ("catalogManual", "catalogManualPage"):
             from ..workspace import agent_host
 
@@ -534,6 +541,10 @@ def get(store, b, actor, lab, *, render_local=False):
         return view
     if op == "criteria":
         return criteria.schema(store, s, b["use"])
+    if op == "exam":
+        return acceptance.outline(store, s)
+    if op == "recheck":
+        return recheck.report(store, s, b.get("part"))
     if op in ("report", "reportReview"):
         _report_version(s, b.get("key") if op == "reportReview" else None)
         report = runs.get_json(store, s, s["validation"]["report"])
@@ -831,7 +842,7 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
         return result
     with store.connection() as db:
         prior = repo.load(db, b["id"], actor, lab, b["rev"])
-        if prior.get("wiki") and op in ("grow", "trial", "submit", "approve", "publish", "validate"):
+        if prior.get("wiki") and op in ("grow", "trial", "submit", "approve", "publish", "validate", *recheck.ACTIONS):
             from . import wiki
 
             wiki.check(db, prior, actor)
@@ -842,7 +853,7 @@ def write(store, b, actor, lab, reauthorize, *, render_local=False):
                 None,
             )
         workflow.check_revision(prior, repo.load(db, b["id"], actor, lab), b)
-    options = {"render_local": render_local} if op == "validate" else {}
+    options = {"render_local": render_local} if op in ("validate", *recheck.ACTIONS) else {}
     prepared = workflow.prepare(store, prior, b, actor, ref, **options)
     with store.connection(write=True) as db:
         if reauthorize() != actor:

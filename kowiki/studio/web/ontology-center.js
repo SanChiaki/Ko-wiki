@@ -91,7 +91,7 @@ function definitions(editable) {
 
 function requestCard(r, canAnswer) {
   const [label, color] = states[r.status];
-  return `<article class="card on-request" data-request="${e(r.status)}"><div class="headrow">
+  return `<article class="card on-request" data-request="${e(r.status)}" data-state="${e(r.status)}"><div class="headrow">
       <b>${e(r.agent.name)} v${e(r.agent.version)} 提出</b>${pill(label, color)}</div>
     <small>${e(r.by)} · ${date(r.time)} · 基于 ${e(r.base)}</small><p>${e(r.why)}</p>${changeRows(r.changes)}
     ${r.stale ? notice(r.stale,'amber') : ''}
@@ -147,7 +147,7 @@ function workbench() {
         <small>${e(v.by)} · ${date(v.time)}</small></a>`).join('')}
         <h3>引用它的 Agent</h3><div class="on-users">${users(b.agents)}</div></aside>
       <section>${view.agent ? '' : open.length ? `<div class="section-title"><h2>修改建议 <span class="count">${open.length}</span></h2></div>
-          ${open.map(r => requestCard(r, b.canEdit && newest)).join('')}` : ''}
+          <div data-place="requests">${open.map(r => requestCard(r, b.canEdit && newest)).join('')}</div>` : ''}
         ${b.changes.length ? `<details class="card on-since"><summary>${e(b.version)} 改了什么 · ${b.changes.length} 项 ${ic('down',16)}</summary>
           ${b.note ? `<p>${e(b.note)}</p>` : ''}${changeRows(b.changes)}</details>` : ''}
         <div id="on-definitions">${definitions(editable)}</div>
