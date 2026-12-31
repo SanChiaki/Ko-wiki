@@ -4,11 +4,12 @@ import { U, act, btn, date, esc as e, form, modal, op, submit } from './ui.js';
 
 export function offerPanel(s) {
   const o = s.projectDelivery?.offer;
-  if (!o) return '';
+  // Consent outlives later edits. Until a developer decides, the owner can always see it and take it back.
+  if (!o?.package && !o?.latest) return '';
   const last = o.latest;
   const note = !last ? '' : {
-    offered: last.current ? `${e(last.actor)} 于 ${e(date(last.offered))} 同意提供，等待开发者接收。`
-      : `已同意提供的是之前的定稿 ${e(last.file)}。如需改为当前定稿，请重新同意。`,
+    offered: `${e(last.actor)} 于 ${e(date(last.offered))} 同意提供${last.current ? '' : '之前的定稿 ' + e(last.file)}，等待开发者接收。`
+      + (last.current ? '' : o.package ? '如需改为当前定稿，请重新同意。' : '之后的修改不会提供给开发团队。'),
     received: `开发者 ${e(last.decider)} 已于 ${e(date(last.decided))} 接收为案例。`,
     declined: `开发者 ${e(last.decider)} 未接收。理由：${e(last.reason)}`,
     withdrawn: '已撤回，没有提供给开发团队。',

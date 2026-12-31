@@ -1,13 +1,6 @@
 // Cases offered by project owners. Opening a file or declining changes neither the project nor a published version.
 import { B, e, btn, small, handlers, forms, canEdit, space, date, update, modal, form, hidden, area, input, notice, progress } from './build-base.js';
-import { fileList } from './case-files.js';
-
-function written(w) {
-  const o = w.office;
-  const parts = [w.studio ? `工作台改过 ${w.studio} 个` : '',
-    o?.changed ? `Office 里改过 ${o.changed} 个` : '', o?.added ? `新增 ${o.added} 个` : '', o?.removed ? `删除 ${o.removed} 个` : ''];
-  return `Agent 写成，共 ${w.items} 个要素。${parts.filter(Boolean).join('，') || '没有人工改动'}。`;
-}
+import { fileList, written, figureNotes } from './case-files.js';
 
 export function caseInbox(s) {
   const rows = s.caseInbox || [];
@@ -20,7 +13,7 @@ export function caseInbox(s) {
       <small>${e(r.scope)} · 使用 v${e(r.agent.version)}${r.wiki ? ' · 知识 K' + e(r.wiki) : ''} · ${e(r.actor)} 于 ${e(date(r.offered))} 同意</small>
       ${fileList(r, key => small('file', '下载', 'caseFile|' + r.id + '|' + key, 'download'))}
       <p>${e(written(r.written))}和独立写成的成品相比，这类案例只能说明人改了什么，不能证明其余部分正确。</p>
-      ${r.final.figures.map(f => `<p>${e(f.text)}<br>项目说明：${e(f.why)}</p>`).join('')}
+      ${figureNotes(r.final.figures)}
       ${canEdit() ? `<div class="actions">${s.canAddCase ? small('caseTake', '接收为案例', r.id, 'check') : '<small>学习和访谈完成后可以接收</small>'}
         ${small('caseDecline', '不接收', r.id)}</div>` : ''}</article>`).join('')}`;
 }

@@ -53,7 +53,8 @@ def prepare(store, draft, body, actor, *, origin=None):
     """Store and check the originals outside the write transaction. The draft is not changed.
 
     Files can be `source_catalog.Attachment` objects or uploaded `{"name", "data"}` rows. `origin` is
-    set by server code only, for example when a finished project was accepted as a case.
+    set by server code only, for example when a finished project was accepted as a case. The name of that
+    project is kept on every file, so that neither name can be held out for acceptance later.
     """
     require(can_add(draft), "请先完成学习和访谈，再追加历史项目")
     require(body.get("authorized") is True, "请确认资料获准用于团队学习")
@@ -68,6 +69,8 @@ def prepare(store, draft, body, actor, *, origin=None):
             doc = materials.prepare(store, pending, {**shared, **file, "use": use}, actor)
             require(not doc.get("unreadable"), f"{doc['name']} 读不出正文，请换成可读取的原件")
             doc["added"] = {"case": ident}
+            if origin:
+                doc["project"] = origin["project"]["name"]
             materials.validate(pending, doc)
             same = [d["case"] for d in materials.pick(pending, {use}) if materials.equivalent(d, doc)]
             require(use != "pastOut" or not same, "这份交付件已经登记在历史项目 " + "、".join(same))

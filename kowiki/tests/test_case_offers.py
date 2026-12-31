@@ -8,8 +8,9 @@ from io import BytesIO
 
 from pptx import Presentation
 
-from kowiki.builder import repository, service as building
+from kowiki.builder import materials, repository, service as building
 from kowiki.registry import digest
+from kowiki.tests import test_acceptance as exam
 from kowiki.tests import wiki_fixture as demo
 from kowiki.workspace import service
 from kowiki.workspace.store import Forbidden
@@ -101,6 +102,73 @@ class OfferedCase(unittest.TestCase):
         self.share()
         self.assertEqual([r["output"]["name"] for r in self.inbox()], [self.x.store.get(self.pid)["name"] + "-定稿.pptx"])
 
+    def office(self, **texts):
+        """Return the current draft with other wording and confirm that file, with a reason for every contradiction."""
+        deck = Presentation(BytesIO(service.download(self.x.store, self.x.store.get(self.pid), self.actor, {"what": "pptx"})[1]))
+        for shape in deck.slides[0].shapes:
+            if text := texts.get(shape.name.removeprefix("kw:p1/")):
+                shape.text_frame.paragraphs[0].runs[0].text = text
+        out = BytesIO()
+        deck.save(out)
+        returned = self.modify("officeReturn", name="客户改稿.pptx",
+                               base64=base64.b64encode(out.getvalue()).decode())["projectDelivery"]["returned"]
+        self.modify("finalize", checked=True, returned=returned["id"],
+                    figures=[{"id": c["id"], "why": "客户要求多备 1 根"} for c in returned["conflicts"]])
+        return out.getvalue()
+
+    def test_consent_can_be_taken_back_after_the_draft_was_edited(self):
+        self.modify("finalize", checked=True)
+        self.assertEqual(self.waiting(), [])
+        key = self.share()["id"]
+        row, = self.inbox()
+        self.modify("deck", op="edit", page="p1", item="head", props={"text": "定稿之后的标题"})
+        view = service.state(self.x.store, self.x.store.get(self.pid), self.actor)["projectDelivery"]
+        self.assertFalse(view["current"])
+        # Nothing new can be offered, while the earlier consent still stands and names its file.
+        self.assertEqual((view["offer"]["package"], view["offer"]["disabled"]), (None, "请先把当前稿件定稿"))
+        self.assertEqual([view["offer"]["latest"][k] for k in ("id", "status", "file", "current")],
+                         [key, "offered", row["output"]["name"], False])
+        self.assertEqual(([r["id"] for r in self.inbox()], self.waiting()), ([key], ["runtime"]))
+        self.modify("withdrawCase", key=key)
+        self.assertEqual((self.offer["latest"]["status"], self.inbox(), self.waiting()), ("withdrawn", [], []))
+        # A page the developer left open can neither read nor receive it any more.
+        for use in (lambda: self.read(row, "output"), lambda: self.read(row, row["inputs"][0]["sha"]),
+                    lambda: self.x.edit("receiveCase", key=key)):
+            with self.assertRaisesRegex(ValueError, "已有处理结果"):
+                use()
+
+    def test_a_received_project_cannot_be_held_out_under_either_name(self):
+        self.office(note="利旧 4 根，新增 3 根")
+        key, name = self.share()["id"], self.x.store.get(self.pid)["name"]
+        self.x.edit("receiveCase", key=key, case="历史案例甲")
+        case = self.draft()["addedCases"][-1]
+        self.assertEqual(case["case"], "历史案例甲")
+        # What the owner explained stays with the case, next to how much people changed.
+        self.assertEqual((case["origin"]["written"]["office"]["changed"], [f["why"] for f in case["origin"]["figures"]]),
+                         (1, ["客户要求多备 1 根"]))
+        updated = {"name": "勘测更新.csv", "data": demo.encoded("站点,需求根数,现有根数,环境,备注\nA站,6,4,沿海,已复核\n")}
+        for state in ("接收后", "撤下后"):
+            if state == "撤下后":
+                self.x.edit("dropCase", key=case["id"], why="登记错了批次")
+            before = self.draft()
+            for taken in (name, " " + name.replace("方案", " 方案"), "历史案例甲"):
+                for op, body in (("upload", {"use": "blind", "case": taken, **updated}),
+                                 ("exam", exam.Acceptance.exam(self, case=taken, inputs=[updated]))):
+                    with self.subTest(state=state, taken=taken, op=op), self.assertRaisesRegex(ValueError, "不能与学习或试做范围相同"):
+                        self.x.audit(op, **body)
+            self.assertEqual(self.draft(), before)
+        # Another project is still accepted as independent.
+        self.x.audit("exam", **exam.Acceptance.exam(self, case="独立项目丁"))
+        held = [k for k, d in self.draft()["docs"].items() if d["use"] in materials.SEALED]
+        self.assertEqual(len(held), 4)
+        for doc in held:
+            self.x.audit("retire", key=doc, why="测试结束")
+
+    def test_a_long_project_name_is_recognised_after_the_form_cut_it(self):
+        s = {"docs": {}, "attempts": [], "retired": [{"use": "pastIn", "case": "甲", "project": "长" * 96}]}
+        self.assertEqual([materials.overlap(s, "长" * n) for n in (96, 90, 89)], [True, True, False])
+        self.assertFalse(materials.overlap({**s, "retired": [{"use": "pastIn", "case": "甲"}]}, "乙"))
+
     def draft(self):
         with self.x.store.connection() as db:
             return repository.load(db, self.x.meta["id"], self.x.expert, False)
@@ -115,6 +183,8 @@ class OfferedCase(unittest.TestCase):
         for part in ("items", "growth", "studies", "changes"):
             self.assertEqual(before.get(part), after.get(part), part)
         case = after["addedCases"][-1]
+        # The draft is shared, and another test receives the same deliverable.
+        self.addCleanup(self.x.edit, "dropCase", key=case["id"], why="测试结束")
         docs = [after["docs"][k] for k in case["docs"]]
         self.assertEqual([(d["use"], d["name"]) for d in docs],
                          [("pastIn", "勘测.csv"), ("pastIn", "补证.txt"), ("pastOut", name + "-定稿.pptx")])

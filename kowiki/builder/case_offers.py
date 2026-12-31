@@ -142,7 +142,8 @@ def receive(store, draft, body, actor):
         row = select(db, draft, body.get("key"))
     project, final, pin = row["project"], row["final"], row["agent"]
     # Renaming the case must not hide that this project is already held back for acceptance.
-    require(not materials.reserved(draft, project["name"]), "该项目已用作独立验收，不能再作学习案例")
+    require(not any(materials.reserved(draft, name) for name in materials.project_names(project["name"])),
+            "该项目已用作独立验收，不能再作学习案例")
 
     def opened(item):
         return Attachment.from_bytes(item["name"], store.blob(project["id"], item["sha"]))
@@ -154,6 +155,7 @@ def receive(store, draft, body, actor):
     }
     origin = {
         "offer": row["id"], "package": row["digest"], "project": project, "agent": pin, "written": row["written"],
+        "figures": final["figures"],
         "consent": {"actor": row["actor"], "time": row["offered"]},
         "label": f"来自正式项目“{project['name']}”，{row['actor']} 同意提供。成品由 Agent v{pin['version']} 写成、"
                  f"{final['actor']} 定稿，一致的部分不能当作独立证据",
